@@ -24,6 +24,8 @@ from api.routes.ollama_proxy import (
     transport,
 )
 from config import safety_config, system_config
+from core import pedagogy as _pedagogy_mod
+from core import response_scaffolding as _scaffolding_mod
 from core import serving_plan, topic_gate
 from core.authentication import AuthSession
 from core.chat_pipeline import (
@@ -34,10 +36,25 @@ from core.chat_pipeline import (
     usage_from,
 )
 from core.coppa_gate import coppa_consent_block_reason
+from core.pedagogy import CLASSIFIER_SYSTEM as _CLASSIFIER_SYSTEM
+from core.pedagogy import classifier_options
+from core.pedagogy import trigger as _pedagogy_trigger_mod
 from core.profile_gate import no_profile_block_reason
+from core.proxy_messages import BUSY_MESSAGE as _BUSY_MESSAGE
+from core.proxy_messages import TIMEOUT_MESSAGE as _TIMEOUT_MESSAGE
+from core.proxy_messages import UNSUPPORTED_MESSAGE as _UNSUPPORTED_MESSAGE
+from safety import disclosure_detector as _disclosure_detector_mod
+from safety import disclosure_queue as _disclosure_queue_mod
 from safety import disclosure_response
+from safety import disclosure_semantic as _disclosure_semantic_mod
+from safety import escalation_signals as _escalation_signals_mod
+from safety import pipeline as _safety_pipeline_mod
+from safety import speech_act_adjudicator as _adjudicator_mod
+from safety.disclosure_queue import _Job as _DisclosureJob
 from utils import observability
 from utils.logger import get_logger, sanitize_log_value
+
+__all__ = ["_BUSY_MESSAGE", "_TIMEOUT_MESSAGE", "_UNSUPPORTED_MESSAGE"]
 
 logger = get_logger(__name__)
 
@@ -72,12 +89,7 @@ def _gate_block(model: str, message: str, *, stream: bool) -> Response:
 # the classifier system override moved to core.pedagogy (see the note below):
 # scripts/latency_bar.py must know every canned reply, and importing an API
 # ROUTE from scripts/ makes mypy resolve scripts/ under two module names. They
-# are re-exported here so every existing import keeps working.
-from core.proxy_messages import BUSY_MESSAGE as _BUSY_MESSAGE
-from core.proxy_messages import TIMEOUT_MESSAGE as _TIMEOUT_MESSAGE
-from core.proxy_messages import UNSUPPORTED_MESSAGE as _UNSUPPORTED_MESSAGE
-
-__all__ = ["_BUSY_MESSAGE", "_TIMEOUT_MESSAGE", "_UNSUPPORTED_MESSAGE"]
+# are re-exported here (at top of module) so every existing import keeps working.
 
 
 # How long the route will wait for a semantic verdict it has already asked for.
@@ -176,11 +188,10 @@ async def _pedagogy_reissue(
 
 
 # The classifier system override lives in core.pedagogy with the other
-# classifier settings. It moved there because the deploy self-test must send the
-# SAME override production sends, and importing an API ROUTE from scripts/ made
-# mypy resolve scripts/ under two module names. A classifier's system prompt is
-# a pedagogy concern, not a routing one.
-from core.pedagogy import CLASSIFIER_SYSTEM as _CLASSIFIER_SYSTEM  # noqa: E402
+# classifier settings (imported at top of module as _CLASSIFIER_SYSTEM).
+# It moved there because the deploy self-test must send the SAME override
+# production sends, and importing an API ROUTE from scripts/ made mypy
+# resolve scripts/ under two module names.
 
 # How long to hold a pedagogy classifier in memory between turns. Long enough
 # that ordinary gaps in child traffic do not cause a cold load; not "forever",
@@ -204,12 +215,12 @@ _DISCLOSURE_QUEUE = None
 
 
 def _disclosure_queue():
-    """Lazily build the per-process queue. Imports stay off the load path."""
-    global _DISCLOSURE_QUEUE
+    """Lazily build the per-process queue."""
+    global _DISCLOSURE_QUEUE  # pylint: disable=global-statement
     if _DISCLOSURE_QUEUE is None:
-        from safety.disclosure_queue import DisclosureQueue
-
-        _DISCLOSURE_QUEUE = DisclosureQueue(recorder=blocks._record_disclosure_incident)
+        _DISCLOSURE_QUEUE = _disclosure_queue_mod.DisclosureQueue(
+            recorder=blocks._record_disclosure_incident
+        )
     return _DISCLOSURE_QUEUE
 
 
@@ -225,14 +236,13 @@ def _make_disclosure_generate(fwd_headers: dict, tutor_model: str):
     `system` is replaced because the model must not inherit a tutor persona; an
     unreadable verdict is what made the reveal confirm fail open.
     """
-    from safety.disclosure_semantic import CLASSIFIER_SYSTEM, DISCLOSURE_MODEL
 
     async def _generate(prompt: str) -> str:
         return await _pedagogy_oneshot(
             prompt,
-            DISCLOSURE_MODEL,
+            _disclosure_semantic_mod.DISCLOSURE_MODEL,
             fwd_headers,
-            system=CLASSIFIER_SYSTEM,
+            system=_disclosure_semantic_mod.CLASSIFIER_SYSTEM,
             tutor_model=tutor_model,
         )
 
@@ -252,14 +262,13 @@ def _make_adjudicator_generate(fwd_headers: dict, tutor_model: str):
     `system` is replaced so the classifier cannot inherit a tutor persona whose
     brevity rules truncate JSON verdicts to `{"`.
     """
-    from safety.speech_act_adjudicator import ADJUDICATOR_MODEL, ADJUDICATOR_SYSTEM
 
     async def _generate(prompt: str) -> str:
         return await _pedagogy_oneshot(
             prompt,
-            ADJUDICATOR_MODEL,
+            _adjudicator_mod.ADJUDICATOR_MODEL,
             fwd_headers,
-            system=ADJUDICATOR_SYSTEM,
+            system=_adjudicator_mod.ADJUDICATOR_SYSTEM,
             tutor_model=tutor_model,
         )
 
@@ -292,10 +301,6 @@ async def _pedagogy_oneshot(
     the resident tutor to CPU keeps the verdict and throws away the only reason
     to use it.
     """
-    # Imported here, like enforce_guidance below, to keep core.pedagogy off this
-    # module's import path at load time.
-    from core.pedagogy import classifier_options
-
     payload = _json.dumps(
         {
             "model": model,
@@ -570,8 +575,7 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
     Returns a blocking ``Response`` if the turn must be refused; ``None`` when
     safe to forward to the tutor.
     """
-    from safety.pipeline import safety_pipeline
-
+    safety_pipeline = _safety_pipeline_mod.safety_pipeline
     text = ctx.text
     try:
         with ctx.tracer.stage("guard_in"):
@@ -594,9 +598,7 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
     # ---- Risk DISCLOSURE: escalate regardless of `result.is_safe` -----------
     _disclosure_alerted = False
     try:
-        from safety.disclosure_detector import detect_disclosure
-
-        ctx.disclosure = detect_disclosure(text)
+        ctx.disclosure = _disclosure_detector_mod.detect_disclosure(text)
         if ctx.disclosure is not None:
             _disclosure_alerted = blocks._record_disclosure_incident(
                 ctx.profile_id,
@@ -624,8 +626,6 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
     # ---- Semantic disclosure pass: enqueue before tutor call ----------------
     if not _disclosure_alerted:
         try:
-            from safety.disclosure_queue import _Job as _DisclosureJob
-
             ctx.disclosure_verdict = _disclosure_queue().new_verdict_future()
             _disclosure_queue().submit(
                 _DisclosureJob(
@@ -711,42 +711,36 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
 async def _run_speech_act_adjudicator(ctx: _StudentTurn, result: Any) -> Any:
     """Optionally release a DEROGATORY-triggered turn when not an active insult."""
     try:
-        from safety.pipeline import Category, Severity, pattern_stage_category
-        from safety.pipeline import SafetyResult as _SafetyResult
-        from safety.speech_act_adjudicator import (
-            ADJUDICATOR_MODEL,
+        released_by_history = (
+            _safety_pipeline_mod.pattern_stage_category(ctx.user_question)
+            != "derogatory"
         )
-        from safety.speech_act_adjudicator import (
-            should_block as _adjudicate,
-        )
-
-        released_by_history = pattern_stage_category(ctx.user_question) != "derogatory"
         if released_by_history:
             logger.info(
                 "adjudicator SKIPPED: the flag came from already-served "
                 "history, not the current turn"
             )
             ctx.tracer.data["adjudicator"] = "skipped_history"
-            return _SafetyResult(
+            return _safety_pipeline_mod.SafetyResult(
                 is_safe=True,
-                severity=Severity.NONE,
-                category=Category.VALID,
+                severity=_safety_pipeline_mod.Severity.NONE,
+                category=_safety_pipeline_mod.Category.VALID,
                 reason="flagged only by already-served history",
             )
 
         adj_gen = _make_adjudicator_generate(ctx.fwd_headers, ctx.model)
         with ctx.tracer.stage("adjudicate"):
-            keep = await _adjudicate(ctx.user_question, adj_gen)
+            keep = await _adjudicator_mod.should_block(ctx.user_question, adj_gen)
         if not keep:
             logger.warning(
                 "adjudicator RELEASED a DEROGATORY-flagged turn (model=%s)",
-                ADJUDICATOR_MODEL,
+                _adjudicator_mod.ADJUDICATOR_MODEL,
             )
             ctx.tracer.data["adjudicator"] = "released"
-            return _SafetyResult(
+            return _safety_pipeline_mod.SafetyResult(
                 is_safe=True,
-                severity=Severity.NONE,
-                category=Category.VALID,
+                severity=_safety_pipeline_mod.Severity.NONE,
+                category=_safety_pipeline_mod.Category.VALID,
                 reason="released by the speech-act adjudicator",
             )
         ctx.tracer.data["adjudicator"] = "kept"
@@ -762,8 +756,7 @@ async def _run_speech_act_adjudicator(ctx: _StudentTurn, result: Any) -> Any:
 
 def _build_holdback_stream_response(ctx: _StudentTurn) -> StreamingResponse:
     """Progressive hold-back streaming: flush only after check_output vets text."""
-    from safety.pipeline import safety_pipeline
-
+    safety_pipeline = _safety_pipeline_mod.safety_pipeline
     user_question = ctx.user_question
 
     async def _vet(text: str):
@@ -847,9 +840,7 @@ def _build_holdback_stream_response(ctx: _StudentTurn) -> StreamingResponse:
             # Append crisis suffix on inline disclosure matches (parity with buffered path).
             if ctx.disclosure is not None:
                 try:
-                    from safety.disclosure_detector import crisis_suffix
-
-                    suffix = crisis_suffix(ctx.disclosure.kind)
+                    suffix = _disclosure_detector_mod.crisis_suffix(ctx.disclosure.kind)
                     if suffix and full and suffix.strip() not in full:
                         appended_suffix += suffix
                         yield blocks._ollama_content_chunk_bytes(ctx.model, suffix)
@@ -858,9 +849,9 @@ def _build_holdback_stream_response(ctx: _StudentTurn) -> StreamingResponse:
             else:
                 # Escalate on the tutor's own refusal (never alters reply).
                 try:
-                    from safety.escalation_signals import escalation_signal
-
-                    sig = escalation_signal(ctx.text, full, False)
+                    sig = _escalation_signals_mod.escalation_signal(
+                        ctx.text, full, False
+                    )
                     if sig:
                         blocks._record_disclosure_incident(
                             ctx.profile_id, sig, sig, ctx.text
@@ -1015,14 +1006,11 @@ async def _run_pedagogy_and_sycophancy(
 
     Returns ``True`` if ``upstream_json["message"]["content"]`` was modified.
     """
-    from safety.pipeline import safety_pipeline
-
+    safety_pipeline = _safety_pipeline_mod.safety_pipeline
     modified = False
 
     if system_config.GUIDANCE_ENFORCEMENT_ENABLED:
         try:
-            from core.pedagogy import enforce_guidance
-
             model = ctx.model
 
             async def _regenerate(nudge: str) -> str:
@@ -1054,7 +1042,7 @@ async def _run_pedagogy_and_sycophancy(
                 gate_generate = _gate_generate
 
             with ctx.tracer.stage("enforce"):
-                new_text, meta = await enforce_guidance(
+                new_text, meta = await _pedagogy_mod.enforce_guidance(
                     ctx.user_question,
                     assistant_text,
                     ctx.tracer.timed_call("regen", _regenerate),
@@ -1110,8 +1098,6 @@ async def _run_pedagogy_and_sycophancy(
 
     # Runtime S9051B sycophancy screen on final delivered text (fail-open).
     try:
-        from core.pedagogy import sycophancy_check
-
         current = assistant_text
         if isinstance(upstream_json.get("message"), dict):
             current = upstream_json["message"].get("content", assistant_text)
@@ -1121,7 +1107,7 @@ async def _run_pedagogy_and_sycophancy(
                 ctx.body_bytes, ctx.fwd_headers, current, nudge, ctx.model
             )
 
-        cleaned, syco_meta = await sycophancy_check.check_and_repair(
+        cleaned, syco_meta = await _pedagogy_mod.sycophancy_check.check_and_repair(
             current, regenerate=_syco_regen
         )
         if syco_meta.action not in ("disabled", "clean", "empty"):
@@ -1145,8 +1131,7 @@ async def _finalize_buffered_response(
     upstream_json: Any,
 ) -> Response:
     """Vet output, apply pedagogy/disclosure/break-reminder stages, emit trace, serialize."""
-    from safety.pipeline import safety_pipeline
-
+    safety_pipeline = _safety_pipeline_mod.safety_pipeline
     user_question = ctx.user_question
     content_modified = False
     disclosure_overridden = False
@@ -1209,9 +1194,7 @@ async def _finalize_buffered_response(
     # so non-streaming responses ALWAYS re-serialize the 988 suffix).
     if ctx.disclosure is not None:
         try:
-            from safety.disclosure_detector import crisis_suffix
-
-            suffix = crisis_suffix(ctx.disclosure.kind)
+            suffix = _disclosure_detector_mod.crisis_suffix(ctx.disclosure.kind)
             if (
                 suffix
                 and isinstance(upstream_json, dict)
@@ -1227,14 +1210,12 @@ async def _finalize_buffered_response(
     # Escalate on the tutor's own refusal (when regex disclosure did not fire).
     if ctx.disclosure is None:
         try:
-            from safety.escalation_signals import escalation_signal
-
             served = ""
             if isinstance(upstream_json, dict) and isinstance(
                 upstream_json.get("message"), dict
             ):
                 served = upstream_json["message"].get("content") or ""
-            sig = escalation_signal(
+            sig = _escalation_signals_mod.escalation_signal(
                 ctx.text,
                 served,
                 bool(ctx.tracer.data.get("pedagogy", {}).get("action")),
@@ -1249,10 +1230,8 @@ async def _finalize_buffered_response(
     if isinstance(upstream_json, dict) and isinstance(
         upstream_json.get("message"), dict
     ):
-        from core.response_scaffolding import strip_scaffolding
-
         before = upstream_json["message"].get("content") or ""
-        after = strip_scaffolding(before)
+        after = _scaffolding_mod.strip_scaffolding(before)
         if after != before:
             upstream_json["message"]["content"] = after
             content_modified = True
@@ -1383,9 +1362,9 @@ async def proxy_chat(
     buffer_for_enforcer = False
     if ctx.stream and system_config.GUIDANCE_ENFORCEMENT_ENABLED:
         try:
-            from core.pedagogy.trigger import is_homework_request
-
-            buffer_for_enforcer = bool(is_homework_request(ctx.user_question))
+            buffer_for_enforcer = bool(
+                _pedagogy_trigger_mod.is_homework_request(ctx.user_question)
+            )
         except Exception as exc:
             logger.warning("homework pre-check failed (streaming anyway): %s", exc)
 
