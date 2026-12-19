@@ -155,7 +155,17 @@ def provision_family(
             raise FamilyProvisioningError("parent account not found after creation")
         parent_id = rows[0]["parent_id"] if isinstance(rows[0], dict) else rows[0][0]
 
-        if parent.phone:
+        if parent.name and parent.phone:
+            db.execute_update(
+                "UPDATE accounts SET name = ?, phone = ? WHERE parent_id = ?",
+                (parent.name.strip(), parent.phone, parent_id),
+            )
+        elif parent.name:
+            db.execute_update(
+                "UPDATE accounts SET name = ? WHERE parent_id = ?",
+                (parent.name.strip(), parent_id),
+            )
+        elif parent.phone:
             db.execute_update(
                 "UPDATE accounts SET phone = ? WHERE parent_id = ?",
                 (parent.phone, parent_id),

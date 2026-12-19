@@ -1,0 +1,480 @@
+"""Full-stack headless Playwright E2E tests for Parent Dashboard & Admin SPA.
+
+Spins up a real ``uvicorn api.server:app`` server backed by an isolated
+temporary SQLite database plus a lightweight local Open WebUI stub server
+(so atomic Family Provisioning and Bulk Student Import execute their real
+backend code end-to-end without external network calls).
+
+Exercises:
+1. Parent Dashboard lifecycle:
+   - First-Run Setup (auto-detected on empty DB) -> auto-login with CSRF cookie
+   - Child creation (>=13 immediate + <13 COPPA notice & safety setup modal)
+   - Live safety alert acknowledgment & incident resolution
+   - Settings view & clean Sign Out -> Sign In transition
+2. Admin SPA lifecycle:
+   - Strict offline CSP verification on ``/admin``
+   - Admin sign-in & Overview stats
+   - Atomic Family Provisioning (parent + child + one-time credentials modal)
+   - Bulk Student CSV Import
+   - False Positives review queue (``PATCH /api/admin/false-positives/{id}``)
+3. Emailed action landing pages (``/verify-email``, ``/reset-password``,
+   ``/api/parental-consent/verify``) under strict CSP.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+import uuid
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("playwright")
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+pytestmark = pytest.mark.e2e
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _launch_chromium(pw):
+    """Launch Playwright Chromium, falling back to system Chrome/Chromium."""
+    try:
+        return pw.chromium.launch()
+    except Exception:
+        chrome = next(
+            (
+                p
+                for p in (
+                    "/usr/bin/google-chrome",
+                    "/usr/bin/chromium",
+                    "/usr/bin/chromium-browser",
+                )
+                if Path(p).exists()
+            ),
+            None,
+        )
+        if not chrome:
+            raise
+        return pw.chromium.launch(executable_path=chrome)
+
+
+class _OwuiStubHandler(BaseHTTPRequestHandler):
+    """Minimal local Open WebUI stub for family provisioning & bulk import."""
+
+    def log_message(self, format, *args):  # noqa: A002 - BaseHTTPRequestHandler API
+        return
+
+    def _send_json(self, code: int, payload):
+        raw = json.dumps(payload).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.path.startswith("/api/v1/users"):
+            self._send_json(200, [])
+            return
+        self._send_json(200, {"status": "ok"})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        if self.path in ("/api/v1/auths/add", "/api/v1/auths/signup"):
+            self._send_json(
+                200,
+                {
+                    "id": f"owui-{uuid.uuid4().hex[:10]}",
+                    "name": body.get("name", "Student"),
+                    "email": body.get("email", "student@example.test"),
+                    "role": body.get("role", "user"),
+                },
+            )
+            return
+        if self.path == "/api/v1/auths/signin":
+            self._send_json(
+                200,
+                {
+                    "id": "owui-admin",
+                    "token": "owui-stub-token",
+                    "role": "admin",
+                },
+            )
+            return
+        self._send_json(200, {"ok": True})
+
+    def do_DELETE(self):
+        self._send_json(200, {"deleted": True})
+
+
+@pytest.fixture(scope="module")
+def live_stack():
+    """Start isolated temp SQLite DB + OWUI stub + live uvicorn snflwr API."""
+    tmpdir = Path(tempfile.mkdtemp(prefix="snflwr-e2e-"))
+    db_path = tmpdir / "snflwr.db"
+
+    owui_port = _free_port()
+    owui_server = ThreadingHTTPServer(("127.0.0.1", owui_port), _OwuiStubHandler)
+    owui_thread = threading.Thread(target=owui_server.serve_forever, daemon=True)
+    owui_thread.start()
+
+    api_port = _free_port()
+    env = os.environ.copy()
+    env.update(
+        {
+            "SNFLWR_DATA_DIR": str(tmpdir),
+            "DB_PATH": str(db_path),
+            "DB_TYPE": "sqlite",
+            "DB_ENCRYPTION_ENABLED": "false",
+            "REDIS_ENABLED": "false",
+            "CSRF_COOKIE_SECURE": "false",
+            "SNFLWR_RATE_LIMIT_DB": "memory",
+            "SNFLWR_SHARED_STATE_DB": "memory",
+            "OPEN_WEBUI_INTERNAL_URL": f"http://127.0.0.1:{owui_port}",
+            "OPEN_WEBUI_URL": f"http://127.0.0.1:{owui_port}",
+            "INTERNAL_API_KEY": "e2e-internal-key-for-dashboard-tests",
+            "JWT_SECRET_KEY": "e2e-jwt-secret-key-for-dashboard-tests",
+        }
+    )
+
+    # Run migrations cleanly against the isolated temp DB first.
+    init_cmd = [
+        sys.executable,
+        "-c",
+        (
+            "from pathlib import Path; "
+            "from storage.database import DatabaseManager; "
+            "from database.migrations import runner; "
+            f"runner.upgrade('head', manager=DatabaseManager(db_path=Path({str(db_path)!r}), db_type='sqlite'))"
+        ),
+    ]
+    subprocess.run(init_cmd, cwd=str(REPO_ROOT), env=env, check=True)
+
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "api.server:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(api_port),
+            "--log-level",
+            "warning",
+        ],
+        cwd=str(REPO_ROOT),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+
+    base_url = f"http://127.0.0.1:{api_port}"
+    deadline = time.time() + 30.0
+    ready = False
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            out = (
+                proc.stdout.read().decode("utf-8", errors="replace")
+                if proc.stdout
+                else ""
+            )
+            raise RuntimeError(f"uvicorn exited prematurely:\n{out}")
+        try:
+            with urllib.request.urlopen(
+                f"{base_url}/api/system/setup-status", timeout=2
+            ) as resp:
+                if resp.status == 200:
+                    ready = True
+                    break
+        except Exception:
+            time.sleep(0.25)
+
+    if not ready:
+        proc.terminate()
+        raise RuntimeError("Timed out waiting for live uvicorn test server")
+
+    try:
+        yield {"url": base_url, "db_path": db_path}
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        owui_server.shutdown()
+        owui_server.server_close()
+
+
+@pytest.fixture(scope="module")
+def browser_instance():
+    try:
+        pw = sync_playwright().start()
+        browser = _launch_chromium(pw)
+    except Exception as exc:
+        pytest.skip(f"Chromium unavailable: {exc}")
+    yield browser
+    browser.close()
+    pw.stop()
+
+
+def _seed_safety_alert_and_incident(db_path: Path) -> tuple[str, int]:
+    """Insert a real unresolved safety incident and parent alert for the first child."""
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    try:
+        child = conn.execute(
+            "SELECT profile_id, parent_id FROM child_profiles ORDER BY created_at ASC LIMIT 1"
+        ).fetchone()
+        assert child is not None, "Expected at least one child profile in DB"
+        profile_id = child["profile_id"]
+        parent_id = child["parent_id"]
+        now = datetime.now(timezone.utc).isoformat()
+
+        cur = conn.execute(
+            """
+            INSERT INTO safety_incidents
+                (profile_id, incident_type, severity, content_snippet, timestamp, resolved)
+            VALUES (?, 'bullying', 'major', 'Someone at school was mean to me', ?, 0)
+            """,
+            (profile_id, now),
+        )
+        incident_id = int(cur.lastrowid)
+
+        conn.execute(
+            """
+            INSERT INTO parent_alerts
+                (parent_id, alert_type, severity, message, related_incident_id,
+                 timestamp, acknowledged)
+            VALUES (?, 'bullying', 'major', 'Bullying concern flagged for review', ?, ?, 0)
+            """,
+            (parent_id, incident_id, now),
+        )
+        conn.commit()
+        return profile_id, incident_id
+    finally:
+        conn.close()
+
+
+def _seed_false_positive(db_path: Path) -> int:
+    """Insert an unreviewed false positive report into the live DB."""
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    try:
+        child = conn.execute(
+            "SELECT profile_id FROM child_profiles ORDER BY created_at ASC LIMIT 1"
+        ).fetchone()
+        assert child is not None
+        now = datetime.now(timezone.utc).isoformat()
+        cur = conn.execute(
+            """
+            INSERT INTO safety_false_positives
+                (profile_id, message_text, block_reason, triggered_keywords, educator_note, created_at)
+            VALUES (?, 'Tell me about the Battle of Gettysburg', 'violence', '["battle"]',
+                    'Standard US history homework question', ?)
+            """,
+            (child["profile_id"], now),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+    finally:
+        conn.close()
+
+
+def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
+    """First-run setup -> child creation (14 & 9 COPPA) -> safety resolve -> sign out."""
+    base_url = live_stack["url"]
+    db_path = live_stack["db_path"]
+
+    ctx = browser_instance.new_context(viewport={"width": 1280, "height": 840})
+    page = ctx.new_page()
+    page_errors: list[str] = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+    try:
+        # 1. Fresh DB auto-switches to First-Run Setup
+        resp = page.goto(f"{base_url}/dashboard", wait_until="networkidle")
+        assert resp is not None and resp.status == 200
+        page.wait_for_selector("#setup-form", timeout=10000)
+
+        page.fill("#setup-email", "owner@snflwr.test")
+        page.fill("#setup-password", "StrongPass123!")
+        page.fill("#setup-password-confirm", "StrongPass123!")
+        page.click('#setup-form button[type="submit"]')
+
+        # Auto-logged-in into dashboard shell with CSRF cookie issued
+        page.wait_for_selector(".sidebar", timeout=10000)
+        cookies = {c["name"]: c["value"] for c in ctx.cookies()}
+        assert "csrf_token" in cookies
+
+        # 2. Children view: create a 14-year-old profile
+        page.goto(f"{base_url}/dashboard#/children", wait_until="networkidle")
+        page.wait_for_selector("#add-child-btn", timeout=10000)
+        page.click("#add-child-btn")
+        page.wait_for_selector("#new-name")
+        page.fill("#new-name", "Alex Rivera")
+        page.fill("#new-age", "14")
+        page.select_option("#new-grade", "9th")
+        page.click('.modal button[type="submit"]')
+
+        # Safety setup modal appears after creation — dismiss it cleanly
+        page.wait_for_selector(".sfx-modal", timeout=10000)
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".sfx-modal", state="detached", timeout=5000)
+        page.wait_for_selector("text=Alex Rivera", timeout=10000)
+
+        # 3. Create an under-13 child and verify transparent COPPA notice appears
+        page.click("#add-child-btn")
+        page.wait_for_selector("#new-name")
+        page.fill("#new-name", "Maya Rivera")
+        page.fill("#new-age", "9")
+        assert page.is_visible(".coppa-notice")
+        page.select_option("#new-grade", "4th")
+        page.click('.modal button[type="submit"]')
+        page.wait_for_selector(".sfx-modal", timeout=10000)
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".sfx-modal", state="detached", timeout=5000)
+        page.wait_for_selector("text=Maya Rivera", timeout=10000)
+
+        # 4. Seed a real safety alert + incident -> acknowledge & resolve in UI
+        profile_id, _ = _seed_safety_alert_and_incident(db_path)
+        page.goto(f"{base_url}/dashboard#/safety", wait_until="networkidle")
+        page.wait_for_selector(".alert-card", timeout=10000)
+        page.click('.alert-card button:has-text("Acknowledge")')
+        page.wait_for_selector(".alert-card", state="detached", timeout=10000)
+
+        # Open child incidents view and resolve the incident
+        page.goto(
+            f"{base_url}/dashboard#/safety?profileId={profile_id}&profileName=Alex",
+            wait_until="networkidle",
+        )
+        page.wait_for_selector('button:has-text("Resolve")', timeout=10000)
+        page.click('button:has-text("Resolve")')
+        page.wait_for_selector("text=Resolved", timeout=10000)
+
+        # 5. Settings & Sign Out -> returns cleanly to Sign In (no deadlock)
+        page.goto(f"{base_url}/dashboard#/settings", wait_until="networkidle")
+        page.wait_for_selector("#settings-logout-btn", timeout=10000)
+        page.click("#settings-logout-btn")
+        page.wait_for_selector("#login-form", timeout=10000)
+
+        assert page_errors == [], f"Unexpected JS errors: {page_errors}"
+    finally:
+        ctx.close()
+
+
+def test_admin_spa_full_lifecycle(live_stack, browser_instance):
+    """Strict offline CSP -> Admin login -> Family Provisioning -> Bulk Import -> False Positives."""
+    base_url = live_stack["url"]
+    db_path = live_stack["db_path"]
+
+    ctx = browser_instance.new_context(viewport={"width": 1280, "height": 840})
+    page = ctx.new_page()
+    page_errors: list[str] = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+    try:
+        # 1. Verify strict offline CSP on /admin
+        resp = page.goto(f"{base_url}/admin", wait_until="networkidle")
+        assert resp is not None and resp.status == 200
+        csp = resp.headers.get("content-security-policy", "")
+        assert "fonts.googleapis.com" not in csp
+        assert "fonts.gstatic.com" not in csp
+        assert "'unsafe-inline'" not in csp
+
+        # 2. Sign in with owner admin created during first-run setup
+        page.wait_for_selector("#login-email", timeout=10000)
+        page.fill("#login-email", "owner@snflwr.test")
+        page.fill("#login-pass", "StrongPass123!")
+        page.click("#login-btn")
+        page.wait_for_selector(".sidebar-nav", timeout=10000)
+
+        # 3. Parents view -> Provision Family (atomic parent + child via local OWUI stub)
+        page.click('[data-v="users"]')
+        page.wait_for_selector('button:has-text("Provision Family")', timeout=10000)
+        page.click('button:has-text("Provision Family")')
+        page.wait_for_selector("#provision-family-form", timeout=10000)
+        page.fill("#fam-parent-name", "Jordan Reed")
+        page.fill("#fam-parent-email", "jordan@family.test")
+        page.fill("#fam-child-name-1", "Sam Reed")
+        page.fill("#fam-child-dob-1", "2012-05-15")
+        page.select_option("#fam-child-grade-1", "8th")
+        page.click("#provision-family-btn")
+
+        # Credentials summary modal appears
+        page.wait_for_selector(".cred-box", timeout=10000)
+        creds = page.inner_text(".cred-box")
+        assert "Sam Reed" in creds
+        page.click('button:has-text("Done")')
+        page.wait_for_selector(".cred-box", state="detached", timeout=5000)
+        page.wait_for_selector("text=Jordan Reed", timeout=10000)
+
+        # 4. Students view -> Bulk Student CSV Import
+        page.click('[data-v="students"]')
+        page.wait_for_selector('button:has-text("Bulk Import")', timeout=10000)
+        page.click('button:has-text("Bulk Import")')
+        page.wait_for_selector("#bulk-roster-csv", timeout=10000)
+        page.fill(
+            "#bulk-roster-csv",
+            "name,email,age,grade_level\nCasey Lin,casey@school.edu,14,9th",
+        )
+        page.fill("#bulk-roster-pass", "RosterPass1!")
+        page.click("#bulk-import-btn")
+        page.wait_for_selector("#bulk-import-form", state="detached", timeout=10000)
+        page.wait_for_selector("text=Casey Lin", timeout=10000)
+
+        # 5. False Positives review queue -> Mark Reviewed
+        _seed_false_positive(db_path)
+        page.click('[data-v="false-positives"]')
+        page.wait_for_selector('button:has-text("Mark Reviewed")', timeout=10000)
+        assert "Battle of Gettysburg" in page.inner_text("main")
+        page.click('button:has-text("Mark Reviewed")')
+        page.wait_for_selector("text=No pending false positive reports.", timeout=10000)
+
+        assert page_errors == [], f"Unexpected JS errors: {page_errors}"
+    finally:
+        ctx.close()
+
+
+def test_emailed_action_pages_render_under_strict_csp(live_stack, browser_instance):
+    """Verify /verify-email, /reset-password, and /api/parental-consent/verify HTML pages."""
+    base_url = live_stack["url"]
+    ctx = browser_instance.new_context(viewport={"width": 1024, "height": 768})
+    page = ctx.new_page()
+    page_errors: list[str] = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+    try:
+        for path in (
+            "/verify-email?token=sample-invalid-token",
+            "/reset-password?token=sample-invalid-token",
+            "/api/parental-consent/verify?token=sample-invalid-token",
+        ):
+            resp = page.goto(f"{base_url}{path}", wait_until="networkidle")
+            assert resp is not None and resp.status == 200
+            assert "text/html" in resp.headers.get("content-type", "")
+            page.wait_for_selector(".login-logo", timeout=10000)
+            assert page.is_visible(".login-card")
+
+        assert page_errors == [], f"Unexpected JS errors: {page_errors}"
+    finally:
+        ctx.close()

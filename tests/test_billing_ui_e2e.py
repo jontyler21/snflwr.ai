@@ -4,6 +4,7 @@ Serves a static-only app (admin SPA assets) and stubs all /api/* calls with
 page.route, so this exercises the SPA JS without the backend/DB. Skips
 gracefully when playwright / chromium is unavailable (matches test_e2e_real_stack.py).
 """
+
 import json
 import socket
 import threading
@@ -37,7 +38,9 @@ def app_url():
     from fastapi.staticfiles import StaticFiles
 
     app = FastAPI()
-    app.mount("/admin/static", StaticFiles(directory=str(ADMIN_DIR)), name="admin-static")
+    app.mount(
+        "/admin/static", StaticFiles(directory=str(ADMIN_DIR)), name="admin-static"
+    )
 
     @app.get("/admin", response_class=HTMLResponse)
     def admin_page():
@@ -61,17 +64,43 @@ def app_url():
 def page(app_url):
     try:
         pw = sync_playwright().start()
-        browser = pw.chromium.launch()
+        try:
+            browser = pw.chromium.launch()
+        except Exception:
+            chrome = next(
+                (
+                    p
+                    for p in (
+                        "/usr/bin/google-chrome",
+                        "/usr/bin/chromium",
+                        "/usr/bin/chromium-browser",
+                    )
+                    if Path(p).exists()
+                ),
+                None,
+            )
+            if not chrome:
+                raise
+            browser = pw.chromium.launch(executable_path=chrome)
     except Exception as exc:  # browser not installed / sandbox
         pytest.skip(f"Chromium unavailable: {exc}")
     ctx = browser.new_context()
     pg = ctx.new_page()
     # Stub admin login + overview so we land on the authenticated shell.
-    pg.route("**/api/admin/login", lambda r: r.fulfill(
-        status=200, content_type="application/json",
-        body=json.dumps({"token": "t", "session": {"parent_id": "admin_1"}})))
-    pg.route("**/api/admin/stats", lambda r: r.fulfill(
-        status=200, content_type="application/json", body=json.dumps({})))
+    pg.route(
+        "**/api/admin/login",
+        lambda r: r.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"token": "t", "session": {"parent_id": "admin_1"}}),
+        ),
+    )
+    pg.route(
+        "**/api/admin/stats",
+        lambda r: r.fulfill(
+            status=200, content_type="application/json", body=json.dumps({})
+        ),
+    )
     yield pg
     ctx.close()
     browser.close()
@@ -79,8 +108,15 @@ def page(app_url):
 
 
 def _status(state, configured=True, plan=None, exp=None):
-    return json.dumps({"state": state, "allowed": state in ("active", "trialing", "grace"),
-                       "plan": plan, "exp": exp, "configured": configured})
+    return json.dumps(
+        {
+            "state": state,
+            "allowed": state in ("active", "trialing", "grace"),
+            "plan": plan,
+            "exp": exp,
+            "configured": configured,
+        }
+    )
 
 
 def _login(page, app_url):
@@ -97,8 +133,12 @@ def _open_billing(page):
 
 
 def test_unlicensed_shows_subscribe_and_signin(page, app_url):
-    page.route("**/api/billing/status", lambda r: r.fulfill(
-        status=200, content_type="application/json", body=_status("unlicensed")))
+    page.route(
+        "**/api/billing/status",
+        lambda r: r.fulfill(
+            status=200, content_type="application/json", body=_status("unlicensed")
+        ),
+    )
     _login(page, app_url)
     _open_billing(page)
     assert "No active subscription" in page.inner_text("#billing-status")
@@ -107,9 +147,14 @@ def test_unlicensed_shows_subscribe_and_signin(page, app_url):
 
 
 def test_active_shows_manage(page, app_url):
-    page.route("**/api/billing/status", lambda r: r.fulfill(
-        status=200, content_type="application/json",
-        body=_status("active", plan="family", exp=9999999999)))
+    page.route(
+        "**/api/billing/status",
+        lambda r: r.fulfill(
+            status=200,
+            content_type="application/json",
+            body=_status("active", plan="family", exp=9999999999),
+        ),
+    )
     _login(page, app_url)
     _open_billing(page)
     assert "active" in page.inner_text("#billing-status").lower()
@@ -117,24 +162,41 @@ def test_active_shows_manage(page, app_url):
 
 
 def test_not_configured_state(page, app_url):
-    page.route("**/api/billing/status", lambda r: r.fulfill(
-        status=200, content_type="application/json", body=_status("unlicensed", configured=False)))
+    page.route(
+        "**/api/billing/status",
+        lambda r: r.fulfill(
+            status=200,
+            content_type="application/json",
+            body=_status("unlicensed", configured=False),
+        ),
+    )
     _login(page, app_url)
     _open_billing(page)
     assert "isn" in page.inner_text("#billing-view").lower()  # "isn't set up"
     assert not page.is_visible("#billing-subscribe")
 
 
-_RECORD_OPEN = "window.__opened=[]; window.open=function(u){window.__opened.push(u);return null;};"
+_RECORD_OPEN = (
+    "window.__opened=[]; window.open=function(u){window.__opened.push(u);return null;};"
+)
 
 
 def test_subscribe_opens_checkout(page, app_url):
     page.add_init_script(_RECORD_OPEN)
-    page.route("**/api/billing/status", lambda r: r.fulfill(
-        status=200, content_type="application/json", body=_status("unlicensed")))
-    page.route("**/api/billing/checkout-url", lambda r: r.fulfill(
-        status=200, content_type="application/json",
-        body=json.dumps({"url": "https://buy.example/checkout"})))
+    page.route(
+        "**/api/billing/status",
+        lambda r: r.fulfill(
+            status=200, content_type="application/json", body=_status("unlicensed")
+        ),
+    )
+    page.route(
+        "**/api/billing/checkout-url",
+        lambda r: r.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"url": "https://buy.example/checkout"}),
+        ),
+    )
     _login(page, app_url)
     _open_billing(page)
     page.click("#billing-subscribe")
@@ -144,12 +206,22 @@ def test_subscribe_opens_checkout(page, app_url):
 
 def test_manage_opens_portal(page, app_url):
     page.add_init_script(_RECORD_OPEN)
-    page.route("**/api/billing/status", lambda r: r.fulfill(
-        status=200, content_type="application/json",
-        body=_status("active", plan="family", exp=9999999999)))
-    page.route("**/api/billing/portal-url", lambda r: r.fulfill(
-        status=200, content_type="application/json",
-        body=json.dumps({"url": "https://portal.example/me"})))
+    page.route(
+        "**/api/billing/status",
+        lambda r: r.fulfill(
+            status=200,
+            content_type="application/json",
+            body=_status("active", plan="family", exp=9999999999),
+        ),
+    )
+    page.route(
+        "**/api/billing/portal-url",
+        lambda r: r.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"url": "https://portal.example/me"}),
+        ),
+    )
     _login(page, app_url)
     _open_billing(page)
     page.click("#billing-manage")
@@ -158,13 +230,29 @@ def test_manage_opens_portal(page, app_url):
 
 
 def test_signin_happy_path(page, app_url):
-    states = iter([_status("unlicensed"), _status("active", plan="family", exp=9999999999)])
-    page.route("**/api/billing/status", lambda r: r.fulfill(
-        status=200, content_type="application/json", body=next(states)))
-    page.route("**/api/billing/signin/start", lambda r: r.fulfill(
-        status=200, content_type="application/json", body=json.dumps({"ok": True})))
-    page.route("**/api/billing/signin/verify", lambda r: r.fulfill(
-        status=200, content_type="application/json", body=json.dumps({"ok": True, "licensed": True})))
+    states = iter(
+        [_status("unlicensed"), _status("active", plan="family", exp=9999999999)]
+    )
+    page.route(
+        "**/api/billing/status",
+        lambda r: r.fulfill(
+            status=200, content_type="application/json", body=next(states)
+        ),
+    )
+    page.route(
+        "**/api/billing/signin/start",
+        lambda r: r.fulfill(
+            status=200, content_type="application/json", body=json.dumps({"ok": True})
+        ),
+    )
+    page.route(
+        "**/api/billing/signin/verify",
+        lambda r: r.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"ok": True, "licensed": True}),
+        ),
+    )
     _login(page, app_url)
     _open_billing(page)
     page.fill("#billing-signin-email", "p@x.com")
@@ -172,17 +260,33 @@ def test_signin_happy_path(page, app_url):
     page.wait_for_selector("#billing-code-row:visible")
     page.fill("#billing-signin-code", "123456")
     page.click("#billing-signin-verify")
-    page.wait_for_function("document.querySelector('#billing-status') && "
-                           "/active/i.test(document.querySelector('#billing-status').innerText)")
+    page.wait_for_function(
+        "document.querySelector('#billing-status') && "
+        "/active/i.test(document.querySelector('#billing-status').innerText)"
+    )
 
 
 def test_signin_bad_code_shows_error(page, app_url):
-    page.route("**/api/billing/status", lambda r: r.fulfill(
-        status=200, content_type="application/json", body=_status("unlicensed")))
-    page.route("**/api/billing/signin/start", lambda r: r.fulfill(
-        status=200, content_type="application/json", body=json.dumps({"ok": True})))
-    page.route("**/api/billing/signin/verify", lambda r: r.fulfill(
-        status=400, content_type="application/json", body=json.dumps({"detail": "invalid or expired code"})))
+    page.route(
+        "**/api/billing/status",
+        lambda r: r.fulfill(
+            status=200, content_type="application/json", body=_status("unlicensed")
+        ),
+    )
+    page.route(
+        "**/api/billing/signin/start",
+        lambda r: r.fulfill(
+            status=200, content_type="application/json", body=json.dumps({"ok": True})
+        ),
+    )
+    page.route(
+        "**/api/billing/signin/verify",
+        lambda r: r.fulfill(
+            status=400,
+            content_type="application/json",
+            body=json.dumps({"detail": "invalid or expired code"}),
+        ),
+    )
     _login(page, app_url)
     _open_billing(page)
     page.fill("#billing-signin-email", "p@x.com")
