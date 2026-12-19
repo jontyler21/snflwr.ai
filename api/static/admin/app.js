@@ -1,0 +1,222 @@
+// app.js — Admin Dashboard SPA entry point with hash routing and strict CSP.
+
+import { api, session } from './core/api.js';
+import { clear, el } from './core/dom.js';
+import { renderLogin } from './views/login.js';
+import { renderOverview } from './views/overview.js';
+import { renderUsers } from './views/users.js';
+import { renderStudents } from './views/students.js';
+import { renderSafety } from './views/safety.js';
+import { renderFalsePositives } from './views/falsePositives.js';
+import { renderActivity } from './views/activity.js';
+import { renderAudit } from './views/audit.js';
+import { renderBilling } from './views/billing.js';
+
+const VIEWS = {
+  overview: renderOverview,
+  users: renderUsers,
+  students: renderStudents,
+  safety: renderSafety,
+  'false-positives': renderFalsePositives,
+  activity: renderActivity,
+  audit: renderAudit,
+  billing: renderBilling,
+};
+
+const NAV_SECTIONS = [
+  {
+    label: 'Main',
+    items: [
+      { id: 'overview', icon: '🏠', label: 'Dashboard' },
+      { id: 'users', icon: '👥', label: 'Parents' },
+      { id: 'students', icon: '🎓', label: 'Students' },
+    ],
+  },
+  {
+    label: 'Monitoring',
+    items: [
+      { id: 'safety', icon: '🛡️', label: 'Safety Alerts', hasBadge: true },
+      { id: 'false-positives', icon: '🔎', label: 'False Positives' },
+      { id: 'activity', icon: '📈', label: 'Activity Log' },
+      { id: 'audit', icon: '🔒', label: 'System Log' },
+    ],
+  },
+  {
+    label: 'Account',
+    items: [
+      { id: 'billing', icon: '💳', label: 'Billing' },
+    ],
+  },
+];
+
+const app = document.getElementById('app');
+let shellMounted = false;
+let mainEl = null;
+let safetyBadgeEl = null;
+
+function currentViewFromHash() {
+  const raw = String(location.hash || '').replace(/^#\/?/, '').split('?')[0].trim();
+  return VIEWS[raw] ? raw : 'overview';
+}
+
+function setAlertBadge(count) {
+  if (!safetyBadgeEl) return;
+  const n = Number(count) || 0;
+  safetyBadgeEl.textContent = String(n);
+  safetyBadgeEl.hidden = n <= 0;
+}
+
+function updateActiveNav(viewId) {
+  document.querySelectorAll('.nav-item[data-v]').forEach((btn) => {
+    const isActive = btn.getAttribute('data-v') === viewId;
+    btn.classList.toggle('active', isActive);
+    if (isActive) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  });
+}
+
+function navigate(viewId) {
+  const target = VIEWS[viewId] ? viewId : 'overview';
+  const nextHash = '#/' + target;
+  if (location.hash !== nextHash) {
+    location.hash = nextHash;
+  } else {
+    renderCurrentView();
+  }
+}
+
+async function logout() {
+  if (session.token) {
+    api('POST', '/api/auth/logout').catch(() => {});
+  }
+  session.clear();
+  shellMounted = false;
+  mainEl = null;
+  safetyBadgeEl = null;
+  if (location.hash) {
+    history.replaceState(null, '', location.pathname);
+  }
+  renderApp();
+}
+
+function mountShell() {
+  clear(app);
+  const email = session.email || 'Admin';
+  const initial = email[0].toUpperCase();
+
+  const skipLink = el('a', {
+    class: 'skip-link',
+    href: '#main',
+    text: 'Skip to main content',
+  });
+
+  const nav = el('nav', { class: 'sidebar-nav', 'aria-label': 'Admin navigation' });
+  safetyBadgeEl = null;
+
+  NAV_SECTIONS.forEach((sec) => {
+    const secEl = el('div', { class: 'nav-section' }, [
+      el('div', { class: 'nav-section-label', text: sec.label }),
+    ]);
+    sec.items.forEach((item) => {
+      const children = [
+        el('span', { class: 'nav-icon', 'aria-hidden': 'true', text: item.icon }),
+        el('span', { class: 'nav-text', text: item.label }),
+      ];
+      if (item.hasBadge) {
+        safetyBadgeEl = el('span', {
+          class: 'nav-badge',
+          'aria-label': 'pending alerts',
+          hidden: true,
+          text: '0',
+        });
+        children.push(safetyBadgeEl);
+      }
+      const btn = el('button', {
+        class: 'nav-item',
+        type: 'button',
+        'data-v': item.id,
+        title: item.label,
+        'aria-label': item.label,
+      }, children);
+      btn.addEventListener('click', () => navigate(item.id));
+      secEl.appendChild(btn);
+    });
+    nav.appendChild(secEl);
+  });
+
+  const logoutBtn = el('button', {
+    class: 'btn-logout',
+    id: 'btn-logout',
+    type: 'button',
+    title: 'Sign Out',
+    'aria-label': 'Sign Out',
+  }, [
+    el('span', { class: 'logout-icon', 'aria-hidden': 'true', text: '↪' }),
+    el('span', { class: 'logout-text', text: ' Sign Out' }),
+  ]);
+  logoutBtn.addEventListener('click', logout);
+
+  const sidebar = el('aside', { class: 'sidebar' }, [
+    el('div', { class: 'sidebar-brand' }, [
+      el('div', { class: 'brand-row' }, [
+        el('img', { class: 'brand-icon', src: '/admin/static/icon.png', alt: 'snflwr.ai' }),
+        el('span', { class: 'brand-name', text: 'snflwr.ai' }),
+      ]),
+      el('div', { class: 'brand-badge', text: 'Admin Panel' }),
+    ]),
+    nav,
+    el('div', { class: 'sidebar-footer' }, [
+      el('div', { class: 'sidebar-user' }, [
+        el('div', { class: 'user-avatar', 'aria-hidden': 'true', text: initial }),
+        el('span', { class: 'user-email', text: email }),
+      ]),
+      logoutBtn,
+    ]),
+  ]);
+
+  mainEl = el('main', { class: 'main', id: 'main', tabindex: '-1' });
+  app.appendChild(skipLink);
+  app.appendChild(el('div', { class: 'layout' }, [sidebar, mainEl]));
+  shellMounted = true;
+}
+
+function renderCurrentView() {
+  if (!session.token) {
+    shellMounted = false;
+    renderLogin(app, { onAuthenticated: renderApp });
+    return;
+  }
+  if (!shellMounted) mountShell();
+  const viewId = currentViewFromHash();
+  updateActiveNav(viewId);
+
+  const viewFn = VIEWS[viewId] || renderOverview;
+  viewFn(mainEl, {
+    navigate,
+    onStatsLoaded: (stats) => {
+      if (stats && stats.pending_alerts != null) setAlertBadge(stats.pending_alerts);
+    },
+    onPendingCountChanged: setAlertBadge,
+  });
+}
+
+function renderApp() {
+  if (!session.token) {
+    shellMounted = false;
+    renderLogin(app, { onAuthenticated: renderApp });
+    return;
+  }
+  if (!shellMounted) mountShell();
+  renderCurrentView();
+}
+
+window.addEventListener('hashchange', () => {
+  if (session.token) renderCurrentView();
+});
+
+window.addEventListener('sf-admin:expired', () => {
+  shellMounted = false;
+  renderLogin(app, { onAuthenticated: renderApp });
+});
+
+renderApp();

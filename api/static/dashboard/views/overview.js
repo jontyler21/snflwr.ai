@@ -6,9 +6,10 @@ import { getParentId } from '../core/session.js';
 import { deriveSafetyState } from '../core/safety.js';
 import { el } from '../core/dom.js';
 import { renderBanner } from '../components/banner.js';
-import { statCard, card } from '../components/card.js';
+import { statCard } from '../components/card.js';
 import { skeleton } from '../components/skeleton.js';
 import { emptyState } from '../components/emptyState.js';
+import { showSafetySetup } from '../components/safetySetup.js';
 
 function timeAgo(iso) {
   if (!iso) return 'Never';
@@ -21,17 +22,24 @@ function timeAgo(iso) {
   } catch (_) { return String(iso); }
 }
 
+function errorCard(message, onRetry) {
+  const retryBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Retry' });
+  retryBtn.addEventListener('click', onRetry);
+  return el('div', { class: 'error-card', role: 'alert' }, [
+    el('div', { class: 'error-card__text', text: message }),
+    retryBtn,
+  ]);
+}
+
 export async function render(container) {
   container.textContent = '';
 
-  // Page header
   const header = el('div', { class: 'page-header' }, [
     el('h2', { text: 'Welcome Back' }),
     el('p', { text: "Here is an overview of your children's activity" }),
   ]);
   container.appendChild(header);
 
-  // Show skeletons while loading
   const skeletonRow = el('div', { class: 'stat-row' });
   for (let i = 0; i < 3; i++) skeletonRow.appendChild(skeleton('card'));
   container.appendChild(skeletonRow);
@@ -41,29 +49,31 @@ export async function render(container) {
   let profiles = [];
   let allAlerts = [];
   let allIncidents = [];
+  let profilesError = null;
+  let alertsError = null;
 
   try {
-    const profileData = await apiRequest('GET', '/api/profiles/parent/' + encodeURIComponent(parentId));
+    const profileData = await apiRequest(
+      'GET',
+      '/api/profiles/parent/' + encodeURIComponent(parentId) + '?include_inactive=true'
+    );
     profiles = (profileData && profileData.profiles) || [];
-  } catch (_) {
-    profiles = [];
+  } catch (err) {
+    profilesError = (err && (err.detail || err.message)) || 'Could not load child profiles.';
   }
 
-  // Fetch alerts and incidents for safety state
   try {
     const alertData = await apiRequest('GET', '/api/safety/alerts/' + encodeURIComponent(parentId));
     allAlerts = (alertData && alertData.alerts) || [];
-  } catch (_) {
-    allAlerts = [];
+  } catch (err) {
+    alertsError = (err && (err.detail || err.message)) || 'Could not load safety alerts.';
   }
 
-  // Fetch per-child incidents (best-effort, in parallel)
-  if (profiles.length > 0) {
+  if (profiles.length > 0 && !alertsError) {
     const incidentResults = await Promise.allSettled(
       profiles.map((p) =>
         apiRequest('GET', '/api/safety/incidents/' + encodeURIComponent(p.profile_id) + '?days=30')
           .then((d) => (d && d.incidents) || [])
-          .catch(() => [])
       )
     );
     incidentResults.forEach((r) => {
@@ -71,38 +81,60 @@ export async function render(container) {
     });
   }
 
-  // Remove skeletons, rebuild
+  // Sync sidebar badge count when alerts loaded cleanly
+  if (!alertsError) {
+    window.dispatchEvent(new CustomEvent('sf:alerts-count', { detail: { count: allAlerts.length } }));
+  }
+
   container.textContent = '';
   container.appendChild(header);
 
-  // Safety banner
-  const safetyState = deriveSafetyState(allAlerts, allIncidents);
-  const bannerEl = renderBanner(safetyState);
-  container.appendChild(bannerEl);
+  // Never show a false-positive green "All clear" banner if safety data failed to load.
+  if (alertsError) {
+    container.appendChild(
+      errorCard('Safety status unavailable: ' + alertsError, () => render(container))
+    );
+  } else {
+    const safetyState = deriveSafetyState(allAlerts, allIncidents);
+    container.appendChild(renderBanner(safetyState));
+  }
 
-  // Summary stat cards — each links to its detail tab.
+  if (profilesError) {
+    container.appendChild(
+      errorCard('Could not load profiles: ' + profilesError, () => render(container))
+    );
+  }
+
   let totalSessions = 0;
   profiles.forEach((p) => {
     totalSessions += p.total_sessions || 0;
   });
 
   const statRow = el('div', { class: 'stat-row' });
-  statRow.appendChild(statCard({ label: 'Children', value: profiles.length, href: '#/children' }));
-  statRow.appendChild(statCard({ label: 'Total Sessions', value: totalSessions, href: '#/activity' }));
-  statRow.appendChild(statCard({ label: 'Pending Alerts', value: allAlerts.length, href: '#/safety' }));
+  statRow.appendChild(statCard({ label: 'Children', value: profilesError ? '—' : profiles.length, href: '#/children' }));
+  statRow.appendChild(statCard({ label: 'Total Sessions', value: profilesError ? '—' : totalSessions, href: '#/activity' }));
+  statRow.appendChild(statCard({ label: 'Pending Alerts', value: alertsError ? '—' : allAlerts.length, href: '#/safety' }));
   container.appendChild(statRow);
 
-  // Pending action cards (COPPA consent, billing/setup)
+  // Pending action cards — interactive COPPA consent verification
   const pendingActions = [];
-
   profiles.forEach((p) => {
     if (p.age < 13 && !p.parental_consent_verified) {
+      const verifyBtn = el('button', {
+        class: 'btn btn-sm btn-primary',
+        type: 'button',
+        text: 'Complete COPPA Consent',
+      });
+      verifyBtn.addEventListener('click', () => {
+        showSafetySetup({ profile: p, onDone: () => render(container) });
+      });
       pendingActions.push(
         el('div', { class: 'alert-card severity-high' }, [
           el('div', { class: 'alert-content' }, [
             el('div', { class: 'alert-type', text: 'COPPA Consent Required' }),
-            el('div', { class: 'alert-detail', text: p.name + ' is under 13 and requires verified parental consent.' }),
+            el('div', { class: 'alert-detail', text: p.name + ' is under 13 and requires verified parental consent before chatting.' }),
           ]),
+          verifyBtn,
         ])
       );
     }
@@ -115,25 +147,35 @@ export async function render(container) {
     container.appendChild(actionsSection);
   }
 
-  // Per-child activity summary cards
-  if (profiles.length === 0) {
+  if (!profilesError && profiles.length === 0) {
     container.appendChild(
       emptyState({ icon: 'children', text: 'No child profiles yet. Go to Children to add one.' })
     );
-  } else {
+  } else if (profiles.length > 0) {
     const cardGrid = el('div', { class: 'card-grid' });
     profiles.forEach((p) => {
       const initial = (p.name || '?')[0].toUpperCase();
       const lastActive = p.last_active ? timeAgo(p.last_active) : 'Never';
-
-      // Use profile-level totals (no per-session API available in overview context)
       const sessions = p.total_sessions || 0;
-      // Pending safety alerts for this child (from the parent's alert list).
       const childAlerts = allAlerts.filter((a) => a.profile_id === p.profile_id).length;
 
+      const badges = [];
+      if (!p.is_active) {
+        badges.push(el('span', { class: 'badge badge-inactive', text: 'Inactive' }));
+      }
+      if (p.age < 13 && !p.parental_consent_verified) {
+        badges.push(el('span', { class: 'badge badge-severity-major coppa-badge', text: 'COPPA Pending' }));
+      }
+
       const avatar = el('div', { class: 'profile-avatar', text: initial });
-      const nameEl = el('div', { class: 'profile-name', text: p.name });
-      const metaEl = el('div', { class: 'profile-meta', text: 'Age ' + p.age + ' · ' + (p.grade_level || p.grade || 'N/A') });
+      const nameEl = el('div', { class: 'profile-name' }, [
+        document.createTextNode(p.name + (badges.length ? ' ' : '')),
+        ...badges,
+      ]);
+      const metaEl = el('div', {
+        class: 'profile-meta',
+        text: 'Age ' + p.age + ' · ' + (p.grade_level || p.grade || 'N/A'),
+      });
       const nameMeta = el('div', {}, [nameEl, metaEl]);
       const profileTop = el('div', { class: 'profile-top' }, [avatar, nameMeta]);
 
@@ -143,21 +185,31 @@ export async function render(container) {
           el('div', { class: 'label', text: 'Sessions' }),
         ]),
         el('div', { class: 'profile-stat' }, [
-          el('div', { class: 'value', text: String(childAlerts) }),
+          el('div', { class: 'value', text: alertsError ? '—' : String(childAlerts) }),
           el('div', { class: 'label', text: 'Alerts' }),
         ]),
       ]);
 
       const lastActiveEl = el('div', { class: 'profile-last-active', text: 'Last active: ' + lastActive });
 
-      // The whole card links to the Children tab (manage this child).
+      const quickLinks = el('div', { class: 'profile-quick-links' }, [
+        el('a', { class: 'btn btn-sm btn-outline', href: '#/children', text: 'Manage' }),
+        el('a', {
+          class: 'btn btn-sm btn-outline',
+          href: '#/activity?profileId=' + encodeURIComponent(p.profile_id),
+          text: 'Activity',
+        }),
+        el('a', {
+          class: 'btn btn-sm btn-outline',
+          href: '#/safety?profileId=' + encodeURIComponent(p.profile_id) + '&profileName=' + encodeURIComponent(p.name),
+          text: 'Incidents',
+        }),
+      ]);
+
       const profileCard = el(
-        'a',
-        {
-          class: 'profile-card profile-card-link' + (p.is_active ? '' : ' inactive'),
-          href: '#/children',
-        },
-        [profileTop, statsEl, lastActiveEl]
+        'div',
+        { class: 'profile-card' + (p.is_active ? '' : ' inactive') },
+        [profileTop, statsEl, lastActiveEl, quickLinks]
       );
 
       cardGrid.appendChild(profileCard);

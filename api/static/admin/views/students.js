@@ -1,0 +1,656 @@
+// views/students.js — Student Profiles, Parent Assignment, Bulk Import, and Incidents.
+
+import { apiJson, session } from '../core/api.js';
+import { clear, el, emptyStateEl, fmtTime, formatGrade, loadingEl, timeAgo } from '../core/dom.js';
+import { confirmDialog, mkGradeSelect, mkInput, openModal, paginationBar, showErr } from '../components/modal.js';
+import { toast } from '../components/toast.js';
+
+const PAGE_SIZE = 50;
+
+export function showIncidentsModal(profileId, childName) {
+  openModal({
+    title: 'Safety Incidents: ' + (childName || 'Student'),
+    wide: true,
+    buildBody: () => {
+      const body = el('div', { class: 'modal-body' }, [loadingEl('Loading incidents…')]);
+
+      async function load() {
+        clear(body);
+        body.appendChild(loadingEl('Loading incidents…'));
+        try {
+          const data = await apiJson('GET', '/api/safety/incidents/' + encodeURIComponent(profileId) + '?days=90');
+          const incidents = data.incidents || [];
+          clear(body);
+          if (incidents.length === 0) {
+            body.appendChild(emptyStateEl('✅', 'No safety incidents recorded in the last 90 days.'));
+            return;
+          }
+
+          const tbody = el('tbody');
+          incidents.forEach((inc) => {
+            const sev = String(inc.severity || 'minor').toLowerCase();
+            const isResolved = Boolean(inc.resolved || inc.is_resolved || inc.resolved_at);
+            const tdAction = el('td');
+            if (!isResolved && inc.incident_id != null) {
+              const resBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Resolve' });
+              resBtn.addEventListener('click', async () => {
+                resBtn.disabled = true;
+                try {
+                  await apiJson('POST', '/api/safety/incidents/' + encodeURIComponent(inc.incident_id) + '/resolve', {
+                    resolution_notes: 'Resolved by administrator',
+                  });
+                  toast('Incident marked resolved', 'success');
+                  load();
+                } catch (err) {
+                  toast(err.message || 'Could not resolve incident', 'error');
+                  resBtn.disabled = false;
+                }
+              });
+              tdAction.appendChild(resBtn);
+            } else {
+              tdAction.appendChild(el('span', { class: 'badge badge-active', text: 'Resolved' }));
+            }
+
+            tbody.appendChild(
+              el('tr', {}, [
+                el('td', { class: 'cell-sub', text: fmtTime(inc.created_at || inc.timestamp) }),
+                el('td', { text: inc.incident_type || inc.type || '—' }),
+                el('td', {}, [el('span', { class: 'badge badge-' + sev, text: sev })]),
+                el('td', { class: 'cell-sub', text: inc.content_snippet || inc.content || '—' }),
+                tdAction,
+              ])
+            );
+          });
+
+          body.appendChild(
+            el('div', { class: 'table-wrap' }, [
+              el('table', {}, [
+                el('thead', {}, [
+                  el('tr', {}, [
+                    el('th', { text: 'Time' }),
+                    el('th', { text: 'Type' }),
+                    el('th', { text: 'Severity' }),
+                    el('th', { text: 'Content' }),
+                    el('th', { text: 'Status' }),
+                  ]),
+                ]),
+                tbody,
+              ]),
+            ])
+          );
+        } catch (err) {
+          clear(body);
+          body.appendChild(el('div', { class: 'msg msg-error', text: 'Failed to load incidents: ' + err.message }));
+        }
+      }
+
+      load();
+      return body;
+    },
+    buildFooter: ({ close }) => {
+      const doneBtn = el('button', { class: 'btn btn-outline', type: 'button', text: 'Close' });
+      doneBtn.addEventListener('click', close);
+      return el('div', { class: 'modal-footer' }, [doneBtn]);
+    },
+  });
+}
+
+async function showAddStudentModal(onCreated) {
+  let parentAccounts = [];
+  try {
+    const res = await apiJson('GET', '/api/admin/accounts?limit=200&offset=0');
+    parentAccounts = res.accounts || [];
+  } catch (_) {
+    parentAccounts = [];
+  }
+
+  const errBox = el('div');
+
+  openModal({
+    title: 'Add New Student',
+    buildBody: ({ close }) => {
+      const parentSelect = el('select', { id: 'add-st-parent' });
+      if (session.adminId) {
+        parentSelect.appendChild(
+          el('option', {
+            value: session.adminId,
+            text: `Admin (${session.email || 'current account'})`,
+          })
+        );
+      }
+      parentAccounts.forEach((a) => {
+        parentSelect.appendChild(
+          el('option', {
+            value: a.parent_id,
+            text: `${a.name || 'Unnamed'} (${a.email})`,
+          })
+        );
+      });
+
+      const limitGroup = mkInput('Daily Time Limit (minutes)', 'number', 'add-st-limit', '120', {
+        min: '0',
+        max: '1440',
+      });
+      limitGroup.appendChild(el('div', { class: 'hint', text: '0 = unlimited. Default is 120 minutes.' }));
+
+      const form = el('form', { id: 'add-student-form', novalidate: true }, [
+        el('div', { class: 'modal-body' }, [
+          errBox,
+          mkInput('Student Name', 'text', 'add-st-name', '', { required: true }),
+          el('div', { class: 'form-group' }, [
+            el('label', { for: 'add-st-parent', text: 'Assign to Parent / Owner' }),
+            parentSelect,
+          ]),
+          el('div', { class: 'form-row' }, [
+            mkInput('Age (5–18)', 'number', 'add-st-age', '', { min: '5', max: '18', required: true }),
+            mkGradeSelect('Grade', 'add-st-grade', ''),
+          ]),
+          limitGroup,
+          el('div', { class: 'modal-section-label', text: 'Chat Account Login (Open WebUI)' }),
+          el('div', {
+            class: 'hint',
+            text: 'Optional: provide email & password to automatically create a linked chat login.',
+          }),
+          mkInput('Student Chat Email', 'email', 'add-st-email', ''),
+          mkInput('Student Chat Password', 'password', 'add-st-pass', '', { minlength: 8 }),
+        ]),
+      ]);
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        clear(errBox);
+        const name = document.getElementById('add-st-name').value.trim();
+        const parent_id = parentSelect.value;
+        const age = parseInt(document.getElementById('add-st-age').value, 10);
+        const grade_level = document.getElementById('add-st-grade').value;
+        const limit = parseInt(document.getElementById('add-st-limit').value, 10);
+        const email = document.getElementById('add-st-email').value.trim();
+        const password = document.getElementById('add-st-pass').value;
+
+        if (!name) { showErr(errBox, 'Student name is required.'); return; }
+        if (!parent_id) { showErr(errBox, 'Please select a parent or admin owner.'); return; }
+        if (isNaN(age) || age < 5 || age > 18) { showErr(errBox, 'Age must be between 5 and 18 (K-12).'); return; }
+        if (!grade_level) { showErr(errBox, 'Please select a grade.'); return; }
+        if ((email && !password) || (!email && password)) {
+          showErr(errBox, 'Provide both chat email and password, or leave both blank.');
+          return;
+        }
+        if (password && password.length < 8) {
+          showErr(errBox, 'Chat password must be at least 8 characters.');
+          return;
+        }
+
+        const btn = document.getElementById('save-student-btn');
+        btn.disabled = true;
+        btn.textContent = 'Creating…';
+        try {
+          const payload = {
+            parent_id,
+            name,
+            age,
+            grade_level,
+            daily_time_limit_minutes: isNaN(limit) ? 120 : limit,
+          };
+          if (email && password) {
+            payload.email = email;
+            payload.password = password;
+          }
+          await apiJson('POST', '/api/admin/profiles', payload);
+          close();
+          toast('Student profile created', 'success');
+          onCreated();
+        } catch (err) {
+          showErr(errBox, err.message || 'Creation failed.');
+          btn.disabled = false;
+          btn.textContent = 'Create Student';
+        }
+      });
+      return form;
+    },
+    buildFooter: ({ close }) => {
+      const cancelBtn = el('button', { class: 'btn btn-outline', type: 'button', text: 'Cancel' });
+      const saveBtn = el('button', {
+        class: 'btn btn-primary',
+        id: 'save-student-btn',
+        type: 'submit',
+        form: 'add-student-form',
+        text: 'Create Student',
+      });
+      cancelBtn.addEventListener('click', close);
+      return el('div', { class: 'modal-footer' }, [cancelBtn, saveBtn]);
+    },
+  });
+}
+
+function showBulkImportModal(onImported) {
+  const errBox = el('div');
+
+  openModal({
+    title: 'Bulk Import School Roster',
+    wide: true,
+    buildBody: ({ close }) => {
+      const csvArea = el('textarea', {
+        id: 'bulk-roster-csv',
+        rows: '6',
+        placeholder: 'name,email,age,grade_level\nAlex Chen,alex@school.edu,12,7th\nMaya Patel,maya@school.edu,14,9th',
+      });
+      const coppaCheck = el('input', { type: 'checkbox', id: 'bulk-coppa-check' });
+
+      const form = el('form', { id: 'bulk-import-form', novalidate: true }, [
+        el('div', { class: 'modal-body' }, [
+          errBox,
+          el('div', { class: 'form-group' }, [
+            el('label', { for: 'bulk-roster-csv', text: 'Student CSV (one per line: name, email, age, grade_level)' }),
+            csvArea,
+          ]),
+          mkInput('Initial Password for Imported Students', 'password', 'bulk-roster-pass', '', {
+            required: true,
+            minlength: 8,
+          }),
+          el('div', { class: 'form-group checkbox-group' }, [
+            coppaCheck,
+            el('label', {
+              for: 'bulk-coppa-check',
+              text: 'Accept institutional COPPA consent responsibility for students under 13',
+            }),
+          ]),
+        ]),
+      ]);
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        clear(errBox);
+        const password = document.getElementById('bulk-roster-pass').value;
+        const lines = csvArea.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const students = [];
+
+        for (const line of lines) {
+          if (line.toLowerCase().startsWith('name,')) continue;
+          const parts = line.split(',').map((p) => p.trim());
+          if (parts.length < 4) {
+            showErr(errBox, `Invalid CSV row (expected 4 columns): ${line}`);
+            return;
+          }
+          const age = parseInt(parts[2], 10);
+          if (isNaN(age) || age < 5 || age > 18) {
+            showErr(errBox, `Invalid age in row: ${line}`);
+            return;
+          }
+          students.push({ name: parts[0], email: parts[1], age, grade_level: parts[3] });
+        }
+
+        if (students.length === 0) {
+          showErr(errBox, 'Add at least one student row.');
+          return;
+        }
+        if (!password || password.length < 8) {
+          showErr(errBox, 'Initial password must be at least 8 characters.');
+          return;
+        }
+
+        const btn = document.getElementById('bulk-import-btn');
+        btn.disabled = true;
+        btn.textContent = 'Importing…';
+        try {
+          const res = await apiJson('POST', '/api/admin/students/import', {
+            students,
+            password,
+            accept_institutional_coppa: coppaCheck.checked,
+          });
+          const failedCount = (res.failed || []).length;
+          if (failedCount > 0) {
+            const msgs = res.failed.map((f) => `${f.email}: ${f.error}`).join('; ');
+            showErr(errBox, `Imported ${res.imported}, failed ${failedCount}: ${msgs}`);
+            btn.disabled = false;
+            btn.textContent = 'Import Students';
+            if (res.imported > 0) onImported();
+          } else {
+            close();
+            toast(`Imported ${res.imported} student(s)`, 'success');
+            onImported();
+          }
+        } catch (err) {
+          showErr(errBox, err.message || 'Bulk import failed.');
+          btn.disabled = false;
+          btn.textContent = 'Import Students';
+        }
+      });
+      return form;
+    },
+    buildFooter: ({ close }) => {
+      const cancelBtn = el('button', { class: 'btn btn-outline', type: 'button', text: 'Cancel' });
+      const importBtn = el('button', {
+        class: 'btn btn-primary',
+        id: 'bulk-import-btn',
+        type: 'submit',
+        form: 'bulk-import-form',
+        text: 'Import Students',
+      });
+      cancelBtn.addEventListener('click', close);
+      return el('div', { class: 'modal-footer' }, [cancelBtn, importBtn]);
+    },
+  });
+}
+
+function showEditStudentModal(profile, onSaved) {
+  const errBox = el('div');
+
+  openModal({
+    title: 'Edit Student: ' + (profile.name || 'Student'),
+    buildBody: ({ close }) => {
+      const activeCheck = el('input', {
+        type: 'checkbox',
+        id: 'edit-st-active',
+        checked: Boolean(profile.is_active),
+      });
+      const currentLimit =
+        profile.daily_time_limit_minutes != null ? profile.daily_time_limit_minutes : 120;
+      const limitGroup = mkInput('Daily Time Limit (minutes)', 'number', 'edit-st-limit', String(currentLimit), {
+        min: '0',
+        max: '1440',
+      });
+      limitGroup.appendChild(el('div', { class: 'hint', text: '0 = unlimited, max 1440.' }));
+
+      const form = el('form', { id: 'edit-student-form', novalidate: true }, [
+        el('div', { class: 'modal-body' }, [
+          errBox,
+          mkInput('Name', 'text', 'edit-st-name', profile.name || '', { required: true }),
+          el('div', { class: 'form-row' }, [
+            mkInput('Age (5–18)', 'number', 'edit-st-age', String(profile.age || ''), { min: '5', max: '18', required: true }),
+            mkGradeSelect('Grade', 'edit-st-grade', profile.grade_level || ''),
+          ]),
+          limitGroup,
+          el('div', { class: 'form-group checkbox-group' }, [
+            activeCheck,
+            el('label', { for: 'edit-st-active', text: 'Profile active' }),
+          ]),
+        ]),
+      ]);
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        clear(errBox);
+        const name = document.getElementById('edit-st-name').value.trim();
+        const age = parseInt(document.getElementById('edit-st-age').value, 10);
+        const grade_level = document.getElementById('edit-st-grade').value;
+        const limit = parseInt(document.getElementById('edit-st-limit').value, 10);
+
+        if (!name) { showErr(errBox, 'Name is required.'); return; }
+        if (isNaN(age) || age < 5 || age > 18) { showErr(errBox, 'Age must be between 5 and 18.'); return; }
+        if (isNaN(limit) || limit < 0 || limit > 1440) { showErr(errBox, 'Daily time limit must be 0–1440.'); return; }
+
+        const btn = document.getElementById('save-edit-st-btn');
+        btn.disabled = true;
+        btn.textContent = 'Saving…';
+        try {
+          await apiJson('PATCH', '/api/admin/profiles/' + encodeURIComponent(profile.profile_id), {
+            name,
+            age,
+            grade_level: grade_level || undefined,
+            daily_time_limit_minutes: limit,
+            is_active: activeCheck.checked,
+          });
+          close();
+          toast('Student profile updated', 'success');
+          onSaved();
+        } catch (err) {
+          showErr(errBox, err.message || 'Update failed.');
+          btn.disabled = false;
+          btn.textContent = 'Save Changes';
+        }
+      });
+      return form;
+    },
+    buildFooter: ({ close }) => {
+      const cancelBtn = el('button', { class: 'btn btn-outline', type: 'button', text: 'Cancel' });
+      const saveBtn = el('button', {
+        class: 'btn btn-primary',
+        id: 'save-edit-st-btn',
+        type: 'submit',
+        form: 'edit-student-form',
+        text: 'Save Changes',
+      });
+      cancelBtn.addEventListener('click', close);
+      return el('div', { class: 'modal-footer' }, [cancelBtn, saveBtn]);
+    },
+  });
+}
+
+export async function renderStudents(main) {
+  let offset = 0;
+  let searchQuery = '';
+  let profiles = [];
+  let total = 0;
+
+  async function loadPage() {
+    clear(main);
+    main.appendChild(loadingEl('Loading student profiles…'));
+    try {
+      const data = await apiJson('GET', `/api/admin/profiles/all?limit=${PAGE_SIZE}&offset=${offset}`);
+      profiles = data.profiles || [];
+      total = data.total != null ? data.total : profiles.length;
+      draw();
+    } catch (err) {
+      clear(main);
+      const retryBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Retry' });
+      retryBtn.addEventListener('click', loadPage);
+      main.appendChild(
+        el('div', { class: 'msg msg-error msg-row', role: 'alert' }, [
+          el('span', { text: 'Failed to load students: ' + err.message }),
+          retryBtn,
+        ])
+      );
+    }
+  }
+
+  function draw() {
+    clear(main);
+
+    const importBtn = el('button', { class: 'btn btn-outline', type: 'button', text: '📥 Bulk Import' });
+    importBtn.addEventListener('click', () => showBulkImportModal(loadPage));
+
+    const addBtn = el('button', { class: 'btn btn-primary', type: 'button', text: '+ Add Student' });
+    addBtn.addEventListener('click', () => showAddStudentModal(loadPage));
+
+    const batchDelBtn = el('button', {
+      class: 'btn btn-danger',
+      id: 'delete-profiles-btn',
+      type: 'button',
+      text: 'Delete Selected',
+      hidden: true,
+    });
+
+    main.appendChild(
+      el('div', { class: 'page-header page-header-row' }, [
+        el('div', {}, [
+          el('h2', { text: 'Students' }),
+          el('p', { class: 'page-desc', text: `${total} student profile(s)` }),
+        ]),
+        el('div', { class: 'header-actions' }, [importBtn, addBtn, batchDelBtn]),
+      ])
+    );
+
+    const searchInput = el('input', {
+      type: 'search',
+      placeholder: 'Filter by student name, parent, or grade…',
+      value: searchQuery,
+      'aria-label': 'Filter student profiles',
+    });
+
+    const selectAll = el('input', { type: 'checkbox', 'aria-label': 'Select all student profiles' });
+    const tbody = el('tbody');
+
+    function syncBatchBtn() {
+      const checked = tbody.querySelectorAll('.row-check-prof:checked').length;
+      batchDelBtn.hidden = checked === 0;
+      batchDelBtn.textContent = checked > 0 ? `Delete Selected (${checked})` : 'Delete Selected';
+    }
+
+    function renderRows() {
+      clear(tbody);
+      selectAll.checked = false;
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = q
+        ? profiles.filter((p) =>
+            (p.name || '').toLowerCase().includes(q) ||
+            (p.parent_name || '').toLowerCase().includes(q) ||
+            (p.parent_email || '').toLowerCase().includes(q) ||
+            (p.grade_level || '').toLowerCase().includes(q)
+          )
+        : profiles;
+
+      if (filtered.length === 0) {
+        tbody.appendChild(
+          el('tr', {}, [
+            el('td', { colspan: '9' }, [emptyStateEl('🎓', q ? 'No students match that filter.' : 'No student profiles yet.')]),
+          ])
+        );
+        syncBatchBtn();
+        return;
+      }
+
+      filtered.forEach((p) => {
+        const cb = el('input', {
+          type: 'checkbox',
+          class: 'row-check-prof',
+          'data-id': p.profile_id,
+          'aria-label': 'Select ' + (p.name || 'student'),
+        });
+        cb.addEventListener('change', syncBatchBtn);
+
+        const limitText = p.daily_time_limit_minutes === 0
+          ? 'Unlimited'
+          : (p.daily_time_limit_minutes || 120) + 'm';
+
+        const complianceBadges = [];
+        if (p.owui_user_id) {
+          complianceBadges.push(el('span', { class: 'badge badge-verified', text: 'OWUI Linked' }));
+        } else {
+          complianceBadges.push(el('span', { class: 'badge badge-inactive', text: 'No OWUI' }));
+        }
+        complianceBadges.push(document.createTextNode(' '));
+        if (p.age != null && p.age < 13) {
+          complianceBadges.push(
+            el('span', {
+              class: 'badge ' + (p.coppa_verified ? 'badge-active' : 'badge-unverified'),
+              text: p.coppa_verified ? 'COPPA OK' : 'COPPA Pending',
+            })
+          );
+        }
+
+        const editBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Edit' });
+        editBtn.addEventListener('click', () => showEditStudentModal(p, loadPage));
+
+        const incBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Incidents' });
+        incBtn.addEventListener('click', () => showIncidentsModal(p.profile_id, p.name));
+
+        const delBtn = el('button', { class: 'btn btn-sm btn-danger', type: 'button', text: 'Delete' });
+        delBtn.addEventListener('click', async () => {
+          const ok = await confirmDialog({
+            title: 'Delete student profile?',
+            message: `Permanently delete ${p.name} and all associated sessions and safety records?`,
+            confirmText: 'Delete',
+            danger: true,
+          });
+          if (!ok) return;
+          try {
+            await apiJson('DELETE', '/api/admin/profiles/' + encodeURIComponent(p.profile_id));
+            toast('Student profile deleted', 'success');
+            loadPage();
+          } catch (err) {
+            toast(err.message || 'Delete failed', 'error');
+          }
+        });
+
+        tbody.appendChild(
+          el('tr', {}, [
+            el('td', {}, [cb]),
+            el('td', {}, [
+              el('div', { class: 'cell-name', text: p.name || 'Unnamed' }),
+              el('div', { class: 'cell-sub', text: `Age ${p.age ?? '?'} · ${formatGrade(p.grade_level)}` }),
+            ]),
+            el('td', {}, [
+              el('div', { text: p.parent_name || '—' }),
+              el('div', { class: 'cell-sub', text: p.parent_email || '' }),
+            ]),
+            el('td', { text: limitText }),
+            el('td', {}, complianceBadges),
+            el('td', {}, [
+              el('span', {
+                class: 'badge ' + (p.is_active ? 'badge-active' : 'badge-inactive'),
+                text: p.is_active ? 'Active' : 'Inactive',
+              }),
+            ]),
+            el('td', { class: 'cell-sub', text: String(p.total_sessions || 0) }),
+            el('td', { class: 'cell-sub', text: timeAgo(p.last_active) }),
+            el('td', {}, [el('div', { class: 'td-actions' }, [editBtn, incBtn, delBtn])]),
+          ])
+        );
+      });
+      syncBatchBtn();
+    }
+
+    selectAll.addEventListener('change', () => {
+      tbody.querySelectorAll('.row-check-prof').forEach((c) => { c.checked = selectAll.checked; });
+      syncBatchBtn();
+    });
+
+    searchInput.addEventListener('input', () => {
+      searchQuery = searchInput.value;
+      renderRows();
+    });
+
+    batchDelBtn.addEventListener('click', async () => {
+      const ids = Array.from(tbody.querySelectorAll('.row-check-prof:checked')).map((c) => c.getAttribute('data-id'));
+      if (!ids.length) return;
+      const ok = await confirmDialog({
+        title: `Delete ${ids.length} student profile(s)?`,
+        message: 'This permanently deletes the selected students and their chat logins. It cannot be undone.',
+        confirmText: 'Delete Selected',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await apiJson('DELETE', '/api/admin/profiles', ids);
+        toast(`Deleted ${ids.length} student(s)`, 'success');
+        loadPage();
+      } catch (err) {
+        toast(err.message || 'Batch delete failed', 'error');
+      }
+    });
+
+    const table = el('table', {}, [
+      el('thead', {}, [
+        el('tr', {}, [
+          el('th', {}, [selectAll]),
+          el('th', { text: 'Student' }),
+          el('th', { text: 'Parent' }),
+          el('th', { text: 'Limit' }),
+          el('th', { text: 'Link & COPPA' }),
+          el('th', { text: 'Status' }),
+          el('th', { text: 'Sessions' }),
+          el('th', { text: 'Last Active' }),
+          el('th', { text: 'Actions' }),
+        ]),
+      ]),
+      tbody,
+    ]);
+
+    const cardChildren = [
+      el('div', { class: 'search-bar search-bar-top' }, [searchInput]),
+      el('div', { class: 'card-body compact' }, [el('div', { class: 'table-wrap' }, [table])]),
+    ];
+    const pager = paginationBar({
+      total,
+      limit: PAGE_SIZE,
+      offset,
+      onPage: (next) => { offset = next; loadPage(); },
+    });
+    if (pager) cardChildren.push(pager);
+
+    main.appendChild(el('div', { class: 'card' }, cardChildren));
+    renderRows();
+  }
+
+  await loadPage();
+}

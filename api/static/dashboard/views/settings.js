@@ -6,10 +6,10 @@ import { apiRequest } from '../core/api.js';
 import { el } from '../core/dom.js';
 import { card } from '../components/card.js';
 import { renderDisclosuresBody } from '../components/disclosures.js';
+import { showToast } from '../components/toast.js';
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-// A labeled input that returns both the wrapper and the live input element.
 function field({ id, label, type = 'text', autocomplete, hint, value }) {
   const group = el('div', { class: 'form-group' });
   group.appendChild(el('label', { for: id, text: label }));
@@ -32,30 +32,28 @@ function setStatus(node, text, kind) {
   if (kind) node.classList.add(kind);
 }
 
-export async function render(container, params) {
+export async function render(container) {
   container.textContent = '';
 
-  const header = el('div', { class: 'page-header' }, [
-    el('h2', { text: 'Settings' }),
-    el('p', { text: 'Manage your account and preferences' }),
-  ]);
-  container.appendChild(header);
+  container.appendChild(
+    el('div', { class: 'page-header' }, [
+      el('h2', { text: 'Settings' }),
+      el('p', { text: 'Manage your account and preferences' }),
+    ])
+  );
 
   const parentId = getParentId();
 
-  // Pull the account from the server so the notification email reflects the
-  // *stored* value (the true alert destination), not the login session. Fall
-  // back to the session email if the request fails.
   let account = null;
   try {
     account = await apiRequest('GET', '/api/auth/account');
-  } catch (e) {
+  } catch (_) {
     account = null;
   }
   const signInEmail = (account && account.sign_in_email) || getEmail();
   let currentNotif = (account && account.notification_email) || getEmail();
 
-  // --- Account info card (read-only sign-in identity) ---
+  // --- Account info card ---
   const accountBody = el('div', { class: 'settings-section' });
   accountBody.appendChild(
     el('div', { class: 'settings-row' }, [
@@ -63,27 +61,45 @@ export async function render(container, params) {
       el('span', { class: 'settings-value', text: signInEmail || '—' }),
     ])
   );
+
+  const idValueWrap = el('span', { class: 'settings-id-row' }, [
+    el('span', { class: 'settings-value', text: parentId || '—' }),
+  ]);
+  if (parentId && navigator.clipboard) {
+    const copyBtn = el('button', {
+      class: 'btn btn-sm btn-outline',
+      type: 'button',
+      text: 'Copy',
+      'aria-label': 'Copy account ID',
+    });
+    copyBtn.addEventListener('click', () => {
+      navigator.clipboard.writeText(parentId)
+        .then(() => showToast('Account ID copied', 'success'))
+        .catch(() => showToast('Could not copy account ID', 'error'));
+    });
+    idValueWrap.appendChild(copyBtn);
+  }
   accountBody.appendChild(
     el('div', { class: 'settings-row' }, [
       el('span', { class: 'settings-label', text: 'Account ID' }),
-      el('span', { class: 'settings-value', text: parentId || '—' }),
+      idValueWrap,
     ])
   );
   container.appendChild(card({ title: 'Account', body: accountBody }));
 
-  // --- Safety & disclosures card (required user-facing notices) ---
+  // --- Safety & disclosures card ---
   container.appendChild(
     card({ title: 'Safety & Disclosures', body: renderDisclosuresBody() })
   );
 
-  // --- Notification email card ---
+  // --- Notification email card (semantic <form> so Enter submits) ---
   const emailBody = el('div', { class: 'settings-section' });
   emailBody.appendChild(
     el('p', {
       text: 'Safety alerts and account notifications are delivered to this address.',
     })
   );
-  const emailForm = el('div', { class: 'settings-form' });
+  const emailForm = el('form', { class: 'settings-form', novalidate: '' });
   const emailFld = field({
     id: 'settings-notif-email',
     label: 'Notification email',
@@ -91,15 +107,17 @@ export async function render(container, params) {
     autocomplete: 'email',
     value: currentNotif,
   });
-  emailForm.appendChild(emailFld.group);
-  emailBody.appendChild(emailForm);
   const emailMsg = statusLine();
   const emailBtn = el('button', {
     class: 'btn btn-primary',
-    type: 'button',
+    type: 'submit',
     text: 'Update email',
   });
-  emailBtn.addEventListener('click', () => {
+  emailForm.appendChild(emailFld.group);
+  emailForm.appendChild(emailBtn);
+  emailForm.appendChild(emailMsg);
+  emailForm.addEventListener('submit', (e) => {
+    e.preventDefault();
     const next = emailFld.input.value.trim();
     if (!EMAIL_RE.test(next)) {
       setStatus(emailMsg, 'Please enter a valid email address.', 'is-error');
@@ -113,7 +131,6 @@ export async function render(container, params) {
     setStatus(emailMsg, 'Saving…');
     apiRequest('POST', '/api/auth/change-email', { new_email: next })
       .then((data) => {
-        // Sign-in identity is unchanged; only the alert destination moves.
         currentNotif = (data && data.email) || next;
         setStatus(emailMsg, 'Notification email updated.', 'is-success');
       })
@@ -128,16 +145,15 @@ export async function render(container, params) {
         emailBtn.disabled = false;
       });
   });
-  emailBody.appendChild(emailBtn);
-  emailBody.appendChild(emailMsg);
+  emailBody.appendChild(emailForm);
   container.appendChild(card({ title: 'Notification Email', body: emailBody }));
 
-  // --- Password card ---
+  // --- Password card (semantic <form> so Enter submits) ---
   const passBody = el('div', { class: 'settings-section' });
   passBody.appendChild(
     el('p', { text: 'Change the password you use to sign in.' })
   );
-  const passForm = el('div', { class: 'settings-form' });
+  const passForm = el('form', { class: 'settings-form', novalidate: '' });
   const curFld = field({
     id: 'settings-cur-pass',
     label: 'Current password',
@@ -157,17 +173,19 @@ export async function render(container, params) {
     type: 'password',
     autocomplete: 'new-password',
   });
-  passForm.appendChild(curFld.group);
-  passForm.appendChild(newFld.group);
-  passForm.appendChild(confFld.group);
-  passBody.appendChild(passForm);
   const passMsg = statusLine();
   const passBtn = el('button', {
     class: 'btn btn-primary',
-    type: 'button',
+    type: 'submit',
     text: 'Change password',
   });
-  passBtn.addEventListener('click', () => {
+  passForm.appendChild(curFld.group);
+  passForm.appendChild(newFld.group);
+  passForm.appendChild(confFld.group);
+  passForm.appendChild(passBtn);
+  passForm.appendChild(passMsg);
+  passForm.addEventListener('submit', (e) => {
+    e.preventDefault();
     const cur = curFld.input.value;
     const nw = newFld.input.value;
     const cf = confFld.input.value;
@@ -187,8 +205,6 @@ export async function render(container, params) {
       verify_password: cf,
     })
       .then(() => {
-        // The server invalidates every session on a password change, so the
-        // only safe next step is to sign back in.
         setStatus(passMsg, 'Password changed. Signing you out…', 'is-success');
         curFld.input.value = newFld.input.value = confFld.input.value = '';
         setTimeout(() => {
@@ -204,14 +220,10 @@ export async function render(container, params) {
         passBtn.disabled = false;
       });
   });
-  passBody.appendChild(passBtn);
-  passBody.appendChild(passMsg);
+  passBody.appendChild(passForm);
   container.appendChild(card({ title: 'Password', body: passBody }));
 
   // --- Billing card ---
-  // The customer-portal URL is configured server-side (LS_CUSTOMER_PORTAL_URL)
-  // and fetched on demand from /api/billing/portal-url rather than hardcoded,
-  // so it stays correct across environments/providers.
   const billingBody = el('div', { class: 'settings-section' });
   billingBody.appendChild(
     el('p', { text: 'Manage your subscription, payment methods, and billing history.' })
@@ -231,11 +243,15 @@ export async function render(container, params) {
         if (url) {
           window.open(url, '_blank', 'noopener,noreferrer');
         } else {
-          billingMsg.textContent = 'Billing portal is not configured yet.';
+          billingMsg.textContent = 'Billing portal is not configured on this server.';
         }
       })
-      .catch(() => {
-        billingMsg.textContent = 'Could not open the billing portal. Please try again later.';
+      .catch((err) => {
+        if (err && err.status === 403) {
+          billingMsg.textContent = 'Subscription and billing are managed by your site administrator.';
+        } else {
+          billingMsg.textContent = 'Could not open the billing portal. Please try again later.';
+        }
       })
       .finally(() => {
         billingBtn.disabled = false;
@@ -259,7 +275,6 @@ export async function render(container, params) {
   signOutBody.appendChild(logoutBtn);
   container.appendChild(card({ title: 'Sign Out', body: signOutBody }));
 
-  // app.js intercepts this bubbling event to clear the session and route to login.
   logoutBtn.addEventListener('click', () => {
     logoutBtn.dispatchEvent(new CustomEvent('sf:logout', { bubbles: true }));
   });

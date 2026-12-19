@@ -30,3 +30,20 @@ export function deriveSafetyState(alerts = [], incidents = []) {
   else if (attentionCount > 0) level = 'attention';
   return { level, attentionCount, hasCrisis };
 }
+
+export function formatAlertFields(al) {
+  const severity = String((al && al.severity) || 'medium').toLowerCase();
+  const isHigh = severity === 'critical' || severity === 'major' || severity === 'high';
+  const title =
+    (al && (al.alert_type || al.incident_type || al.category)) || 'Safety Alert';
+  const detail =
+    (al && (al.description || al.message || al.content_snippet || al.conversation_snippet)) ||
+    'Safety concern flagged for parent review';
+  const snippet =
+    al && (al.conversation_snippet || al.content_snippet) &&
+    (al.conversation_snippet || al.content_snippet) !== detail
+      ? (al.conversation_snippet || al.content_snippet)
+      : '';
+  const timestamp = (al && (al.timestamp || al.created_at)) || '';
+  return { severity, isHigh, title, detail, snippet, timestamp };
+}

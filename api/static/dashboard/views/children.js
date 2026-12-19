@@ -1,11 +1,12 @@
 // views/children.js — Child profile CRUD view
-// Mirrors legacy renderProfiles(), showCreateProfileModal(), showEditProfileModal().
 // Endpoints:
-//   GET    /api/profiles/parent/{parentId}
+//   GET    /api/profiles/parent/{parentId}?include_inactive=true
 //   POST   /api/profiles/
 //   PATCH  /api/profiles/{profileId}
+//   POST   /api/profiles/{profileId}/reactivate
 //   DELETE /api/profiles/{profileId}
 //   GET    /api/profiles/{profileId}/export
+//   POST   /api/parental-consent/revoke
 
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
@@ -16,16 +17,25 @@ import { showToast } from '../components/toast.js';
 import { confirmDialog } from '../components/confirm.js';
 import { emptyState } from '../components/emptyState.js';
 
+// Aligned with ProfileManager K-12 validation (ages 5-18, grades K and 1st-12th).
 const GRADES = [
   { v: '', l: 'Select grade...' },
-  { v: 'pre-k', l: 'Pre-K' },
   { v: 'kindergarten', l: 'Kindergarten' },
   { v: '1st', l: '1st Grade' }, { v: '2nd', l: '2nd Grade' }, { v: '3rd', l: '3rd Grade' },
   { v: '4th', l: '4th Grade' }, { v: '5th', l: '5th Grade' }, { v: '6th', l: '6th Grade' },
   { v: '7th', l: '7th Grade' }, { v: '8th', l: '8th Grade' }, { v: '9th', l: '9th Grade' },
   { v: '10th', l: '10th Grade' }, { v: '11th', l: '11th Grade' }, { v: '12th', l: '12th Grade' },
-  { v: 'college', l: 'College' },
 ];
+
+function normalizeGradeValue(raw) {
+  const s = String(raw || '').toLowerCase().trim();
+  if (s === 'k' || s === 'kindergarten') return 'kindergarten';
+  const map = {
+    '1': '1st', '2': '2nd', '3': '3rd', '4': '4th', '5': '5th', '6': '6th',
+    '7': '7th', '8': '8th', '9': '9th', '10': '10th', '11': '11th', '12': '12th',
+  };
+  return map[s] || s;
+}
 
 function timeAgo(iso) {
   if (!iso) return 'Never';
@@ -40,42 +50,76 @@ function timeAgo(iso) {
 
 function formGroup(labelText, type, id, value, extraAttrs) {
   const group = el('div', { class: 'form-group' });
-  const label = el('label', { for: id, text: labelText });
+  group.appendChild(el('label', { for: id, text: labelText }));
   const input = document.createElement('input');
   input.type = type;
   input.id = id;
   if (value !== '' && value != null) input.value = String(value);
   if (extraAttrs) Object.entries(extraAttrs).forEach(([k, v]) => input.setAttribute(k, v));
-  group.appendChild(label);
   group.appendChild(input);
   return group;
 }
 
 function gradeSelectGroup(labelText, id, selected) {
   const group = el('div', { class: 'form-group' });
-  const label = el('label', { for: id, text: labelText });
+  group.appendChild(el('label', { for: id, text: labelText }));
   const select = document.createElement('select');
   select.id = id;
-  const selLower = (selected || '').toLowerCase();
+  const selNorm = normalizeGradeValue(selected);
   GRADES.forEach(({ v, l }) => {
     const opt = document.createElement('option');
     opt.value = v;
     opt.textContent = l;
-    if (v === selLower) opt.selected = true;
+    if (v === selNorm) opt.selected = true;
     select.appendChild(opt);
   });
-  group.appendChild(label);
   group.appendChild(select);
   return group;
 }
 
 function showFormError(container, message) {
   container.textContent = '';
-  container.appendChild(el('div', { class: 'msg-error', text: message }));
+  container.appendChild(el('div', { class: 'msg-error', role: 'alert', text: message }));
+}
+
+function attachModalA11y(overlay, modal, onClose) {
+  const previouslyFocused = document.activeElement;
+  function close() {
+    document.removeEventListener('keydown', onKey);
+    overlay.remove();
+    if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+      previouslyFocused.focus();
+    }
+    if (typeof onClose === 'function') onClose();
+  }
+  function onKey(e) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusables = Array.from(
+        modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  }
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  document.addEventListener('keydown', onKey);
+  return close;
 }
 
 function exportProfile(profileId, name) {
-  // Use raw fetch for blob download — apiRequest parses JSON
   const token = sessionStorage.getItem('sf_token');
   fetch('/api/profiles/' + encodeURIComponent(profileId) + '/export', {
     headers: { 'Authorization': 'Bearer ' + (token || '') },
@@ -88,8 +132,6 @@ function exportProfile(profileId, name) {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      // Date-stamp + slugify the name so repeat exports don't overwrite and the
-      // filename is filesystem-safe (e.g. child_data_alex_test_2026-06-24.json).
       const slug = String(name || 'export')
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '_')
@@ -100,96 +142,91 @@ function exportProfile(profileId, name) {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+      showToast('Export downloaded', 'success');
     })
     .catch((err) => {
-      showToast('Export failed: ' + err.message);
+      showToast('Export failed: ' + err.message, 'error');
     });
 }
 
 function showCreateProfileModal(parentId, onSuccess) {
   const overlay = el('div', { class: 'modal-overlay' });
-  const modal = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' });
+  const modal = el('div', {
+    class: 'modal',
+    role: 'dialog',
+    'aria-modal': 'true',
+    'aria-labelledby': 'create-profile-title',
+  });
 
   const header = el('div', { class: 'modal-header' });
-  const h3 = el('h3', { text: 'Add Child Profile' });
-  const closeBtn = el('button', { class: 'btn-icon', type: 'button', text: '×' });
-  header.appendChild(h3);
+  header.appendChild(el('h3', { id: 'create-profile-title', text: 'Add Child Profile' }));
+  const closeBtn = el('button', {
+    class: 'btn-icon modal-close',
+    type: 'button',
+    'aria-label': 'Close',
+    text: '×',
+  });
   header.appendChild(closeBtn);
 
+  const form = el('form', { novalidate: '' });
   const body = el('div', { class: 'modal-body' });
   const errBox = el('div', { id: 'modal-error' });
   body.appendChild(errBox);
-  body.appendChild(formGroup("Child's Name", 'text', 'new-name', ''));
+  body.appendChild(formGroup("Child's Name", 'text', 'new-name', '', { required: '' }));
 
   const row = el('div', { class: 'form-row' });
-  row.appendChild(formGroup('Age', 'number', 'new-age', '', { min: '3', max: '25' }));
+  row.appendChild(formGroup('Age (5–18)', 'number', 'new-age', '', { min: '5', max: '18', required: '' }));
   row.appendChild(gradeSelectGroup('Grade', 'new-grade', ''));
   body.appendChild(row);
 
-  // COPPA's verifiable-parental-consent requirement applies only to children
-  // under 13. The consent group is hidden by default and revealed (and required)
-  // only when an under-13 age is entered — see the age listener below.
-  const consentGroup = el('div', { class: 'form-group checkbox-group' });
-  consentGroup.style.display = 'none';
-  const consentInput = document.createElement('input');
-  consentInput.type = 'checkbox';
-  consentInput.id = 'new-consent';
-  const consentLabel = el('label', {
-    for: 'new-consent',
-    text: 'I have obtained verifiable parental consent for this child (required for children under 13 — COPPA).',
+  // Inform parents transparently about the real email-based COPPA flow next (no
+  // contradictory pre-creation checkbox claiming verification already happened).
+  const coppaNotice = el('div', {
+    class: 'msg-info coppa-notice',
+    text: 'Children under 13 require verifiable parental consent (COPPA). After creating this profile, you can send a one-tap confirmation link to your notification email.',
   });
-  consentGroup.appendChild(consentInput);
-  consentGroup.appendChild(consentLabel);
-  body.appendChild(consentGroup);
+  coppaNotice.hidden = true;
+  body.appendChild(coppaNotice);
 
   const footer = el('div', { class: 'modal-footer' });
   const cancelBtn = el('button', { class: 'btn btn-outline', type: 'button', text: 'Cancel' });
-  const createBtn = el('button', { class: 'btn btn-primary', type: 'button', text: 'Create Profile' });
+  const createBtn = el('button', { class: 'btn btn-primary', type: 'submit', text: 'Create Profile' });
   footer.appendChild(cancelBtn);
   footer.appendChild(createBtn);
 
+  form.appendChild(body);
+  form.appendChild(footer);
   modal.appendChild(header);
-  modal.appendChild(body);
-  modal.appendChild(footer);
+  modal.appendChild(form);
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
 
-  function onKey(e) { if (e.key === 'Escape') close(); }
-  function close() { overlay.remove(); document.removeEventListener('keydown', onKey); }
+  const close = attachModalA11y(overlay, modal);
   closeBtn.addEventListener('click', close);
   cancelBtn.addEventListener('click', close);
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
-  document.addEventListener('keydown', onKey);
   document.getElementById('new-name').focus();
 
-  // Show/require the COPPA consent box only for under-13 children.
   const ageInput = document.getElementById('new-age');
-  function syncConsentVisibility() {
+  function syncNotice() {
     const a = parseInt(ageInput.value, 10);
-    const under13 = !isNaN(a) && a < 13;
-    consentGroup.style.display = under13 ? '' : 'none';
-    if (!under13) consentInput.checked = false;
+    coppaNotice.hidden = !(!isNaN(a) && a >= 5 && a < 13);
   }
-  ageInput.addEventListener('input', syncConsentVisibility);
-  syncConsentVisibility();
+  ageInput.addEventListener('input', syncNotice);
+  syncNotice();
 
-  createBtn.addEventListener('click', () => {
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
     errBox.textContent = '';
     const name = document.getElementById('new-name').value.trim();
     const age = parseInt(document.getElementById('new-age').value, 10);
     const grade = document.getElementById('new-grade').value;
-    const consent = document.getElementById('new-consent').checked;
 
     if (!name) { showFormError(errBox, 'Name is required'); return; }
-    if (isNaN(age) || age < 3 || age > 25) { showFormError(errBox, 'Age must be between 3 and 25'); return; }
+    if (isNaN(age) || age < 5 || age > 18) { showFormError(errBox, 'Age must be between 5 and 18 (K-12)'); return; }
     if (!grade) { showFormError(errBox, 'Grade is required'); return; }
-    if (age < 13 && !consent) {
-      showFormError(errBox, 'Verifiable parental consent is required for children under 13 (COPPA).');
-      return;
-    }
 
     createBtn.disabled = true;
-    createBtn.textContent = 'Creating...';
+    createBtn.textContent = 'Creating…';
 
     apiRequest('POST', '/api/profiles/', {
       parent_id: parentId,
@@ -197,16 +234,14 @@ function showCreateProfileModal(parentId, onSuccess) {
       age,
       grade_level: grade,
       model_role: 'student',
-      parental_consent_verified: consent,
+      parental_consent_verified: false,
     })
       .then((created) => {
         close();
-        // Guide the parent through where alerts reach them and (under-13) the
-        // verifiable-consent email, then refresh the list.
         showSafetySetup({ profile: created, onDone: onSuccess });
       })
       .catch((err) => {
-        showFormError(errBox, err.detail || err.message || 'Create failed');
+        showFormError(errBox, (err && (err.detail || err.message)) || 'Create failed');
         createBtn.disabled = false;
         createBtn.textContent = 'Create Profile';
       });
@@ -215,29 +250,42 @@ function showCreateProfileModal(parentId, onSuccess) {
 
 function showEditProfileModal(profile, onSuccess) {
   const overlay = el('div', { class: 'modal-overlay' });
-  const modal = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' });
+  const modal = el('div', {
+    class: 'modal',
+    role: 'dialog',
+    'aria-modal': 'true',
+    'aria-labelledby': 'edit-profile-title',
+  });
 
   const header = el('div', { class: 'modal-header' });
-  const h3 = el('h3', { text: 'Edit Profile: ' + profile.name });
-  const closeBtn = el('button', { class: 'btn-icon modal-close', type: 'button', text: '×' });
-  header.appendChild(h3);
+  header.appendChild(el('h3', { id: 'edit-profile-title', text: 'Edit Profile: ' + profile.name }));
+  const closeBtn = el('button', {
+    class: 'btn-icon modal-close',
+    type: 'button',
+    'aria-label': 'Close',
+    text: '×',
+  });
   header.appendChild(closeBtn);
 
+  const form = el('form', { novalidate: '' });
   const body = el('div', { class: 'modal-body' });
   const errBox = el('div', { id: 'modal-error' });
   body.appendChild(errBox);
-  body.appendChild(formGroup('Name', 'text', 'edit-name', profile.name));
+  body.appendChild(formGroup('Name', 'text', 'edit-name', profile.name, { required: '' }));
 
   const row = el('div', { class: 'form-row' });
-  row.appendChild(formGroup('Age', 'number', 'edit-age', profile.age, { min: '3', max: '25' }));
+  row.appendChild(formGroup('Age (5–18)', 'number', 'edit-age', profile.age, { min: '5', max: '18', required: '' }));
   row.appendChild(gradeSelectGroup('Grade', 'edit-grade', profile.grade_level || profile.grade));
   body.appendChild(row);
 
+  // Preserve 0 (= unlimited) instead of coalescing falsy 0 to 120.
+  const currentLimit =
+    profile.daily_time_limit_minutes != null ? profile.daily_time_limit_minutes : 120;
   const timeLimitGroup = formGroup(
     'Daily Time Limit (minutes)',
     'number',
     'edit-time-limit',
-    profile.daily_time_limit_minutes || 120,
+    currentLimit,
     { min: '0', max: '1440' }
   );
   timeLimitGroup.appendChild(el('div', { class: 'hint', text: '0 = unlimited, max 1440 (24 hours)' }));
@@ -245,41 +293,52 @@ function showEditProfileModal(profile, onSuccess) {
 
   const footer = el('div', { class: 'modal-footer' });
   const cancelBtn = el('button', { class: 'btn btn-outline', type: 'button', text: 'Cancel' });
-  const saveBtn = el('button', { class: 'btn btn-primary', type: 'button', text: 'Save Changes' });
+  const saveBtn = el('button', { class: 'btn btn-primary', type: 'submit', text: 'Save Changes' });
   footer.appendChild(cancelBtn);
   footer.appendChild(saveBtn);
 
+  form.appendChild(body);
+  form.appendChild(footer);
   modal.appendChild(header);
-  modal.appendChild(body);
-  modal.appendChild(footer);
+  modal.appendChild(form);
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
 
-  function onKey(e) { if (e.key === 'Escape') close(); }
-  function close() { overlay.remove(); document.removeEventListener('keydown', onKey); }
+  const close = attachModalA11y(overlay, modal);
   closeBtn.addEventListener('click', close);
   cancelBtn.addEventListener('click', close);
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
-  document.addEventListener('keydown', onKey);
   document.getElementById('edit-name').focus();
 
-  saveBtn.addEventListener('click', () => {
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
     errBox.textContent = '';
-    saveBtn.disabled = true;
-    saveBtn.textContent = 'Saving...';
 
-    const updates = {
-      name: document.getElementById('edit-name').value.trim(),
-      age: parseInt(document.getElementById('edit-age').value, 10),
-      grade_level: document.getElementById('edit-grade').value,
-    };
+    const name = document.getElementById('edit-name').value.trim();
+    const age = parseInt(document.getElementById('edit-age').value, 10);
+    const grade = document.getElementById('edit-grade').value;
     const tl = parseInt(document.getElementById('edit-time-limit').value, 10);
-    if (!isNaN(tl)) updates.daily_time_limit_minutes = tl;
 
-    apiRequest('PATCH', '/api/profiles/' + encodeURIComponent(profile.profile_id), updates)
-      .then(() => { close(); onSuccess(); })
+    if (!name) { showFormError(errBox, 'Name is required'); return; }
+    if (isNaN(age) || age < 5 || age > 18) { showFormError(errBox, 'Age must be between 5 and 18 (K-12)'); return; }
+    if (!grade) { showFormError(errBox, 'Grade is required'); return; }
+    if (isNaN(tl) || tl < 0 || tl > 1440) { showFormError(errBox, 'Daily time limit must be between 0 and 1440'); return; }
+
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving…';
+
+    apiRequest('PATCH', '/api/profiles/' + encodeURIComponent(profile.profile_id), {
+      name,
+      age,
+      grade_level: grade,
+      daily_time_limit_minutes: tl,
+    })
+      .then(() => {
+        close();
+        showToast('Profile updated', 'success');
+        onSuccess();
+      })
       .catch((err) => {
-        showFormError(errBox, err.detail || err.message || 'Update failed');
+        showFormError(errBox, (err && (err.detail || err.message)) || 'Update failed');
         saveBtn.disabled = false;
         saveBtn.textContent = 'Save Changes';
       });
@@ -290,37 +349,49 @@ async function loadProfiles(container) {
   container.textContent = '';
 
   const header = el('div', { class: 'page-header' });
-  const title = el('h2', { text: 'Children' });
-  const desc = el('p', { text: "Manage your children's profiles and settings" });
   const headerActions = el('div', { class: 'header-actions' });
   const addBtn = el('button', { class: 'btn btn-primary', id: 'add-child-btn', type: 'button', text: '+ Add Child' });
   headerActions.appendChild(addBtn);
-  header.appendChild(title);
-  header.appendChild(desc);
+  header.appendChild(el('h2', { text: 'Children' }));
+  header.appendChild(el('p', { text: "Manage your children's profiles, daily limits, and COPPA consent" }));
   header.appendChild(headerActions);
   container.appendChild(header);
 
-  // Skeletons while loading
   const skeletons = el('div', { class: 'card-grid children-grid' });
   for (let i = 0; i < 3; i++) skeletons.appendChild(skeleton('card'));
   container.appendChild(skeletons);
 
   const parentId = getParentId();
   let profiles = [];
+  let loadError = null;
 
   try {
-    const data = await apiRequest('GET', '/api/profiles/parent/' + encodeURIComponent(parentId));
+    const data = await apiRequest(
+      'GET',
+      '/api/profiles/parent/' + encodeURIComponent(parentId) + '?include_inactive=true'
+    );
     profiles = (data && data.profiles) || [];
-  } catch (_) {
-    profiles = [];
+  } catch (err) {
+    loadError = (err && (err.detail || err.message)) || 'Could not load child profiles.';
   }
 
-  // Remove skeletons
   skeletons.remove();
 
   addBtn.addEventListener('click', () => {
     showCreateProfileModal(parentId, () => loadProfiles(container));
   });
+
+  if (loadError) {
+    const retryBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Retry' });
+    retryBtn.addEventListener('click', () => loadProfiles(container));
+    container.appendChild(
+      el('div', { class: 'error-card', role: 'alert' }, [
+        el('div', { class: 'error-card__text', text: loadError }),
+        retryBtn,
+      ])
+    );
+    return;
+  }
 
   if (profiles.length === 0) {
     container.appendChild(
@@ -333,15 +404,26 @@ async function loadProfiles(container) {
   profiles.forEach((p) => {
     const initial = (p.name || '?')[0].toUpperCase();
     const lastActive = p.last_active ? timeAgo(p.last_active) : 'Never';
+    const limitMinutes = p.daily_time_limit_minutes != null ? p.daily_time_limit_minutes : 120;
+    const limitLabel = limitMinutes === 0 ? 'Unlimited' : limitMinutes + ' min/day';
 
     const avatar = el('div', { class: 'profile-avatar', text: initial });
-    const statusBadge = p.is_active
-      ? el('span', { class: 'badge badge-active', text: 'Active' })
-      : el('span', { class: 'badge badge-inactive', text: 'Inactive' });
-    const nameEl = el('div', { class: 'profile-name' }, [document.createTextNode(p.name + ' '), statusBadge]);
+    const badges = [
+      p.is_active
+        ? el('span', { class: 'badge badge-active', text: 'Active' })
+        : el('span', { class: 'badge badge-inactive', text: 'Inactive' }),
+    ];
+    if (p.age < 13 && !p.parental_consent_verified) {
+      badges.push(el('span', { class: 'badge badge-severity-major coppa-badge', text: 'COPPA Pending' }));
+    }
+
+    const nameEl = el('div', { class: 'profile-name' }, [
+      document.createTextNode(p.name + ' '),
+      ...badges,
+    ]);
     const metaEl = el('div', {
       class: 'profile-meta',
-      text: 'Age ' + p.age + ' · Grade ' + (p.grade_level || p.grade || '?'),
+      text: 'Age ' + p.age + ' · Grade ' + (p.grade_level || p.grade || '?') + ' · Limit: ' + limitLabel,
     });
     const nameMeta = el('div', {}, [nameEl, metaEl]);
     const profileTop = el('div', { class: 'profile-top' }, [avatar, nameMeta]);
@@ -364,12 +446,24 @@ async function loadProfiles(container) {
 
     const actions = el('div', { class: 'profile-actions' });
 
+    if (p.age < 13 && !p.parental_consent_verified) {
+      const coppaBtn = el('button', {
+        class: 'btn btn-sm btn-warning',
+        type: 'button',
+        text: 'Complete COPPA Consent',
+      });
+      coppaBtn.addEventListener('click', () => {
+        showSafetySetup({ profile: p, onDone: () => loadProfiles(container) });
+      });
+      actions.appendChild(coppaBtn);
+    }
+
     const editBtn = el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: 'Edit' });
     editBtn.addEventListener('click', () => showEditProfileModal(p, () => loadProfiles(container)));
     actions.appendChild(editBtn);
 
     if (p.is_active) {
-      const deactivateBtn = el('button', { class: 'btn btn-sm btn-danger', type: 'button', text: 'Deactivate' });
+      const deactivateBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Deactivate' });
       deactivateBtn.addEventListener('click', () => {
         confirmDialog({
           title: 'Deactivate profile?',
@@ -381,12 +475,38 @@ async function loadProfiles(container) {
         }).then((ok) => {
           if (!ok) return;
           apiRequest('DELETE', '/api/profiles/' + encodeURIComponent(p.profile_id))
-            .then(() => loadProfiles(container))
-            .catch((err) => showToast(err.detail || 'Deactivation failed'));
+            .then(() => {
+              showToast(p.name + "'s profile deactivated", 'success');
+              loadProfiles(container);
+            })
+            .catch((err) => showToast((err && err.detail) || 'Deactivation failed', 'error'));
         });
       });
       actions.appendChild(deactivateBtn);
+    } else {
+      const reactivateBtn = el('button', { class: 'btn btn-sm btn-success', type: 'button', text: 'Reactivate' });
+      reactivateBtn.addEventListener('click', () => {
+        reactivateBtn.disabled = true;
+        apiRequest('POST', '/api/profiles/' + encodeURIComponent(p.profile_id) + '/reactivate')
+          .then(() => {
+            showToast(p.name + "'s profile reactivated", 'success');
+            loadProfiles(container);
+          })
+          .catch((err) => {
+            showToast((err && err.detail) || 'Reactivation failed', 'error');
+            reactivateBtn.disabled = false;
+          });
+      });
+      actions.appendChild(reactivateBtn);
     }
+
+    const incidentsBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Incidents' });
+    incidentsBtn.addEventListener('click', () => {
+      location.hash =
+        '#/safety?profileId=' + encodeURIComponent(p.profile_id) +
+        '&profileName=' + encodeURIComponent(p.name);
+    });
+    actions.appendChild(incidentsBtn);
 
     const exportBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Export Data' });
     exportBtn.addEventListener('click', () => exportProfile(p.profile_id, p.name));
@@ -399,7 +519,7 @@ async function loadProfiles(container) {
       confirmDialog({
         title: 'Delete all of ' + p.name + "'s data?",
         message:
-          "This withdraws your consent and permanently deletes " + p.name + "'s " +
+          'This withdraws your consent and permanently deletes ' + p.name + "'s " +
           'profile, conversations, safety records and learning history. It cannot ' +
           'be undone. Use Export Data first if you want a copy.',
         confirmText: 'Delete permanently',
@@ -415,20 +535,14 @@ async function loadProfiles(container) {
               res && res.chat_account_removed === false
                 ? p.name + "'s data was deleted. Their chat login is being removed by the administrator."
                 : p.name + "'s data was permanently deleted.",
+              'success'
             );
             loadProfiles(container);
           })
-          .catch((err) => showToast(err.detail || 'Deletion failed'));
+          .catch((err) => showToast((err && err.detail) || 'Deletion failed', 'error'));
       });
     });
     actions.appendChild(deleteBtn);
-
-    const incidentsBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Incidents' });
-    incidentsBtn.addEventListener('click', () => {
-      location.hash = '#/safety?profileId=' + encodeURIComponent(p.profile_id) +
-        '&profileName=' + encodeURIComponent(p.name);
-    });
-    actions.appendChild(incidentsBtn);
 
     const profileCard = el('div', { class: 'profile-card' + (p.is_active ? '' : ' inactive') }, [
       profileTop,
@@ -442,6 +556,6 @@ async function loadProfiles(container) {
   container.appendChild(cardGrid);
 }
 
-export async function render(container, params) {
+export async function render(container) {
   await loadProfiles(container);
 }

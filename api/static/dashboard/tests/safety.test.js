@@ -1,6 +1,36 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveSafetyState } from '../core/safety.js';
+import { deriveSafetyState, formatAlertFields } from '../core/safety.js';
+
+test('formatAlertFields reads canonical SafetyAlert fields', () => {
+  const f = formatAlertFields({
+    alert_type: 'self_harm',
+    severity: 'critical',
+    description: 'Urgent safety alert',
+    conversation_snippet: 'student message excerpt',
+    timestamp: '2026-09-01T12:00:00Z',
+  });
+  assert.equal(f.severity, 'critical');
+  assert.equal(f.isHigh, true);
+  assert.equal(f.title, 'self_harm');
+  assert.equal(f.detail, 'Urgent safety alert');
+  assert.equal(f.snippet, 'student message excerpt');
+  assert.equal(f.timestamp, '2026-09-01T12:00:00Z');
+});
+
+test('formatAlertFields treats major severity as high and falls back cleanly', () => {
+  const f = formatAlertFields({
+    incident_type: 'bullying',
+    severity: 'major',
+    message: 'Flagged bullying language',
+    created_at: '2026-09-01T13:00:00Z',
+  });
+  assert.equal(f.isHigh, true);
+  assert.equal(f.title, 'bullying');
+  assert.equal(f.detail, 'Flagged bullying language');
+  assert.equal(f.snippet, '');
+  assert.equal(f.timestamp, '2026-09-01T13:00:00Z');
+});
 
 test('empty inputs => clear', () => {
   const s = deriveSafetyState([], []);

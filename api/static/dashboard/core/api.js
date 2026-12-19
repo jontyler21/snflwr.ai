@@ -11,6 +11,15 @@ export function getCsrfToken() {
 
 const CSRF_METHODS = ['POST', 'PATCH', 'DELETE', 'PUT'];
 
+function formatApiDetail(detail) {
+  if (!detail) return null;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail.map((item) => (item && item.msg) || String(item)).join('; ');
+  }
+  return String(detail);
+}
+
 export function apiRequest(method, path, body) {
   const headers = {
     'Authorization': 'Bearer ' + (getToken() || ''),
@@ -29,7 +38,7 @@ export function apiRequest(method, path, body) {
     }
     if (!resp.ok) {
       return resp.json().then(
-        (d) => { throw { status: resp.status, detail: d && d.detail }; },
+        (d) => { throw { status: resp.status, detail: formatApiDetail(d && d.detail) }; },
         () => { throw { status: resp.status, detail: null }; }
       );
     }

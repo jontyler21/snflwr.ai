@@ -1,15 +1,11 @@
 // components/safetySetup.js
 //
 // The "your child is now protected" moment. Shown immediately after a child
-// profile is created (views/children.js), this guided step closes the two
-// real launch blockers it stands in for:
-//   1. confirms WHERE crisis alerts reach the parent (the notification email), and
+// profile is created (views/children.js) or when completing COPPA consent from
+// Overview / Children cards. Closes two real launch steps:
+//   1. confirms WHERE crisis alerts reach the parent (live stored notification_email), and
 //   2. for under-13 children, kicks off verifiable parental consent (COPPA) via
 //      POST /api/parental-consent/request — the real email flow, not a checkbox.
-//
-// Tone: calm, reassuring, transparent. It uses the dashboard's semantic safety
-// palette on purpose — crisis-red and attention-amber to be honest about what
-// triggers an alert, safe-green to confirm protection is in place.
 //
 // No innerHTML / raw html anywhere — everything is built with the el() helper
 // and safe DOM construction, matching this codebase's strict XSS posture.
@@ -20,8 +16,6 @@ import { getEmail } from '../core/session.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-// What a parent will actually be alerted about — shown verbatim so there are no
-// surprises. Each maps to a severity in the safety pipeline.
 const ALERT_TRIGGERS = [
   { sev: 'crisis', label: 'Self-harm or crisis', note: 'You are notified immediately, with 988 resources.' },
   { sev: 'attention', label: 'Bullying or violence', note: 'Flagged for your review on the dashboard.' },
@@ -35,7 +29,6 @@ export function maskEmail(email) {
   return `${head}${'•'.repeat(Math.max(1, user.length - 2))}@${domain}`;
 }
 
-// --- safe SVG builders (return real DOM nodes, never strings) ---------------
 function svg(viewBox, className) {
   const node = document.createElementNS(SVG_NS, 'svg');
   node.setAttribute('viewBox', viewBox);
@@ -64,8 +57,10 @@ function shieldSvg() {
 function mailIcon() {
   const s = svg('0 0 24 24', 'sfx-ic');
   const r = document.createElementNS(SVG_NS, 'rect');
-  Object.entries({ x: '3', y: '5', width: '18', height: '14', rx: '2.5',
-    stroke: 'currentColor', 'stroke-width': '1.7' }).forEach(([k, v]) => r.setAttribute(k, v));
+  Object.entries({
+    x: '3', y: '5', width: '18', height: '14', rx: '2.5',
+    stroke: 'currentColor', 'stroke-width': '1.7',
+  }).forEach(([k, v]) => r.setAttribute(k, v));
   s.appendChild(r);
   s.appendChild(path('m4 7 8 6 8-6', { stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'round' }));
   return s;
@@ -79,17 +74,23 @@ function checkIcon() {
 }
 
 /**
- * Show the post-creation safety-notification setup step.
+ * Show the safety-notification and COPPA consent setup modal.
  * @param {object} opts
- * @param {object} opts.profile  the create-profile response (to_dict + age_verification)
+ * @param {object} opts.profile  the create-profile response or profile object
  * @param {function} opts.onDone called when the parent finishes the step
  */
 export function showSafetySetup({ profile, onDone }) {
+  const previouslyFocused = document.activeElement;
   const av = (profile && profile.age_verification) || {};
-  const childName = profile.name || 'your child';
-  const profileId = profile.profile_id;
-  const underThirteen = !!av.is_under_13 || !!av.requires_consent;
-  const email = getEmail();
+  const childName = (profile && profile.name) || 'your child';
+  const profileId = profile && profile.profile_id;
+  const childAge = av.age != null ? av.age : (profile && profile.age);
+  const underThirteen =
+    !!av.is_under_13 ||
+    !!av.requires_consent ||
+    (typeof childAge === 'number' && childAge < 13 && !profile.parental_consent_verified);
+
+  let activeEmail = getEmail() || '';
 
   const overlay = el('div', { class: 'modal-overlay sfx-overlay' });
   const modal = el('div', {
@@ -99,44 +100,75 @@ export function showSafetySetup({ profile, onDone }) {
     'aria-labelledby': 'sfx-title',
   });
 
+  function trapTab(e) {
+    if (e.key !== 'Tab') return;
+    const focusables = Array.from(
+      modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')
+    );
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
   const close = (completed) => {
     document.removeEventListener('keydown', onKey);
     overlay.remove();
+    if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+      previouslyFocused.focus();
+    }
     if (completed && typeof onDone === 'function') onDone();
   };
-  const onKey = (e) => { if (e.key === 'Escape') close(true); };
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close(true);
+    } else {
+      trapTab(e);
+    }
+  };
   document.addEventListener('keydown', onKey);
 
-  // ---- Hero: the reassuring confirmation -----------------------------------
+  // ---- Hero ----------------------------------------------------------------
   const hero = el('div', { class: 'sfx-hero' });
   const badge = el('div', { class: 'sfx-shield' });
   badge.appendChild(shieldSvg());
   hero.appendChild(badge);
-  hero.appendChild(el('p', { class: 'sfx-eyebrow', text: 'Profile created' }));
+  hero.appendChild(el('p', {
+    class: 'sfx-eyebrow',
+    text: profile && profile.age_verification ? 'Profile created' : 'Parental consent & alerts',
+  }));
   hero.appendChild(el('h3', { id: 'sfx-title', class: 'sfx-title', text: `${childName} is protected` }));
   hero.appendChild(el('p', {
     class: 'sfx-sub',
-    text: 'Every message is checked by the safety pipeline. Set up where we reach you if something needs your attention.',
+    text: 'Every message is checked by the safety pipeline. Confirm where we reach you if something needs your attention.',
   }));
   modal.appendChild(hero);
 
   const body = el('div', { class: 'sfx-body' });
 
-  // ---- Row 1: notification email -------------------------------------------
+  // ---- Row 1: notification email (live-updated from /api/auth/account) -----
   const emailRow = el('div', { class: 'sfx-row', 'data-reveal': '1' });
   const emailIcon = el('div', { class: 'sfx-row-icon sfx-ic-safe' });
   emailIcon.appendChild(mailIcon());
   emailRow.appendChild(emailIcon);
   const emailMain = el('div', { class: 'sfx-row-main' });
   emailMain.appendChild(el('div', { class: 'sfx-row-title', text: 'Alerts reach you here' }));
-  emailMain.appendChild(el('div', {
+  const emailNoteEl = el('div', {
     class: 'sfx-row-note',
-    text: email ? maskEmail(email) : 'No email on file — add one in Settings.',
-  }));
+    text: activeEmail ? maskEmail(activeEmail) : 'No email on file — add one in Settings.',
+  });
+  emailMain.appendChild(emailNoteEl);
   emailRow.appendChild(emailMain);
   body.appendChild(emailRow);
 
-  // ---- Row 2: transparency — what we alert about ---------------------------
+  // ---- Row 2: transparency -------------------------------------------------
   const triggers = el('div', { class: 'sfx-triggers', 'data-reveal': '2' });
   triggers.appendChild(el('div', { class: 'sfx-triggers-head', text: "What we'll tell you about" }));
   ALERT_TRIGGERS.forEach((t) => {
@@ -151,15 +183,15 @@ export function showSafetySetup({ profile, onDone }) {
   body.appendChild(triggers);
 
   // ---- Row 3: COPPA consent (under-13 only) --------------------------------
+  let consentNoteEl = null;
   if (underThirteen) {
     const consent = el('div', { class: 'sfx-consent', 'data-reveal': '3' });
     consent.appendChild(el('div', { class: 'sfx-consent-head', text: 'One more step — parental consent' }));
-    consent.appendChild(el('div', {
+    consentNoteEl = el('div', {
       class: 'sfx-consent-note',
-      text: `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. We'll email a one-tap confirmation link${email ? ' to ' + maskEmail(email) : ''}.`,
-    }));
-    // Informed consent: link the official FTC explanation of COPPA (we link the
-    // authoritative source rather than hosting our own copy, which would go stale).
+      text: `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. We'll email a one-tap confirmation link${activeEmail ? ' to ' + maskEmail(activeEmail) : ''}.`,
+    });
+    consent.appendChild(consentNoteEl);
     const learn = el('div', { class: 'sfx-legal' });
     learn.appendChild(el('a', {
       class: 'sfx-legal-link',
@@ -170,24 +202,31 @@ export function showSafetySetup({ profile, onDone }) {
     }));
     consent.appendChild(learn);
     const statusEl = el('div', { class: 'sfx-consent-status', role: 'status' });
-    const sendBtn = el('button', { class: 'btn-primary sfx-consent-btn', type: 'button', text: 'Send consent request' });
+    const sendBtn = el('button', { class: 'btn btn-primary sfx-consent-btn', type: 'button', text: 'Send consent request' });
     sendBtn.addEventListener('click', () => {
+      if (!activeEmail) {
+        statusEl.className = 'sfx-consent-status is-err';
+        statusEl.replaceChildren(el('span', {
+          text: 'No notification email on file — add one in Settings first.',
+        }));
+        return;
+      }
       sendBtn.disabled = true;
       sendBtn.textContent = 'Sending…';
       statusEl.className = 'sfx-consent-status';
       statusEl.replaceChildren();
       apiRequest('POST', '/api/parental-consent/request', {
         profile_id: profileId,
-        parent_email: email,
+        parent_email: activeEmail,
         child_name: childName,
-        child_age: av.age || profile.age,
+        child_age: childAge,
       })
         .then(() => {
           consent.classList.add('is-sent');
           statusEl.className = 'sfx-consent-status is-ok';
           statusEl.replaceChildren(
             checkIcon(),
-            el('span', { text: `Sent. Check your inbox to activate ${childName}.` }),
+            el('span', { text: `Sent to ${maskEmail(activeEmail)}. Check your inbox to activate ${childName}.` }),
           );
           sendBtn.textContent = 'Resend';
           sendBtn.disabled = false;
@@ -207,12 +246,27 @@ export function showSafetySetup({ profile, onDone }) {
     body.appendChild(consent);
   }
 
+  // Pull stored notification_email from server so email changes in Settings are honored.
+  apiRequest('GET', '/api/auth/account')
+    .then((acct) => {
+      const stored = acct && (acct.notification_email || acct.sign_in_email);
+      if (stored && stored !== activeEmail) {
+        activeEmail = stored;
+        emailNoteEl.textContent = maskEmail(activeEmail);
+        if (consentNoteEl) {
+          consentNoteEl.textContent =
+            `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. We'll email a one-tap confirmation link to ${maskEmail(activeEmail)}.`;
+        }
+      }
+    })
+    .catch(() => { /* keep session fallback */ });
+
   modal.appendChild(body);
 
   // ---- Footer --------------------------------------------------------------
   const footer = el('div', { class: 'sfx-footer' });
   const doneBtn = el('button', {
-    class: 'btn-primary sfx-done',
+    class: 'btn btn-primary sfx-done',
     type: 'button',
     text: underThirteen ? 'Done — I’ll confirm by email' : "Done — we're set",
   });

@@ -1,11 +1,10 @@
 // app.js — Dashboard entry point
 // Boots on DOMContentLoaded; owns auth guard, router, nav shell, and view dispatch.
-// No exports (entry point only).
 
 import { setUnauthorizedHandler, apiRequest } from './core/api.js';
 import { isAuthenticated, clearSession, getEmail } from './core/session.js';
 import { parseRoute } from './core/router.js';
-import { renderNav } from './components/nav.js';
+import { renderNav, setNavActive, setNavSafetyBadge } from './components/nav.js';
 import { renderDisclosureFooter } from './components/disclosures.js';
 import { el } from './core/dom.js';
 
@@ -24,19 +23,24 @@ const VIEW_MAP = {
   settings: renderSettings,
 };
 
+let navMounted = false;
+let mainEl = null;
+let currentNavWrapper = null;
+
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
-// Best-effort logout: POST to server, then clear local session and show login.
 function logout() {
   apiRequest('POST', '/api/auth/logout').catch(() => {});
   clearSession();
   navMounted = false;
   mainEl = null;
   currentNavWrapper = null;
+  // Clear hash so signing back in to #/overview always triggers a clean transition.
+  if (location.hash) {
+    history.replaceState(null, '', location.pathname + location.search);
+  }
   showLogin();
 }
-
-// ── Login ─────────────────────────────────────────────────────────────────────
 
 function showLogin() {
   const appEl = document.getElementById('app');
@@ -48,14 +52,13 @@ function showLogin() {
 // ── Navigation ────────────────────────────────────────────────────────────────
 
 function onNavigate(view) {
-  location.hash = '#/' + view;
+  const target = '#/' + view;
+  if (location.hash === target) {
+    handleRoute();
+  } else {
+    location.hash = target;
+  }
 }
-
-// ── Shell (layout) ────────────────────────────────────────────────────────────
-
-let navMounted = false;
-let mainEl = null;
-let currentNavWrapper = null;
 
 function appendSidebarFooter(sidebar) {
   const sidebarFooter = el('div', { class: 'sidebar-footer' }, [
@@ -71,19 +74,27 @@ function mountShell(initialView) {
   if (!appEl) return;
   appEl.textContent = '';
 
+  const skipLink = el('a', {
+    class: 'skip-link',
+    href: '#main-content',
+    text: 'Skip to main content',
+  });
+  appEl.appendChild(skipLink);
+
   const layout = el('div', { class: 'layout' });
 
   currentNavWrapper = renderNav(initialView, onNavigate);
   layout.appendChild(currentNavWrapper);
 
-  mainEl = el('main', { class: 'main', id: 'main-content' });
-  layout.appendChild(mainEl);
+  // Main column holds the routed content and the persistent disclosure footer
+  // so desktop layout never pushes the footer outside the main pane.
+  const mainCol = el('div', { class: 'main-column' });
+  mainEl = el('main', { class: 'main', id: 'main-content', tabindex: '-1' });
+  mainCol.appendChild(mainEl);
+  mainCol.appendChild(renderDisclosureFooter());
+  layout.appendChild(mainCol);
 
   appEl.appendChild(layout);
-
-  // Persistent disclosure footer (AI-generated content + crisis resources).
-  // Lives at the page level so route changes (which only touch main) keep it.
-  appEl.appendChild(renderDisclosureFooter());
 
   const sidebar = layout.querySelector('.sidebar');
   if (sidebar) appendSidebarFooter(sidebar);
@@ -92,18 +103,8 @@ function mountShell(initialView) {
 }
 
 function updateNav(view) {
-  if (!currentNavWrapper) return;
-  const layout = currentNavWrapper.parentElement;
-  if (!layout) return;
-
-  const newNav = renderNav(view, onNavigate);
-  layout.replaceChild(newNav, currentNavWrapper);
-  currentNavWrapper = newNav;
-
-  const sidebar = layout.querySelector('.sidebar');
-  if (sidebar && !sidebar.querySelector('.sidebar-footer')) {
-    appendSidebarFooter(sidebar);
-  }
+  // Update active class and aria-current IN PLACE so keyboard focus is preserved.
+  setNavActive(currentNavWrapper, view);
 }
 
 // ── Route handler ─────────────────────────────────────────────────────────────
@@ -139,7 +140,11 @@ async function handleRoute() {
   } catch (err) {
     mainEl.textContent = '';
     mainEl.appendChild(
-      el('div', { class: 'msg-error', text: 'Failed to load view: ' + (err.message || String(err)) })
+      el('div', {
+        class: 'msg-error',
+        role: 'alert',
+        text: 'Failed to load view: ' + (err.message || String(err)),
+      })
     );
   }
 }
@@ -149,10 +154,27 @@ async function handleRoute() {
 document.addEventListener('DOMContentLoaded', () => {
   setUnauthorizedHandler(logout);
 
-  // The settings view dispatches 'sf:logout' (bubbles) when the user clicks Sign Out.
   document.addEventListener('sf:logout', (e) => {
     e.stopPropagation();
     logout();
+  });
+
+  // Fired by views/login.js after setSession() — guarantees transition even if
+  // location.hash was already '#/overview'.
+  document.addEventListener('sf:login', (e) => {
+    e.stopPropagation();
+    if (location.hash === '#/overview') {
+      handleRoute();
+    } else {
+      location.hash = '#/overview';
+    }
+  });
+
+  // Views update the live pending-alerts count in the sidebar/mobile nav.
+  document.addEventListener('sf:alerts-count', (e) => {
+    if (e && e.detail && typeof e.detail.count === 'number') {
+      setNavSafetyBadge(currentNavWrapper, e.detail.count);
+    }
   });
 
   window.addEventListener('hashchange', handleRoute);

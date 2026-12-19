@@ -2,11 +2,12 @@
 
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
-import { deriveSafetyState } from '../core/safety.js';
+import { deriveSafetyState, formatAlertFields } from '../core/safety.js';
 import { el } from '../core/dom.js';
 import { renderBanner } from '../components/banner.js';
 import { skeleton } from '../components/skeleton.js';
 import { emptyState } from '../components/emptyState.js';
+import { showToast } from '../components/toast.js';
 
 function formatTime(iso) {
   if (!iso) return '—';
@@ -16,8 +17,16 @@ function formatTime(iso) {
   } catch (_) { return String(iso); }
 }
 
-// Render the alerts list sub-view
-function renderAlerts(container, alerts, profiles) {
+function errorCard(message, onRetry) {
+  const retryBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Retry' });
+  retryBtn.addEventListener('click', onRetry);
+  return el('div', { class: 'error-card', role: 'alert' }, [
+    el('div', { class: 'error-card__text', text: message }),
+    retryBtn,
+  ]);
+}
+
+function renderAlerts(container, alerts, profiles, onAlertAcknowledged) {
   container.textContent = '';
 
   if (alerts.length === 0) {
@@ -28,21 +37,25 @@ function renderAlerts(container, alerts, profiles) {
   }
 
   alerts.forEach((al) => {
-    const profileName = profiles.find((p) => p.profile_id === al.profile_id);
-    const pname = profileName ? profileName.name : 'Unknown';
+    const profileObj = profiles.find((p) => p.profile_id === al.profile_id);
+    const pname = profileObj ? profileObj.name : 'Child';
     const alertId = al.alert_id || al.id || '';
-    const severity = al.severity || 'medium';
-    const sevClass = (severity === 'high' || severity === 'critical') ? ' severity-high' : '';
+    const f = formatAlertFields(al);
+    const sevClass = f.isHigh ? ' severity-high' : '';
 
     const typeEl = el('div', { class: 'alert-type' }, [
-      document.createTextNode(al.alert_type || al.incident_type || 'Alert'),
-      el('span', { class: 'badge badge-severity-' + severity, text: severity }),
+      document.createTextNode(f.title + ' '),
+      el('span', { class: 'badge badge-severity-' + f.severity, text: f.severity }),
     ]);
     const detailEl = el('div', { class: 'alert-detail' }, [
       el('strong', { text: pname }),
-      document.createTextNode(': ' + (al.message || al.content_snippet || 'No details')),
+      document.createTextNode(': ' + f.detail),
     ]);
-    const timeEl = el('div', { class: 'alert-time', text: formatTime(al.created_at || al.timestamp) });
+    const contentNodes = [typeEl, detailEl];
+    if (f.snippet) {
+      contentNodes.push(el('div', { class: 'alert-snippet', text: '“' + f.snippet + '”' }));
+    }
+    contentNodes.push(el('div', { class: 'alert-time', text: formatTime(f.timestamp) }));
 
     const ackBtn = el('button', {
       class: 'btn btn-sm btn-outline',
@@ -52,123 +65,247 @@ function renderAlerts(container, alerts, profiles) {
 
     ackBtn.addEventListener('click', () => {
       ackBtn.disabled = true;
-      ackBtn.textContent = '...';
+      ackBtn.textContent = 'Saving…';
       apiRequest('POST', '/api/safety/alerts/' + encodeURIComponent(alertId) + '/acknowledge')
         .then(() => {
-          const alertCard = ackBtn.closest('.alert-card');
-          if (alertCard) alertCard.remove();
-          // Re-check if empty
-          if (container.querySelectorAll('.alert-card').length === 0) {
-            container.textContent = '';
-            container.appendChild(
-              emptyState({ icon: 'allClear', text: 'No pending safety alerts. Everything looks good!' })
-            );
-          }
+          showToast('Alert acknowledged', 'success');
+          if (typeof onAlertAcknowledged === 'function') onAlertAcknowledged(alertId);
         })
-        .catch(() => {
+        .catch((err) => {
+          showToast((err && (err.detail || err.message)) || 'Could not acknowledge alert', 'error');
           ackBtn.disabled = false;
           ackBtn.textContent = 'Acknowledge';
         });
     });
 
-    const alertContent = el('div', { class: 'alert-content' }, [typeEl, detailEl, timeEl]);
+    const alertContent = el('div', { class: 'alert-content' }, contentNodes);
     const alertCard = el('div', { class: 'alert-card' + sevClass }, [alertContent, ackBtn]);
     container.appendChild(alertCard);
   });
 }
 
-// Render per-child incidents sub-view
 function renderIncidents(container, profileId, profileName) {
   container.textContent = '';
 
   const header = el('div', { class: 'page-header' }, [
     el('h2', { text: 'Safety Incidents: ' + profileName }),
-    el('p', { text: 'History of flagged content for this child' }),
+    el('p', { id: 'incidents-summary', text: 'History of flagged content for this child' }),
   ]);
 
+  const headerActions = el('div', { class: 'header-actions' });
   const backBtn = el('button', { class: 'btn btn-outline', type: 'button', text: '← Back to Alerts' });
-  header.appendChild(backBtn);
-  container.appendChild(header);
-
-  const loadingEl = el('div', { class: 'loading' }, [
-    el('span', { class: 'spinner' }),
-    document.createTextNode(' Loading incidents...'),
-  ]);
-  container.appendChild(loadingEl);
-
   backBtn.addEventListener('click', () => {
-    // Navigate back to the alerts view via the router (drops the profileId
-    // param). app.js's hashchange handler re-renders into the correct <main>
-    // element — calling render() here directly clobbered the layout shell.
     location.hash = '#/safety';
   });
+  headerActions.appendChild(backBtn);
+  header.appendChild(headerActions);
+  container.appendChild(header);
 
-  apiRequest('GET', '/api/safety/incidents/' + encodeURIComponent(profileId) + '?days=30')
-    .then((data) => {
-      loadingEl.remove();
-      const incidents = (data && data.incidents) || [];
-      const count = el('p', { text: incidents.length + ' incident(s) found' });
-      header.querySelector('p').replaceWith(count);
+  let selectedDays = 30;
+  let selectedSeverity = 'all';
+  let loadedIncidents = [];
 
-      if (incidents.length === 0) {
-        container.appendChild(
-          emptyState({ icon: 'allClear', text: 'No safety incidents recorded for this child.' })
-        );
-        return;
+  // Filter controls: time range + severity filter
+  const filtersBar = el('div', { class: 'incident-filters' });
+  const dayGroup = el('div', { class: 'day-selector' });
+  [7, 30, 90].forEach((d) => {
+    const btn = el('button', { type: 'button', text: d + ' days' });
+    if (d === selectedDays) btn.classList.add('active');
+    btn.addEventListener('click', () => {
+      dayGroup.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      selectedDays = d;
+      fetchIncidents();
+    });
+    dayGroup.appendChild(btn);
+  });
+
+  const sevGroup = el('div', { class: 'day-selector' });
+  [
+    { v: 'all', l: 'All severities' },
+    { v: 'critical', l: 'Critical' },
+    { v: 'major', l: 'Major' },
+    { v: 'minor', l: 'Minor' },
+  ].forEach(({ v, l }) => {
+    const btn = el('button', { type: 'button', text: l });
+    if (v === selectedSeverity) btn.classList.add('active');
+    btn.addEventListener('click', () => {
+      sevGroup.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      selectedSeverity = v;
+      drawTable();
+    });
+    sevGroup.appendChild(btn);
+  });
+
+  filtersBar.appendChild(dayGroup);
+  filtersBar.appendChild(sevGroup);
+  container.appendChild(filtersBar);
+
+  const bodyArea = el('div', { class: 'incidents-body' });
+  container.appendChild(bodyArea);
+
+  function drawTable() {
+    bodyArea.textContent = '';
+    const filtered =
+      selectedSeverity === 'all'
+        ? loadedIncidents
+        : loadedIncidents.filter((inc) => String(inc.severity || '').toLowerCase() === selectedSeverity);
+
+    const summaryEl = document.getElementById('incidents-summary');
+    if (summaryEl) {
+      summaryEl.textContent =
+        filtered.length + ' incident(s) in the last ' + selectedDays + ' days' +
+        (selectedSeverity !== 'all' ? ' (' + selectedSeverity + ')' : '');
+    }
+
+    if (filtered.length === 0) {
+      bodyArea.appendChild(
+        emptyState({ icon: 'allClear', text: 'No safety incidents match these filters.' })
+      );
+      return;
+    }
+
+    const tableWrap = el('div', { class: 'table-wrap' });
+    const table = document.createElement('table');
+    const thead = document.createElement('thead');
+    const headerRow = document.createElement('tr');
+    ['Time', 'Type', 'Severity', 'Content', 'Status', 'Actions'].forEach((h) => {
+      const th = document.createElement('th');
+      th.textContent = h;
+      headerRow.appendChild(th);
+    });
+    thead.appendChild(headerRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    filtered.forEach((inc) => {
+      const tr = document.createElement('tr');
+      const severity = String(inc.severity || 'medium').toLowerCase();
+      const isResolved = Boolean(inc.resolved || inc.is_resolved || inc.resolved_at);
+      const snippet = inc.content_snippet || inc.content || '—';
+      const incType = inc.incident_type || inc.type || '—';
+
+      const tdTime = document.createElement('td');
+      tdTime.textContent = formatTime(inc.created_at || inc.timestamp);
+      const tdType = document.createElement('td');
+      tdType.textContent = incType;
+      const tdSev = document.createElement('td');
+      tdSev.appendChild(el('span', { class: 'badge badge-severity-' + severity, text: severity }));
+      const tdContent = document.createElement('td');
+      tdContent.textContent = snippet;
+      const tdStatus = document.createElement('td');
+      tdStatus.appendChild(
+        el('span', {
+          class: isResolved ? 'badge badge-active' : 'badge badge-severity-major',
+          text: isResolved ? 'Resolved' : 'Open',
+        })
+      );
+
+      const tdActions = document.createElement('td');
+      const actRow = el('div', { class: 'table-actions' });
+
+      if (!isResolved && inc.incident_id != null) {
+        const resolveBtn = el('button', {
+          class: 'btn btn-sm btn-outline',
+          type: 'button',
+          text: 'Resolve',
+        });
+        resolveBtn.addEventListener('click', () => {
+          resolveBtn.disabled = true;
+          resolveBtn.textContent = 'Saving…';
+          apiRequest('POST', '/api/safety/incidents/' + encodeURIComponent(inc.incident_id) + '/resolve', {
+            resolution_notes: 'Reviewed by parent',
+          })
+            .then(() => {
+              inc.resolved = true;
+              showToast('Incident marked as resolved', 'success');
+              drawTable();
+            })
+            .catch((err) => {
+              showToast((err && (err.detail || err.message)) || 'Could not resolve incident', 'error');
+              resolveBtn.disabled = false;
+              resolveBtn.textContent = 'Resolve';
+            });
+        });
+        actRow.appendChild(resolveBtn);
       }
 
-      const tableWrap = el('div', { class: 'table-wrap' });
-      const table = document.createElement('table');
-      const thead = document.createElement('thead');
-      const headerRow = document.createElement('tr');
-      ['Time', 'Type', 'Severity', 'Content'].forEach((h) => {
-        const th = document.createElement('th');
-        th.textContent = h;
-        headerRow.appendChild(th);
+      const fpBtn = el('button', {
+        class: 'btn btn-sm btn-outline',
+        type: 'button',
+        text: 'False Positive',
       });
-      thead.appendChild(headerRow);
-      table.appendChild(thead);
-
-      const tbody = document.createElement('tbody');
-      incidents.forEach((inc) => {
-        const tr = document.createElement('tr');
-        const severity = inc.severity || 'medium';
-
-        const tdTime = document.createElement('td');
-        tdTime.textContent = formatTime(inc.created_at || inc.timestamp);
-        const tdType = document.createElement('td');
-        tdType.textContent = inc.incident_type || inc.type || '—';
-        const tdSev = document.createElement('td');
-        tdSev.appendChild(el('span', { class: 'badge badge-severity-' + severity, text: severity }));
-        const tdContent = document.createElement('td');
-        tdContent.textContent = inc.content_snippet || inc.content || '—';
-
-        tr.appendChild(tdTime);
-        tr.appendChild(tdType);
-        tr.appendChild(tdSev);
-        tr.appendChild(tdContent);
-        tbody.appendChild(tr);
+      fpBtn.addEventListener('click', () => {
+        fpBtn.disabled = true;
+        fpBtn.textContent = 'Reporting…';
+        apiRequest('POST', '/api/safety/false-positive', {
+          profile_id: profileId,
+          message_text: snippet,
+          block_reason: incType,
+          triggered_keywords: [],
+          educator_note: 'Reported from Parent Dashboard',
+        })
+          .then(() => {
+            showToast('False positive report submitted', 'success');
+            fpBtn.textContent = 'Reported';
+          })
+          .catch((err) => {
+            showToast((err && (err.detail || err.message)) || 'Could not submit report', 'error');
+            fpBtn.disabled = false;
+            fpBtn.textContent = 'False Positive';
+          });
       });
-      table.appendChild(tbody);
-      tableWrap.appendChild(table);
-      container.appendChild(tableWrap);
-    })
-    .catch((err) => {
-      loadingEl.remove();
-      container.appendChild(
-        el('div', { class: 'msg-error', text: 'Failed to load incidents: ' + (err.detail || err.message || String(err)) })
-      );
+      actRow.appendChild(fpBtn);
+
+      tdActions.appendChild(actRow);
+      tr.appendChild(tdTime);
+      tr.appendChild(tdType);
+      tr.appendChild(tdSev);
+      tr.appendChild(tdContent);
+      tr.appendChild(tdStatus);
+      tr.appendChild(tdActions);
+      tbody.appendChild(tr);
     });
+
+    table.appendChild(tbody);
+    tableWrap.appendChild(table);
+    bodyArea.appendChild(tableWrap);
+  }
+
+  function fetchIncidents() {
+    bodyArea.textContent = '';
+    bodyArea.appendChild(
+      el('div', { class: 'loading' }, [
+        el('span', { class: 'spinner' }),
+        document.createTextNode(' Loading incidents...'),
+      ])
+    );
+
+    apiRequest('GET', '/api/safety/incidents/' + encodeURIComponent(profileId) + '?days=' + selectedDays)
+      .then((data) => {
+        loadedIncidents = (data && data.incidents) || [];
+        drawTable();
+      })
+      .catch((err) => {
+        bodyArea.textContent = '';
+        bodyArea.appendChild(
+          errorCard(
+            'Failed to load incidents: ' + ((err && (err.detail || err.message)) || String(err)),
+            fetchIncidents
+          )
+        );
+      });
+  }
+
+  fetchIncidents();
 }
 
 export async function render(container, params) {
   container.textContent = '';
 
-  // If a profileId param is provided, show incidents sub-view
   if (params && params.profileId) {
-    const profileId = params.profileId;
-    const profileName = params.profileName || 'Child';
-    renderIncidents(container, profileId, profileName);
+    renderIncidents(container, params.profileId, params.profileName || 'Child');
     return;
   }
 
@@ -178,35 +315,37 @@ export async function render(container, params) {
   ]);
   container.appendChild(header);
 
-  // Skeletons while loading
   for (let i = 0; i < 3; i++) container.appendChild(skeleton('card'));
 
   const parentId = getParentId();
   let alerts = [];
   let profiles = [];
   let allIncidents = [];
+  let profilesError = null;
+  let alertsError = null;
 
   try {
-    const profileData = await apiRequest('GET', '/api/profiles/parent/' + encodeURIComponent(parentId));
+    const profileData = await apiRequest(
+      'GET',
+      '/api/profiles/parent/' + encodeURIComponent(parentId) + '?include_inactive=true'
+    );
     profiles = (profileData && profileData.profiles) || [];
-  } catch (_) {
-    profiles = [];
+  } catch (err) {
+    profilesError = (err && (err.detail || err.message)) || 'Could not load child profiles.';
   }
 
   try {
     const alertData = await apiRequest('GET', '/api/safety/alerts/' + encodeURIComponent(parentId));
     alerts = (alertData && alertData.alerts) || [];
-  } catch (_) {
-    alerts = [];
+  } catch (err) {
+    alertsError = (err && (err.detail || err.message)) || 'Could not load safety alerts.';
   }
 
-  // Fetch incidents per child for banner state
-  if (profiles.length > 0) {
+  if (profiles.length > 0 && !alertsError) {
     const results = await Promise.allSettled(
       profiles.map((p) =>
         apiRequest('GET', '/api/safety/incidents/' + encodeURIComponent(p.profile_id) + '?days=30')
           .then((d) => (d && d.incidents) || [])
-          .catch(() => [])
       )
     );
     results.forEach((r) => {
@@ -214,27 +353,53 @@ export async function render(container, params) {
     });
   }
 
-  // Remove skeletons
+  if (!alertsError) {
+    window.dispatchEvent(new CustomEvent('sf:alerts-count', { detail: { count: alerts.length } }));
+  }
+
   container.textContent = '';
   container.appendChild(header);
 
-  // Banner
-  const safetyState = deriveSafetyState(alerts, allIncidents);
-  container.appendChild(renderBanner(safetyState));
+  const bannerSlot = el('div', { class: 'safety-banner-slot' });
+  container.appendChild(bannerSlot);
 
-  // Alerts list
+  function updateBanner() {
+    bannerSlot.textContent = '';
+    if (alertsError) {
+      bannerSlot.appendChild(
+        errorCard('Safety alerts unavailable: ' + alertsError, () => render(container, params))
+      );
+    } else {
+      bannerSlot.appendChild(renderBanner(deriveSafetyState(alerts, allIncidents)));
+    }
+  }
+  updateBanner();
+
+  if (profilesError) {
+    container.appendChild(
+      errorCard('Could not load profiles: ' + profilesError, () => render(container, params))
+    );
+  }
+
   const alertsSection = el('div', { class: 'alerts-list' });
-  renderAlerts(alertsSection, alerts, profiles);
+  if (!alertsError) {
+    const handleAcknowledged = (ackedId) => {
+      alerts = alerts.filter((a) => String(a.alert_id || a.id) !== String(ackedId));
+      window.dispatchEvent(new CustomEvent('sf:alerts-count', { detail: { count: alerts.length } }));
+      updateBanner();
+      renderAlerts(alertsSection, alerts, profiles, handleAcknowledged);
+    };
+    renderAlerts(alertsSection, alerts, profiles, handleAcknowledged);
+  }
   container.appendChild(alertsSection);
 
-  // Per-child incident links
   if (profiles.length > 0) {
     const linksBody = el('div', { class: 'profile-incident-links' });
     profiles.forEach((p) => {
       const btn = el('button', { class: 'btn btn-outline', type: 'button', text: p.name });
       btn.addEventListener('click', () => {
-        // Navigate to incidents sub-view for this child
-        location.hash = '#/safety?profileId=' + encodeURIComponent(p.profile_id) +
+        location.hash =
+          '#/safety?profileId=' + encodeURIComponent(p.profile_id) +
           '&profileName=' + encodeURIComponent(p.name);
       });
       linksBody.appendChild(btn);
@@ -242,8 +407,7 @@ export async function render(container, params) {
 
     const incidentCard = document.createElement('div');
     incidentCard.className = 'card';
-    const cardHeader = el('div', { class: 'card-header' }, [el('h3', { text: 'View Incidents by Child' })]);
-    incidentCard.appendChild(cardHeader);
+    incidentCard.appendChild(el('div', { class: 'card-header' }, [el('h3', { text: 'View Incidents by Child' })]));
     incidentCard.appendChild(linksBody);
     container.appendChild(incidentCard);
   }

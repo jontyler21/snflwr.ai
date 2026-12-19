@@ -1,101 +1,451 @@
-// views/login.js — Login view
-// Does NOT use apiRequest (no token yet); calls fetch('/api/auth/login') directly.
+// views/login.js — Auth entry view (First-Run Setup, Sign In, Create Account, Forgot Password)
+// Does NOT use apiRequest (no token yet); calls public auth/setup endpoints directly.
 
 import { setSession } from '../core/session.js';
 import { el } from '../core/dom.js';
+
+function statusBox(kind, text) {
+  const cls = kind === 'success' ? 'msg-success' : kind === 'error' ? 'msg-error' : 'msg-info';
+  return el('div', { class: cls, role: kind === 'error' ? 'alert' : 'status', text });
+}
+
+function formatDetail(detail, fallback) {
+  if (!detail) return fallback;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    const msgs = detail.map((item) => (item && item.msg) || String(item)).filter(Boolean);
+    if (msgs.length) return msgs.join('; ');
+  }
+  return fallback;
+}
+
+function inputGroup({ id, label, type = 'text', autocomplete, placeholder, hint, required = true }) {
+  const group = el('div', { class: 'form-group' });
+  group.appendChild(el('label', { for: id, text: label }));
+  const input = document.createElement('input');
+  input.type = type;
+  input.id = id;
+  if (required) input.required = true;
+  if (autocomplete) input.autocomplete = autocomplete;
+  if (placeholder) input.placeholder = placeholder;
+  group.appendChild(input);
+  if (hint) group.appendChild(el('div', { class: 'hint', text: hint }));
+  return { group, input };
+}
+
+function completeLogin(data, emailOrUser) {
+  const parentId =
+    (data && data.session && data.session.parent_id) ||
+    (data && (data.parent_id || data.user_id)) ||
+    '';
+  setSession({
+    token: data.token,
+    parentId,
+    email: (data && data.session && data.session.email) || emailOrUser,
+  });
+  document.dispatchEvent(new CustomEvent('sf:login', { bubbles: true }));
+}
 
 export function render(container) {
   container.textContent = '';
 
   const page = el('div', { class: 'login-page' });
-
   const loginCard = el('div', { class: 'login-card' });
 
-  // Logo section
-  const logo = el('div', { class: 'login-logo' });
-  const logoIcon = document.createElement('img');
-  logoIcon.src = '/dashboard/static/icon.png';
-  logoIcon.alt = 'snflwr.ai';
-  logoIcon.className = 'logo-icon';
-  const logoH1 = el('h1', { text: 'snflwr.ai' });
-  const logoP = el('p', { text: 'Parent Dashboard' });
-  logo.appendChild(logoIcon);
-  logo.appendChild(logoH1);
-  logo.appendChild(logoP);
+  const logo = el('div', { class: 'login-logo' }, [
+    el('img', { src: '/dashboard/static/icon.png', alt: 'snflwr.ai', class: 'logo-icon' }),
+    el('h1', { text: 'snflwr.ai' }),
+    el('p', { id: 'login-subtitle', text: 'Parent Dashboard' }),
+  ]);
 
-  // Error box
   const errBox = el('div', { id: 'login-error' });
-
-  // Form
-  const form = el('form', { id: 'login-form' });
-
-  const emailGroup = el('div', { class: 'form-group' });
-  const emailLabel = el('label', { for: 'email', text: 'Email' });
-  const emailInput = document.createElement('input');
-  emailInput.type = 'email';
-  emailInput.id = 'email';
-  emailInput.required = true;
-  emailInput.autocomplete = 'email';
-  emailGroup.appendChild(emailLabel);
-  emailGroup.appendChild(emailInput);
-
-  const passGroup = el('div', { class: 'form-group' });
-  const passLabel = el('label', { for: 'password', text: 'Password' });
-  const passInput = document.createElement('input');
-  passInput.type = 'password';
-  passInput.id = 'password';
-  passInput.required = true;
-  passInput.autocomplete = 'current-password';
-  passGroup.appendChild(passLabel);
-  passGroup.appendChild(passInput);
-
-  const btn = el('button', { type: 'submit', class: 'btn btn-primary btn-full', id: 'login-btn', text: 'Sign In' });
-
-  form.appendChild(emailGroup);
-  form.appendChild(passGroup);
-  form.appendChild(btn);
+  const bodyHost = el('div', { id: 'login-mode-host' });
 
   loginCard.appendChild(logo);
   loginCard.appendChild(errBox);
-  loginCard.appendChild(form);
+  loginCard.appendChild(bodyHost);
   page.appendChild(loginCard);
   container.appendChild(page);
 
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const email = emailInput.value.trim();
-    const password = passInput.value;
-    errBox.textContent = '';
-    btn.disabled = true;
-    btn.textContent = 'Signing in...';
+  function setSubtitle(text) {
+    const sub = document.getElementById('login-subtitle');
+    if (sub) sub.textContent = text;
+  }
 
-    fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    })
-      .then((resp) => {
-        if (!resp.ok) {
-          return resp.json().then((d) => {
-            throw new Error(d.detail || 'Login failed');
-          });
-        }
-        return resp.json();
+  function showSignIn() {
+    errBox.textContent = '';
+    bodyHost.textContent = '';
+    setSubtitle('Parent Dashboard');
+
+    const form = el('form', { id: 'login-form', novalidate: '' });
+    const emailFld = inputGroup({
+      id: 'email',
+      label: 'Email or Username',
+      type: 'text',
+      autocomplete: 'username',
+      placeholder: 'parent@example.com',
+    });
+    const passFld = inputGroup({
+      id: 'password',
+      label: 'Password',
+      type: 'password',
+      autocomplete: 'current-password',
+    });
+    const btn = el('button', {
+      type: 'submit',
+      class: 'btn btn-primary btn-full',
+      id: 'login-btn',
+      text: 'Sign In',
+    });
+
+    form.appendChild(emailFld.group);
+    form.appendChild(passFld.group);
+    form.appendChild(btn);
+
+    const links = el('div', { class: 'login-links' });
+    const forgotBtn = el('button', {
+      type: 'button',
+      class: 'btn-link',
+      text: 'Forgot password?',
+    });
+    const registerBtn = el('button', {
+      type: 'button',
+      class: 'btn-link',
+      text: 'Create parent account',
+    });
+    forgotBtn.addEventListener('click', showForgotPassword);
+    registerBtn.addEventListener('click', showRegister);
+    links.appendChild(forgotBtn);
+    links.appendChild(registerBtn);
+
+    bodyHost.appendChild(form);
+    bodyHost.appendChild(links);
+    emailFld.input.focus();
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const email = emailFld.input.value.trim();
+      const password = passFld.input.value;
+      errBox.textContent = '';
+      if (!email || !password) {
+        errBox.appendChild(statusBox('error', 'Please enter your email or username and password.'));
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Signing in…';
+
+      fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
       })
-      .then((data) => {
-        setSession({
-          token: data.token,
-          parentId: data.session.parent_id,
-          email,
+        .then((resp) => {
+          if (!resp.ok) {
+            return resp.json().catch(() => ({})).then((d) => {
+              throw new Error(formatDetail(d.detail, 'Invalid credentials'));
+            });
+          }
+          return resp.json();
+        })
+        .then((data) => completeLogin(data, email))
+        .catch((err) => {
+          errBox.textContent = '';
+          errBox.appendChild(statusBox('error', err.message));
+          btn.disabled = false;
+          btn.textContent = 'Sign In';
         });
-        location.hash = '#/overview';
+    });
+  }
+
+  function showRegister() {
+    errBox.textContent = '';
+    bodyHost.textContent = '';
+    setSubtitle('Create Parent Account');
+
+    const form = el('form', { id: 'register-form', novalidate: '' });
+    const emailFld = inputGroup({
+      id: 'reg-email',
+      label: 'Email Address',
+      type: 'email',
+      autocomplete: 'email',
+      placeholder: 'parent@example.com',
+    });
+    const passFld = inputGroup({
+      id: 'reg-password',
+      label: 'Password',
+      type: 'password',
+      autocomplete: 'new-password',
+      hint: 'At least 8 characters with uppercase, lowercase, number, and symbol.',
+    });
+    const confirmFld = inputGroup({
+      id: 'reg-password-confirm',
+      label: 'Confirm Password',
+      type: 'password',
+      autocomplete: 'new-password',
+    });
+    const btn = el('button', {
+      type: 'submit',
+      class: 'btn btn-primary btn-full',
+      text: 'Create Account',
+    });
+
+    form.appendChild(emailFld.group);
+    form.appendChild(passFld.group);
+    form.appendChild(confirmFld.group);
+    form.appendChild(btn);
+
+    const links = el('div', { class: 'login-links' });
+    const backBtn = el('button', {
+      type: 'button',
+      class: 'btn-link',
+      text: '← Back to Sign In',
+    });
+    backBtn.addEventListener('click', showSignIn);
+    links.appendChild(backBtn);
+
+    bodyHost.appendChild(form);
+    bodyHost.appendChild(links);
+    emailFld.input.focus();
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      errBox.textContent = '';
+      const email = emailFld.input.value.trim();
+      const password = passFld.input.value;
+      const verify_password = confirmFld.input.value;
+
+      if (!email || !password || !verify_password) {
+        errBox.appendChild(statusBox('error', 'Please fill in all fields.'));
+        return;
+      }
+      if (password !== verify_password) {
+        errBox.appendChild(statusBox('error', 'Passwords do not match.'));
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Creating account…';
+
+      fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, verify_password }),
       })
-      .catch((err) => {
-        const errMsg = el('div', { class: 'msg-error', text: err.message });
-        errBox.textContent = '';
-        errBox.appendChild(errMsg);
-        btn.disabled = false;
-        btn.textContent = 'Sign In';
-      });
-  });
+        .then((resp) =>
+          resp.json().catch(() => ({})).then((d) => {
+            if (!resp.ok) throw new Error(formatDetail(d.detail, 'Registration failed'));
+            return d;
+          })
+        )
+        .then((data) => {
+          if (data && data.token) {
+            completeLogin(data, email);
+          } else {
+            showSignIn();
+            errBox.appendChild(
+              statusBox('success', 'Account created! Sign in with your email and password.')
+            );
+          }
+        })
+        .catch((err) => {
+          errBox.textContent = '';
+          errBox.appendChild(statusBox('error', err.message));
+          btn.disabled = false;
+          btn.textContent = 'Create Account';
+        });
+    });
+  }
+
+  function showForgotPassword() {
+    errBox.textContent = '';
+    bodyHost.textContent = '';
+    setSubtitle('Reset Your Password');
+
+    const form = el('form', { id: 'forgot-form', novalidate: '' });
+    const emailFld = inputGroup({
+      id: 'forgot-email',
+      label: 'Account Email',
+      type: 'email',
+      autocomplete: 'email',
+      placeholder: 'parent@example.com',
+      hint: 'We will email you a link to choose a new password.',
+    });
+    const btn = el('button', {
+      type: 'submit',
+      class: 'btn btn-primary btn-full',
+      text: 'Send Reset Link',
+    });
+
+    form.appendChild(emailFld.group);
+    form.appendChild(btn);
+
+    const links = el('div', { class: 'login-links' });
+    const backBtn = el('button', {
+      type: 'button',
+      class: 'btn-link',
+      text: '← Back to Sign In',
+    });
+    backBtn.addEventListener('click', showSignIn);
+    links.appendChild(backBtn);
+
+    bodyHost.appendChild(form);
+    bodyHost.appendChild(links);
+    emailFld.input.focus();
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      errBox.textContent = '';
+      const email = emailFld.input.value.trim();
+      if (!email) {
+        errBox.appendChild(statusBox('error', 'Please enter your email address.'));
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Sending…';
+
+      fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      })
+        .then((resp) =>
+          resp.json().catch(() => ({})).then((d) => {
+            if (!resp.ok) throw new Error(formatDetail(d.detail, 'Could not send reset email'));
+            return d;
+          })
+        )
+        .then(() => {
+          errBox.textContent = '';
+          errBox.appendChild(
+            statusBox(
+              'success',
+              'If an account exists for that email, a password reset link has been sent.'
+            )
+          );
+          btn.disabled = false;
+          btn.textContent = 'Send Reset Link';
+        })
+        .catch((err) => {
+          errBox.textContent = '';
+          errBox.appendChild(statusBox('error', err.message));
+          btn.disabled = false;
+          btn.textContent = 'Send Reset Link';
+        });
+    });
+  }
+
+  function showFirstRunSetup() {
+    errBox.textContent = '';
+    bodyHost.textContent = '';
+    setSubtitle('First-Time Setup — Create Owner Account');
+
+    errBox.appendChild(
+      statusBox('info', 'Welcome to snflwr.ai! Create your initial parent/admin account to get started.')
+    );
+
+    const form = el('form', { id: 'setup-form', novalidate: '' });
+    const emailFld = inputGroup({
+      id: 'setup-email',
+      label: 'Email Address',
+      type: 'email',
+      autocomplete: 'email',
+      placeholder: 'parent@example.com',
+    });
+    const passFld = inputGroup({
+      id: 'setup-password',
+      label: 'Password',
+      type: 'password',
+      autocomplete: 'new-password',
+      hint: 'At least 8 characters with uppercase, lowercase, number, and symbol.',
+    });
+    const confirmFld = inputGroup({
+      id: 'setup-password-confirm',
+      label: 'Confirm Password',
+      type: 'password',
+      autocomplete: 'new-password',
+    });
+    const btn = el('button', {
+      type: 'submit',
+      class: 'btn btn-primary btn-full',
+      text: 'Complete Setup',
+    });
+
+    form.appendChild(emailFld.group);
+    form.appendChild(passFld.group);
+    form.appendChild(confirmFld.group);
+    form.appendChild(btn);
+
+    const links = el('div', { class: 'login-links' });
+    const signInBtn = el('button', {
+      type: 'button',
+      class: 'btn-link',
+      text: 'Already have an account? Sign In',
+    });
+    signInBtn.addEventListener('click', showSignIn);
+    links.appendChild(signInBtn);
+
+    bodyHost.appendChild(form);
+    bodyHost.appendChild(links);
+    emailFld.input.focus();
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      errBox.textContent = '';
+      const email = emailFld.input.value.trim();
+      const password = passFld.input.value;
+      const verify_password = confirmFld.input.value;
+      if (!email || !password || !verify_password) {
+        errBox.appendChild(statusBox('error', 'Please fill in all fields.'));
+        return;
+      }
+      if (password !== verify_password) {
+        errBox.appendChild(statusBox('error', 'Passwords do not match.'));
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Setting up…';
+
+      fetch('/api/system/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, verify_password }),
+      })
+        .then((resp) =>
+          resp.json().catch(() => ({})).then((d) => {
+            if (!resp.ok) throw new Error(formatDetail(d.detail, 'Setup failed'));
+            return d;
+          })
+        )
+        .then((data) => {
+          if (data && data.token) {
+            completeLogin(data, email);
+          } else {
+            showSignIn();
+            errBox.appendChild(
+              statusBox('success', 'Setup complete! Sign in with your new account.')
+            );
+          }
+        })
+        .catch((err) => {
+          errBox.textContent = '';
+          errBox.appendChild(statusBox('error', err.message));
+          btn.disabled = false;
+          btn.textContent = 'Complete Setup';
+        });
+    });
+  }
+
+  // Render Sign In immediately, then switch to First-Run Setup if 0 accounts exist.
+  showSignIn();
+  fetch('/api/system/setup-status')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((status) => {
+      if (status && (status.setup_required || status.needs_setup)) {
+        showFirstRunSetup();
+      }
+    })
+    .catch(() => {});
 }
