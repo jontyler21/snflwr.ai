@@ -205,18 +205,34 @@ if "%OLLAMA_DEFAULT_MODEL%"=="" (
     )
     echo Detected !RAM_GB! GB RAM -- recommending !OLLAMA_DEFAULT_MODEL!
 )
-ollama list 2>nul | findstr /b "%OLLAMA_DEFAULT_MODEL%" >nul 2>&1
-if %ERRORLEVEL% neq 0 (
-    echo Pulling model %OLLAMA_DEFAULT_MODEL% (this may take several minutes^)...
-    ollama pull %OLLAMA_DEFAULT_MODEL%
+:: Pull base model and build certified tutor wrapper from Modelfile
+if not "!BASE_MODEL!"=="" (
+    ollama list 2>nul | findstr /b "!BASE_MODEL!" >nul 2>&1
+    if !ERRORLEVEL! neq 0 (
+        echo Pulling base model !BASE_MODEL! (this may take several minutes^)...
+        ollama pull !BASE_MODEL!
+    )
+    if exist "models\Snflwr_AI_Kids.modelfile" (
+        echo Building certified tutor wrapper !OLLAMA_DEFAULT_MODEL! from !BASE_MODEL!...
+        python -c "from pathlib import Path; src=Path('models/Snflwr_AI_Kids.modelfile').read_text(); lines=['FROM !BASE_MODEL!' if l.startswith('FROM ') else l for l in src.splitlines()]; Path('data/tmp_tutor.modelfile').write_text('\n'.join(lines)+'\n')"
+        ollama create !OLLAMA_DEFAULT_MODEL! -f data\tmp_tutor.modelfile
+        del /q data\tmp_tutor.modelfile 2>nul
+    )
+) else (
+    ollama list 2>nul | findstr /b "%OLLAMA_DEFAULT_MODEL%" >nul 2>&1
+    if !ERRORLEVEL! neq 0 (
+        echo Pulling model %OLLAMA_DEFAULT_MODEL% (this may take several minutes^)...
+        ollama pull %OLLAMA_DEFAULT_MODEL%
+    )
 )
 
 :: Pull child-safety model if enabled
 if /i "!ENABLE_SAFETY_MODEL!"=="true" (
-    ollama list 2>nul | findstr /b "llama-guard3:1b" >nul 2>&1
+    if "!SAFETY_MODEL!"=="" set "SAFETY_MODEL=llama-guard3:8b"
+    ollama list 2>nul | findstr /b "!SAFETY_MODEL!" >nul 2>&1
     if !ERRORLEVEL! neq 0 (
-        echo Pulling child-safety model llama-guard3:1b (~1 GB^)...
-        ollama pull llama-guard3:1b
+        echo Pulling child-safety model !SAFETY_MODEL!...
+        ollama pull !SAFETY_MODEL!
         if !ERRORLEVEL! neq 0 (
             echo WARNING: Failed to pull safety model. Content filtering will use pattern-matching only.
         ) else (

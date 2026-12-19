@@ -746,8 +746,8 @@ chmod +x run_snflwr.sh
 
 ## [DOCS] Additional Resources
 
-- Full documentation: https://github.com/yourusername/snflwr-ai
-- Report issues: https://github.com/yourusername/snflwr-ai/issues
+- Full documentation: https://github.com/jontyler21/snflwr.ai
+- Report issues: https://github.com/jontyler21/snflwr.ai/issues
 - Database guide: See `docs/DATABASE_GUIDE.md` in main repository
 
 ## [SECURE] Security Reminders

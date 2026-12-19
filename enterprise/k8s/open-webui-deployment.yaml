@@ -72,7 +72,7 @@ spec:
         - { name: ENABLE_SIGNUP, value: "false" }
         - { name: ENABLE_INITIAL_ADMIN_SIGNUP, value: "true" }
         - { name: DEFAULT_USER_ROLE, value: "user" }
-        - { name: DEFAULT_MODELS, value: "snflwr.ai" }
+        - { name: DEFAULT_MODELS, value: "snflwr.ai-31b" }
         - { name: BYPASS_MODEL_ACCESS_CONTROL, value: "true" }
         - { name: ENABLE_VERSION_UPDATE_CHECK, value: "false" }
         # --- child-safety lockdown (mirrors compose open-webui env) ---

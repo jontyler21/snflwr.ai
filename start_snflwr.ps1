@@ -210,9 +210,12 @@ if ($env:BASE_MODEL) {
     Write-Host "Detected $ramGB GB RAM / $vramGB GB VRAM -> base model $chatModel" -ForegroundColor Green
 }
 
-# Export so the API server (and Open WebUI) talk to the snflwr.ai wrapper
+# Export so the API server (and Open WebUI) talk to the certified tutor wrapper
 $env:BASE_MODEL = $chatModel
-$env:OLLAMA_DEFAULT_MODEL = "snflwr.ai"
+if (-not $tutorModel) {
+    $tutorModel = if ($env:OLLAMA_DEFAULT_MODEL) { $env:OLLAMA_DEFAULT_MODEL } else { "snflwr.ai" }
+}
+$env:OLLAMA_DEFAULT_MODEL = $tutorModel
 
 # Pull base model if not already available
 $modelNames = (ollama list 2>&1) | ForEach-Object { ($_ -split '\s+')[0] }
@@ -227,12 +230,12 @@ if ($chatModel -notin $modelNames) {
     }
 }
 
-# Build (or rebuild) the snflwr.ai wrapper from the modelfile, substituting
+# Build (or rebuild) the certified tutor wrapper from the modelfile, substituting
 # the chosen base. This is what kids see in the Open WebUI dropdown.
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $modelfileSrc = Join-Path $scriptDir "models\Snflwr_AI_Kids.modelfile"
 if (Test-Path $modelfileSrc) {
-    Write-Host "Building 'snflwr.ai' on top of '$chatModel'..." -ForegroundColor Green
+    Write-Host "Building '$tutorModel' on top of '$chatModel'..." -ForegroundColor Green
     $tmpModelfile = [System.IO.Path]::GetTempFileName()
     (Get-Content $modelfileSrc) -replace '^FROM .*', "FROM $chatModel" | Set-Content $tmpModelfile
 
@@ -259,11 +262,11 @@ print(recommend_num_gpu(sys.argv[1], vram_gb=float(sys.argv[2])))
         }
     }
 
-    ollama create snflwr.ai -f $tmpModelfile | Out-Null
+    ollama create $tutorModel -f $tmpModelfile | Out-Null
     if ($LASTEXITCODE -eq 0) {
-        Write-Host "'snflwr.ai' built successfully." -ForegroundColor Green
+        Write-Host "'$tutorModel' built successfully." -ForegroundColor Green
     } else {
-        Write-Host "WARNING: Failed to build 'snflwr.ai' wrapper." -ForegroundColor Yellow
+        Write-Host "WARNING: Failed to build '$tutorModel' wrapper." -ForegroundColor Yellow
         Write-Host "Falling back to base model — kids will see '$chatModel' in the dropdown."
         $env:OLLAMA_DEFAULT_MODEL = $chatModel
     }
@@ -276,9 +279,9 @@ print(recommend_num_gpu(sys.argv[1], vram_gb=float(sys.argv[2])))
 
 # Pull child-safety model if enabled
 if ($env:ENABLE_SAFETY_MODEL -eq "true") {
-    $safetyModel = "llama-guard3:1b"
+    $safetyModel = if ($env:SAFETY_MODEL) { $env:SAFETY_MODEL } else { "llama-guard3:8b" }
     if ($safetyModel -notin $modelNames) {
-        Write-Host "Pulling child-safety model $safetyModel (~1 GB)..." -ForegroundColor Yellow
+        Write-Host "Pulling child-safety model $safetyModel..." -ForegroundColor Yellow
         ollama pull $safetyModel
         if ($LASTEXITCODE -ne 0) {
             Write-Host "WARNING: Failed to pull safety model. Content filtering will use pattern-matching only." -ForegroundColor Yellow

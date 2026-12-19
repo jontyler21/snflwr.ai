@@ -535,7 +535,7 @@ A: No. Only one computer can run the server at a time from a single USB.
 **Issues?**
 - Check troubleshooting section above
 - Review logs in `logs/` directory
-- GitHub issues: https://github.com/yourusername/snflwr-ai/issues
+- GitHub issues: https://github.com/jontyler21/snflwr.ai/issues
 
 **Need Help?**
 - Documentation: See `docs/` folder

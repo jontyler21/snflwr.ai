@@ -226,27 +226,38 @@ def _detect_vram_gb() -> float:
     return 0.0
 
 
-def build_snflwr_wrapper(base_model: str) -> bool:
-    """Build the user-facing 'snflwr.ai' model on top of a base model.
+def _certified_wrapper_name(base_model: str) -> str:
+    """Resolve the certified wrapper name for a base model, defaulting to 'snflwr.ai'."""
+    try:
+        from core.serving_plan import CERTIFIED_BACKBONES  # noqa: PLC0415
+
+        for entry in CERTIFIED_BACKBONES:
+            if entry.base == base_model:
+                return entry.model
+    except Exception:  # noqa: BLE001
+        pass
+    return "snflwr.ai"
+
+
+def build_snflwr_wrapper(
+    base_model: str, target_model: Optional[str] = None
+) -> bool:
+    """Build the certified tutor wrapper model on top of a base model.
 
     Reads models/Snflwr_AI_Kids.modelfile, substitutes the FROM line with
-    the chosen base, and runs `ollama create snflwr.ai -f <tmpfile>`.
-
-    The user-facing chat model is always 'snflwr.ai' — kids never see the
-    raw base-model tag in the Open WebUI dropdown. The wrapper bundles the
-    K-12 STEM tutor system prompt + sampling parameters (incl. repeat_penalty
-    to prevent reasoning loops) + safety stop sequences from the modelfile.
+    the chosen base, and runs `ollama create <target_model> -f <tmpfile>`.
 
     Returns True on success, False on any failure (caller should fall back
     to using the base model directly).
     """
+    wrapper_name = target_model or _certified_wrapper_name(base_model)
     repo_root = Path(__file__).resolve().parent.parent
     modelfile_src = repo_root / "models" / "Snflwr_AI_Kids.modelfile"
     if not modelfile_src.is_file():
         print_warning(f"Modelfile not found at {modelfile_src}")
         return False
 
-    print_info(f"Building 'snflwr.ai' on top of '{base_model}'...")
+    print_info(f"Building '{wrapper_name}' on top of '{base_model}'...")
 
     # Substitute FROM line
     try:
@@ -295,15 +306,15 @@ def build_snflwr_wrapper(base_model: str) -> bool:
 
     try:
         subprocess.run(
-            ["ollama", "create", "snflwr.ai", "-f", tmp_path],
+            ["ollama", "create", wrapper_name, "-f", tmp_path],
             check=True,
             capture_output=True,
             text=True,
         )
-        print_success("'snflwr.ai' built successfully")
+        print_success(f"'{wrapper_name}' built successfully")
         return True
     except subprocess.CalledProcessError as exc:
-        print_warning("Failed to build 'snflwr.ai' wrapper")
+        print_warning(f"Failed to build '{wrapper_name}' wrapper")
         if exc.stderr:
             print_info(exc.stderr.strip())
         return False
@@ -464,15 +475,16 @@ This ensures all data stays on your device - nothing is sent to the cloud.
         )
         return base_model  # fall back to base so .env records something usable
 
-    # Step 5: Build the snflwr.ai wrapper. This is what kids see in the
+    # Step 5: Build the certified tutor wrapper. This is what kids see in the
     # Open WebUI dropdown — never the raw base-model tag.
-    if build_snflwr_wrapper(base_model):
+    wrapper_name = _certified_wrapper_name(base_model)
+    if build_snflwr_wrapper(base_model, target_model=wrapper_name):
         print_success("Ollama setup complete")
-        return "snflwr.ai"
+        return wrapper_name
 
     # Wrapper build failed — fall back to the raw base so chat still works
     print_warning(
-        "snflwr.ai wrapper build failed — falling back to base model. "
+        f"{wrapper_name} wrapper build failed — falling back to base model. "
         f"Kids will see '{base_model}' in the dropdown until rebuilt."
     )
     return base_model
@@ -481,24 +493,24 @@ This ensures all data stays on your device - nothing is sent to the cloud.
 def setup_safety_model(ollama_available: bool = True) -> bool:
     """Ask if children will use the system and optionally pull the safety model.
 
-    The safety model (llama-guard3:1b) powers the ML-based semantic classifier
-    in the content-safety pipeline.  Without it the deterministic pattern-
-    matching stages still protect, but the LLM layer adds significantly deeper
-    coverage.
+    The safety model (llama-guard3:8b by default) powers the ML-based semantic
+    classifier in the content-safety pipeline. Without it the deterministic
+    pattern-matching stages still protect, but the LLM layer adds significantly
+    deeper coverage.
 
     Returns True if the safety model should be enabled.
     """
+    safety_model = os.getenv("SAFETY_MODEL", "llama-guard3:8b")
     print_header("Child Safety Configuration")
 
     print(
-        """
+        f"""
 snflwr.ai includes a multi-layer content safety pipeline that filters
 every message for age-inappropriate content, PII, and harmful material.
 
 If children will be using this system, an additional AI safety model
-(llama-guard3:1b, ~1 GB download) can be installed. This model adds a
-semantic classification layer on top of the existing pattern-matching
-filters for significantly stronger protection.
+({safety_model}) can be installed. This model adds a semantic classification
+layer on top of the existing pattern-matching filters for stronger protection.
     """
     )
 
@@ -513,15 +525,15 @@ filters for significantly stronger protection.
         print_warning(
             "Ollama is not available - safety model cannot be downloaded now."
         )
-        print_info("After installing Ollama, run:  ollama pull llama-guard3:1b")
+        print_info(f"After installing Ollama, run:  ollama pull {safety_model}")
         return True  # Mark as enabled so .env records it for startup scripts
 
-    print_info("Downloading safety model (llama-guard3:1b)...")
-    if pull_default_model("llama-guard3:1b"):
+    print_info(f"Downloading safety model ({safety_model})...")
+    if pull_default_model(safety_model):
         print_success("Safety model installed - semantic content classifier is active")
     else:
         print_warning("Safety model download failed.")
-        print_info("You can retry later with:  ollama pull llama-guard3:1b")
+        print_info(f"You can retry later with:  ollama pull {safety_model}")
 
     return True
 

@@ -39,7 +39,7 @@ services:
       - ENABLE_FORWARD_USER_INFO_HEADERS=true
       - ENABLE_SIGNUP=${ENABLE_SIGNUP:-false}
       - DEFAULT_USER_ROLE=user
-      - DEFAULT_MODELS=snflwr.ai
+      - DEFAULT_MODELS=${OLLAMA_DEFAULT_MODEL:-snflwr.ai-31b}
       # No "new version available" nag — the OWUI version is a deliberate,
       # safety-reviewed pin managed via the guarded upgrader.
       - ENABLE_VERSION_UPDATE_CHECK=false
@@ -136,6 +136,7 @@ services:
       - ENVIRONMENT=production
       - OLLAMA_BASE_URL=http://ollama:11434
       - OLLAMA_PROXY_TARGET=http://ollama:11434
+      - OLLAMA_DEFAULT_MODEL=${OLLAMA_DEFAULT_MODEL:-}
       # Internal (server-to-server) Open WebUI URL for admin API calls (SSO
       # bridge, profile sync, family provisioning). OWUI is reachable on the
       # compose network at snflwr-frontend:8080; OPEN_WEBUI_URL stays browser-facing.
@@ -170,6 +171,8 @@ services:
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD}
       - ENCRYPT_CONVERSATIONS=true
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
+      - DB_ENCRYPTION_KEY=${DB_ENCRYPTION_KEY:-}
       - API_PORT=8000
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - SMTP_ENABLED=${SMTP_ENABLED:-false}
@@ -243,7 +246,7 @@ services:
         reservations:
           memory: 512M
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -256,14 +259,14 @@ services:
       context: ../..
       dockerfile: docker/Dockerfile.ollama
       args:
-        CHAT_MODEL: ${CHAT_MODEL:?Set CHAT_MODEL in .env (e.g. gemma4:e4b)}
-        SAFETY_MODEL: ${SAFETY_MODEL:-llama-guard3:1b}
+        CHAT_MODEL: ${CHAT_MODEL:?Set CHAT_MODEL in .env (e.g. gemma4:31b)}
+        SAFETY_MODEL: ${SAFETY_MODEL:-llama-guard3:8b}
     container_name: snflwr-ollama
     volumes:
-      - ollama-data:/root/.ollama
+      - ollama-data:/home/ollama/.ollama
     restart: unless-stopped
     networks:
-      # isolated net — only snflwr-api joins it, so OWUI can't reach Ollama directly.
+      # isolated net — only snflwr-api and celery-worker join it, so OWUI can't reach Ollama directly.
       - snflwr-ollama-net
     expose:
       - 11434
@@ -362,8 +365,10 @@ services:
       - POSTGRES_DB=snflwr_db
       - POSTGRES_SSLMODE=${POSTGRES_SSLMODE:-require}
       - OLLAMA_BASE_URL=http://ollama:11434
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
       - ENCRYPT_CONVERSATIONS=true
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
       - SMTP_ENABLED=${SMTP_ENABLED:-false}
       - SMTP_HOST=${SMTP_HOST}
       - SMTP_PORT=${SMTP_PORT}
@@ -381,6 +386,7 @@ services:
       - snflwr-logs:/app/logs
     networks:
       - snflwr-net
+      - snflwr-ollama-net
 
   # Celery Beat - Scheduled task scheduler (cleanup, digests)
   celery-beat:
@@ -403,6 +409,7 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB=snflwr_db
       - POSTGRES_SSLMODE=${POSTGRES_SSLMODE:-require}
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
     depends_on:
       redis:

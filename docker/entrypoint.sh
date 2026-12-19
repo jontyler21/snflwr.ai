@@ -16,23 +16,27 @@ set -eu
 TARGET_UID=1000
 TARGET_GID=1000
 
-# Directories that come from named volumes and therefore need the
-# permission fix on first boot (or whenever the volume is recreated).
-for d in /app/data /app/logs; do
-    # Directory may not exist yet if a volume wasn't mounted there — skip.
-    [ -d "$d" ] || continue
+# Only fix named-volume ownership and drop privileges when launched as root
+# (Docker Compose). In Kubernetes pods with runAsNonRoot: true / runAsUser: 1000,
+# fsGroup handles volume ownership and we exec the command directly.
+if [ "$(id -u)" = "0" ]; then
+    for d in /app/data /app/logs; do
+        # Directory may not exist yet if a volume wasn't mounted there — skip.
+        [ -d "$d" ] || continue
 
-    # Re-chown if the directory OR anything inside it isn't owned by the target
-    # uid. Checking only the top dir misses stale root-owned files left inside
-    # an already-correct dir by an earlier root run (e.g. safety_incidents.log),
-    # which silently breaks safety-incident logging. `find ... -print -quit`
-    # stops at the first offender, so normal boots stay fast.
-    if [ "$(stat -c '%u' "$d")" != "$TARGET_UID" ] || \
-       [ -n "$(find "$d" ! -uid "$TARGET_UID" -print -quit 2>/dev/null)" ]; then
-        echo "entrypoint: fixing ownership on $d"
-        chown -R "$TARGET_UID:$TARGET_GID" "$d"
-    fi
-done
+        # Re-chown if the directory OR anything inside it isn't owned by the target
+        # uid. Checking only the top dir misses stale root-owned files left inside
+        # an already-correct dir by an earlier root run (e.g. safety_incidents.log),
+        # which silently breaks safety-incident logging. `find ... -print -quit`
+        # stops at the first offender, so normal boots stay fast.
+        if [ "$(stat -c '%u' "$d")" != "$TARGET_UID" ] || \
+           [ -n "$(find "$d" ! -uid "$TARGET_UID" -print -quit 2>/dev/null)" ]; then
+            echo "entrypoint: fixing ownership on $d"
+            chown -R "$TARGET_UID:$TARGET_GID" "$d"
+        fi
+    done
 
-# Drop privileges and exec the actual command
-exec gosu snflwr "$@"
+    exec gosu snflwr "$@"
+fi
+
+exec "$@"

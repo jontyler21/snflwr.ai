@@ -882,7 +882,7 @@ Webhook support for real-time safety alerts is planned for a future release.
 
 - **Documentation:** https://docs.snflwr.ai
 - **Interactive API Docs:** http://localhost:8000/docs
-- **Issues:** https://github.com/tmartin2113/snflwr-ai/issues
+- **Issues:** https://github.com/jontyler21/snflwr.ai/issues
 - **Support Email:** support@snflwr.ai
 
 ---

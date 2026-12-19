@@ -35,7 +35,8 @@ data:
 
   # Ollama
   OLLAMA_HOST: "http://ollama-service:11434"
-  OLLAMA_TIMEOUT: "60"
+  OLLAMA_DEFAULT_MODEL: "snflwr.ai-31b"
+  OLLAMA_TIMEOUT: "300"
 
   # Safety Monitoring
   ENABLE_SAFETY_MONITORING: "true"

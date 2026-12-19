@@ -15,10 +15,10 @@
 
 ```bash
 # Build API image
-docker build -f docker/Dockerfile -t your-registry/snflwr-ai/api:latest .
+docker build -f docker/Dockerfile -t ghcr.io/jontyler21/snflwr.ai-api:latest .
 
 # Push to registry
-docker push your-registry/snflwr-ai/api:latest
+docker push ghcr.io/jontyler21/snflwr.ai-api:latest
 ```
 
 ### 2. Create Namespace
@@ -108,7 +108,7 @@ kubectl edit hpa snflwr-api-hpa -n snflwr-ai
 ```bash
 # Run migration job
 kubectl run db-init \
-  --image=your-registry/snflwr-ai/api:latest \
+  --image=ghcr.io/jontyler21/snflwr.ai-api:latest \
   --restart=Never \
   --namespace=snflwr-ai \
   --env-from=configmap/snflwr-config \
@@ -126,7 +126,7 @@ kubectl delete pod db-init -n snflwr-ai
 
 ```bash
 kubectl run db-indexes \
-  --image=your-registry/snflwr-ai/api:latest \
+  --image=ghcr.io/jontyler21/snflwr.ai-api:latest \
   --restart=Never \
   --namespace=snflwr-ai \
   --env-from=configmap/snflwr-config \
@@ -182,7 +182,7 @@ kubectl exec -it deployment/postgres -n snflwr-ai -- psql -U snflwr -d snflwr_db
 ```bash
 # Create backup job
 kubectl run db-backup \
-  --image=your-registry/snflwr-ai/api:latest \
+  --image=ghcr.io/jontyler21/snflwr.ai-api:latest \
   --restart=Never \
   --namespace=snflwr-ai \
   --env-from=configmap/snflwr-config \
@@ -254,7 +254,7 @@ kubectl get hpa -n snflwr-ai
 ```bash
 # Update image
 kubectl set image deployment/snflwr-api \
-  snflwr-api=your-registry/snflwr-ai/api:v2.0.0 \
+  snflwr-api=ghcr.io/jontyler21/snflwr.ai-api:v2.0.0 \
   -n snflwr-ai
 
 # Watch rollout
@@ -374,7 +374,7 @@ promoted master automatically.
 - **GPU-utilization autoscaling is documented, not bundled.** The DCGM-exporter +
   Prometheus Adapter recipe in `ollama-deployment.yaml` must be installed
   separately; Ollama scaling is otherwise manual (`kubectl scale`).
-- **Image version drift.** Manifests pin `snflwr-ai/api:v0.1.0` while the home
+- **Image version drift.** Manifests pin `ghcr.io/jontyler21/snflwr.ai-api:latest` while the home
   build uses a rolling tag — keep them in sync from one source of truth.
 
 ## Open WebUI (Student Chat UI)
@@ -494,8 +494,8 @@ kubectl apply -f enterprise/k8s/open-webui-netpol.yaml
 #    The config-seed Job runs the snflwr-ai/api image and calls
 #    scripts/owui_connect.py, added to the image via a Dockerfile change. Without
 #    a rebuilt+pushed image the Job pod fails with "No such file or directory".
-#      docker build -f docker/Dockerfile -t snflwr-ai/api:v0.1.0 .
-#      docker push snflwr-ai/api:v0.1.0
+#      docker build -f docker/Dockerfile -t ghcr.io/jontyler21/snflwr.ai-api:latest .
+#      docker push ghcr.io/jontyler21/snflwr.ai-api:latest
 scripts/owui_k8s_seed_and_restart.sh snflwr-ai
 #
 #    (Equivalent manual steps, if you prefer:

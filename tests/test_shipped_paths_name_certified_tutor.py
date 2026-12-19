@@ -246,3 +246,18 @@ def test_no_live_co_residency_sizing_claim(name):
             f"{name} still presents a 26 GB co-residency requirement as live "
             f"guidance: {line.strip()[:120]}"
         )
+
+
+def test_home_compose_does_not_default_to_uncertified_tutor():
+    """docker-compose.home.yml must pass OLLAMA_DEFAULT_MODEL (never :-snflwr.ai)."""
+    path = ROOT / "docker" / "compose" / "docker-compose.home.yml"
+    if not path.exists():
+        pytest.skip("docker-compose.home.yml not present")
+    text = path.read_text()
+    assert "${OLLAMA_MODEL:-snflwr.ai}" not in text, (
+        "docker-compose.home.yml still defaults to uncertified snflwr.ai via "
+        "OLLAMA_MODEL; use ${OLLAMA_DEFAULT_MODEL:-} for snflwr-api and a "
+        "certified default for Open WebUI DEFAULT_MODELS"
+    )
+    assert "OLLAMA_DEFAULT_MODEL=${OLLAMA_DEFAULT_MODEL:-}" in text
+

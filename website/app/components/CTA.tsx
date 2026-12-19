@@ -94,7 +94,7 @@ export default function CTA() {
               >
                 <SunflowerSprout isHovered={ghHovered} reducedMotion={!!prefersReducedMotion} />
                 <a
-                  href="https://github.com/snflwr-ai/snflwr.ai"
+                  href="https://github.com/jontyler21/snflwr.ai"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-full bg-amber-500 hover:bg-amber-400 text-black font-bold text-sm transition-all duration-200 hover:shadow-[0_0_32px_rgba(251,191,36,0.5)] hover:-translate-y-0.5"
@@ -112,7 +112,7 @@ export default function CTA() {
                 </a>
               </div>
               <a
-                href="https://snflwr-ai.github.io/snflwr.ai/"
+                href="https://jontyler21.github.io/snflwr.ai/"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-full border border-white/15 text-white/80 hover:text-white hover:border-white/30 font-semibold text-sm transition-all duration-200 hover:bg-white/[0.04]"

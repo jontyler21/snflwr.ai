@@ -5,35 +5,35 @@
 # Order matters - the last matching pattern takes precedence.
 
 # Default owner for everything
-* @tmartin2113
+* @jontyler21
 
 # Core application code
-/api/ @tmartin2113
-/core/ @tmartin2113
-/storage/ @tmartin2113
-/utils/ @tmartin2113
+/api/ @jontyler21
+/core/ @jontyler21
+/storage/ @jontyler21
+/utils/ @jontyler21
 
 # Safety-critical code (requires explicit review)
-/safety/ @tmartin2113
-/api/middleware/ @tmartin2113
+/safety/ @jontyler21
+/api/middleware/ @jontyler21
 
 # Security configuration
-/config.py @tmartin2113
-/.env.example @tmartin2113
+/config.py @jontyler21
+/.env.example @jontyler21
 
 # Database schema changes
-/database/ @tmartin2113
+/database/ @jontyler21
 
 # Infrastructure and deployment
-/docker/ @tmartin2113
-/.github/ @tmartin2113
-/start_snflwr.sh @tmartin2113
+/docker/ @jontyler21
+/.github/ @jontyler21
+/start_snflwr.sh @jontyler21
 
 # Tests
-/tests/ @tmartin2113
+/tests/ @jontyler21
 
 # Frontend (Open WebUI integration)
-/frontend/ @tmartin2113
+/frontend/ @jontyler21
 
 # Documentation
-*.md @tmartin2113
+*.md @jontyler21

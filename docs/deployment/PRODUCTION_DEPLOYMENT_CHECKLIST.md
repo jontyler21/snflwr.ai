@@ -105,7 +105,7 @@
 - [ ] Check memory usage and leaks
 - [ ] Test database query performance
 
-**Reference:** See `tests/load/` in the [repository](https://github.com/snflwr-ai/snflwr.ai/tree/main/tests/load)
+**Reference:** See `tests/load/` in the [repository](https://github.com/jontyler21/snflwr.ai/tree/main/tests/load)
 
 ### 8. Backup & Recovery 📋
 
@@ -159,7 +159,7 @@ sudo su - snflwr
 
 ```bash
 # Clone repository (or copy files)
-git clone https://github.com/yourusername/snflwr-ai.git
+git clone https://github.com/jontyler21/snflwr.ai.git
 cd snflwr-ai
 
 # Create virtual environment

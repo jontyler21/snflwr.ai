@@ -31,7 +31,7 @@ spec:
             runAsUser: 1000
           containers:
           - name: backup
-            image: snflwr-ai/api:v0.1.0
+            image: ghcr.io/jontyler21/snflwr.ai-api:latest
             command: ["python", "scripts/backup_database.py", "backup"]
             envFrom:
             - configMapRef:

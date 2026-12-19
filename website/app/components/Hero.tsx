@@ -5,8 +5,8 @@ import { motion, useReducedMotion } from 'framer-motion'
 import SunflowerSprout from './SunflowerSprout'
 
 const stats = [
-  { num: '3,080+', label: 'Tests' },
-  { num: '88%', label: 'Coverage' },
+  { num: '4,750+', label: 'Tests' },
+  { num: '85%+', label: 'Coverage' },
   { num: '5-stage', label: 'Safety pipeline' },
   { num: '100%', label: 'Offline capable' },
 ]
@@ -80,7 +80,7 @@ export default function Hero() {
           initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.5, delay: 0.35 }}
-          className="text-xl md:text-2xl lg:text-3xl text-white/50 font-medium italic mb-6"
+          className="text-xl md:text-2xl lg:text-3xl text-white/75 font-medium italic mb-6"
         >
           Your child talks to AI. You control what it says back.
         </motion.p>
@@ -90,12 +90,12 @@ export default function Hero() {
           initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.5, delay: 0.45 }}
-          className="text-base md:text-lg text-white/40 leading-relaxed max-w-4xl mx-auto mb-6"
+          className="text-base md:text-lg text-white/70 leading-relaxed max-w-4xl mx-auto mb-6"
         >
           snflwr.ai wraps Open WebUI with a FastAPI backend enforcing multi-layer content
           filtering, parental oversight, and encrypted data storage. Every message passes
           through a{' '}
-          <strong className="text-white/60 font-semibold">5-stage safety pipeline</strong>{' '}
+          <strong className="text-white font-semibold">5-stage safety pipeline</strong>{' '}
           that cannot be bypassed from the frontend. Runs entirely on your hardware —
           no cloud accounts, no data leaving your network.
         </motion.p>
@@ -114,7 +114,7 @@ export default function Hero() {
           >
             <SunflowerSprout isHovered={ghHovered} reducedMotion={!!prefersReducedMotion} />
             <a
-              href="https://github.com/snflwr-ai/snflwr.ai"
+              href="https://github.com/jontyler21/snflwr.ai"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center justify-center gap-2.5 min-w-[230px] px-10 py-4 rounded-full bg-amber-500 hover:bg-amber-400 text-black font-bold text-base transition-all duration-200 hover:shadow-[0_0_28px_rgba(251,191,36,0.45)] hover:-translate-y-0.5"
@@ -133,7 +133,7 @@ export default function Hero() {
           </div>
           <a
             href="#how-it-works"
-            className="inline-flex items-center justify-center gap-2.5 min-w-[230px] px-10 py-4 rounded-full border border-white/15 text-white/80 hover:text-white hover:border-white/30 font-bold text-base transition-all duration-200 hover:bg-white/[0.04]"
+            className="inline-flex items-center justify-center gap-2.5 min-w-[230px] px-10 py-4 rounded-full border border-white/15 text-white/85 hover:text-white hover:border-white/30 font-bold text-base transition-all duration-200 hover:bg-white/[0.04]"
           >
             See how it works
           </a>
@@ -157,7 +157,7 @@ export default function Hero() {
               <span className="text-2xl font-extrabold text-white tracking-tight">
                 {stat.num}
               </span>
-              <span className="text-xs text-white/40 font-medium uppercase tracking-widest mt-1">
+              <span className="text-xs text-white/65 font-medium uppercase tracking-widest mt-1">
                 {stat.label}
               </span>
             </div>

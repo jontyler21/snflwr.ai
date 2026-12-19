@@ -14,7 +14,7 @@ Please read our [Code of Conduct](CODE_OF_CONDUCT.md) before participating.
 ### Getting Started
 
 ```bash
-git clone https://github.com/tmartin2113/snflwr-ai.git
+git clone https://github.com/jontyler21/snflwr.ai.git
 cd snflwr-ai
 
 python3.11 -m venv venv

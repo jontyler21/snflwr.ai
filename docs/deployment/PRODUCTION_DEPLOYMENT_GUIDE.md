@@ -234,7 +234,7 @@ START_SNFLWR.bat
 
 **Mac/Linux**:
 ```bash
-cd ~/snflwr-ai/snflwr.ai
+cd ~/snflwr.ai
 ./start_snflwr.sh
 ```
 
@@ -393,7 +393,7 @@ Internet → Nginx (SSL) → Open WebUI Frontend → Snflwr API → Ollama
 ### 1. Clone Repository
 
 ```bash
-git clone https://github.com/yourusername/snflwr-ai.git
+git clone https://github.com/jontyler21/snflwr.ai.git
 cd snflwr-ai
 ```
 
@@ -1156,7 +1156,7 @@ Before deploying to students:
 - Safety incidents: http://localhost:5000
 
 **For issues or questions**:
-- GitHub Issues: https://github.com/yourusername/snflwr-ai/issues
+- GitHub Issues: https://github.com/jontyler21/snflwr.ai/issues
 - Email: support@snflwr.ai
 - Documentation: https://docs.snflwr.ai
 

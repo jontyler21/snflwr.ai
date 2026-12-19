@@ -16,9 +16,8 @@ services:
       - 'PORT=3000'
       # Forward user identity headers so the proxy can identify students
       - 'ENABLE_FORWARD_USER_INFO_HEADERS=true'
-      - 'BYPASS_MODEL_ACCESS_CONTROL=false'
       - 'WEBUI_AUTH=true'
-      - 'DEFAULT_MODELS=snflwr.ai'
+      - 'DEFAULT_MODELS=${OLLAMA_DEFAULT_MODEL:-snflwr.ai-31b}'
       # No "new version available" nag — the OWUI version is a deliberate pin.
       - 'ENABLE_VERSION_UPDATE_CHECK=false'
       # OWUI 0.10 model access-control hides the tutor from non-admin students;

@@ -15,17 +15,17 @@ const navLinks: { heading: string; links: { label: string; href: string; externa
     links: [
       {
         label: 'GitHub',
-        href: 'https://github.com/snflwr-ai/snflwr.ai',
+        href: 'https://github.com/jontyler21/snflwr.ai',
         external: true,
       },
       {
         label: 'Documentation',
-        href: 'https://snflwr-ai.github.io/snflwr.ai/',
+        href: 'https://jontyler21.github.io/snflwr.ai/',
         external: true,
       },
       {
         label: 'Discussions',
-        href: 'https://github.com/snflwr-ai/snflwr.ai/discussions',
+        href: 'https://github.com/jontyler21/snflwr.ai/discussions',
         external: true,
       },
     ],
@@ -40,12 +40,12 @@ const navLinks: { heading: string; links: { label: string; href: string; externa
       },
       {
         label: 'Issues',
-        href: 'https://github.com/snflwr-ai/snflwr.ai/issues',
+        href: 'https://github.com/jontyler21/snflwr.ai/issues',
         external: true,
       },
       {
         label: 'Contributing',
-        href: 'https://github.com/snflwr-ai/snflwr.ai/blob/main/CONTRIBUTING.md',
+        href: 'https://github.com/jontyler21/snflwr.ai/blob/main/CONTRIBUTING.md',
         external: true,
       },
     ],

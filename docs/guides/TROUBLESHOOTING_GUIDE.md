@@ -802,7 +802,7 @@ Include:
 
 ### Support Channels
 
-- **GitHub Issues:** https://github.com/tmartin2113/snflwr-ai/issues
+- **GitHub Issues:** https://github.com/jontyler21/snflwr.ai/issues
 - **Documentation:** https://docs.snflwr.ai
 - **Email:** support@snflwr.ai
 

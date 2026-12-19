@@ -58,27 +58,41 @@ export default function Nav() {
         ].join(' ')}
       >
         <nav
-          className="relative max-w-6xl mx-auto px-6 h-16 flex items-center"
+          className="relative max-w-6xl mx-auto px-6 h-16 flex items-center justify-between"
           aria-label="Main navigation"
         >
-          {/* Logo — home link on desktop, menu toggle on mobile */}
+          {/* Logo — always links home */}
           <a
             href="/"
-            className="hidden md:flex items-center gap-2 text-white font-bold text-lg tracking-tight hover:opacity-80 transition-opacity"
+            className="flex items-center gap-2 text-white font-bold text-lg tracking-tight hover:opacity-80 transition-opacity"
             aria-label="snflwr.ai home"
           >
             <SunflowerLogo />
             <span>snflwr.ai</span>
           </a>
+
+          {/* Dedicated mobile menu toggle button */}
           <button
             type="button"
-            className="md:hidden flex items-center gap-2 text-white font-bold text-lg tracking-tight hover:opacity-80 transition-opacity"
+            className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-colors"
             onClick={() => setMenuOpen((v) => !v)}
             aria-expanded={menuOpen}
-            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
           >
-            <SunflowerLogo />
-            <span>snflwr.ai</span>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              {menuOpen ? (
+                <>
+                  <path d="M18 6L6 18" />
+                  <path d="M6 6l12 12" />
+                </>
+              ) : (
+                <>
+                  <path d="M4 7h16" />
+                  <path d="M4 12h16" />
+                  <path d="M4 17h16" />
+                </>
+              )}
+            </svg>
           </button>
 
         </nav>
@@ -89,7 +103,7 @@ export default function Nav() {
             <a
               key={link.href}
               href={link.href}
-              className="pointer-events-auto text-sm text-white/60 hover:text-white transition-colors font-medium"
+              className="pointer-events-auto text-sm text-white/75 hover:text-white transition-colors font-medium"
             >
               {link.label}
             </a>
@@ -113,13 +127,13 @@ export default function Nav() {
                   key={link.href}
                   href={link.href}
                   onClick={closeMenu}
-                  className="text-base text-white/70 hover:text-white transition-colors font-medium py-1"
+                  className="text-base text-white/80 hover:text-white transition-colors font-medium py-1"
                 >
                   {link.label}
                 </a>
               ))}
               <a
-                href="https://github.com/snflwr-ai/snflwr.ai"
+                href="https://github.com/jontyler21/snflwr.ai"
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={closeMenu}

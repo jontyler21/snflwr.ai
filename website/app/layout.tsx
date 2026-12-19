@@ -85,7 +85,7 @@ export default function RootLayout({
               description:
                 'K-12 Safe AI Learning Platform — wraps Open WebUI with a 5-stage safety pipeline, parental dashboard, and fully offline deployment.',
               applicationCategory: 'EducationalApplication',
-              license: 'https://www.gnu.org/licenses/agpl-3.0.html',
+              license: 'https://github.com/jontyler21/snflwr.ai/blob/main/LICENSE',
               operatingSystem: 'Any',
             }),
           }}

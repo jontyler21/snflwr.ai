@@ -39,17 +39,6 @@ os.environ.setdefault("SNFLWR_SHARED_STATE_DB", "memory")
 # tests/test_serving_plan.py and tests/test_proxy_admission.py.
 os.environ.setdefault("INFERENCE_VRAM_GB", "24")
 
-# Ensure the Open WebUI backend is importable during tests
-ROOT = os.path.dirname(__file__)
-OPEN_WEBUI_BACKEND = os.path.join(ROOT, "frontend", "open-webui", "backend")
-if os.path.isdir(OPEN_WEBUI_BACKEND) and OPEN_WEBUI_BACKEND not in sys.path:
-    sys.path.insert(0, OPEN_WEBUI_BACKEND)
-
-# Also add its parent so that test helpers under `test` package are importable
-OPEN_WEBUI_ROOT = os.path.join(ROOT, "frontend", "open-webui")
-if os.path.isdir(OPEN_WEBUI_ROOT) and OPEN_WEBUI_ROOT not in sys.path:
-    sys.path.insert(0, OPEN_WEBUI_ROOT)
-
 
 # ---------------------------------------------------------------------------
 # Optional dependency detection for skip markers

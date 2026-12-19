@@ -59,7 +59,7 @@ services:
       # bridge, profile sync, family provisioning). OWUI is reachable on the
       # compose network at snflwr-frontend:8080; OPEN_WEBUI_URL stays browser-facing.
       - OPEN_WEBUI_INTERNAL_URL=${OPEN_WEBUI_INTERNAL_URL:-http://snflwr-frontend:8080}
-      - OLLAMA_DEFAULT_MODEL=${OLLAMA_MODEL:-snflwr.ai}
+      - OLLAMA_DEFAULT_MODEL=${OLLAMA_DEFAULT_MODEL:-}
       # Hold-back streaming (better TTFT; ~+1 output-classifier call/turn). Safe
       # to enable on a GPU box with headroom; default off keeps the buffered path.
       - CHAT_STREAMING_ENABLED=${CHAT_STREAMING_ENABLED:-false}
@@ -74,8 +74,8 @@ services:
       - SNFLWR_CANARY_OWUI_USER_ID=${SNFLWR_CANARY_OWUI_USER_ID:-}
       # Content-safety classifier. CPU-pinned by default: same weights as the
       # GPU build (identical blob digest, only num_gpu differs) and measured at
-      # 1.9s vs 1.8s, but immune to being evicted by the tutor or IronClaw's
-      # brain -- after which the GPU build cold-loads for 2m27s on a path that
+      # 1.9s vs 1.8s, but immune to being evicted by the tutor or another GPU
+      # workload -- after which the GPU build cold-loads for 2m27s on a path that
       # decides whether a child's message is about self-harm.
       # Names must match `ollama list` EXACTLY: _find_model does `in names`.
       # Default is the PUBLIC build so a fresh deployment works. This box sets
@@ -225,7 +225,7 @@ services:
       # volume and there is no way in. Enable just the first-admin path.
       - ENABLE_INITIAL_ADMIN_SIGNUP=true
       - DEFAULT_USER_ROLE=user
-      - DEFAULT_MODELS=${OLLAMA_MODEL:-snflwr.ai}
+      - DEFAULT_MODELS=${DEFAULT_MODELS:-snflwr.ai-31b}
       # OWUI model access-control is redundant here and hides the tutor from
       # non-admin students: the snflwr-api proxy is the enforcement point — it
       # filters /api/tags per-student to only the snflwr.ai model AND runs the
