@@ -4,8 +4,8 @@
 # Production Deployment Checklist
 ## snflwr.ai - Pre-Launch Verification
 
-**Last Updated:** 2025-12-21
-**Production Readiness:** 95/100
+**Last Updated:** 2026-12-19
+**Live Staging Sign-Off:** Run [`scripts/staging_verify.py`](../../scripts/staging_verify.py) and follow the [Live External-Service Staging Verification Runbook](STAGING_VERIFICATION.md) before production cutover.
 
 ---
 

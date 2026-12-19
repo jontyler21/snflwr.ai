@@ -1,0 +1,160 @@
+"""Unit tests for scripts/staging_verify.py."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+from unittest.mock import MagicMock
+
+import httpx
+
+import scripts.staging_verify as sv
+
+
+def test_check_api_and_security_headers_passes_on_strict_csp():
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path in ("/dashboard", "/admin"):
+            return httpx.Response(
+                200,
+                text="<html></html>",
+                headers={
+                    "Content-Security-Policy": "default-src 'self'; script-src 'self'",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+        return httpx.Response(200, json={"status": "ok"})
+
+    client = httpx.Client(transport=httpx.MockTransport(_handler))
+    try:
+        results = sv.check_api_and_security_headers(
+            "https://staging.example", client=client
+        )
+    finally:
+        client.close()
+
+    assert len(results) == 5
+    assert all(r.passed for r in results), results
+
+
+def test_check_api_and_security_headers_flags_unsafe_csp():
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/admin":
+            return httpx.Response(
+                200,
+                text="<html></html>",
+                headers={
+                    "Content-Security-Policy": "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+                },
+            )
+        return httpx.Response(
+            200,
+            headers={
+                "Content-Security-Policy": "default-src 'self'",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(_handler))
+    try:
+        results = sv.check_api_and_security_headers(
+            "https://staging.example", client=client
+        )
+    finally:
+        client.close()
+
+    admin_res = next(r for r in results if r.name == "csp:/admin")
+    assert admin_res.passed is False
+    assert "Google Fonts" in admin_res.detail
+    assert "'unsafe-inline'" in admin_res.detail
+
+
+def test_check_smtp_delivery_handshake_and_missing_config(monkeypatch):
+    monkeypatch.setenv("SMTP_ENABLED", "false")
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    res_disabled = sv.check_smtp_delivery()
+    assert res_disabled.passed is False
+
+    monkeypatch.setenv("SMTP_ENABLED", "true")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_USER", "alerts@example.test")
+    monkeypatch.setenv("SMTP_PASSWORD", "secret")
+    monkeypatch.setenv("SMTP_USE_TLS", "true")
+
+    fake_smtp = MagicMock()
+    fake_smtp.__enter__.return_value = fake_smtp
+    res_ok = sv.check_smtp_delivery(smtp_factory=lambda *a, **kw: fake_smtp)
+    assert res_ok.passed is True
+    fake_smtp.starttls.assert_called_once()
+    fake_smtp.login.assert_called_once_with("alerts@example.test", "secret")
+    fake_smtp.noop.assert_called_once()
+
+
+def test_check_license_server_webhook_validates_hmac_signatures():
+    secret = "whsec_staging_test"
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        sig = request.headers.get("X-Signature", "")
+        expected = hmac.new(
+            secret.encode("utf-8"), request.content, hashlib.sha256
+        ).hexdigest()
+        if hmac.compare_digest(sig, expected):
+            return httpx.Response(200, json={"ignored": True})
+        return httpx.Response(401, json={"detail": "invalid signature"})
+
+    client = httpx.Client(transport=httpx.MockTransport(_handler))
+    try:
+        results = sv.check_license_server_webhook(
+            "https://license.example", webhook_secret=secret, client=client
+        )
+    finally:
+        client.close()
+
+    assert len(results) == 2
+    assert all(r.passed for r in results), results
+
+
+def test_check_ollama_concurrent_load_verifies_model_and_concurrency():
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(
+                200,
+                json={"models": [{"name": "snflwr.ai-31b:latest"}]},
+            )
+        if request.url.path == "/api/chat":
+            return httpx.Response(
+                200,
+                json={
+                    "model": "snflwr.ai-31b",
+                    "done": True,
+                    "message": {"role": "assistant", "content": "OK"},
+                },
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(_handler)
+    results = sv.check_ollama_concurrent_load(
+        "http://ollama.local:11434",
+        model="snflwr.ai-31b",
+        concurrency=3,
+        client_factory=lambda: httpx.Client(transport=transport),
+    )
+    assert len(results) == 2
+    assert all(r.passed for r in results), results
+    load_res = results[1]
+    assert load_res.extra is not None
+    assert load_res.extra["concurrency"] == 3
+
+
+def test_main_json_output_and_exit_code(monkeypatch, capsys):
+    monkeypatch.setattr(
+        sv,
+        "check_api_and_security_headers",
+        lambda url: [sv.CheckResult("api:/", True, "HTTP 200", 1.2)],
+    )
+    rc = sv.main(["--api-url", "http://127.0.0.1:8000", "--json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["passed"] is True
+    assert payload["checks"][0]["name"] == "api:/"
