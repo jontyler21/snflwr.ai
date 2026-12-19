@@ -144,7 +144,7 @@ class _IncidentQueryMixin:
                 params.append(severity)
 
             if unresolved_only:
-                query += " AND resolved = 0"
+                query += " AND resolved = FALSE"
 
             query += " ORDER BY timestamp DESC"
 
@@ -379,8 +379,8 @@ class _IncidentQueryMixin:
                 results = self.db.execute_query(
                     """
                     SELECT severity, COUNT(*) as count,
-                           SUM(CASE WHEN resolved = 0 THEN 1 ELSE 0 END) as unresolved,
-                           SUM(CASE WHEN parent_notified = 0 THEN 1 ELSE 0 END) as not_notified
+                           SUM(CASE WHEN resolved = FALSE THEN 1 ELSE 0 END) as unresolved,
+                           SUM(CASE WHEN parent_notified = FALSE THEN 1 ELSE 0 END) as not_notified
                     FROM safety_incidents
                     WHERE profile_id = ? AND timestamp >= ?
                     GROUP BY severity
@@ -391,8 +391,8 @@ class _IncidentQueryMixin:
                 results = self.db.execute_query(
                     """
                     SELECT severity, COUNT(*) as count,
-                           SUM(CASE WHEN resolved = 0 THEN 1 ELSE 0 END) as unresolved,
-                           SUM(CASE WHEN parent_notified = 0 THEN 1 ELSE 0 END) as not_notified
+                           SUM(CASE WHEN resolved = FALSE THEN 1 ELSE 0 END) as unresolved,
+                           SUM(CASE WHEN parent_notified = FALSE THEN 1 ELSE 0 END) as not_notified
                     FROM safety_incidents
                     WHERE timestamp >= ?
                     GROUP BY severity

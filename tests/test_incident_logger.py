@@ -715,7 +715,7 @@ class TestGetProfileIncidents:
         logger.get_profile_incidents("child-001", unresolved_only=True)
 
         sql = mock_db.execute_query.call_args[0][0]
-        assert "resolved = 0" in sql
+        assert "resolved = FALSE" in sql
 
     def test_decrypts_content_snippets(self, logger, mock_db, mock_encryption):
         """All returned incidents have decrypted content."""
@@ -784,7 +784,7 @@ class TestGetUnresolvedIncidents:
         logger.get_unresolved_incidents("child-001")
 
         sql = mock_db.execute_query.call_args[0][0]
-        assert "resolved = 0" in sql
+        assert "resolved = FALSE" in sql
 
 
 # =========================================================================
@@ -970,7 +970,7 @@ class TestResolveIncident:
         logger.resolve_incident(10, "fixed")
 
         sql, params = mock_db.execute_write.call_args[0]
-        assert "resolved = 1" in sql
+        assert "resolved = TRUE" in sql
         assert "resolved_at = ?" in sql
         assert "resolution_notes = ?" in sql
         # incident_id is the third param
@@ -1301,7 +1301,7 @@ class TestCleanup:
 
         sql, params = mock_db.execute_write.call_args[0]
         assert "DELETE FROM safety_incidents" in sql
-        assert "resolved = 1" in sql
+        assert "resolved = TRUE" in sql
         cutoff = datetime.fromisoformat(params[0])
         diff = datetime.now(timezone.utc) - cutoff
         assert 59 < diff.days < 61
@@ -1325,7 +1325,7 @@ class TestCleanup:
         logger.cleanup_old_incidents(retention_days=30)
 
         sql = mock_db.execute_write.call_args[0][0]
-        assert "resolved = 1" in sql
+        assert "resolved = TRUE" in sql
 
     def test_deletes_older_than_cutoff(self, logger, mock_db):
         """DELETE uses resolved_at < cutoff condition."""

@@ -497,11 +497,99 @@ jobs:
         echo "⚠️  Full integration tests require running stack (Ollama + API)"
         echo "   Run with: pytest -m integration"
 
+  # Job 9: Headless Playwright UI E2E Tests
+  ui-e2e:
+    name: UI E2E (Playwright)
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        cache: 'pip'
+
+    - name: Install dependencies & Chromium
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements-dev.txt playwright
+        playwright install --with-deps chromium
+
+    - name: Run Parent Dashboard & Admin SPA Playwright E2E tests
+      run: |
+        mkdir -p data/logs
+        pytest tests/test_dashboards_e2e.py tests/test_billing_ui_e2e.py \
+          -m e2e --override-ini="addopts=" --no-cov -v
+
+  # Job 10: Real PostgreSQL + Redis Full-Stack Integration Tests
+  postgres-redis-integration:
+    name: PostgreSQL + Redis Integration
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: snflwr
+          POSTGRES_PASSWORD: snflwr_test
+          POSTGRES_DB: snflwr_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        cache: 'pip'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements-dev.txt
+
+    - name: Run PostgreSQL + Redis full-stack integration suite
+      env:
+        DB_ENCRYPTION_ENABLED: 'false'
+        POSTGRES_HOST: 'localhost'
+        POSTGRES_PORT: '5432'
+        POSTGRES_USER: 'snflwr'
+        POSTGRES_PASSWORD: 'snflwr_test'
+        POSTGRES_DATABASE: 'snflwr_test'
+        POSTGRES_SSLMODE: 'disable'
+        REDIS_ENABLED: 'true'
+        REDIS_HOST: 'localhost'
+        REDIS_PORT: '6379'
+      run: |
+        mkdir -p data/logs
+        pytest tests/integration/test_postgres_redis_stack.py \
+          -m integration --override-ini="addopts=" --no-cov -v
+
 # Summary job that depends on all others
   ci-summary:
     name: CI Summary
     runs-on: ubuntu-latest
-    needs: [code-quality, test, config-validation, database-validation, docker-build, safety-tests, middleware-tests]
+    needs: [code-quality, test, config-validation, database-validation, docker-build, safety-tests, middleware-tests, ui-e2e, postgres-redis-integration]
     if: always()
 
     steps:
@@ -509,13 +597,15 @@ jobs:
       run: |
         echo "CI Pipeline Summary:"
         echo "===================="
-        echo "Code Quality:        ${{ needs.code-quality.result }}"
-        echo "Tests:               ${{ needs.test.result }}"
-        echo "Config Validation:   ${{ needs.config-validation.result }}"
-        echo "Database Validation: ${{ needs.database-validation.result }}"
-        echo "Docker Build:        ${{ needs.docker-build.result }}"
-        echo "Safety Tests:        ${{ needs.safety-tests.result }}"
-        echo "Middleware Tests:    ${{ needs.middleware-tests.result }}"
+        echo "Code Quality:                ${{ needs.code-quality.result }}"
+        echo "Tests:                       ${{ needs.test.result }}"
+        echo "Config Validation:           ${{ needs.config-validation.result }}"
+        echo "Database Validation:         ${{ needs.database-validation.result }}"
+        echo "Docker Build:                ${{ needs.docker-build.result }}"
+        echo "Safety Tests:                ${{ needs.safety-tests.result }}"
+        echo "Middleware Tests:            ${{ needs.middleware-tests.result }}"
+        echo "UI E2E (Playwright):         ${{ needs.ui-e2e.result }}"
+        echo "PostgreSQL + Redis Int.:     ${{ needs.postgres-redis-integration.result }}"
 
         FAILED=0
         for job in \
@@ -525,7 +615,9 @@ jobs:
           "${{ needs.config-validation.result }}" \
           "${{ needs.database-validation.result }}" \
           "${{ needs.docker-build.result }}" \
-          "${{ needs.code-quality.result }}"; do
+          "${{ needs.code-quality.result }}" \
+          "${{ needs.ui-e2e.result }}" \
+          "${{ needs.postgres-redis-integration.result }}"; do
           if [[ "$job" != "success" ]]; then
             FAILED=1
           fi

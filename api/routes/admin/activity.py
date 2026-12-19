@@ -102,7 +102,7 @@ async def list_all_alerts(
                 "LEFT JOIN safety_incidents si ON pa.related_incident_id = si.incident_id "
                 "LEFT JOIN child_profiles cp ON si.profile_id = cp.profile_id "
                 "LEFT JOIN accounts a ON pa.parent_id = a.parent_id "
-                "WHERE pa.acknowledged = 0 "
+                "WHERE pa.acknowledged = FALSE "
                 "ORDER BY pa.timestamp DESC LIMIT ?",
                 (limit,),
             )

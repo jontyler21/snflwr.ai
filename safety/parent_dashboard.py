@@ -266,7 +266,7 @@ def get_unreviewed_incidents():
                    severity, content_snippet, timestamp, parent_notified,
                    resolved, metadata
             FROM safety_incidents
-            WHERE resolved = 0
+            WHERE resolved = FALSE
         """
         params: list = []  # mixed SQL bind params (str severity + int limit)
 

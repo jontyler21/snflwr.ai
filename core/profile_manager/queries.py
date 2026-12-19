@@ -117,7 +117,7 @@ class _ProfileQueryMixin:
         try:
             rows = self.db.execute_query(
                 "SELECT profile_id FROM child_profiles "
-                "WHERE owui_user_id = ? AND is_active = 1 "
+                "WHERE owui_user_id = ? AND is_active = TRUE "
                 "ORDER BY created_at DESC LIMIT 1",
                 (owui_user_id,),
             )
@@ -316,7 +316,7 @@ class _ProfileQueryMixin:
         """
         try:
             rows = self.db.execute_query(
-                "SELECT * FROM child_profiles WHERE parent_id = ? AND is_active = 1",
+                "SELECT * FROM child_profiles WHERE parent_id = ? AND is_active = TRUE",
                 (parent_id,),
             )
         except DB_ERRORS as e:

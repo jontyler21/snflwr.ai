@@ -341,7 +341,7 @@ class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _Password
             self.db.execute_write(
                 """INSERT INTO auth_tokens
                    (token_id, user_id, parent_id, token_type, session_token, created_at, expires_at, is_valid)
-                   VALUES (?, ?, ?, 'session', ?, ?, ?, 1)""",
+                   VALUES (?, ?, ?, 'session', ?, ?, ?, TRUE)""",
                 (
                     token_id,
                     parent_id,
@@ -385,7 +385,7 @@ class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _Password
             # Deactivate in database (match by hashed token)
             hashed_token = hash_session_token(session_id)
             self.db.execute_write(
-                "UPDATE auth_tokens SET is_valid = 0 WHERE session_token = ?",
+                "UPDATE auth_tokens SET is_valid = FALSE WHERE session_token = ?",
                 (hashed_token,),
             )
 
@@ -414,7 +414,7 @@ class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _Password
             # This ensures immediate effect when tokens are invalidated or expired
             hashed_token = hash_session_token(session_token)
             rows = self.db.execute_query(
-                "SELECT parent_id, expires_at FROM auth_tokens WHERE session_token = ? AND is_valid = 1",
+                "SELECT parent_id, expires_at FROM auth_tokens WHERE session_token = ? AND is_valid = TRUE",
                 (hashed_token,),
             )
 
@@ -658,8 +658,8 @@ class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _Password
             self.db.execute_write(
                 """
                 UPDATE auth_tokens
-                SET is_valid = 0
-                WHERE user_id = ? AND token_type = 'password_reset' AND is_valid = 1
+                SET is_valid = FALSE
+                WHERE user_id = ? AND token_type = 'password_reset' AND is_valid = TRUE
                 """,
                 (user_id,),
             )
@@ -707,7 +707,8 @@ class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _Password
 
             # Delete expired sessions
             result = self.db.execute_write(
-                "DELETE FROM auth_tokens WHERE expires_at < ? OR is_valid = 0", (now,)
+                "DELETE FROM auth_tokens WHERE expires_at < ? OR is_valid = FALSE",
+                (now,),
             )
 
             count = result if result else 0

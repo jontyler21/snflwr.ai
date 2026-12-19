@@ -1,19 +1,22 @@
-.PHONY: help test test-cov test-js lint format typecheck security lock-check check
+.PHONY: help test test-cov test-js test-e2e test-integration lint format typecheck security lock-check staging-verify check
 
 PYTHON ?= .venv/bin/python
 PYTEST ?= $(PYTHON) -m pytest
 
 help:
 	@echo "snflwr.ai developer targets:"
-	@echo "  make test        Run unit tests quickly (no coverage gate)"
-	@echo "  make test-cov    Run full unit test suite with >=85% coverage gate"
-	@echo "  make test-js     Run Parent & Admin Dashboard JS unit tests + syntax checks"
-	@echo "  make lint        Run Black check, Ruff, and Pylint"
-	@echo "  make format      Auto-format Python code with Black and Ruff"
-	@echo "  make typecheck   Run MyPy (including strict proxy possibly-undefined gate)"
-	@echo "  make security    Run Bandit security scan"
-	@echo "  make lock-check  Verify requirements.lock matches requirements.txt"
-	@echo "  make check       Run all static checks + JS tests + full test suite"
+	@echo "  make test              Run unit tests quickly (no coverage gate)"
+	@echo "  make test-cov          Run full unit test suite with >=85% coverage gate"
+	@echo "  make test-js           Run Parent & Admin Dashboard JS unit tests + syntax checks"
+	@echo "  make test-e2e          Run headless Playwright E2E tests for Parent & Admin dashboards"
+	@echo "  make test-integration  Run real PostgreSQL + Redis full-stack integration tests"
+	@echo "  make lint              Run Black check, Ruff, and Pylint"
+	@echo "  make format            Auto-format Python code with Black and Ruff"
+	@echo "  make typecheck         Run MyPy (including strict proxy possibly-undefined gate)"
+	@echo "  make security          Run Bandit security scan"
+	@echo "  make lock-check        Verify requirements.lock matches requirements.txt"
+	@echo "  make staging-verify    Run live staging verification script against API_URL"
+	@echo "  make check             Run all static checks + JS tests + full test suite"
 
 test:
 	$(PYTEST) tests/ --no-cov -q -m "not integration and not e2e"
@@ -24,6 +27,12 @@ test-cov:
 test-js:
 	node --test api/static/dashboard/tests/*.test.js
 	for f in $$(find api/static/dashboard api/static/admin -name '*.js' -not -path '*/tests/*'); do node --check "$$f" || exit 1; done
+
+test-e2e:
+	$(PYTEST) tests/test_dashboards_e2e.py tests/test_billing_ui_e2e.py -m e2e --override-ini="addopts=" --no-cov -v
+
+test-integration:
+	$(PYTEST) tests/integration/test_postgres_redis_stack.py -m integration --override-ini="addopts=" --no-cov -v
 
 lint:
 	$(PYTHON) -m black --check api/ core/ safety/ storage/ utils/ scripts/
@@ -44,5 +53,8 @@ security:
 
 lock-check:
 	$(PYTHON) -B scripts/check_lock_sync.py
+
+staging-verify:
+	$(PYTHON) scripts/staging_verify.py --api-url $${API_URL:-http://127.0.0.1:8000}
 
 check: lock-check lint typecheck test-js test-cov

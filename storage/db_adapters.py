@@ -304,6 +304,8 @@ class PostgreSQLAdapter(DatabaseAdapter):
         self.max_connections = max_connections
         self.pool = None
         self._pool_lock = threading.Lock()
+        self._pool_sem = threading.BoundedSemaphore(max(1, int(max_connections)))
+        self._pool_timeout = float(os.getenv("POSTGRES_POOL_TIMEOUT", "30"))
         self._local = threading.local()
 
         logger.info(
@@ -350,12 +352,38 @@ class PostgreSQLAdapter(DatabaseAdapter):
                         )
                         raise
 
+    def _acquire_from_pool(self):
+        """Wait for a pool slot (up to ``_pool_timeout``s) and check out a connection."""
+        if not self._pool_sem.acquire(timeout=self._pool_timeout):
+            raise psycopg2.pool.PoolError(
+                f"Timed out after {self._pool_timeout}s waiting for PostgreSQL connection"
+            )
+        try:
+            return self.pool.getconn()
+        except Exception:
+            self._pool_sem.release()
+            raise
+
+    def _return_to_pool(self, conn) -> None:
+        """Return a checked-out connection to the pool and release its semaphore slot."""
+        try:
+            if self.pool is not None and not getattr(conn, "closed", False):
+                self.pool.putconn(conn)
+        except psycopg2.Error:
+            pass
+        finally:
+            self._pool_sem.release()
+
     def connect(self):
         """Establish PostgreSQL connection with pooling for the current thread."""
         self._ensure_pool()
 
         if self.connection is None or self.connection.closed:
-            self.connection = self.pool.getconn()
+            if getattr(self._local, "holds_permit", False):
+                self._local.holds_permit = False
+                self._pool_sem.release()
+            self.connection = self._acquire_from_pool()
+            self._local.holds_permit = True
             logger.debug("PostgreSQL connection acquired from pool")
 
         return self.connection
@@ -369,27 +397,27 @@ class PostgreSQLAdapter(DatabaseAdapter):
             return
 
         self._ensure_pool()
-        conn = self.pool.getconn()
+        conn = self._acquire_from_pool()
         try:
             yield conn
         finally:
+            self._return_to_pool(conn)
+
+    def close(self):
+        """Return current thread's held connection to pool."""
+        conn = self.connection
+        holds_permit = getattr(self._local, "holds_permit", False)
+        if conn is not None:
             try:
                 if self.pool is not None and not getattr(conn, "closed", False):
                     self.pool.putconn(conn)
             except psycopg2.Error:
                 pass
-
-    def close(self):
-        """Return current thread's held connection to pool."""
-        conn = self.connection
-        if conn is not None and not getattr(conn, "closed", False):
-            try:
-                if self.pool is not None:
-                    self.pool.putconn(conn)
-            except psycopg2.Error:
-                pass
             finally:
                 self.connection = None
+                if holds_permit:
+                    self._local.holds_permit = False
+                    self._pool_sem.release()
                 logger.debug("PostgreSQL connection returned to pool")
 
     def shutdown_pool(self):

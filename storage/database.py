@@ -58,8 +58,14 @@ class DatabaseManager:
     _global_lock = threading.Lock()
 
     def __new__(cls, db_path: Optional[Path] = None, db_type: Optional[str] = None):
-        """Return a single DatabaseManager per db_path to allow isolated tests."""
-        key = str(db_path) if db_path is not None else "default"
+        """Return a single DatabaseManager per (db_type, db_path) to allow isolated tests."""
+        resolved_type = db_type or system_config.DB_TYPE
+        if db_path is not None:
+            key = f"{resolved_type}:{db_path}"
+        elif db_type is not None and db_type != system_config.DB_TYPE:
+            key = f"{resolved_type}:default"
+        else:
+            key = "default"
         with cls._global_lock:
             if key not in cls._instances:
                 cls._instances[key] = super().__new__(cls)
@@ -333,7 +339,7 @@ class DatabaseManager:
                 # Clean up resolved safety incidents
                 if self.db_type == "sqlite":
                     cursor.execute(
-                        f"DELETE FROM safety_incidents WHERE resolved = 1 AND resolved_at < {placeholder}",  # nosec B608
+                        f"DELETE FROM safety_incidents WHERE resolved = TRUE AND resolved_at < {placeholder}",  # nosec B608
                         (cutoff_date,),
                     )
                 else:

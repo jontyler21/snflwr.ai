@@ -170,7 +170,7 @@ class PrometheusMetrics:
 
             # Count active users
             active_users = db_manager.execute_read(
-                "SELECT COUNT(*) as count FROM accounts WHERE is_active = 1"
+                "SELECT COUNT(*) as count FROM accounts WHERE is_active = TRUE"
             )
             active_user_count = active_users[0]["count"] if active_users else 0
 
@@ -200,7 +200,7 @@ class PrometheusMetrics:
 
             # Count active profiles
             active_profiles = db_manager.execute_read(
-                "SELECT COUNT(*) as count FROM child_profiles WHERE is_active = 1"
+                "SELECT COUNT(*) as count FROM child_profiles WHERE is_active = TRUE"
             )
             active_profile_count = active_profiles[0]["count"] if active_profiles else 0
 
@@ -296,7 +296,7 @@ class PrometheusMetrics:
 
             # Count unacknowledged alerts
             unack_alerts = db_manager.execute_read(
-                "SELECT COUNT(*) as count FROM parent_alerts WHERE acknowledged = 0"
+                "SELECT COUNT(*) as count FROM parent_alerts WHERE acknowledged = FALSE"
             )
             alert_count = unack_alerts[0]["count"] if unack_alerts else 0
 

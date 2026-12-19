@@ -257,7 +257,7 @@ class TestGetProfileIncidents:
         mock_db.execute_query.return_value = []
         logger.get_profile_incidents("prof1", unresolved_only=True)
         query = mock_db.execute_query.call_args[0][0]
-        assert "resolved = 0" in query
+        assert "resolved = FALSE" in query
 
     def test_db_error_returns_empty(self, logger, mock_db):
         mock_db.execute_query.side_effect = sqlite3.Error("fail")
@@ -296,7 +296,7 @@ class TestResolveIncident:
         assert result is True
         mock_encryption.encrypt_string.assert_called_with("Reviewed and resolved")
         query = mock_db.execute_write.call_args[0][0]
-        assert "resolved = 1" in query
+        assert "resolved = TRUE" in query
 
     def test_resolve_without_notes(self, logger, mock_db):
         mock_db.execute_write.return_value = None
@@ -411,7 +411,7 @@ class TestCleanup:
             logger.cleanup_old_incidents()
 
         query = mock_db.execute_write.call_args[0][0]
-        assert "resolved = 1" in query  # Only deletes resolved
+        assert "resolved = TRUE" in query  # Only deletes resolved
 
     def test_cleanup_custom_retention(self, logger, mock_db):
         mock_db.execute_write.return_value = None
@@ -423,7 +423,7 @@ class TestCleanup:
         mock_db.execute_write.return_value = None
         logger.cleanup_old_incidents(retention_days=1)
         query = mock_db.execute_write.call_args[0][0]
-        assert "resolved = 1" in query
+        assert "resolved = TRUE" in query
 
     def test_cleanup_db_error(self, logger, mock_db):
         mock_db.execute_write.side_effect = sqlite3.Error("fail")

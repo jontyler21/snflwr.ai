@@ -270,7 +270,7 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
             self.db.execute_write(
                 """
                 UPDATE safety_incidents
-                SET resolved = 1, resolved_at = ?, resolution_notes = ?
+                SET resolved = TRUE, resolved_at = ?, resolution_notes = ?
                 WHERE incident_id = ?
                 """,
                 (datetime.now(timezone.utc).isoformat(), encrypted_notes, incident_id),
@@ -300,7 +300,7 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
             self.db.execute_write(
                 """
                 DELETE FROM safety_incidents
-                WHERE resolved = 1 AND resolved_at < ?
+                WHERE resolved = TRUE AND resolved_at < ?
                 """,
                 (cutoff_date,),
             )

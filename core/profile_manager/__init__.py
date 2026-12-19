@@ -82,7 +82,7 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
         try:
             existing = self.db.execute_query(
                 "SELECT profile_id FROM child_profiles "
-                "WHERE parent_id = ? AND name_hash = ? AND is_active = 1",
+                "WHERE parent_id = ? AND name_hash = ? AND is_active = TRUE",
                 (parent_id, field_crypto.hash_name(name)),
             )
             if existing:
@@ -119,7 +119,7 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
                     avatar,
                     learning_level,
                     daily_time_limit_minutes,
-                    1,
+                    True,
                     0,
                     0,
                     owui_user_id,
@@ -346,7 +346,7 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
         """
         try:
             self.db.execute_write(
-                "UPDATE child_profiles SET is_active = 0 WHERE profile_id = ?",
+                "UPDATE child_profiles SET is_active = FALSE WHERE profile_id = ?",
                 (profile_id,),
             )
             self._invalidate_profile_cache(profile_id)
@@ -369,7 +369,7 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
         """
         try:
             self.db.execute_write(
-                "UPDATE child_profiles SET is_active = 1 WHERE profile_id = ?",
+                "UPDATE child_profiles SET is_active = TRUE WHERE profile_id = ?",
                 (profile_id,),
             )
             self._invalidate_profile_cache(profile_id)

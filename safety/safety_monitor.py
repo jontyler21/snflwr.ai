@@ -848,7 +848,7 @@ class SafetyMonitor:
                     "si.content_snippet as content_snippet "
                     "FROM parent_alerts pa "
                     "LEFT JOIN safety_incidents si ON pa.related_incident_id = si.incident_id "
-                    "WHERE pa.parent_id = ? AND pa.acknowledged = 0 "
+                    "WHERE pa.parent_id = ? AND pa.acknowledged = FALSE "
                     "ORDER BY pa.timestamp DESC LIMIT 200",
                     (parent_id,),
                 )
@@ -859,7 +859,7 @@ class SafetyMonitor:
                     "si.content_snippet as content_snippet "
                     "FROM parent_alerts pa "
                     "LEFT JOIN safety_incidents si ON pa.related_incident_id = si.incident_id "
-                    "WHERE pa.acknowledged = 0 "
+                    "WHERE pa.acknowledged = FALSE "
                     "ORDER BY pa.timestamp DESC LIMIT 200"
                 )
             if isinstance(rows, list):
@@ -908,7 +908,7 @@ class SafetyMonitor:
             if not (isinstance(existing, list) and existing):
                 return False
             self.db.execute_write(
-                "UPDATE parent_alerts SET acknowledged = 1, acknowledged_at = ? "
+                "UPDATE parent_alerts SET acknowledged = TRUE, acknowledged_at = ? "
                 "WHERE alert_id = ?",
                 (datetime.now(timezone.utc).isoformat(), int(target)),
             )

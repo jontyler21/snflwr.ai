@@ -220,14 +220,14 @@ class TestSoftDeleteLifecycle:
         with patch("utils.cache.cache"):
             assert mgr.deactivate_profile("prof1") is True
         query = mock_db.execute_write.call_args[0][0]
-        assert "is_active = 0" in query
+        assert "is_active = FALSE" in query
 
     def test_reactivate(self, mgr, mock_db):
         mock_db.execute_write.return_value = None
         with patch("utils.cache.cache"):
             assert mgr.reactivate_profile("prof1") is True
         query = mock_db.execute_write.call_args[0][0]
-        assert "is_active = 1" in query
+        assert "is_active = TRUE" in query
 
     def test_deactivate_db_error(self, mgr, mock_db):
         mock_db.execute_write.side_effect = sqlite3.Error("fail")

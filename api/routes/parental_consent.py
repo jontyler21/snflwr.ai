@@ -334,7 +334,7 @@ async def verify_parental_consent(
         auth_manager.db.execute_write(
             """
             UPDATE auth_tokens
-            SET is_valid = 0, used_at = ?
+            SET is_valid = FALSE, used_at = ?
             WHERE token_hash = ?
             """,
             (datetime.now(timezone.utc).isoformat(), token_hash),

@@ -88,7 +88,7 @@ class EmailVerificationMixin:
                 SELECT token_id, user_id, expires_at
                 FROM auth_tokens
                 WHERE token_hash = ? AND token_type = 'email_verification'
-                  AND is_valid = 1 AND used_at IS NULL
+                  AND is_valid = TRUE AND used_at IS NULL
                 """,
                 (token_hash,),
             )
@@ -111,7 +111,7 @@ class EmailVerificationMixin:
 
             # Mark token as used
             self.db.execute_write(
-                "UPDATE auth_tokens SET used_at = ?, is_valid = 0 WHERE token_id = ?",
+                "UPDATE auth_tokens SET used_at = ?, is_valid = FALSE WHERE token_id = ?",
                 (now.isoformat(), token_id),
             )
 

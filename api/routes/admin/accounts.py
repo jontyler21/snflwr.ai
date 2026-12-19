@@ -36,7 +36,7 @@ async def get_admin_stats(session: AuthSession = Depends(require_admin)):
         total_parents = result[0]["c"] if result else 0
 
         result = db.execute_query(
-            "SELECT COUNT(*) as c FROM child_profiles WHERE is_active = 1"
+            "SELECT COUNT(*) as c FROM child_profiles WHERE is_active = TRUE"
         )
         active_children = result[0]["c"] if result else 0
 
@@ -44,7 +44,7 @@ async def get_admin_stats(session: AuthSession = Depends(require_admin)):
         total_children = result[0]["c"] if result else 0
 
         result = db.execute_query(
-            "SELECT COUNT(*) as c FROM parent_alerts WHERE acknowledged = 0"
+            "SELECT COUNT(*) as c FROM parent_alerts WHERE acknowledged = FALSE"
         )
         pending_alerts = result[0]["c"] if result else 0
 
