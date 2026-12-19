@@ -4,6 +4,7 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+import core.profile_manager.field_crypto as field_crypto
 from api.middleware.auth import require_admin
 from core.authentication import AuthSession
 from storage.db_adapters import DB_ERRORS
@@ -80,7 +81,8 @@ async def list_all_alerts(
             alerts = db.execute_query(
                 "SELECT pa.*, si.profile_id as profile_id, "
                 "si.content_snippet as content_snippet, "
-                "cp.name as child_name, a.name as parent_name, "
+                "cp.name as child_name, cp.encrypted_name as child_encrypted_name, "
+                "a.name as parent_name, "
                 "a.encrypted_email as parent_encrypted_email "
                 "FROM parent_alerts pa "
                 "LEFT JOIN safety_incidents si ON pa.related_incident_id = si.incident_id "
@@ -93,7 +95,8 @@ async def list_all_alerts(
             alerts = db.execute_query(
                 "SELECT pa.*, si.profile_id as profile_id, "
                 "si.content_snippet as content_snippet, "
-                "cp.name as child_name, a.name as parent_name, "
+                "cp.name as child_name, cp.encrypted_name as child_encrypted_name, "
+                "a.name as parent_name, "
                 "a.encrypted_email as parent_encrypted_email "
                 "FROM parent_alerts pa "
                 "LEFT JOIN safety_incidents si ON pa.related_incident_id = si.incident_id "
@@ -132,12 +135,19 @@ async def list_all_alerts(
                 )
                 snippet = "[encrypted]"
 
+            child_name = (
+                field_crypto.decrypt_name(
+                    al.get("child_encrypted_name"), al.get("child_name")
+                )
+                or ""
+            )
+
             result.append(
                 {
                     "alert_id": al["alert_id"],
                     "parent_id": al["parent_id"],
                     "profile_id": al.get("profile_id", ""),
-                    "child_name": al.get("child_name", ""),
+                    "child_name": child_name,
                     "parent_name": al.get("parent_name", ""),
                     "parent_email": parent_email,
                     "severity": al.get("severity", "medium"),
@@ -167,7 +177,7 @@ async def list_activity(session: AuthSession = Depends(require_admin), limit: in
         db = _pkg().DatabaseManager()
 
         sessions = db.execute_query(
-            "SELECT s.*, cp.name as child_name "
+            "SELECT s.*, cp.name as child_name, cp.encrypted_name as child_encrypted_name "
             "FROM sessions s "
             "LEFT JOIN child_profiles cp ON s.profile_id = cp.profile_id "
             "ORDER BY s.started_at DESC LIMIT ?",
@@ -177,11 +187,17 @@ async def list_activity(session: AuthSession = Depends(require_admin), limit: in
         result = []
         for row in sessions:
             s = _to_dict(row)
+            child_name = (
+                field_crypto.decrypt_name(
+                    s.get("child_encrypted_name"), s.get("child_name")
+                )
+                or ""
+            )
             result.append(
                 {
                     "session_id": s["session_id"],
                     "profile_id": s["profile_id"],
-                    "child_name": s.get("child_name", ""),
+                    "child_name": child_name,
                     "session_type": s.get("session_type", ""),
                     "started_at": s.get("started_at"),
                     "ended_at": s.get("ended_at"),

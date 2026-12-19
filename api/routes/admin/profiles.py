@@ -82,7 +82,11 @@ async def create_profile(
                 request.grade_level,
                 request.grade_level,
                 now,
-                request.daily_time_limit_minutes or 120,
+                (
+                    120
+                    if request.daily_time_limit_minutes is None
+                    else request.daily_time_limit_minutes
+                ),
                 owui_user_id,
             ),
         )
@@ -295,6 +299,8 @@ async def list_all_profiles(
                     "total_questions": p.get("total_questions", 0),
                     "daily_time_limit_minutes": p.get("daily_time_limit_minutes", 0),
                     "tier": p.get("tier", "standard"),
+                    "owui_user_id": p.get("owui_user_id") or "",
+                    "coppa_verified": bool(p.get("coppa_verified", 0)),
                 }
             )
 

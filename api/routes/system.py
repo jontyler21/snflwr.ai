@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path as _Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -181,7 +181,11 @@ class SetupRequest(BaseModel):
 
 
 @router.post("/api/system/setup")
-async def run_setup(request: SetupRequest, _rate=Depends(_check_setup_rate_limit)):
+async def run_setup(
+    request: SetupRequest,
+    response: Response,
+    _rate=Depends(_check_setup_rate_limit),
+):
     """
     First-time web setup wizard.
 
@@ -295,6 +299,12 @@ async def run_setup(request: SetupRequest, _rate=Depends(_check_setup_rate_limit
         session_data = None
         token = None
 
+    csrf_token = None
+    if token:
+        from api.middleware.csrf_protection import set_csrf_cookie
+
+        csrf_token = set_csrf_cookie(response)
+
     message = "Welcome to snflwr.ai! Your account is ready."
     if coppa_consent_required:
         message += (
@@ -308,6 +318,7 @@ async def run_setup(request: SetupRequest, _rate=Depends(_check_setup_rate_limit
         "user_id": user_id,
         "session": session_data,
         "token": token,
+        "csrf_token": csrf_token,
         "child_profile": child_profile,
         "coppa_consent_required": coppa_consent_required,
         "message": message,

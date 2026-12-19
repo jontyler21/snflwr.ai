@@ -49,13 +49,14 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 
 async def http_exception_handler(request, exc):
-    """Custom HTTP exception handler"""
+    """Custom HTTP exception handler (preserves Retry-After / WWW-Authenticate)."""
     return JSONResponse(
         status_code=exc.status_code,
         content={
             "detail": exc.detail,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         },
+        headers=getattr(exc, "headers", None),
     )
 
 

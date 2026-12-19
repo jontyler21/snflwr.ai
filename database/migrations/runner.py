@@ -100,14 +100,38 @@ def core_tables_exist(cursor, dialect):
         return False
 
 
-def _acquire_lock(conn, cursor, dialect):
+def _acquire_lock(conn, cursor, dialect, db_path=None):
     if dialect == "postgresql":
         cursor.execute("SELECT pg_advisory_lock(%s)", (_LOCK_ID,))
+        return None
+    if dialect == "sqlite" and db_path and str(db_path) != ":memory:":
+        try:
+            import fcntl
+
+            lock_path = f"{db_path}.migrate.lock"
+            fh = open(lock_path, "a+")
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            return fh
+        except (ImportError, OSError) as exc:
+            logger.debug("SQLite migration flock skipped: %s", exc)
+    return None
 
 
-def _release_lock(conn, cursor, dialect):
+def _release_lock(conn, cursor, dialect, lock_handle=None):
     if dialect == "postgresql":
         cursor.execute("SELECT pg_advisory_unlock(%s)", (_LOCK_ID,))
+    elif lock_handle is not None:
+        try:
+            import fcntl
+
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+        except (ImportError, OSError):
+            pass
+        finally:
+            try:
+                lock_handle.close()
+            except OSError:
+                pass
 
 
 def _insert_version(cursor, dialect, rev, name):
@@ -142,8 +166,10 @@ def upgrade(target="head", *, manager=None, migrations=None):
     conn = manager.adapter.connect()
     cur = conn.cursor()
     newly_applied = []
+    lock_handle = None
+    db_path = getattr(manager, "db_path", None)
     try:
-        _acquire_lock(conn, cur, dialect)
+        lock_handle = _acquire_lock(conn, cur, dialect, db_path=db_path)
         ensure_version_table(cur, dialect)
         conn.commit()
 
@@ -171,7 +197,7 @@ def upgrade(target="head", *, manager=None, migrations=None):
         raise
     finally:
         try:
-            _release_lock(conn, cur, dialect)
+            _release_lock(conn, cur, dialect, lock_handle=lock_handle)
             conn.commit()
         except Exception:
             pass
@@ -189,8 +215,10 @@ def downgrade(target, *, manager=None, migrations=None):
     conn = manager.adapter.connect()
     cur = conn.cursor()
     reverted = []
+    lock_handle = None
+    db_path = getattr(manager, "db_path", None)
     try:
-        _acquire_lock(conn, cur, dialect)
+        lock_handle = _acquire_lock(conn, cur, dialect, db_path=db_path)
         ensure_version_table(cur, dialect)
         already = applied_versions(cur)
         # Highest revision first.
@@ -212,7 +240,7 @@ def downgrade(target, *, manager=None, migrations=None):
         raise
     finally:
         try:
-            _release_lock(conn, cur, dialect)
+            _release_lock(conn, cur, dialect, lock_handle=lock_handle)
             conn.commit()
         except Exception:
             pass

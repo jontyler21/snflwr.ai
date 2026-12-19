@@ -4,6 +4,8 @@ SMTP Email Alert System for Parent Notifications
 Production-ready email system for safety incidents and system alerts
 """
 
+import html
+import os
 import smtplib
 import ssl
 import threading
@@ -19,6 +21,28 @@ from storage.database import db_manager
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+def _mask_email(email: str) -> str:
+    """Mask an email address before logging to preserve COPPA/PII hygiene."""
+    raw = str(email or "")
+    if "@" not in raw:
+        return "***"
+    local, domain = raw.split("@", 1)
+    head = local[:2] if len(local) > 2 else (local[:1] or "*")
+    return f"{head}***@{domain}"
+
+
+def _dashboard_url(fragment: str = "") -> str:
+    """Resolve the parent dashboard base URL for alert action links."""
+    base = (
+        os.getenv("PUBLIC_DASHBOARD_URL")
+        or os.getenv("BASE_URL")
+        or "http://localhost:39150"
+    ).rstrip("/")
+    if fragment:
+        return f"{base}/dashboard{fragment}"
+    return f"{base}/dashboard"
 
 
 class EmailConfig:
@@ -49,18 +73,37 @@ class EmailConfig:
 
     @classmethod
     def load_from_env(cls):
-        """Load configuration from environment variables"""
-        import os
+        """Load configuration from environment variables.
 
-        cls.SMTP_HOST = os.getenv("SMTP_HOST", cls.SMTP_HOST)
+        Honors both canonical ``SMTP_ENABLED`` / ``SMTP_FROM_*`` settings used
+        by ``config.py`` and ``setup_production.py`` and legacy
+        ``ENABLE_EMAIL_ALERTS`` / ``FROM_*`` variables.
+        """
+        cls.SMTP_HOST = os.getenv("SMTP_HOST") or cls.SMTP_HOST
         cls.SMTP_PORT = int(os.getenv("SMTP_PORT", cls.SMTP_PORT))
         cls.SMTP_USERNAME = os.getenv("SMTP_USERNAME", cls.SMTP_USERNAME)
         cls.SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", cls.SMTP_PASSWORD)
-        cls.FROM_EMAIL = os.getenv("FROM_EMAIL", cls.FROM_EMAIL)
-        cls.FROM_NAME = os.getenv("FROM_NAME", cls.FROM_NAME)
-        cls.ENABLE_EMAIL_ALERTS = (
-            os.getenv("ENABLE_EMAIL_ALERTS", "false").lower() == "true"
+        cls.SMTP_USE_TLS = (
+            os.getenv("SMTP_USE_TLS", str(cls.SMTP_USE_TLS)).lower() == "true"
         )
+        cls.SMTP_USE_SSL = (
+            os.getenv("SMTP_USE_SSL", str(cls.SMTP_USE_SSL)).lower() == "true"
+        )
+        cls.FROM_EMAIL = (
+            os.getenv("SMTP_FROM_EMAIL") or os.getenv("FROM_EMAIL") or cls.FROM_EMAIL
+        )
+        cls.FROM_NAME = (
+            os.getenv("SMTP_FROM_NAME") or os.getenv("FROM_NAME") or cls.FROM_NAME
+        )
+
+        enable_legacy = os.getenv("ENABLE_EMAIL_ALERTS")
+        enable_smtp = os.getenv("SMTP_ENABLED")
+        if enable_legacy is not None:
+            cls.ENABLE_EMAIL_ALERTS = enable_legacy.lower() in ("true", "1", "yes")
+        elif enable_smtp is not None:
+            cls.ENABLE_EMAIL_ALERTS = enable_smtp.lower() in ("true", "1", "yes")
+        else:
+            cls.ENABLE_EMAIL_ALERTS = False
 
 
 class EmailTemplate:
@@ -71,6 +114,10 @@ class EmailTemplate:
         child_name: str, incident_type: str, incident_id: int, timestamp: str
     ) -> tuple:
         """Critical safety incident template"""
+        safe_child = html.escape(str(child_name))
+        safe_type = html.escape(str(incident_type))
+        safe_time = html.escape(str(timestamp))
+        safe_link = html.escape(_dashboard_url("#/safety"), quote=True)
         subject = f"[ALERT] URGENT: Critical Safety Alert for {child_name}"
 
         body = f"""
@@ -78,18 +125,18 @@ class EmailTemplate:
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
         <div style="background-color: #dc3545; color: white; padding: 15px; border-radius: 5px; margin-bottom: 20px;">
-            <h2 style="margin: 0;">[ALERT] URGENT Safety Alert</h2>
+            <h2 style="margin: 0;">URGENT Safety Alert</h2>
         </div>
 
         <p>Dear Parent/Guardian,</p>
 
-        <p><strong>We detected a critical safety concern in {child_name}'s conversation.</strong></p>
+        <p><strong>We detected a critical safety concern in {safe_child}'s conversation.</strong></p>
 
         <div style="background-color: #f8f9fa; padding: 15px; border-left: 4px solid #dc3545; margin: 20px 0;">
             <p style="margin: 0;"><strong>Incident Details:</strong></p>
             <ul style="margin: 10px 0;">
-                <li><strong>Type:</strong> {incident_type}</li>
-                <li><strong>Time:</strong> {timestamp}</li>
+                <li><strong>Type:</strong> {safe_type}</li>
+                <li><strong>Time:</strong> {safe_time}</li>
                 <li><strong>Incident ID:</strong> #{incident_id}</li>
             </ul>
         </div>
@@ -97,12 +144,12 @@ class EmailTemplate:
         <p><strong>Immediate Action Recommended:</strong></p>
         <ul>
             <li>Review the full incident details in your parent dashboard</li>
-            <li>Have a conversation with {child_name} about online safety</li>
+            <li>Have a conversation with {safe_child} about online safety</li>
             <li>Contact your child's school counselor if needed</li>
         </ul>
 
         <div style="background-color: #fff3cd; padding: 15px; border-radius: 5px; margin: 20px 0;">
-            <p style="margin: 0;"><strong>[CONTACT] Need Help?</strong></p>
+            <p style="margin: 0;"><strong>Need Help?</strong></p>
             <p style="margin: 5px 0;">
                 If you're concerned about your child's safety, please contact:
             </p>
@@ -113,7 +160,7 @@ class EmailTemplate:
         </div>
 
         <p>
-            <a href="#" style="display: inline-block; background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
+            <a href="{safe_link}" style="display: inline-block; background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
                 View Full Incident Report
             </a>
         </p>
@@ -139,21 +186,22 @@ class EmailTemplate:
         period_days: int,
     ) -> tuple:
         """Major safety incident template"""
+        safe_child = html.escape(str(child_name))
+        types_list = ", ".join(html.escape(str(t)) for t in incident_types[:3])
+        safe_link = html.escape(_dashboard_url("#/safety"), quote=True)
         subject = f"[WARN] Important Safety Alert for {child_name}"
-
-        types_list = ", ".join(incident_types[:3])  # Show up to 3 types
 
         body = f"""
 <html>
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
         <div style="background-color: #ffc107; color: #000; padding: 15px; border-radius: 5px; margin-bottom: 20px;">
-            <h2 style="margin: 0;">[WARN] Important Safety Alert</h2>
+            <h2 style="margin: 0;">Important Safety Alert</h2>
         </div>
 
         <p>Dear Parent/Guardian,</p>
 
-        <p>We've detected multiple safety concerns in {child_name}'s recent conversations.</p>
+        <p>We've detected multiple safety concerns in {safe_child}'s recent conversations.</p>
 
         <div style="background-color: #f8f9fa; padding: 15px; border-left: 4px solid #ffc107; margin: 20px 0;">
             <p style="margin: 0;"><strong>Summary:</strong></p>
@@ -166,12 +214,12 @@ class EmailTemplate:
         <p><strong>Recommended Actions:</strong></p>
         <ul>
             <li>Review all incidents in your parent dashboard</li>
-            <li>Discuss appropriate online behavior with {child_name}</li>
+            <li>Discuss appropriate online behavior with {safe_child}</li>
             <li>Monitor upcoming conversations more closely</li>
         </ul>
 
         <p>
-            <a href="#" style="display: inline-block; background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
+            <a href="{safe_link}" style="display: inline-block; background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
                 Review Incident History
             </a>
         </p>
@@ -191,6 +239,8 @@ class EmailTemplate:
     @staticmethod
     def daily_digest(parent_name: str, summary_data: Dict) -> tuple:
         """Daily activity digest template"""
+        safe_parent = html.escape(str(parent_name))
+        safe_link = html.escape(_dashboard_url("#/activity"), quote=True)
         subject = "[STATS] Daily Activity Summary - snflwr.ai"
 
         total_sessions = summary_data.get("total_sessions", 0)
@@ -202,10 +252,10 @@ class EmailTemplate:
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
         <div style="background-color: #28a745; color: white; padding: 15px; border-radius: 5px; margin-bottom: 20px;">
-            <h2 style="margin: 0;">[STATS] Daily Activity Summary</h2>
+            <h2 style="margin: 0;">Daily Activity Summary</h2>
         </div>
 
-        <p>Hello {parent_name},</p>
+        <p>Hello {safe_parent},</p>
 
         <p>Here's your daily summary of your child's learning activity:</p>
 
@@ -227,7 +277,7 @@ class EmailTemplate:
         </div>
 
         <p>
-            <a href="#" style="display: inline-block; background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
+            <a href="{safe_link}" style="display: inline-block; background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
                 View Detailed Report
             </a>
         </p>
@@ -247,6 +297,7 @@ class EmailTemplate:
     @staticmethod
     def system_error_alert(error_summary: str, error_count: int) -> tuple:
         """System error alert for administrators"""
+        safe_summary = html.escape(str(error_summary))
         subject = f"[FIX] System Alert: {error_count} errors detected"
 
         body = f"""
@@ -254,7 +305,7 @@ class EmailTemplate:
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
         <div style="background-color: #dc3545; color: white; padding: 15px; border-radius: 5px; margin-bottom: 20px;">
-            <h2 style="margin: 0;">[FIX] System Error Alert</h2>
+            <h2 style="margin: 0;">System Error Alert</h2>
         </div>
 
         <p>System Administrator,</p>
@@ -263,7 +314,7 @@ class EmailTemplate:
 
         <div style="background-color: #f8f9fa; padding: 15px; border-left: 4px solid #dc3545; margin: 20px 0;">
             <p style="margin: 0;"><strong>Summary:</strong></p>
-            <pre style="margin: 10px 0; font-size: 12px;">{error_summary}</pre>
+            <pre style="margin: 10px 0; font-size: 12px;">{safe_summary}</pre>
         </div>
 
         <p><strong>Action Required:</strong></p>
@@ -392,7 +443,9 @@ class EmailAlertSystem:
         }
 
         self.email_queue.put(email_data)
-        logger.info(f"Safety alert queued for {parent_email} (incident #{incident_id})")
+        logger.info(
+            f"Safety alert queued for {_mask_email(parent_email)} (incident #{incident_id})"
+        )
 
     def send_daily_digest(
         self, parent_email: str, parent_name: str, summary_data: Dict
@@ -412,7 +465,7 @@ class EmailAlertSystem:
         }
 
         self.email_queue.put(email_data)
-        logger.info(f"Daily digest queued for {parent_email}")
+        logger.info(f"Daily digest queued for {_mask_email(parent_email)}")
 
     def send_error_alert(self, admin_email: str, error_summary: str, error_count: int):
         """Send system error alert to administrator"""
@@ -430,7 +483,7 @@ class EmailAlertSystem:
         }
 
         self.email_queue.put(email_data)
-        logger.info(f"Error alert queued for {admin_email}")
+        logger.info(f"Error alert queued for {_mask_email(admin_email)}")
 
     def _send_email_with_retry(self, email_data: Dict) -> bool:
         """Send email with retry logic"""
@@ -444,7 +497,9 @@ class EmailAlertSystem:
                 )
 
                 if success:
-                    logger.info(f"Email sent successfully to {email_data['to_email']}")
+                    logger.info(
+                        f"Email sent successfully to {_mask_email(email_data['to_email'])}"
+                    )
                     return True
 
             except (smtplib.SMTPException, ConnectionError, OSError) as e:
@@ -454,7 +509,7 @@ class EmailAlertSystem:
                     time.sleep(self.config.RETRY_DELAY)
 
         logger.error(
-            f"Failed to send email to {email_data['to_email']} after {self.config.MAX_RETRIES} attempts"
+            f"Failed to send email to {_mask_email(email_data['to_email'])} after {self.config.MAX_RETRIES} attempts"
         )
         return False
 

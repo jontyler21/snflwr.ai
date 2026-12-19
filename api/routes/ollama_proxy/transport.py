@@ -312,6 +312,7 @@ async def _stream_chunks_from_ollama(body: bytes, headers: dict):
         raise httpx.ConnectError("Ollama circuit breaker open")
     _base, _auth = _upstream()
     url = f"{_base}/api/chat"
+    req_headers = {**headers, **_auth} if _auth else headers
     client = httpx.AsyncClient(timeout=httpx.Timeout(None, read=_OLLAMA_READ_TIMEOUT))
     # STUDENT path. Same placement injection as _forward_request; this helper
     # builds its own request so it bypasses that choke point. This is the one
@@ -322,7 +323,7 @@ async def _stream_chunks_from_ollama(body: bytes, headers: dict):
         content=_inject_gpu_placement(
             "/api/chat", _inject_context_length("/api/chat", body)
         ),
-        headers=headers,
+        headers=req_headers,
     )
     try:
         resp = await client.send(req, stream=True)
@@ -349,7 +350,10 @@ async def _stream_chunks_from_ollama(body: bytes, headers: dict):
             )
             await resp.aclose()
             retry_req = client.build_request(
-                "POST", url, content=_force_cpu(body), headers=headers
+                "POST",
+                url,
+                content=_inject_context_length("/api/chat", _force_cpu(body)),
+                headers=req_headers,
             )
             try:
                 resp = await client.send(retry_req, stream=True)
@@ -389,6 +393,7 @@ async def _stream_chat_from_ollama(
         )
     _base, _auth = _upstream()
     url = f"{_base}/api/chat"
+    req_headers = {**headers, **_auth} if _auth else headers
     client = httpx.AsyncClient(timeout=httpx.Timeout(None, read=_OLLAMA_READ_TIMEOUT))
     try:
         # Same placement injection as _forward_request. These streaming helpers
@@ -401,7 +406,7 @@ async def _stream_chat_from_ollama(
             content=_inject_gpu_placement(
                 "/api/chat", _inject_context_length("/api/chat", body)
             ),
-            headers=headers,
+            headers=req_headers,
         )
         resp = await client.send(req, stream=True)
     except httpx.TransportError as exc:

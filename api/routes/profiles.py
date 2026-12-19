@@ -133,6 +133,8 @@ class UpdateProfileRequest(BaseModel):
     age: Optional[int] = Field(None, ge=MIN_AGE, le=MAX_AGE)
     grade_level: Optional[str] = Field(None, min_length=1, max_length=20)
     model_role: Optional[str] = Field(None, min_length=1, max_length=20)
+    daily_time_limit_minutes: Optional[int] = Field(None, ge=0, le=1440)
+    is_active: Optional[bool] = None
 
     @field_validator("name")
     @classmethod
@@ -416,6 +418,10 @@ def update_profile(
             update_fields["grade_level"] = request.grade_level
         if request.model_role is not None:
             update_fields["model_role"] = request.model_role
+        if request.daily_time_limit_minutes is not None:
+            update_fields["daily_time_limit_minutes"] = request.daily_time_limit_minutes
+        if request.is_active is not None:
+            update_fields["is_active"] = request.is_active
 
         profile_manager.update_profile(profile_id=profile_id, **update_fields)
 
@@ -482,6 +488,47 @@ def deactivate_profile(
         raise HTTPException(status_code=503, detail="Service temporarily unavailable")
     except Exception as e:
         logger.exception(f"Unexpected error deactivating profile: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.post("/{profile_id}/reactivate")
+def reactivate_profile(
+    profile_id: str, session: AuthSession = Depends(VerifyProfileAccess)
+):
+    """
+    Reactivate a previously deactivated child profile.
+
+    [LOCKED] SECURED: Parents can only reactivate their own children's profiles, admins can reactivate all
+    """
+    try:
+        profile_manager = ProfileManager(auth_manager.db)
+        profile_manager.reactivate_profile(profile_id)
+
+        audit_log("reactivate", "profile", profile_id, session)
+
+        profile = profile_manager.get_profile(profile_id)
+        return {
+            "status": "success",
+            "message": "Profile reactivated",
+            "profile": profile.to_dict() if profile else None,
+        }
+
+    except HTTPException:
+        raise
+    except ProfileNotFoundError as e:
+        logger.warning(f"Profile not found for reactivation: {e}")
+        raise HTTPException(status_code=404, detail="Profile not found")
+    except PermissionDeniedError as e:
+        logger.warning(f"Permission denied reactivating profile: {e}")
+        raise HTTPException(status_code=403, detail="Access denied")
+    except ProfileError as e:
+        logger.warning(f"Profile error during reactivation: {e}")
+        raise HTTPException(status_code=400, detail="Profile operation failed")
+    except DB_ERRORS as e:
+        logger.error(f"Database error reactivating profile: {e}")
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable")
+    except Exception as e:
+        logger.exception(f"Unexpected error reactivating profile: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 

@@ -5,8 +5,9 @@ Provides unified interface for SQLite and PostgreSQL databases
 
 import os
 import sqlite3
+import threading
 from abc import ABC, abstractmethod
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
@@ -17,6 +18,7 @@ try:
 
     POSTGRESQL_AVAILABLE = True
 except ImportError:
+    psycopg2 = None  # type: ignore[assignment]
     POSTGRESQL_AVAILABLE = False
 
 from utils.logger import get_logger
@@ -37,6 +39,8 @@ logger = get_logger(__name__)
 
 # Import config for encryption settings
 from config import system_config
+
+_NOOP_LOCK = nullcontext()
 
 
 class DatabaseAdapter(ABC):
@@ -80,7 +84,7 @@ class DatabaseAdapter(ABC):
 
 
 class SQLiteAdapter(DatabaseAdapter):
-    """SQLite database adapter"""
+    """SQLite database adapter with per-thread connections for thread safety."""
 
     def __init__(
         self, db_path: Path, timeout: float = 30.0, check_same_thread: bool = True
@@ -88,72 +92,117 @@ class SQLiteAdapter(DatabaseAdapter):
         self.db_path = db_path
         self.timeout = timeout
         self.check_same_thread = check_same_thread
-        self.connection: Optional[sqlite3.Connection] = None
+        self._is_memory = str(db_path) == ":memory:"
+        self._local = threading.local()
+        self._mem_connection: Optional[sqlite3.Connection] = None
+        self._mem_lock = threading.RLock()
+        self._conn_lock = threading.Lock()
+        self._all_connections: List[sqlite3.Connection] = []
         logger.info(f"Initializing SQLite adapter: {db_path}")
 
+    @property
+    def connection(self) -> Optional[sqlite3.Connection]:
+        """Current thread's SQLite connection (or shared :memory: connection)."""
+        if self._is_memory:
+            return self._mem_connection
+        return getattr(self._local, "connection", None)
+
+    @connection.setter
+    def connection(self, value: Optional[sqlite3.Connection]) -> None:
+        if self._is_memory:
+            self._mem_connection = value
+        else:
+            self._local.connection = value
+        if value is not None:
+            with self._conn_lock:
+                if value not in self._all_connections:
+                    self._all_connections.append(value)
+
     def connect(self):
-        """Establish SQLite connection"""
-        if self.connection is None:
-            self.connection = sqlite3.connect(
+        """Establish SQLite connection for the current thread."""
+        conn = self.connection
+        if conn is None:
+            conn = sqlite3.connect(
                 str(self.db_path),
                 timeout=self.timeout,
-                check_same_thread=self.check_same_thread,
+                check_same_thread=False if self._is_memory else self.check_same_thread,
                 isolation_level="DEFERRED",
             )
-            self.connection.row_factory = sqlite3.Row
+            conn.row_factory = sqlite3.Row
 
             # Enable foreign keys
-            self.connection.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA foreign_keys = ON")
 
             # Performance optimizations
             # Use WAL by default, but on Windows prefer DELETE journal to avoid -wal/-shm file locking issues
             try:
                 if os.name == "nt":
-                    self.connection.execute("PRAGMA journal_mode = DELETE")
+                    conn.execute("PRAGMA journal_mode = DELETE")
                 else:
-                    self.connection.execute("PRAGMA journal_mode = WAL")
+                    conn.execute("PRAGMA journal_mode = WAL")
             except sqlite3.Error as e:
                 # Best-effort, continue if unsupported
                 logger.debug(f"Failed to set journal mode (non-critical): {e}")
-            self.connection.execute("PRAGMA synchronous = NORMAL")
-            self.connection.execute("PRAGMA cache_size = -20000")  # 20MB cache
-            self.connection.execute("PRAGMA temp_store = MEMORY")
-            self.connection.execute("PRAGMA busy_timeout = 5000")  # 5s wait for locks
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("PRAGMA cache_size = -20000")  # 20MB cache
+            conn.execute("PRAGMA temp_store = MEMORY")
+            conn.execute("PRAGMA busy_timeout = 5000")  # 5s wait for locks
 
+            self.connection = conn
             logger.debug("SQLite connection established")
 
-        return self.connection
+        return conn
+
+    def _close_one(self, conn: sqlite3.Connection) -> None:
+        try:
+            # Ensure WAL changes are checkpointed and files are truncated so Windows can remove them
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error as e:
+                logger.warning(
+                    f"WAL checkpoint failed (may cause disk space issues): {e}"
+                )
+            conn.close()
+        except sqlite3.Error:
+            pass
 
     def close(self):
-        """Close SQLite connection"""
-        if self.connection:
+        """Close the current thread's SQLite connection."""
+        conn = self.connection
+        if conn:
             try:
-                # Ensure WAL changes are checkpointed and files are truncated so Windows can remove them
-                try:
-                    self.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                except sqlite3.Error as e:
-                    # Best-effort; ignore if unsupported
-                    logger.warning(
-                        f"WAL checkpoint failed (may cause disk space issues): {e}"
-                    )
-                self.connection.close()
+                self._close_one(conn)
             finally:
                 self.connection = None
+                with self._conn_lock:
+                    if conn in self._all_connections:
+                        self._all_connections.remove(conn)
                 logger.debug("SQLite connection closed")
+
+    def close_all(self):
+        """Close all tracked SQLite connections across threads (for shutdown)."""
+        with self._conn_lock:
+            conns = list(self._all_connections)
+            self._all_connections.clear()
+        for conn in conns:
+            self._close_one(conn)
+        self.connection = None
 
     def execute_query(self, query: str, params: Tuple = ()) -> List[sqlite3.Row]:
         """Execute SELECT query"""
-        conn = self.connect()
-        cursor = conn.cursor()
-        try:
-            cursor.execute(query, params)
-            results = cursor.fetchall()
-            return results
-        finally:
+        lock = self._mem_lock if self._is_memory else _NOOP_LOCK
+        with lock:
+            conn = self.connect()
+            cursor = conn.cursor()
             try:
-                cursor.close()
-            except sqlite3.Error as e:
-                logger.debug(f"Failed to close cursor (non-critical): {e}")
+                cursor.execute(query, params)
+                results = cursor.fetchall()
+                return results
+            finally:
+                try:
+                    cursor.close()
+                except sqlite3.Error as e:
+                    logger.debug(f"Failed to close cursor (non-critical): {e}")
 
     def execute_write(
         self, query: str, params: Tuple = (), auto_commit: bool = True
@@ -168,54 +217,60 @@ class SQLiteAdapter(DatabaseAdapter):
         Returns:
             Number of affected rows
         """
-        conn = self.connect()
-        try:
-            cursor = conn.cursor()
+        lock = self._mem_lock if self._is_memory else _NOOP_LOCK
+        with lock:
+            conn = self.connect()
             try:
-                cursor.execute(query, params)
-                # Only auto-commit if requested (disabled during explicit transactions)
-                if auto_commit:
-                    conn.commit()
-                return cursor.rowcount
-            finally:
+                cursor = conn.cursor()
                 try:
-                    cursor.close()
-                except sqlite3.Error as e:
-                    logger.debug(f"Failed to close cursor (non-critical): {e}")
-        except sqlite3.Error:
-            if auto_commit:
-                conn.rollback()
-            raise
+                    cursor.execute(query, params)
+                    # Only auto-commit if requested (disabled during explicit transactions)
+                    if auto_commit:
+                        conn.commit()
+                    return cursor.rowcount
+                finally:
+                    try:
+                        cursor.close()
+                    except sqlite3.Error as e:
+                        logger.debug(f"Failed to close cursor (non-critical): {e}")
+            except sqlite3.Error:
+                if auto_commit:
+                    conn.rollback()
+                raise
 
     def execute_many(self, query: str, params_list: List[Tuple]) -> int:
         """Execute batch write operations"""
-        conn = self.connect()
-        try:
-            cursor = conn.cursor()
+        lock = self._mem_lock if self._is_memory else _NOOP_LOCK
+        with lock:
+            conn = self.connect()
             try:
-                cursor.executemany(query, params_list)
-                conn.commit()
-                return cursor.rowcount
-            finally:
+                cursor = conn.cursor()
                 try:
-                    cursor.close()
-                except sqlite3.Error as e:
-                    logger.debug(f"Failed to close cursor (non-critical): {e}")
-        except sqlite3.Error:
-            conn.rollback()
-            raise
+                    cursor.executemany(query, params_list)
+                    conn.commit()
+                    return cursor.rowcount
+                finally:
+                    try:
+                        cursor.close()
+                    except sqlite3.Error as e:
+                        logger.debug(f"Failed to close cursor (non-critical): {e}")
+            except sqlite3.Error:
+                conn.rollback()
+                raise
 
     @contextmanager
     def transaction(self):
         """Transaction context manager"""
-        conn = self.connect()
-        try:
-            yield conn
-            conn.commit()
-        except sqlite3.Error as e:
-            conn.rollback()
-            logger.error(f"Transaction failed, rolling back: {e}")
-            raise
+        lock = self._mem_lock if self._is_memory else _NOOP_LOCK
+        with lock:
+            conn = self.connect()
+            try:
+                yield conn
+                conn.commit()
+            except sqlite3.Error as e:
+                conn.rollback()
+                logger.error(f"Transaction failed, rolling back: {e}")
+                raise
 
     def get_placeholder(self) -> str:
         """Get SQLite parameter placeholder"""
@@ -223,7 +278,7 @@ class SQLiteAdapter(DatabaseAdapter):
 
 
 class PostgreSQLAdapter(DatabaseAdapter):
-    """PostgreSQL database adapter with connection pooling"""
+    """PostgreSQL database adapter with real per-operation connection pooling."""
 
     def __init__(
         self,
@@ -248,37 +303,56 @@ class PostgreSQLAdapter(DatabaseAdapter):
         self.min_connections = min_connections
         self.max_connections = max_connections
         self.pool = None
-        self.connection = None
+        self._pool_lock = threading.Lock()
+        self._local = threading.local()
 
         logger.info(
             "Initializing PostgreSQL adapter: ***@%s:%s/%s", host, port, database
         )
 
-    def connect(self):
-        """Establish PostgreSQL connection with pooling"""
+    @property
+    def connection(self):
+        """Current thread's checked-out PostgreSQL connection (if held)."""
+        return getattr(self._local, "connection", None)
+
+    @connection.setter
+    def connection(self, value) -> None:
+        self._local.connection = value
+
+    def _ensure_pool(self):
         if self.pool is None:
-            try:
-                # statement_timeout prevents runaway queries from holding locks
-                # indefinitely. Default 30s; override via POSTGRES_STATEMENT_TIMEOUT env var.
-                stmt_timeout_ms = int(os.getenv("POSTGRES_STATEMENT_TIMEOUT", "30000"))
-                self.pool = psycopg2.pool.ThreadedConnectionPool(
-                    self.min_connections,
-                    self.max_connections,
-                    host=self.host,
-                    port=self.port,
-                    database=self.database,
-                    user=self.user,
-                    password=self.password,
-                    sslmode=system_config.POSTGRES_SSLMODE,
-                    cursor_factory=psycopg2.extras.RealDictCursor,
-                    options=f"-c statement_timeout={stmt_timeout_ms}",
-                )
-                logger.info(
-                    f"PostgreSQL connection pool created: {self.min_connections}-{self.max_connections} connections"
-                )
-            except psycopg2.Error as e:
-                logger.error(f"Failed to create PostgreSQL connection pool: {e}")
-                raise
+            with self._pool_lock:
+                if self.pool is None:
+                    try:
+                        # statement_timeout prevents runaway queries from holding locks
+                        # indefinitely. Default 30s; override via POSTGRES_STATEMENT_TIMEOUT env var.
+                        stmt_timeout_ms = int(
+                            os.getenv("POSTGRES_STATEMENT_TIMEOUT", "30000")
+                        )
+                        self.pool = psycopg2.pool.ThreadedConnectionPool(
+                            self.min_connections,
+                            self.max_connections,
+                            host=self.host,
+                            port=self.port,
+                            database=self.database,
+                            user=self.user,
+                            password=self.password,
+                            sslmode=system_config.POSTGRES_SSLMODE,
+                            cursor_factory=psycopg2.extras.RealDictCursor,
+                            options=f"-c statement_timeout={stmt_timeout_ms}",
+                        )
+                        logger.info(
+                            f"PostgreSQL connection pool created: {self.min_connections}-{self.max_connections} connections"
+                        )
+                    except psycopg2.Error as e:
+                        logger.error(
+                            f"Failed to create PostgreSQL connection pool: {e}"
+                        )
+                        raise
+
+    def connect(self):
+        """Establish PostgreSQL connection with pooling for the current thread."""
+        self._ensure_pool()
 
         if self.connection is None or self.connection.closed:
             self.connection = self.pool.getconn()
@@ -286,15 +360,41 @@ class PostgreSQLAdapter(DatabaseAdapter):
 
         return self.connection
 
+    @contextmanager
+    def _borrow_connection(self):
+        """Borrow a pooled connection for one operation unless thread holds one."""
+        held = self.connection
+        if held is not None and not getattr(held, "closed", False):
+            yield held
+            return
+
+        self._ensure_pool()
+        conn = self.pool.getconn()
+        try:
+            yield conn
+        finally:
+            try:
+                if self.pool is not None and not getattr(conn, "closed", False):
+                    self.pool.putconn(conn)
+            except psycopg2.Error:
+                pass
+
     def close(self):
-        """Return connection to pool"""
-        if self.connection and not self.connection.closed:
-            self.pool.putconn(self.connection)
-            self.connection = None
-            logger.debug("PostgreSQL connection returned to pool")
+        """Return current thread's held connection to pool."""
+        conn = self.connection
+        if conn is not None and not getattr(conn, "closed", False):
+            try:
+                if self.pool is not None:
+                    self.pool.putconn(conn)
+            except psycopg2.Error:
+                pass
+            finally:
+                self.connection = None
+                logger.debug("PostgreSQL connection returned to pool")
 
     def shutdown_pool(self):
         """Shutdown connection pool (call on application exit)"""
+        self.close()
         if self.pool:
             self.pool.closeall()
             self.pool = None
@@ -333,26 +433,26 @@ class PostgreSQLAdapter(DatabaseAdapter):
     def execute_query(self, query: str, params: Tuple = ()) -> List[dict]:
         """Execute SELECT query"""
         query = self._translate_placeholders(query)
-        conn = self.connect()
-        cursor = None
-        try:
-            cursor = conn.cursor()
-            cursor.execute(query, params)
-            results = cursor.fetchall()
-            return results
-        except psycopg2.Error:
-            # Rollback to clear InFailedSqlTransaction state
+        with self._borrow_connection() as conn:
+            cursor = None
             try:
-                conn.rollback()
+                cursor = conn.cursor()
+                cursor.execute(query, params)
+                results = cursor.fetchall()
+                return results
             except psycopg2.Error:
-                pass
-            raise
-        finally:
-            if cursor:
+                # Rollback to clear InFailedSqlTransaction state
                 try:
-                    cursor.close()
+                    conn.rollback()
                 except psycopg2.Error:
                     pass
+                raise
+            finally:
+                if cursor:
+                    try:
+                        cursor.close()
+                    except psycopg2.Error:
+                        pass
 
     def execute_write(
         self, query: str, params: Tuple = (), auto_commit: bool = True
@@ -368,50 +468,72 @@ class PostgreSQLAdapter(DatabaseAdapter):
             Number of affected rows
         """
         query = self._translate_placeholders(query)
-        conn = self.connect()
-        cursor = None
-        try:
-            cursor = conn.cursor()
-            cursor.execute(query, params)
-            rowcount = cursor.rowcount
-            if auto_commit:
+        # Explicit transaction (auto_commit=False) keeps connection bound to thread
+        if not auto_commit:
+            conn = self.connect()
+            cursor = None
+            try:
+                cursor = conn.cursor()
+                cursor.execute(query, params)
+                return cursor.rowcount
+            finally:
+                if cursor:
+                    try:
+                        cursor.close()
+                    except psycopg2.Error:
+                        pass
+
+        with self._borrow_connection() as conn:
+            cursor = None
+            try:
+                cursor = conn.cursor()
+                cursor.execute(query, params)
+                rowcount = cursor.rowcount
                 conn.commit()
-            return rowcount
-        except psycopg2.Error:
-            if auto_commit:
-                conn.rollback()
-            raise
-        finally:
-            if cursor:
+                return rowcount
+            except psycopg2.Error:
                 try:
-                    cursor.close()
+                    conn.rollback()
                 except psycopg2.Error:
                     pass
+                raise
+            finally:
+                if cursor:
+                    try:
+                        cursor.close()
+                    except psycopg2.Error:
+                        pass
 
     def execute_many(self, query: str, params_list: List[Tuple]) -> int:
         """Execute batch write operations"""
         query = self._translate_placeholders(query)
-        conn = self.connect()
-        cursor = None
-        try:
-            cursor = conn.cursor()
-            cursor.executemany(query, params_list)
-            rowcount = cursor.rowcount
-            conn.commit()
-            return rowcount
-        except psycopg2.Error:
-            conn.rollback()
-            raise
-        finally:
-            if cursor:
+        with self._borrow_connection() as conn:
+            cursor = None
+            try:
+                cursor = conn.cursor()
+                cursor.executemany(query, params_list)
+                rowcount = cursor.rowcount
+                conn.commit()
+                return rowcount
+            except psycopg2.Error:
                 try:
-                    cursor.close()
+                    conn.rollback()
                 except psycopg2.Error:
                     pass
+                raise
+            finally:
+                if cursor:
+                    try:
+                        cursor.close()
+                    except psycopg2.Error:
+                        pass
 
     @contextmanager
     def transaction(self):
-        """Transaction context manager"""
+        """Transaction context manager with automatic pool return."""
+        was_held = self.connection is not None and not getattr(
+            self.connection, "closed", False
+        )
         conn = self.connect()
         try:
             yield conn
@@ -420,6 +542,9 @@ class PostgreSQLAdapter(DatabaseAdapter):
             conn.rollback()
             logger.error(f"Transaction failed, rolling back: {e}")
             raise
+        finally:
+            if not was_held:
+                self.close()
 
     def get_placeholder(self) -> str:
         """Get PostgreSQL parameter placeholder"""

@@ -54,6 +54,7 @@ async def get_usage_stats(
 async def get_activity_log(
     profile_id: str,
     limit: int = 50,
+    days: int | None = None,
     session: AuthSession = Depends(VerifyProfileAccess),
 ):
     """
@@ -63,6 +64,15 @@ async def get_activity_log(
     """
     try:
         sessions = session_manager.get_session_history(profile_id, limit)
+        if days is not None and days > 0:
+            from datetime import datetime, timedelta, timezone
+
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+            sessions = [
+                s
+                for s in sessions
+                if not getattr(s, "started_at", None) or s.started_at >= cutoff
+            ]
 
         # Audit log
         audit_log("read", "activity_log", profile_id, session)

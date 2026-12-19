@@ -100,10 +100,17 @@ app = FastAPI(
 )
 
 
-app.add_middleware(RequestSizeLimitMiddleware)
-
-
-# CORS middleware
+# Starlette executes middleware in LIFO order (last added = outermost).
+# Execution order outer -> inner:
+#   SecurityHeaders -> CorrelationID -> RequestSizeLimit -> CORS -> RequestTimeout -> CSRF
+# This ensures:
+# - RequestSizeLimit rejects oversized payloads BEFORE CSRF parses form bodies
+# - CORSMiddleware attaches CORS headers even on 403 CSRF / 504 timeout responses
+# - CorrelationID is bound BEFORE RequestTimeout logs 504s
+app.add_middleware(CSRFMiddleware)
+app.add_middleware(
+    RequestTimeoutMiddleware, timeout_seconds=system_config.REQUEST_TIMEOUT_SECONDS
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=system_config.CORS_ORIGINS,
@@ -117,16 +124,8 @@ app.add_middleware(
         "Accept",
     ],
 )
-
-app.add_middleware(CSRFMiddleware)
-
-
+app.add_middleware(RequestSizeLimitMiddleware)
 app.add_middleware(CorrelationIDMiddleware)
-
-
-app.add_middleware(RequestTimeoutMiddleware, timeout_seconds=60.0)
-
-
 app.add_middleware(SecurityHeadersMiddleware)
 
 # Import routers after app creation to avoid circular imports
@@ -178,20 +177,31 @@ from api.routes.ollama_proxy import router as ollama_proxy_router
 
 app.include_router(ollama_proxy_router)
 
-# Serve dashboard static assets (JS, CSS)
+# Serve dashboard & admin static assets and self-hosted offline fonts
 from pathlib import Path as _Path
 
 from fastapi.staticfiles import StaticFiles
 
+_STATIC_DIR = _Path(__file__).parent / "static"
 app.mount(
     "/dashboard/static",
-    StaticFiles(directory=str(_Path(__file__).parent / "static" / "dashboard")),
+    StaticFiles(directory=str(_STATIC_DIR / "dashboard")),
     name="dashboard-static",
 )
 app.mount(
     "/admin/static",
-    StaticFiles(directory=str(_Path(__file__).parent / "static" / "admin")),
+    StaticFiles(directory=str(_STATIC_DIR / "admin")),
     name="admin-static",
+)
+app.mount(
+    "/static/fonts",
+    StaticFiles(directory=str(_STATIC_DIR / "fonts")),
+    name="static-fonts",
+)
+app.mount(
+    "/dashboard/fonts",
+    StaticFiles(directory=str(_STATIC_DIR / "fonts")),
+    name="dashboard-fonts",
 )
 
 

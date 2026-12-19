@@ -217,9 +217,9 @@ class _IncidentEscalationMixin:
             content_snippet: Sample of concerning content
         """
         try:
-            # Get parent_id from profile
+            # Get parent_id and decrypted child name from profile
             result = self.db.execute_query(
-                "SELECT parent_id, name FROM child_profiles WHERE profile_id = ?",
+                "SELECT parent_id, name, encrypted_name FROM child_profiles WHERE profile_id = ?",
                 (profile_id,),
             )
 
@@ -230,7 +230,13 @@ class _IncidentEscalationMixin:
                 return
 
             parent_id = result[0]["parent_id"]
-            child_name = result[0]["name"]
+            child_name = (
+                field_crypto.decrypt_name(
+                    field_crypto.col(result[0], "encrypted_name"),
+                    field_crypto.col(result[0], "name"),
+                )
+                or "Your child"
+            )
 
             # Get WebSocket manager
             ws_manager = get_websocket_manager()

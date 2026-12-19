@@ -1,0 +1,332 @@
+// action-pages.js — CSP-safe controller for emailed action pages:
+//   - GET /api/parental-consent/verify  (data-page="coppa-consent")
+//   - GET /verify-email                 (data-page="verify-email")
+//   - GET /reset-password               (data-page="reset-password")
+//
+// Zero innerHTML — uses safe DOM construction matching dashboard/core/dom.js.
+
+import { el } from './core/dom.js';
+
+function statusBox(kind, text) {
+  const cls = kind === 'success' ? 'msg-success' : kind === 'error' ? 'msg-error' : 'msg-info';
+  return el('div', { class: cls, role: kind === 'error' ? 'alert' : 'status', text });
+}
+
+function renderCard({ title, subtitle, bodyNodes }) {
+  const root = document.getElementById('action-root');
+  if (!root) return;
+  root.textContent = '';
+
+  const page = el('div', { class: 'login-page' });
+  const card = el('div', { class: 'login-card action-page-card' });
+
+  const brand = el('div', { class: 'login-logo' }, [
+    el('img', { src: '/dashboard/static/icon.png', alt: 'snflwr.ai', class: 'logo-icon' }),
+    el('h1', { text: title }),
+    el('p', { text: subtitle }),
+  ]);
+
+  card.appendChild(brand);
+  bodyNodes.forEach((n) => card.appendChild(n));
+  page.appendChild(card);
+  root.appendChild(page);
+}
+
+function initCoppaConsent() {
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get('token') || '';
+  const profileId = params.get('profile_id') || '';
+
+  if (!token || !profileId) {
+    renderCard({
+      title: 'Parental Consent',
+      subtitle: 'COPPA verifiable consent',
+      bodyNodes: [
+        statusBox('error', 'This consent link is missing required verification details. Please request a new consent email from your Parent Dashboard.'),
+        el('div', { class: 'action-page-links' }, [
+          el('a', { class: 'btn btn-primary', href: '/dashboard#/children', text: 'Go to Parent Dashboard' }),
+        ]),
+      ],
+    });
+    return;
+  }
+
+  const msgArea = el('div', { id: 'consent-msg' });
+  const form = document.createElement('form');
+  form.noValidate = true;
+
+  const sigGroup = el('div', { class: 'form-group' });
+  sigGroup.appendChild(el('label', { for: 'consent-signature', text: 'Parent / Guardian Full Name (Electronic Signature)' }));
+  const sigInput = document.createElement('input');
+  sigInput.id = 'consent-signature';
+  sigInput.type = 'text';
+  sigInput.required = true;
+  sigInput.autocomplete = 'name';
+  sigInput.placeholder = 'Enter your full legal name';
+  sigGroup.appendChild(sigInput);
+  form.appendChild(sigGroup);
+
+  const checkGroup = el('div', { class: 'form-group checkbox-group' });
+  const checkbox = document.createElement('input');
+  checkbox.id = 'consent-accept';
+  checkbox.type = 'checkbox';
+  const checkLabel = el('label', {
+    for: 'consent-accept',
+    text: 'I confirm that I am the parent or legal guardian and grant verifiable parental consent under COPPA for my child to use snflwr.ai.',
+  });
+  checkGroup.appendChild(checkbox);
+  checkGroup.appendChild(checkLabel);
+  form.appendChild(checkGroup);
+
+  const submitBtn = el('button', {
+    class: 'btn btn-primary btn-full',
+    type: 'submit',
+    text: 'Confirm Parental Consent',
+  });
+  form.appendChild(submitBtn);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    msgArea.textContent = '';
+
+    const sig = sigInput.value.trim();
+    if (sig.length < 2) {
+      msgArea.appendChild(statusBox('error', 'Please enter your full name as your electronic signature.'));
+      sigInput.focus();
+      return;
+    }
+    if (!checkbox.checked) {
+      msgArea.appendChild(statusBox('error', 'Please check the box to confirm your consent.'));
+      checkbox.focus();
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Verifying…';
+
+    try {
+      const resp = await fetch(
+        '/api/parental-consent/verify?profile_id=' + encodeURIComponent(profileId),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token,
+            accept_terms: true,
+            electronic_signature: sig,
+          }),
+        }
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.detail || data.message || 'Verification failed.');
+      }
+
+      renderCard({
+        title: 'Consent Verified',
+        subtitle: 'Your child profile is now active',
+        bodyNodes: [
+          statusBox('success', data.message || 'Parental consent has been verified. Your child can now use the snflwr.ai tutor.'),
+          el('div', { class: 'action-page-links' }, [
+            el('a', { class: 'btn btn-primary btn-full', href: '/dashboard#/children', text: 'Return to Parent Dashboard' }),
+          ]),
+        ],
+      });
+    } catch (err) {
+      msgArea.appendChild(statusBox('error', err.message || 'Could not verify consent.'));
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Confirm Parental Consent';
+    }
+  });
+
+  renderCard({
+    title: 'Parental Consent',
+    subtitle: 'Complete COPPA verification to activate your child profile',
+    bodyNodes: [msgArea, form],
+  });
+  sigInput.focus();
+}
+
+async function initVerifyEmail() {
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get('token') || '';
+
+  if (!token) {
+    renderCard({
+      title: 'Email Verification',
+      subtitle: 'snflwr.ai Account',
+      bodyNodes: [
+        statusBox('error', 'Missing verification token. Please use the link from your email.'),
+        el('div', { class: 'action-page-links' }, [
+          el('a', { class: 'btn btn-primary btn-full', href: '/dashboard', text: 'Go to Sign In' }),
+        ]),
+      ],
+    });
+    return;
+  }
+
+  renderCard({
+    title: 'Verifying Email…',
+    subtitle: 'Please wait a moment',
+    bodyNodes: [
+      el('div', { class: 'loading' }, [
+        el('span', { class: 'spinner' }),
+        document.createTextNode(' Confirming your email address…'),
+      ]),
+    ],
+  });
+
+  try {
+    const resp = await fetch('/api/auth/verify-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.detail || data.message || 'Email verification failed.');
+    }
+
+    renderCard({
+      title: 'Email Verified',
+      subtitle: 'Your account is confirmed',
+      bodyNodes: [
+        statusBox('success', data.message || 'Your email address has been verified.'),
+        el('div', { class: 'action-page-links' }, [
+          el('a', { class: 'btn btn-primary btn-full', href: '/dashboard', text: 'Sign In to Parent Dashboard' }),
+        ]),
+      ],
+    });
+  } catch (err) {
+    renderCard({
+      title: 'Verification Failed',
+      subtitle: 'This link may have expired or already been used',
+      bodyNodes: [
+        statusBox('error', err.message || 'Could not verify your email address.'),
+        el('div', { class: 'action-page-links' }, [
+          el('a', { class: 'btn btn-outline btn-full', href: '/dashboard', text: 'Back to Sign In' }),
+        ]),
+      ],
+    });
+  }
+}
+
+function initResetPassword() {
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get('token') || '';
+
+  if (!token) {
+    renderCard({
+      title: 'Reset Password',
+      subtitle: 'snflwr.ai Account',
+      bodyNodes: [
+        statusBox('error', 'Missing password reset token. Please request a new reset link.'),
+        el('div', { class: 'action-page-links' }, [
+          el('a', { class: 'btn btn-primary btn-full', href: '/dashboard', text: 'Back to Sign In' }),
+        ]),
+      ],
+    });
+    return;
+  }
+
+  const msgArea = el('div', { id: 'reset-msg' });
+  const form = document.createElement('form');
+  form.noValidate = true;
+
+  const pwGroup = el('div', { class: 'form-group' });
+  pwGroup.appendChild(el('label', { for: 'reset-new-pw', text: 'New Password' }));
+  const pwInput = document.createElement('input');
+  pwInput.id = 'reset-new-pw';
+  pwInput.type = 'password';
+  pwInput.autocomplete = 'new-password';
+  pwInput.required = true;
+  pwGroup.appendChild(pwInput);
+  pwGroup.appendChild(el('div', {
+    class: 'hint',
+    text: 'At least 8 characters with uppercase, lowercase, number, and symbol.',
+  }));
+  form.appendChild(pwGroup);
+
+  const cfGroup = el('div', { class: 'form-group' });
+  cfGroup.appendChild(el('label', { for: 'reset-confirm-pw', text: 'Confirm New Password' }));
+  const cfInput = document.createElement('input');
+  cfInput.id = 'reset-confirm-pw';
+  cfInput.type = 'password';
+  cfInput.autocomplete = 'new-password';
+  cfInput.required = true;
+  cfGroup.appendChild(cfInput);
+  form.appendChild(cfGroup);
+
+  const submitBtn = el('button', {
+    class: 'btn btn-primary btn-full',
+    type: 'submit',
+    text: 'Reset Password',
+  });
+  form.appendChild(submitBtn);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    msgArea.textContent = '';
+
+    const pw = pwInput.value;
+    const cf = cfInput.value;
+    if (!pw || pw.length < 8) {
+      msgArea.appendChild(statusBox('error', 'Password must be at least 8 characters.'));
+      pwInput.focus();
+      return;
+    }
+    if (pw !== cf) {
+      msgArea.appendChild(statusBox('error', 'Passwords do not match.'));
+      cfInput.focus();
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Updating…';
+
+    try {
+      const resp = await fetch('/api/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token,
+          new_password: pw,
+          verify_password: cf,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.detail || data.message || 'Password reset failed.');
+      }
+
+      renderCard({
+        title: 'Password Updated',
+        subtitle: 'You can now sign in with your new password',
+        bodyNodes: [
+          statusBox('success', data.message || 'Your password has been reset successfully.'),
+          el('div', { class: 'action-page-links' }, [
+            el('a', { class: 'btn btn-primary btn-full', href: '/dashboard', text: 'Sign In' }),
+          ]),
+        ],
+      });
+    } catch (err) {
+      msgArea.appendChild(statusBox('error', err.message || 'Could not reset password.'));
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Reset Password';
+    }
+  });
+
+  renderCard({
+    title: 'Reset Password',
+    subtitle: 'Choose a new password for your parent account',
+    bodyNodes: [msgArea, form],
+  });
+  pwInput.focus();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const page = document.body.dataset.page;
+  if (page === 'coppa-consent') initCoppaConsent();
+  else if (page === 'verify-email') initVerifyEmail();
+  else if (page === 'reset-password') initResetPassword();
+});

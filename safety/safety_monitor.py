@@ -103,6 +103,8 @@ class SafetyAlert:
     timestamp: datetime
     conversation_snippet: Optional[str] = None
     requires_action: bool = False
+    alert_type: str = "safety_incident"
+    related_incident_id: Optional[int] = None
 
     def to_dict(self) -> Dict:
         """Convert to dictionary"""
@@ -721,9 +723,106 @@ class SafetyMonitor:
 
         return False
 
+    @staticmethod
+    def _row_to_alert(row) -> Optional[SafetyAlert]:
+        """Convert a DB parent_alerts row (joined with safety_incidents) to SafetyAlert."""
+        try:
+            if isinstance(row, dict):
+                getter = row.get
+            elif hasattr(row, "keys"):
+                keys = set(row.keys())
+
+                def getter(k, default=None):
+                    return row[k] if k in keys else default
+
+            else:
+                return None
+
+            raw_id = getter("alert_id")
+            parent_id = getter("parent_id")
+            if raw_id is None or not isinstance(parent_id, str):
+                return None
+
+            raw_ts = getter("timestamp")
+            try:
+                ts = (
+                    datetime.fromisoformat(raw_ts)
+                    if isinstance(raw_ts, str)
+                    else datetime.now(timezone.utc)
+                )
+            except ValueError:
+                ts = datetime.now(timezone.utc)
+
+            snippet = getter("content_snippet")
+            if isinstance(snippet, str) and snippet:
+                try:
+                    from storage.encryption import encryption_manager
+
+                    decrypted = encryption_manager.decrypt_string(snippet)
+                    if decrypted:
+                        snippet = decrypted
+                except Exception:
+                    pass
+            elif not isinstance(snippet, str):
+                snippet = None
+
+            severity = str(getter("severity") or "major")
+            message = str(getter("message") or "Safety alert requires review")
+            alert_type = str(
+                getter("incident_type") or getter("alert_type") or "safety_incident"
+            )
+            profile_id = str(getter("profile_id") or "")
+            rel_id = getter("related_incident_id")
+            rel_int = int(rel_id) if isinstance(rel_id, int) else None
+
+            return SafetyAlert(
+                alert_id=str(raw_id),
+                profile_id=profile_id,
+                parent_id=parent_id,
+                severity=severity,
+                incident_count=1,
+                description=message,
+                timestamp=ts,
+                conversation_snippet=snippet,
+                requires_action=severity in ("critical", "major", "high"),
+                alert_type=alert_type,
+                related_incident_id=rel_int,
+            )
+        except Exception as e:
+            logger.debug(f"Could not convert parent_alerts row: {e}")
+            return None
+
+    def get_alert(self, alert_id: str) -> Optional[SafetyAlert]:
+        """Look up a single alert by ID in memory first, then in parent_alerts DB."""
+        target = str(alert_id)
+        with self._lock:
+            for alert in self._pending_alerts:
+                if str(alert.alert_id) == target:
+                    return alert
+
+        # Fall back to persisted DB alerts (only numeric IDs match INTEGER PK).
+        if not target.isdigit():
+            return None
+        try:
+            rows = self.db.execute_query(
+                "SELECT pa.*, si.profile_id as profile_id, "
+                "si.incident_type as incident_type, "
+                "si.content_snippet as content_snippet "
+                "FROM parent_alerts pa "
+                "LEFT JOIN safety_incidents si ON pa.related_incident_id = si.incident_id "
+                "WHERE pa.alert_id = ?",
+                (int(target),),
+            )
+            if isinstance(rows, list) and rows:
+                return self._row_to_alert(rows[0])
+        except DB_ERRORS as e:
+            logger.warning(f"Database error looking up alert {target!r}: {e}")
+        return None
+
     def get_pending_alerts(self, parent_id: Optional[str] = None) -> List[SafetyAlert]:
         """
-        Get pending parent alerts
+        Get pending parent alerts from both persisted DB parent_alerts and
+        in-memory alert queue.
 
         Args:
             parent_id: Optional filter by parent
@@ -733,12 +832,50 @@ class SafetyMonitor:
         """
         with self._lock:
             if parent_id:
-                return [a for a in self._pending_alerts if a.parent_id == parent_id]
-            return list(self._pending_alerts)
+                mem_alerts = [
+                    a for a in self._pending_alerts if a.parent_id == parent_id
+                ]
+            else:
+                mem_alerts = list(self._pending_alerts)
+
+        seen_ids = {str(a.alert_id) for a in mem_alerts}
+        db_alerts: List[SafetyAlert] = []
+        try:
+            if parent_id:
+                rows = self.db.execute_query(
+                    "SELECT pa.*, si.profile_id as profile_id, "
+                    "si.incident_type as incident_type, "
+                    "si.content_snippet as content_snippet "
+                    "FROM parent_alerts pa "
+                    "LEFT JOIN safety_incidents si ON pa.related_incident_id = si.incident_id "
+                    "WHERE pa.parent_id = ? AND pa.acknowledged = 0 "
+                    "ORDER BY pa.timestamp DESC LIMIT 200",
+                    (parent_id,),
+                )
+            else:
+                rows = self.db.execute_query(
+                    "SELECT pa.*, si.profile_id as profile_id, "
+                    "si.incident_type as incident_type, "
+                    "si.content_snippet as content_snippet "
+                    "FROM parent_alerts pa "
+                    "LEFT JOIN safety_incidents si ON pa.related_incident_id = si.incident_id "
+                    "WHERE pa.acknowledged = 0 "
+                    "ORDER BY pa.timestamp DESC LIMIT 200"
+                )
+            if isinstance(rows, list):
+                for row in rows:
+                    alert = self._row_to_alert(row)
+                    if alert is not None and str(alert.alert_id) not in seen_ids:
+                        db_alerts.append(alert)
+                        seen_ids.add(str(alert.alert_id))
+        except DB_ERRORS as e:
+            logger.debug(f"Could not read persisted parent_alerts (using memory): {e}")
+
+        return mem_alerts + db_alerts
 
     def acknowledge_alert(self, alert_id: str) -> bool:
         """
-        Acknowledge a parent alert
+        Acknowledge a parent alert in memory and/or persisted parent_alerts DB.
 
         Args:
             alert_id: Alert identifier
@@ -746,18 +883,39 @@ class SafetyMonitor:
         Returns:
             True if successful
         """
+        target = str(alert_id)
         try:
             with self._lock:
                 for i, alert in enumerate(self._pending_alerts):
-                    if alert.alert_id == alert_id:
+                    if str(alert.alert_id) == target:
                         self._pending_alerts.pop(i)
                         logger.info(
-                            f"Alert acknowledged: {sanitize_log_value(alert_id)!r}"
+                            f"Alert acknowledged: {sanitize_log_value(target)!r}"
                         )
                         return True
-                return False
         except (KeyError, IndexError, TypeError) as e:
-            logger.error(f"Failed to acknowledge alert: {e}")
+            logger.error(f"Failed to acknowledge in-memory alert: {e}")
+            return False
+
+        # Fall back to persisted DB alert acknowledgment
+        if not target.isdigit():
+            return False
+        try:
+            existing = self.db.execute_query(
+                "SELECT alert_id FROM parent_alerts WHERE alert_id = ?",
+                (int(target),),
+            )
+            if not (isinstance(existing, list) and existing):
+                return False
+            self.db.execute_write(
+                "UPDATE parent_alerts SET acknowledged = 1, acknowledged_at = ? "
+                "WHERE alert_id = ?",
+                (datetime.now(timezone.utc).isoformat(), int(target)),
+            )
+            logger.info(f"Persisted alert acknowledged: {sanitize_log_value(target)!r}")
+            return True
+        except DB_ERRORS as e:
+            logger.error(f"Failed to acknowledge DB alert: {e}")
             return False
 
     def get_profile_statistics(self, profile_id: str) -> Dict:

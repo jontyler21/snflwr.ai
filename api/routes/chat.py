@@ -7,6 +7,7 @@ Handles chat requests with integrated safety monitoring
 - Admins can chat for any profile
 """
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -357,7 +358,8 @@ async def send_chat_message(
 
         # Unified safety pipeline (pattern matching + semantic classification + age gate)
         if not skip_safety:
-            filter_result = safety_pipeline.check_input(
+            filter_result = await asyncio.to_thread(
+                safety_pipeline.check_input,
                 text=request.message,
                 age=profile.age,
                 profile_id=request.profile_id,
@@ -389,17 +391,21 @@ async def send_chat_message(
                 },
             )
 
-            # Monitor and potentially alert parent
-            safety_monitor.monitor_message(
+            # Monitor and potentially alert parent (offload off event loop)
+            await asyncio.to_thread(
+                safety_monitor.monitor_message,
                 profile_id=request.profile_id,
                 message=request.message,
                 message_type="user",
                 session_id=session.session_id,
             )
 
-            # Return safe response
+            # Return safe response (pass request.message so text-based crisis
+            # routing provides 988 even if the classifier chose another label).
             return ChatResponse(
-                message=safety_pipeline.get_safe_response(filter_result),
+                message=safety_pipeline.get_safe_response(
+                    filter_result, request.message
+                ),
                 blocked=True,
                 block_reason=filter_result.reason,
                 block_category=filter_result.category.value,
@@ -546,19 +552,23 @@ async def send_chat_message(
         # ChatResponse contract. Here it converts to a proper ChatResponse.
         try:
             async with inference_client.get_client().turn():
-                success, response_text, metadata = ollama_client.chat(
-                    model=model_name,
-                    messages=messages,
-                    options=gpu_placement.apply_to_options(
-                        {
-                            "temperature": 0.7,
-                            "num_predict": _resources.num_predict,
-                            "num_ctx": _resources.num_ctx,
-                        },
-                        model_name,
-                    ),
-                    think=False,
-                )
+
+                def _call_ollama():
+                    return ollama_client.chat(
+                        model=model_name,
+                        messages=messages,
+                        options=gpu_placement.apply_to_options(
+                            {
+                                "temperature": 0.7,
+                                "num_predict": _resources.num_predict,
+                                "num_ctx": _resources.num_ctx,
+                            },
+                            model_name,
+                        ),
+                        think=False,
+                    )
+
+                success, response_text, metadata = await asyncio.to_thread(_call_ollama)
         except EngineOverloaded:
             logger.warning("chat/send rejected before it started: no capacity")
             # Imported here, not re-typed: a second copy of this string is
@@ -614,10 +624,12 @@ async def send_chat_message(
 
         # Response validation via safety pipeline (skipped for admins)
         if not skip_safety:
-            response_filter = safety_pipeline.check_output(
+            response_filter = await asyncio.to_thread(
+                safety_pipeline.check_output,
                 text=response_text,
                 age=profile.age,
                 profile_id=request.profile_id,
+                context=request.message,
             )
 
             if not response_filter.is_safe:
@@ -644,10 +656,13 @@ async def send_chat_message(
                     },
                 )
 
-                # Use safe alternative from pipeline
+                # Use safe alternative from pipeline (pass student's message so
+                # crisis referrals don't depend on output label alone).
                 response_text = (
                     response_filter.modified_content
-                    or safety_pipeline.get_safe_response(response_filter)
+                    or safety_pipeline.get_safe_response(
+                        response_filter, request.message
+                    )
                 )
         else:
             response_filter = None
@@ -690,9 +705,10 @@ async def send_chat_message(
             except DB_ERRORS as e:
                 logger.warning(f"Failed to store conversation messages: {e}")
 
-        # Monitor for patterns (skipped for admins)
+        # Monitor for patterns (skipped for admins; offload off event loop)
         if not skip_safety:
-            safety_monitor.monitor_message(
+            await asyncio.to_thread(
+                safety_monitor.monitor_message,
                 profile_id=request.profile_id,
                 message=response_text,
                 message_type="assistant",

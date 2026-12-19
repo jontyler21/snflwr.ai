@@ -346,7 +346,9 @@ class SessionManager:
                     profile_limit = row[0]
                 else:
                     profile_limit = None
-                if profile_limit:
+                if profile_limit == 0:
+                    return (True, 1440)
+                if profile_limit is not None and profile_limit > 0:
                     daily_limit = profile_limit
         except DB_ERRORS as e:
             logger.debug(

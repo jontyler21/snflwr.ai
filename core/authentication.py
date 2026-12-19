@@ -195,10 +195,19 @@ class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _Password
     def authenticate_parent(
         self, username: str, password: str
     ) -> Tuple[bool, Optional[Any]]:
+        identifier = (username or "").strip()
         rows = self.db.execute_query(
             "SELECT parent_id, password_hash, failed_login_attempts, account_locked_until, is_active FROM accounts WHERE username = ?",
-            (username,),
+            (identifier,),
         )
+        if not rows and "@" in identifier:
+            # Admin-created accounts get a random internal username and parents
+            # sign in with their email address; resolve via deterministic hash.
+            email_hash = get_email_crypto().hash_email(identifier.lower())
+            rows = self.db.execute_query(
+                "SELECT parent_id, password_hash, failed_login_attempts, account_locked_until, is_active FROM accounts WHERE email_hash = ?",
+                (email_hash,),
+            )
         if not rows:
             # Same message AND similar cost as a wrong password. Returning "User not
             # found" let anyone test whether a parent's email has an account (seen

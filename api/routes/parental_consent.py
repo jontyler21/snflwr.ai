@@ -193,6 +193,18 @@ async def request_parental_consent(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+@router.get("/verify")
+async def serve_parental_consent_page():
+    """Serve the COPPA parental consent confirmation page linked from emails.
+
+    Without this GET handler, clicking the verification URL sent by
+    POST /api/parental-consent/request returned HTTP 405 Method Not Allowed.
+    """
+    from api.routes.dashboard import render_action_page
+
+    return render_action_page("coppa-consent", "Parental Consent")
+
+
 @router.post("/verify")
 async def verify_parental_consent(
     verification: ConsentVerification, profile_id: str, request: Request

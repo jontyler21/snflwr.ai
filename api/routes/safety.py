@@ -135,6 +135,58 @@ async def get_safety_stats(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+class ResolveIncidentRequest(BaseModel):
+    resolution_notes: str = ""
+
+
+@router.post("/incidents/{incident_id}/resolve")
+async def resolve_incident(
+    incident_id: int,
+    body: ResolveIncidentRequest,
+    session: AuthSession = Depends(get_current_session),
+):
+    """
+    Mark a safety incident as resolved (parent owning child or admin).
+    """
+    from api.middleware.auth import is_genuine_admin
+
+    try:
+        rows = auth_manager.db.execute_query(
+            "SELECT si.incident_id, si.profile_id, cp.parent_id "
+            "FROM safety_incidents si "
+            "LEFT JOIN child_profiles cp ON si.profile_id = cp.profile_id "
+            "WHERE si.incident_id = ?",
+            (incident_id,),
+        )
+        if not rows:
+            raise HTTPException(status_code=404, detail="Incident not found")
+
+        row = rows[0]
+        owner_id = row["parent_id"] if hasattr(row, "keys") else row[2]
+        if not is_genuine_admin(session) and owner_id != session.user_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: You can only resolve your own child's incidents",
+            )
+
+        ok = incident_logger.resolve_incident(
+            incident_id, body.resolution_notes or "Reviewed by parent"
+        )
+        if not ok:
+            raise HTTPException(status_code=500, detail="Failed to resolve incident")
+
+        audit_log("update", "safety_incident_resolve", str(incident_id), session)
+        return {"status": "success", "incident_id": incident_id}
+    except HTTPException:
+        raise
+    except DB_ERRORS as e:
+        logger.error(f"Database error resolving incident: {e}")
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable")
+    except Exception as e:
+        logger.exception(f"Unexpected error resolving incident: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
 class FalsePositiveSubmission(BaseModel):
     profile_id: str
     message_text: str

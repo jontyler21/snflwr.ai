@@ -203,8 +203,10 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
                 "11",
                 "12",
             ]
-            # Also accept grades with suffixes like "1st", "2nd", "6th", etc.
+            # Also accept grades with suffixes like "1st", "2nd", "6th", "kindergarten", etc.
             valid_grades_with_suffix = valid_grades + [
+                "k",
+                "kindergarten",
                 "1st",
                 "2nd",
                 "3rd",
@@ -258,6 +260,12 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
                 params.append(field_crypto.encrypt_name(v))
                 updates.append("name_hash = ?")
                 params.append(field_crypto.hash_name(v))
+                continue
+            if k == "grade_level" and "grade" not in kwargs:
+                updates.append("grade_level = ?")
+                params.append(v)
+                updates.append("grade = ?")
+                params.append(v)
                 continue
             updates.append(f"{k} = ?")
             params.append(v)
@@ -426,6 +434,7 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
                     f"Failed to query subjects in _row_to_profile (non-critical): {e}"
                 )
 
+        raw_limit = g("daily_time_limit_minutes", 8)
         return ChildProfile(
             profile_id=profile_id,
             parent_id=g("parent_id", 1),
@@ -434,7 +443,7 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
             grade=g("grade", 4) or g("grade_level", 4) or "K",
             avatar=g("avatar", 5) or g("avatar_url", 5) or "default",
             learning_level=g("learning_level", 7) or "adaptive",
-            daily_time_limit_minutes=g("daily_time_limit_minutes", 8) or 120,
+            daily_time_limit_minutes=120 if raw_limit is None else raw_limit,
             is_active=bool(g("is_active", 14)),
             total_sessions=g("total_sessions", 9) or 0,
             total_questions=g("total_questions", 10) or 0,

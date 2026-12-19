@@ -88,6 +88,7 @@ class _ProfileQueryMixin:
             total_sessions = g("total_sessions", 9) or 0
             total_questions = g("total_questions", 10) or 0
 
+        raw_limit = g("daily_time_limit_minutes", 8)
         return ChildProfile(
             profile_id=g("profile_id", 0),
             parent_id=g("parent_id", 1),
@@ -96,7 +97,7 @@ class _ProfileQueryMixin:
             grade=g("grade", 4) or g("grade_level", 4) or "K",
             avatar=g("avatar", 5) or g("avatar_url", 5) or "default",
             learning_level=g("learning_level", 7) or "adaptive",
-            daily_time_limit_minutes=g("daily_time_limit_minutes", 8) or 120,
+            daily_time_limit_minutes=120 if raw_limit is None else raw_limit,
             is_active=bool(g("is_active", 14)),
             total_sessions=total_sessions,
             total_questions=total_questions,
@@ -167,6 +168,7 @@ class _ProfileQueryMixin:
 
                 profile_id = g("profile_id", 0)
                 profile_ids.append(profile_id)
+                raw_limit = g("daily_time_limit_minutes", 8)
 
                 profile = ChildProfile(
                     profile_id=profile_id,
@@ -178,7 +180,7 @@ class _ProfileQueryMixin:
                     grade=g("grade", 4) or g("grade_level", 4) or "K",
                     avatar=g("avatar", 5) or g("avatar_url", 5) or "default",
                     learning_level=g("learning_level", 7) or "adaptive",
-                    daily_time_limit_minutes=g("daily_time_limit_minutes", 8) or 120,
+                    daily_time_limit_minutes=120 if raw_limit is None else raw_limit,
                     is_active=bool(g("is_active", 14)),
                     total_sessions=0,  # Will be updated from sessions table
                     total_questions=0,  # Will be updated from sessions table

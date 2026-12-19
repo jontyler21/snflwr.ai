@@ -132,8 +132,9 @@ async def validate_csrf_token(request: Request) -> bool:
     if request.method not in ["POST", "PUT", "DELETE", "PATCH"]:
         return True
 
-    # Exempt certain paths (login, public API endpoints, internal calls)
-    exempt_paths = [
+    # Exact-match exemptions (public auth/consent endpoints and Ollama proxy routes).
+    # Keeping /api/chat exact prevents accidentally exempting /api/chat/end-session.
+    exempt_exact = {
         "/api/auth/login",  # Login creates token
         "/api/auth/register",  # Registration creates token
         "/api/auth/verify-email",  # Email verification link (no CSRF cookie)
@@ -142,15 +143,7 @@ async def validate_csrf_token(request: Request) -> bool:
         "/api/admin/login",  # Admin login creates token (Open WebUI auth bridge)
         "/api/system/setup",  # First-time setup wizard (no session exists yet)
         "/api/parental-consent/verify",  # Parental consent from email link
-        # /api/chat/send removed — protected by Bearer token auth, no CSRF exemption needed
-        "/api/chat/send",  # Server-to-server from Open WebUI middleware (Bearer token auth, no CSRF cookie)
-        "/api/internal/",  # Internal server-to-server endpoints
-        "/api/thin-client/",  # Thin client API (non-browser clients, no CSRF cookies)
-        # Remote inference (phase 2): another snflwr box, not a browser, so there
-        # is no CSRF cookie to present. Both routes require INFERENCE_SERVER_TOKEN
-        # (api/routes/inference.py) and a server that has not set that token
-        # answers 404, so exempting the prefix exposes nothing by itself.
-        "/api/inference/",
+        "/api/chat/send",  # Server-to-server from Open WebUI middleware (Bearer token auth)
         # Ollama-compatible proxy paths — Open WebUI calls these server-to-server
         # over the trusted Docker network with Bearer (INTERNAL_API_KEY) auth and
         # no CSRF cookie, so CSRF protection doesn't apply. Note the two classes
@@ -166,12 +159,25 @@ async def validate_csrf_token(request: Request) -> bool:
         "/api/pull",
         "/api/copy",
         "/api/delete",
-        "/docs",  # Swagger docs
         "/openapi.json",  # OpenAPI spec
-        "/health",  # Health check
-    ]
+    }
 
-    if any(request.url.path.startswith(path) for path in exempt_paths):
+    # Prefix exemptions for non-browser subtrees and operational endpoints.
+    exempt_prefixes = (
+        "/api/internal/",  # Internal server-to-server endpoints
+        "/api/thin-client/",  # Thin client API (non-browser clients, no CSRF cookies)
+        # Remote inference (phase 2): another snflwr box, not a browser, so there
+        # is no CSRF cookie to present. Both routes require INFERENCE_SERVER_TOKEN
+        # (api/routes/inference.py) and a server that has not set that token
+        # answers 404, so exempting the prefix exposes nothing by itself.
+        "/api/inference/",
+        "/docs",  # Swagger docs
+        "/health",  # Health check
+    )
+
+    if request.url.path in exempt_exact or any(
+        request.url.path.startswith(prefix) for prefix in exempt_prefixes
+    ):
         return True
 
     # Get token from cookie
