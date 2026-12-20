@@ -1,4 +1,4 @@
-.PHONY: help test test-cov test-js test-e2e test-integration lint format typecheck security lock-check staging-verify check
+.PHONY: help test test-cov test-js test-e2e test-integration lint format typecheck security lock-check staging-verify update-check update-packages check
 
 PYTHON ?= .venv/bin/python
 PYTEST ?= $(PYTHON) -m pytest
@@ -15,6 +15,8 @@ help:
 	@echo "  make typecheck         Run MyPy (including strict proxy possibly-undefined gate)"
 	@echo "  make security          Run Bandit security scan"
 	@echo "  make lock-check        Verify requirements.lock matches requirements.txt"
+	@echo "  make update-check      Check Python, website, and GitHub release updates"
+	@echo "  make update-packages   Apply safe package updates + recompile lockfiles (with rollback)"
 	@echo "  make staging-verify    Run live staging verification script against API_URL"
 	@echo "  make check             Run all static checks + JS tests + full test suite"
 
@@ -53,6 +55,12 @@ security:
 
 lock-check:
 	$(PYTHON) -B scripts/check_lock_sync.py
+
+update-check:
+	$(PYTHON) scripts/update_packages.py --check
+
+update-packages:
+	$(PYTHON) scripts/update_packages.py --apply --verify
 
 staging-verify:
 	$(PYTHON) scripts/staging_verify.py --api-url $${API_URL:-http://127.0.0.1:8000}

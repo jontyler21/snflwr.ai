@@ -450,6 +450,11 @@ def test_admin_spa_full_lifecycle(live_stack, browser_instance):
         page.click('button:has-text("Mark Reviewed")')
         page.wait_for_selector("text=No pending false positive reports.", timeout=10000)
 
+        # 6. System & Package Updates view renders cleanly under strict CSP
+        page.click('[data-v="updates"]')
+        page.wait_for_selector("#updates-summary-grid", timeout=15000)
+        assert "requirements.lock" in page.inner_text("main")
+
         assert page_errors == [], f"Unexpected JS errors: {page_errors}"
     finally:
         ctx.close()
