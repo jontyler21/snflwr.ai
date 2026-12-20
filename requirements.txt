@@ -49,7 +49,7 @@ tornado==6.6.2               # flower's transitive dep; CVE-2026-49853/49855 (fi
 structlog==24.4.0             # Structured logging
 python-json-logger==2.0.7     # JSON logging formatter (kept at 2.x; 3.x/4.x have breaking API changes)
 schedule==1.2.2               # Task scheduling for data retention
-sentry-sdk==2.78.0            # Error tracking and performance monitoring (CVE-2024-40647 fix in 2.8.0)
+sentry-sdk==3.1.0            # Error tracking and performance monitoring (CVE-2024-40647 fix in 2.8.0)
 prometheus_client==0.27.0     # Prometheus metrics export
 langfuse==2.60.10              # Self-hosted LLM observability (metadata-only tracing)
 
