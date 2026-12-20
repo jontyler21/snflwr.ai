@@ -494,9 +494,13 @@ class StudyVault:
         pdir = self._profile_dir(profile_id, create=False)
         if not pdir.exists():
             return []
+        pdir_resolved = pdir.resolve()
         notes: List[VaultNote] = []
         for path in sorted(pdir.glob("*.md")):
             if path.name.startswith(".") or path.name.startswith("_"):
+                continue
+            if path.is_symlink() or not path.resolve().is_relative_to(pdir_resolved):
+                logger.warning("Skipping symlink/out-of-vault file: %s", path.name)
                 continue
             note = self._read_note_file(profile_id, path)
             if note is not None:
@@ -506,7 +510,7 @@ class StudyVault:
 
     def get_note(self, profile_id: str, note_id: str) -> Optional[VaultNote]:
         path = self._note_path(profile_id, note_id, create=False)
-        if not path.exists():
+        if not path.exists() or path.is_symlink():
             return None
         return self._read_note_file(profile_id, path)
 

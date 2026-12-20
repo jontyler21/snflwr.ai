@@ -26,7 +26,7 @@
 
 	# Parent/Admin Dashboards, Auth Action Pages, and Safety API
 	@snflwr_api {
-		path /dashboard /dashboard/* /admin /admin/* /api/* /verify-email /reset-password /preferences/* /health /docs /redoc /openapi.json /favicon.ico
+		path /dashboard /dashboard/* /admin /admin/* /api/* /verify-email /reset-password /preferences/* /health /health/* /docs /redoc /openapi.json /favicon.ico
 	}
 	handle @snflwr_api {
 		reverse_proxy snflwr-api:39150

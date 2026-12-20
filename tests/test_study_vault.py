@@ -266,3 +266,23 @@ def test_vault_api_crud_search_and_s9051b_422(tmp_vault: StudyVault) -> None:
         wiped = client.delete("/api/vault/child_api")
         assert wiped.status_code == 200
         assert wiped.json()["notes_removed"] == 1
+
+
+def test_symlink_escape_rejected(tmp_path, monkeypatch):
+    monkeypatch.setenv("VAULT_ENABLED", "true")
+    secret = tmp_path / "outside_secret.md"
+    secret.write_text("# Secret\nDo not leak this file", encoding="utf-8")
+
+    vault = StudyVault(root_dir=tmp_path / "vault")
+    vault.save_note("child_sym", title="Safe", subject="math", content="2 + 2 = 4")
+    pdir = tmp_path / "vault" / "child_sym"
+    (pdir / "escape.md").symlink_to(secret)
+
+    listed_ids = [n.note_id for n in vault.list_notes("child_sym")]
+    assert "escape" not in listed_ids
+    assert "safe" in listed_ids
+    try:
+        got = vault.get_note("child_sym", "escape")
+        assert got is None
+    except ValueError:
+        pass
