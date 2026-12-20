@@ -567,13 +567,24 @@ class SafetyMonitor:
                 (profile_id,),
             )
 
-            if result and isinstance(result[0], dict) and "name" in result[0]:
-                return (
-                    field_crypto.decrypt_name(
-                        result[0].get("encrypted_name"), result[0]["name"]
+            if result:
+                row0 = result[0]
+                if isinstance(row0, dict):
+                    raw_name = row0.get("name")
+                    enc_name = row0.get("encrypted_name")
+                elif hasattr(row0, "keys"):
+                    keys = set(row0.keys())
+                    raw_name = row0["name"] if "name" in keys else None
+                    enc_name = (
+                        row0["encrypted_name"] if "encrypted_name" in keys else None
                     )
-                    or "Your Child"
-                )
+                else:
+                    raw_name = row0[0] if len(row0) > 0 else None
+                    enc_name = row0[1] if len(row0) > 1 else None
+                if raw_name is not None or enc_name is not None:
+                    return (
+                        field_crypto.decrypt_name(enc_name, raw_name) or "Your Child"
+                    )
 
             return "Your Child"
 

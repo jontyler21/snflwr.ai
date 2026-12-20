@@ -171,10 +171,26 @@ class EncryptedSQLiteAdapter(SQLiteAdapter):
                 )
 
                 # WAL + busy_timeout must come after PRAGMA key (SQLCipher
-                # requirement). Set explicitly here so the encrypted path gets
-                # the same concurrency settings as the plain adapter.
-                self.connection.execute("PRAGMA journal_mode = WAL")
-                self.connection.execute("PRAGMA busy_timeout = 5000")
+                # requirement). Wrap in _cipher_errors so a wrong key raises the
+                # clear ValueError below instead of leaking a raw sqlcipher3 error.
+                _cipher_errors = (sqlite3.Error, sqlcipher.Error)
+                try:
+                    self.connection.execute("PRAGMA journal_mode = WAL")
+                    self.connection.execute("PRAGMA busy_timeout = 5000")
+                except _cipher_errors as e:
+                    logger.error(
+                        f"Failed to access encrypted database. "
+                        f"Incorrect encryption key or corrupted database: {e}"
+                    )
+                    try:
+                        self.connection.close()
+                    except Exception:
+                        pass
+                    self.connection = None
+                    raise ValueError(
+                        "Unable to decrypt database. "
+                        "Check DB_ENCRYPTION_KEY environment variable."
+                    ) from e
 
                 logger.info(
                     f"Encrypted database connection established: {self.db_path}"
@@ -194,12 +210,17 @@ class EncryptedSQLiteAdapter(SQLiteAdapter):
             self.connection.execute("PRAGMA foreign_keys = ON")
 
             # Performance optimizations
+            _db_err_types = (
+                (sqlite3.Error, sqlcipher.Error)
+                if SQLCIPHER_AVAILABLE
+                else (sqlite3.Error,)
+            )
             try:
                 if os.name == "nt":
                     self.connection.execute("PRAGMA journal_mode = DELETE")
                 else:
                     self.connection.execute("PRAGMA journal_mode = WAL")
-            except sqlite3.Error as e:
+            except _db_err_types as e:
                 logger.debug(f"Failed to set journal mode (non-critical): {e}")
 
             self.connection.execute("PRAGMA synchronous = NORMAL")
@@ -215,11 +236,16 @@ class EncryptedSQLiteAdapter(SQLiteAdapter):
                     cursor.execute("SELECT name FROM sqlite_master LIMIT 1")
                     cursor.close()
                     logger.debug("Encryption key verification successful")
-                except sqlite3.Error as e:
+                except _db_err_types as e:
                     logger.error(
                         f"Failed to access encrypted database. "
                         f"Incorrect encryption key or corrupted database: {e}"
                     )
+                    try:
+                        self.connection.close()
+                    except Exception:
+                        pass
+                    self.connection = None
                     raise ValueError(
                         "Unable to decrypt database. "
                         "Check DB_ENCRYPTION_KEY environment variable."
