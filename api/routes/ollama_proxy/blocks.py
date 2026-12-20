@@ -220,6 +220,7 @@ def _record_safety_incident(
                 "triggered_keywords": list(
                     getattr(result, "triggered_keywords", ()) or ()
                 ),
+                "paired_with_disclosure": not send_alert,
             },
         )
     except Exception as exc:  # never let escalation break the child's response

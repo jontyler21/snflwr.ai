@@ -404,6 +404,7 @@ def step_review_and_write(basics, database, email, redis):
     )
     lines.append(f"CORS_ORIGINS={cors_origins}")
     lines.append(f"ADMIN_EMAIL={basics['admin_email']}")
+    lines.append(f"PRIVACY_POLICY_URL={basics['base_url'].rstrip('/')}/privacy")
     lines.append("")
 
     # Authentication (auto-generated — do not change unless rotating)

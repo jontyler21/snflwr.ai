@@ -36,7 +36,7 @@ ROUTES = {
 
 
 def test_all_routes_registered():
-    paths = {r.path for r in proxy_mod.router.routes}
+    paths = set(_app().openapi()["paths"].keys())
     missing = ROUTES - paths
     assert not missing, f"router missing routes: {missing}"
 

@@ -158,3 +158,62 @@ def test_main_json_output_and_exit_code(monkeypatch, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["passed"] is True
     assert payload["checks"][0]["name"] == "api:/"
+
+
+def test_check_smtp_accepts_canonical_smtp_username(monkeypatch):
+    monkeypatch.setenv("SMTP_ENABLED", "true")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.delenv("SMTP_USER", raising=False)
+    monkeypatch.setenv("SMTP_USERNAME", "apikey")
+    monkeypatch.setenv("SMTP_PASSWORD", "sg-secret")
+    monkeypatch.setenv("SMTP_USE_TLS", "true")
+
+    fake_smtp = MagicMock()
+    fake_smtp.__enter__.return_value = fake_smtp
+    res = sv.check_smtp_delivery(smtp_factory=lambda *a, **kw: fake_smtp)
+    assert res.passed is True
+    fake_smtp.login.assert_called_once_with("apikey", "sg-secret")
+
+
+def test_check_safety_classifier_health():
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return httpx.Response(
+                200, json={"status": "healthy", "safety_classifier": "available"}
+            )
+        return httpx.Response(404)
+
+    client = httpx.Client(transport=httpx.MockTransport(_handler))
+    try:
+        ok = sv.check_safety_classifier_health("https://staging.example", client=client)
+    finally:
+        client.close()
+    assert ok.passed is True
+    assert "available" in ok.detail
+
+    def _down(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"status": "healthy", "safety_classifier": "unavailable"}
+        )
+
+    client2 = httpx.Client(transport=httpx.MockTransport(_down))
+    try:
+        bad = sv.check_safety_classifier_health("https://staging.example", client=client2)
+    finally:
+        client2.close()
+    assert bad.passed is False
+
+
+def test_check_coppa_compliance_env(monkeypatch):
+    monkeypatch.delenv("PRIVACY_POLICY_URL", raising=False)
+    monkeypatch.delenv("ADMIN_EMAIL", raising=False)
+    bad = sv.check_coppa_compliance_env()
+    assert bad.passed is False
+    assert "PRIVACY_POLICY_URL" in bad.detail
+    assert "ADMIN_EMAIL" in bad.detail
+
+    monkeypatch.setenv("PRIVACY_POLICY_URL", "https://snflwr.ai/privacy")
+    monkeypatch.setenv("ADMIN_EMAIL", "ops@snflwr.ai")
+    ok = sv.check_coppa_compliance_env()
+    assert ok.passed is True

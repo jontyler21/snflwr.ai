@@ -137,6 +137,69 @@ def check_api_and_security_headers(
     return results
 
 
+def check_safety_classifier_health(
+    api_url: str, *, client: Optional[httpx.Client] = None
+) -> CheckResult:
+    """Verify ``/health`` reports the semantic safety classifier as available."""
+    base = api_url.rstrip("/")
+    own_client = client is None
+    http = client or httpx.Client(timeout=10.0, follow_redirects=True)
+    t0 = time.perf_counter()
+    try:
+        resp = http.get(f"{base}/health")
+        ms = round((time.perf_counter() - t0) * 1000, 1)
+        if resp.status_code != 200:
+            return CheckResult(
+                name="safety:classifier",
+                passed=False,
+                detail=f"/health returned HTTP {resp.status_code}",
+                duration_ms=ms,
+            )
+        data = resp.json()
+        state = data.get("safety_classifier", "unknown")
+        ok = state == "available"
+        return CheckResult(
+            name="safety:classifier",
+            passed=ok,
+            detail=f"safety_classifier={state}",
+            duration_ms=ms,
+            extra={"safety_classifier": state},
+        )
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        ms = round((time.perf_counter() - t0) * 1000, 1)
+        return CheckResult(
+            name="safety:classifier",
+            passed=False,
+            detail=f"Request failed: {exc}",
+            duration_ms=ms,
+        )
+    finally:
+        if own_client:
+            http.close()
+
+
+def check_coppa_compliance_env() -> CheckResult:
+    """Verify COPPA/operator notification env vars (PRIVACY_POLICY_URL, ADMIN_EMAIL)."""
+    t0 = time.perf_counter()
+    privacy_url = os.getenv("PRIVACY_POLICY_URL", "").strip()
+    admin_email = os.getenv("ADMIN_EMAIL", "").strip()
+    issues: List[str] = []
+    if not privacy_url or not privacy_url.startswith(("https://", "http://")):
+        issues.append("PRIVACY_POLICY_URL missing or not http(s):// (COPPA 312.4(c)(1)(iv))")
+    if not admin_email or "@" not in admin_email:
+        issues.append("ADMIN_EMAIL missing or invalid")
+    return CheckResult(
+        name="compliance:coppa_env",
+        passed=not issues,
+        detail=(
+            f"PRIVACY_POLICY_URL and ADMIN_EMAIL configured ({privacy_url})"
+            if not issues
+            else "; ".join(issues)
+        ),
+        duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+    )
+
+
 def check_smtp_delivery(
     *,
     recipient: Optional[str] = None,
@@ -147,7 +210,7 @@ def check_smtp_delivery(
     enabled = os.getenv("SMTP_ENABLED", "false").lower() == "true"
     host = os.getenv("SMTP_HOST", "").strip()
     port = int(os.getenv("SMTP_PORT", "587"))
-    user = os.getenv("SMTP_USER", "").strip()
+    user = (os.getenv("SMTP_USERNAME") or os.getenv("SMTP_USER") or "").strip()
     password = os.getenv("SMTP_PASSWORD", "")
     use_tls = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
 
@@ -446,6 +509,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Concurrent probes to run against Ollama (default: 4)",
     )
     parser.add_argument(
+        "--require-classifier",
+        action="store_true",
+        help="Verify /health reports safety_classifier=available (llama-guard3)",
+    )
+    parser.add_argument(
+        "--coppa-env-check",
+        action="store_true",
+        help="Verify PRIVACY_POLICY_URL and ADMIN_EMAIL are configured for production",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         dest="json_output",
@@ -460,6 +533,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     results: List[CheckResult] = []
 
     results.extend(check_api_and_security_headers(args.api_url))
+
+    if args.require_classifier:
+        results.append(check_safety_classifier_health(args.api_url))
+
+    if args.coppa_env_check:
+        results.append(check_coppa_compliance_env())
 
     if args.smtp_check or args.smtp_to:
         results.append(check_smtp_delivery(recipient=args.smtp_to))

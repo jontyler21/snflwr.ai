@@ -104,3 +104,42 @@ test('deduplicates an unresolved incident already linked to an unresolved alert'
   const single = deriveSafetyState(alerts, [incidents[0]]);
   assert.equal(single.attentionCount, 1);
 });
+
+test('deduplicates companion safety incident marked paired_with_disclosure on a crisis turn', () => {
+  const alerts = [
+    {
+      alert_id: 2,
+      profile_id: 'child-1',
+      severity: 'critical',
+      alert_type: 'disclosure_suicidal_ideation',
+      related_incident_id: 2,
+      resolved: false,
+    },
+  ];
+  const incidents = [
+    {
+      incident_id: 2,
+      profile_id: 'child-1',
+      severity: 'critical',
+      incident_type: 'disclosure_suicidal_ideation',
+      resolved: false,
+    },
+    {
+      incident_id: 3,
+      profile_id: 'child-1',
+      severity: 'critical',
+      incident_type: 'self_harm',
+      resolved: false,
+      metadata: JSON.stringify({ source: 'ollama_proxy', paired_with_disclosure: true }),
+    },
+  ];
+  const s = deriveSafetyState(alerts, incidents);
+  assert.equal(s.level, 'crisis');
+  assert.equal(s.hasCrisis, true);
+  assert.equal(s.attentionCount, 1);
+
+  // If the disclosure alert is resolved/absent, the unresolved safety incident still surfaces
+  const fallback = deriveSafetyState([], [incidents[1]]);
+  assert.equal(fallback.level, 'crisis');
+  assert.equal(fallback.attentionCount, 1);
+});

@@ -649,6 +649,12 @@ class _SystemConfig:
                     "ADMIN_EMAIL and the SMTP_USERNAME/SMTP_PASSWORD/SMTP_FROM_EMAIL "
                     "credentials."
                 )
+            if not (self.PRIVACY_POLICY_URL and self.PRIVACY_POLICY_URL.strip()):
+                warnings_list.append(
+                    "PRIVACY_POLICY_URL is unset: COPPA under-13 parental consent "
+                    "emails will be sent without a privacy-notice link "
+                    "(COPPA 16 CFR 312.4(c)(1)(iv)). Set PRIVACY_POLICY_URL in .env."
+                )
 
         # =================================================================
         # HIGH: PostgreSQL Password

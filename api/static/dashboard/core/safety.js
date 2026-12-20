@@ -16,6 +16,19 @@ function isCrisis(item) {
   return hay.includes('crisis') || hay.includes('escalat');
 }
 
+function parseMetadata(meta) {
+  if (!meta) return null;
+  if (typeof meta === 'object') return meta;
+  if (typeof meta === 'string') {
+    try {
+      return JSON.parse(meta);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export function deriveSafetyState(alerts = [], incidents = []) {
   const unresolvedAlerts = alerts.filter(isUnresolved);
   const coveredIncidentIds = new Set(
@@ -24,10 +37,26 @@ export function deriveSafetyState(alerts = [], incidents = []) {
       .filter((id) => id != null && id !== '')
       .map((id) => String(id))
   );
+  // A single blocked crisis turn writes both a disclosure incident (which alerts
+  // the parent) and a companion safety-block incident with paired_with_disclosure.
+  // Avoid counting the companion row as a second flag when the disclosure alert
+  // for that child is already counted above.
+  const disclosureAlertProfiles = new Set(
+    unresolvedAlerts
+      .filter((a) => String((a && a.alert_type) || '').toLowerCase().startsWith('disclosure_'))
+      .map((a) => (a && a.profile_id != null ? String(a.profile_id) : '*'))
+  );
   const unresolvedIncidents = incidents.filter((inc) => {
     if (!isUnresolved(inc)) return false;
     if (inc && inc.incident_id != null && coveredIncidentIds.has(String(inc.incident_id))) {
       return false;
+    }
+    const meta = parseMetadata(inc && inc.metadata);
+    if (meta && meta.paired_with_disclosure === true && disclosureAlertProfiles.size > 0) {
+      const pid = inc && inc.profile_id != null ? String(inc.profile_id) : '*';
+      if (disclosureAlertProfiles.has(pid) || disclosureAlertProfiles.has('*')) {
+        return false;
+      }
     }
     return true;
   });
