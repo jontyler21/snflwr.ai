@@ -116,7 +116,16 @@ def test_apps_status_endpoint_reports_all_apps_and_proxy_urls(
     assert resp.status_code == 200
     payload = resp.json()
     by_id = {a["id"]: a for a in payload["apps"]}
-    assert set(by_id.keys()) == {"vault", "proxy", "voice", "whiteboard", "library"}
+    assert set(by_id.keys()) == {
+        "vault",
+        "code_sandbox",
+        "proxy",
+        "voice",
+        "whiteboard",
+        "library",
+        "uptime",
+        "search",
+    }
     assert by_id["vault"]["url"] == "https://snflwr.local:8443/vault"
     assert by_id["whiteboard"]["url"] == "https://snflwr.local:8443/whiteboard"
     assert by_id["library"]["url"] == "https://snflwr.local:8443/library"

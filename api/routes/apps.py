@@ -71,6 +71,8 @@ async def get_supplemental_apps_status(
     voice_enabled = _bool_env("VOICE_ENABLED", system_config.VOICE_ENABLED)
     whiteboard_enabled = _bool_env("WHITEBOARD_ENABLED", system_config.WHITEBOARD_ENABLED)
     library_enabled = _bool_env("LIBRARY_ENABLED", system_config.LIBRARY_ENABLED)
+    uptime_enabled = _bool_env("UPTIME_ENABLED", system_config.UPTIME_ENABLED)
+    search_enabled = _bool_env("SEARCH_ENABLED", system_config.SEARCH_ENABLED)
 
     lib_dir = _library_dir()
     zims = _installed_zim_files(lib_dir)
@@ -100,12 +102,24 @@ async def get_supplemental_apps_status(
             "tier": "core",
             "enabled": vault_info["enabled"],
             "url": vault_url,
-            "description": "Self-hosted Markdown vault synced with the tutor's academic-only working memory.",
+            "description": "Self-hosted Markdown vault synced with the tutor's academic-only working memory + built-in Anki (.apkg / .tsv) flashcard export.",
             "compliance": "NY S9051B & COPPA academic-only filter",
             "details": {
                 "total_notes": vault_info["total_notes"],
                 "profiles_with_notes": vault_info["profiles_with_notes"],
+                "anki_export": True,
             },
+        },
+        {
+            "id": "code_sandbox",
+            "name": "Pyodide Browser WASM Code Sandbox",
+            "license": "MPL-2.0",
+            "tier": "core",
+            "enabled": True,
+            "url": None,  # Runs directly inside Open WebUI student browser tab
+            "description": "Client-side WebAssembly Python sandbox for math, science plots, and AP CS inside the student's browser.",
+            "compliance": "Zero server-side execution; server Jupyter locked OFF; no host/LAN access",
+            "details": {"engine": "pyodide", "server_side_execution": False},
         },
         {
             "id": "proxy",
@@ -158,9 +172,35 @@ async def get_supplemental_apps_status(
                 "download_command": "python3 scripts/download_offline_library.py --pack starter",
             },
         },
+        {
+            "id": "uptime",
+            "name": "Uptime Kuma v2 Monitoring",
+            "license": "MIT",
+            "tier": "tier2",
+            "enabled": uptime_enabled,
+            "url": os.getenv("UPTIME_URL", system_config.UPTIME_URL) if uptime_enabled else None,
+            "description": "Self-hosted status dashboard and push-heartbeat alerting for snflwr-api, Ollama, and backup-cron.",
+            "compliance": "Loopback-only admin UI; isolated from Ollama backend network",
+            "details": {},
+        },
+        {
+            "id": "search",
+            "name": "Allowlisted K-12 SearXNG",
+            "license": "AGPL-3.0",
+            "tier": "tier2",
+            "enabled": search_enabled,
+            "url": os.getenv("SEARCH_URL", system_config.SEARCH_URL) if search_enabled else None,
+            "description": "Optional live reference search strictly restricted to SafeSearch=2 and vetted educational domains (.edu, Khan Academy, NASA, Britannica, Wikipedia, OpenStax).",
+            "compliance": "Default OFF (--profile search); non-allowlisted domains dropped",
+            "details": {"safe_search": 2, "allowlist_enforced": True},
+        },
     ]
 
     return {
+        "compose_overlays": [
+            "docker/compose/docker-compose.tier1.yml",
+            "docker/compose/docker-compose.tier2.yml",
+        ],
         "compose_overlay": "docker/compose/docker-compose.tier1.yml",
         "apps": apps,
     }

@@ -102,11 +102,11 @@ export async function render(container, params = {}) {
   );
   container.appendChild(card({ title: 'Working Memory Status', body: statusBody }));
 
-  // --- Tier 1 Bundled Learning Apps Card ---
-  const tier1Apps = (appsStatus?.apps || []).filter((a) => a.id !== 'vault');
-  if (tier1Apps.length) {
+  // --- Bundled Learning & Ops Apps Card (Core Sandbox + Tier 1 + Tier 2) ---
+  const suiteApps = (appsStatus?.apps || []).filter((a) => a.id !== 'vault');
+  if (suiteApps.length) {
     const suiteBody = el('div', { class: 'settings-section' });
-    for (const app of tier1Apps) {
+    for (const app of suiteApps) {
       const rightEl =
         app.enabled && app.url
           ? el('a', {
@@ -118,7 +118,9 @@ export async function render(container, params = {}) {
             })
           : el('span', {
               class: 'settings-value',
-              text: app.enabled ? 'Active (built into Chat)' : 'Optional (enable Tier 1 overlay)',
+              text: app.enabled
+                ? 'Active (built into Chat)'
+                : `Optional (${app.tier === 'tier2' ? 'Tier 2' : 'Tier 1'} overlay)`,
             });
 
       const rowWrap = el('div', { class: 'settings-section' }, [
@@ -133,7 +135,7 @@ export async function render(container, params = {}) {
       rowWrap.style.marginBottom = '0.6rem';
       suiteBody.appendChild(rowWrap);
     }
-    container.appendChild(card({ title: 'Bundled Learning Apps (Tier 1)', body: suiteBody }));
+    container.appendChild(card({ title: 'Bundled Learning & Ops Suite', body: suiteBody }));
   }
 
   if (!profiles.length) {
@@ -239,6 +241,18 @@ export async function render(container, params = {}) {
         notesListContainer.appendChild(itemEl);
       }
 
+      const exportApkg = el('a', {
+        class: 'btn btn-secondary',
+        href: `/api/vault/${encodeURIComponent(activeProfileId)}/flashcards/export?format=apkg`,
+        download: '',
+        text: 'Export Anki Deck (.apkg)',
+      });
+      const exportTsv = el('a', {
+        class: 'btn btn-secondary',
+        href: `/api/vault/${encodeURIComponent(activeProfileId)}/flashcards/export?format=anki_tsv`,
+        download: '',
+        text: 'Export Flashcards (.tsv)',
+      });
       const wipeBtn = el('button', {
         type: 'button',
         class: 'btn btn-danger',
@@ -254,7 +268,14 @@ export async function render(container, params = {}) {
           showToast(err.message || 'Wipe failed', 'error');
         }
       });
-      notesListContainer.appendChild(wipeBtn);
+      const footerActions = el('div', { class: 'settings-row' }, [
+        exportApkg,
+        exportTsv,
+        wipeBtn,
+      ]);
+      footerActions.style.flexWrap = 'wrap';
+      footerActions.style.gap = '0.5rem';
+      notesListContainer.appendChild(footerActions);
     } catch (err) {
       notesListContainer.textContent = '';
       notesListContainer.appendChild(

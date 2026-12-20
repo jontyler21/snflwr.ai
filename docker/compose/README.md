@@ -23,17 +23,19 @@ Combine with the home or production stack using multiple `-f` flags:
 | File | What it adds |
 |------|-------------|
 | `docker-compose.tier1.yml` | **Tier 1 Appliance Suite**: Caddy auto-HTTPS gateway, Speaches offline CPU voice (Whisper STT + Kokoro/Piper TTS wired into Open WebUI), Excalidraw visual whiteboard, and optional Kiwix offline K–12 encyclopedia (`--profile library`) |
+| `docker-compose.tier2.yml` | **Tier 2 School / Ops Suite**: Uptime Kuma v2 monitoring & backup-cron heartbeat alerts, plus optional allowlisted K–12 SearXNG live search (`--profile search`, default OFF) |
 | `docker-compose.gpu.yml` | NVIDIA GPU passthrough for Ollama |
 | `docker-compose.redis-sentinel.yml` | Redis HA with 3 Sentinel nodes for automatic failover |
 | `docker-compose.elk.yml` | ELK stack (Elasticsearch, Logstash, Kibana) for centralized logging |
 | `docker-compose.ollama-cluster.yml` | Load-balanced Ollama across multiple GPUs |
 
-Example — Home stack + full Tier 1 Appliance Suite (HTTPS + Offline Voice + Whiteboard + Study Vault):
+Example — Home stack + Tier 1 + Tier 2 monitoring (add `--profile library` / `--profile search` for Kiwix / allowlisted SearXNG):
 
 ```bash
 docker compose \
   -f docker/compose/docker-compose.home.yml \
   -f docker/compose/docker-compose.tier1.yml \
+  -f docker/compose/docker-compose.tier2.yml \
   up -d
 ```
 
@@ -44,6 +46,7 @@ python3 scripts/download_offline_library.py --pack starter
 docker compose \
   -f docker/compose/docker-compose.home.yml \
   -f docker/compose/docker-compose.tier1.yml \
+  -f docker/compose/docker-compose.tier2.yml \
   --profile library \
   up -d
 ```

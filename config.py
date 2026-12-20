@@ -335,6 +335,23 @@ class _SystemConfig:
     LIBRARY_URL: str = os.getenv("LIBRARY_URL", "http://localhost:3002")
     LIBRARY_DATA_DIR: str = os.getenv("LIBRARY_DATA_DIR", "")
 
+    # --- Tier 2 School / Operations Apps (docker-compose.tier2.yml) ---
+    # Uptime Kuma v2 (MIT) — status monitoring & backup-cron heartbeat alerts
+    UPTIME_ENABLED: bool = os.getenv("UPTIME_ENABLED", "false").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    UPTIME_URL: str = os.getenv("UPTIME_URL", "http://localhost:3004")
+
+    # Allowlisted K-12 SearXNG (AGPLv3) — default OFF; opt-in via `--profile search`
+    SEARCH_ENABLED: bool = os.getenv("SEARCH_ENABLED", "false").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    SEARCH_URL: str = os.getenv("SEARCH_URL", "http://localhost:8082")
+
     # Email Configuration (SMTP for parent alerts)
     SMTP_ENABLED: bool = os.getenv("SMTP_ENABLED", "false").lower() == "true"
     SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com")

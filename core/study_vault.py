@@ -751,3 +751,320 @@ def maybe_prepend_vault_context(
 
     new_messages[last_user_idx] = msg
     return new_messages, len(hits)
+
+
+# =============================================================================
+# Spaced-Repetition Flashcard & Anki (.tsv / .apkg) Export (zero dependencies)
+# =============================================================================
+
+_QA_PAIR_RE = re.compile(
+    r"(?ms)^Q:\s*(.+?)\nA:\s*(.+?)(?=\nQ:|\n##|\Z)"
+)
+_DOUBLE_COLON_RE = re.compile(r"^(?P<front>[^:\n]{2,140}?)\s*::\s*(?P<back>.+)$")
+_HEADING_RE = re.compile(r"^#{2,3}\s+(.+?)\s*$")
+
+
+@dataclass(frozen=True)
+class StudyFlashcard:
+    front: str
+    back: str
+    tags: Tuple[str, ...]
+    note_id: str
+    subject: str
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "front": self.front,
+            "back": self.back,
+            "tags": list(self.tags),
+            "note_id": self.note_id,
+            "subject": self.subject,
+        }
+
+
+def extract_flashcards_from_note(note: VaultNote) -> List[StudyFlashcard]:
+    """Extract Anki-ready study flashcards from a single compliant VaultNote.
+
+    Recognizes (in priority order):
+      1. Explicit `Q: ...` / `A: ...` pairs
+      2. `Term :: Definition` lines
+      3. Markdown `## Heading` + body sections
+      4. Fallback summary card (`Title (subject)` -> note content)
+    Non-compliant notes (personal/S9051B/unsafe) ALWAYS return an empty list.
+    """
+    if not note.compliant or not note.content.strip():
+        return []
+
+    base_tags = tuple(
+        dict.fromkeys(
+            [f"snflwr::{note.subject}"]
+            + [t for t in note.tags if t]
+        )
+    )
+    cards: List[StudyFlashcard] = []
+    body = note.content.strip()
+
+    # 1. Explicit Q: / A: blocks
+    for m in _QA_PAIR_RE.finditer(body):
+        q = re.sub(r"\s+", " ", m.group(1)).strip()
+        a = re.sub(r"\s+", " ", m.group(2)).strip()
+        if q and a:
+            cards.append(
+                StudyFlashcard(
+                    front=q, back=a, tags=base_tags, note_id=note.note_id, subject=note.subject
+                )
+            )
+    if cards:
+        return cards
+
+    # 2. Term :: Definition lines
+    for line in body.splitlines():
+        m = _DOUBLE_COLON_RE.match(line.strip())
+        if m:
+            front = m.group("front").strip(" -*")
+            back = m.group("back").strip()
+            if front and back:
+                cards.append(
+                    StudyFlashcard(
+                        front=front,
+                        back=back,
+                        tags=base_tags,
+                        note_id=note.note_id,
+                        subject=note.subject,
+                    )
+                )
+    if cards:
+        return cards
+
+    # 3. Markdown ## / ### subsections
+    sections: List[Tuple[str, List[str]]] = []
+    current_head: Optional[str] = None
+    current_lines: List[str] = []
+    for line in body.splitlines():
+        hm = _HEADING_RE.match(line.strip())
+        if hm:
+            if current_head and current_lines:
+                sections.append((current_head, current_lines))
+            current_head = hm.group(1).strip()
+            current_lines = []
+        elif current_head is not None and line.strip():
+            current_lines.append(line.strip())
+    if current_head and current_lines:
+        sections.append((current_head, current_lines))
+    for head, lines in sections:
+        answer = " ".join(lines).strip()
+        if head and answer:
+            cards.append(
+                StudyFlashcard(
+                    front=f"{note.title}: {head}",
+                    back=answer,
+                    tags=base_tags,
+                    note_id=note.note_id,
+                    subject=note.subject,
+                )
+            )
+    if cards:
+        return cards
+
+    # 4. Fallback single summary card for the note
+    compact = re.sub(r"\s+", " ", body).strip()
+    return [
+        StudyFlashcard(
+            front=f"{note.title} ({note.subject})",
+            back=compact,
+            tags=base_tags,
+            note_id=note.note_id,
+            subject=note.subject,
+        )
+    ]
+
+
+def collect_profile_flashcards(
+    profile_id: str, *, vault: Optional[StudyVault] = None
+) -> List[StudyFlashcard]:
+    """Collect all compliant academic flashcards for a child profile."""
+    active_vault = vault or study_vault
+    cards: List[StudyFlashcard] = []
+    for note in active_vault.list_notes(profile_id):
+        if note.compliant:
+            cards.extend(extract_flashcards_from_note(note))
+    return cards
+
+
+def export_flashcards_tsv(cards: List[StudyFlashcard]) -> str:
+    """Render flashcards as an Anki-ready UTF-8 TSV file (#separator:tab)."""
+    lines = [
+        "#separator:tab",
+        "#html:false",
+        "#tags column:3",
+    ]
+    for card in cards:
+        front = card.front.replace("\t", " ").replace("\n", " ")
+        back = card.back.replace("\t", " ").replace("\n", " ")
+        tags = " ".join(card.tags)
+        lines.append(f"{front}\t{back}\t{tags}")
+    return "\n".join(lines) + "\n"
+
+
+def export_flashcards_apkg(
+    cards: List[StudyFlashcard], *, deck_name: str = "snflwr.ai Study Vault"
+) -> bytes:
+    """Build a standards-compliant Anki `.apkg` archive using Python stdlib only.
+
+    Produces a valid ZIP containing `collection.anki2` (SQLite) and `media` (`{}`),
+    importable directly into Anki Desktop, AnkiDroid, and AnkiMobile.
+    """
+    import hashlib
+    import io
+    import json
+    import sqlite3
+    import tempfile
+    import time
+    import zipfile
+
+    now_sec = int(time.time())
+    now_ms = int(time.time() * 1000)
+    deck_id = int(hashlib.sha256(deck_name.encode("utf-8")).hexdigest()[:12], 16)
+    model_id = 1607392319  # stable Basic (Front/Back) Anki model id
+
+    models = {
+        str(model_id): {
+            "id": model_id,
+            "name": "snflwr.ai Basic",
+            "type": 0,
+            "mod": now_sec,
+            "usn": -1,
+            "sortf": 0,
+            "did": deck_id,
+            "tmpls": [
+                {
+                    "name": "Card 1",
+                    "ord": 0,
+                    "qfmt": "{{Front}}",
+                    "afmt": "{{FrontSide}}<hr id=answer>{{Back}}",
+                    "bqfmt": "",
+                    "bafmt": "",
+                    "did": None,
+                }
+            ],
+            "flds": [
+                {"name": "Front", "ord": 0, "sticky": False, "rtl": False, "font": "Arial", "size": 20},
+                {"name": "Back", "ord": 1, "sticky": False, "rtl": False, "font": "Arial", "size": 20},
+            ],
+            "css": ".card { font-family: system-ui, sans-serif; font-size: 20px; text-align: center; color: #1e293b; background-color: #ffffff; }",
+            "latexPre": "",
+            "latexPost": "",
+            "req": [[0, "all", [0]]],
+        }
+    }
+    decks = {
+        "1": {"id": 1, "name": "Default", "mod": now_sec, "usn": 0, "desc": "", "dyn": 0, "conf": 1, "extendRev": 50, "extendNew": 10},
+        str(deck_id): {
+            "id": deck_id,
+            "name": deck_name,
+            "mod": now_sec,
+            "usn": -1,
+            "desc": "Exported from snflwr.ai Academic Study Vault (NY S9051B & COPPA compliant)",
+            "dyn": 0,
+            "conf": 1,
+            "extendRev": 50,
+            "extendNew": 10,
+        },
+    }
+    dconf = {
+        "1": {
+            "id": 1,
+            "name": "Default",
+            "mod": 0,
+            "usn": 0,
+            "maxTaken": 60,
+            "autoplay": True,
+            "timer": 0,
+            "replayq": True,
+            "new": {"bury": True, "delays": [1, 10], "initialFactor": 2500, "ints": [1, 4, 7], "order": 1, "perDay": 20},
+            "rev": {"bury": True, "ease4": 1.3, "fuzz": 0.05, "ivlFct": 1, "maxIvl": 36500, "perDay": 100},
+            "lapse": {"delays": [10], "leechAction": 0, "leechFails": 8, "minInt": 1, "mult": 0},
+        }
+    }
+
+    with tempfile.NamedTemporaryFile(suffix=".anki2", delete=False) as tmp:
+        db_path = Path(tmp.name)
+
+    try:
+        conn = sqlite3.connect(str(db_path))
+        cur = conn.cursor()
+        cur.executescript(
+            """
+            CREATE TABLE col (
+                id integer primary key, crt integer not null, mod integer not null,
+                scm integer not null, ver integer not null, dty integer not null,
+                usn integer not null, ls integer not null, conf text not null,
+                models text not null, decks text not null, dconf text not null,
+                tags text not null
+            );
+            CREATE TABLE notes (
+                id integer primary key, guid text not null, mid integer not null,
+                mod integer not null, usn integer not null, tags text not null,
+                flds text not null, sfld text not null, csum integer not null,
+                flags integer not null, data text not null
+            );
+            CREATE TABLE cards (
+                id integer primary key, nid integer not null, did integer not null,
+                ord integer not null, mod integer not null, usn integer not null,
+                type integer not null, queue integer not null, due integer not null,
+                ivl integer not null, factor integer not null, reps integer not null,
+                lapses integer not null, left integer not null, odue integer not null,
+                odid integer not null, flags integer not null, data text not null
+            );
+            CREATE TABLE revlog (
+                id integer primary key, cid integer not null, usn integer not null,
+                ease integer not null, ivl integer not null, lastIvl integer not null,
+                factor integer not null, time integer not null, type integer not null
+            );
+            CREATE TABLE graves (
+                usn integer not null, oid integer not null, type integer not null
+            );
+            """
+        )
+        cur.execute(
+            "INSERT INTO col VALUES (1, ?, ?, ?, 11, 0, 0, 0, ?, ?, ?, ?, '{}')",
+            (
+                now_sec,
+                now_ms,
+                now_ms,
+                json.dumps({"curDeck": deck_id, "curModel": model_id}),
+                json.dumps(models),
+                json.dumps(decks),
+                json.dumps(dconf),
+            ),
+        )
+
+        for idx, card in enumerate(cards, start=1):
+            nid = now_ms + idx
+            cid = now_ms + 100_000 + idx
+            guid = hashlib.sha256(
+                f"{card.note_id}:{card.front}:{idx}".encode("utf-8")
+            ).hexdigest()[:10]
+            flds = f"{card.front}\x1f{card.back}"
+            csum = int(hashlib.sha1(card.front.encode("utf-8")).hexdigest()[:8], 16)
+            tags_str = f" {' '.join(card.tags)} " if card.tags else ""
+            cur.execute(
+                "INSERT INTO notes VALUES (?, ?, ?, ?, -1, ?, ?, ?, ?, 0, '')",
+                (nid, guid, model_id, now_sec, tags_str, flds, card.front, csum),
+            )
+            cur.execute(
+                "INSERT INTO cards VALUES (?, ?, ?, 0, ?, -1, 0, 0, ?, 0, 0, 0, 0, 0, 0, 0, 0, '')",
+                (cid, nid, deck_id, now_sec, idx),
+            )
+
+        conn.commit()
+        conn.close()
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(db_path, arcname="collection.anki2")
+            zf.writestr("media", "{}")
+        return buf.getvalue()
+    finally:
+        db_path.unlink(missing_ok=True)
+

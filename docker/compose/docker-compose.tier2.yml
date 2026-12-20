@@ -1,0 +1,102 @@
+# snflwr.ai — Tier 2 School / Operations Supplemental Apps Overlay
+#
+# Adds school/operator monitoring and optional allowlisted K-12 web lookup on top
+# of docker-compose.home.yml (and optionally docker-compose.tier1.yml):
+#   1. Uptime Kuma v2 (MIT)       — Self-hosted status page & push-heartbeat alerting
+#                                   for snflwr-api, Ollama health, and backup-cron
+#                                   (loopback-only admin UI on 127.0.0.1:3004).
+#   2. Curated SearXNG (AGPLv3)   — Default OFF (`--profile search`): live search
+#                                   strictly locked to SafeSearch=2 and an educational
+#                                   domain allowlist (.edu, Khan Academy, NASA, Britannica,
+#                                   Wikipedia, OpenStax, etc.), wired into Open WebUI.
+#   (Spaced-repetition Anki .apkg / .tsv export is built directly into snflwr-api's
+#    Study Vault with zero extra containers.)
+#
+# Usage:
+#   # Home + Tier 1 + Uptime Kuma monitoring:
+#   docker compose \
+#     -f docker/compose/docker-compose.home.yml \
+#     -f docker/compose/docker-compose.tier1.yml \
+#     -f docker/compose/docker-compose.tier2.yml \
+#     up -d
+#
+#   # Also enable Allowlisted K-12 SearXNG live search (opt-in):
+#   docker compose \
+#     -f docker/compose/docker-compose.home.yml \
+#     -f docker/compose/docker-compose.tier1.yml \
+#     -f docker/compose/docker-compose.tier2.yml \
+#     --profile search \
+#     up -d
+
+services:
+  # Wire Open WebUI web search to our allowlisted K-12 SearXNG instance when enabled
+  open-webui:
+    environment:
+      - ENABLE_RAG_WEB_SEARCH=${SEARCH_ENABLED:-false}
+      - RAG_WEB_SEARCH_ENGINE=searxng
+      - SEARXNG_QUERY_URL=http://snflwr-search:8080/search?q=<query>&format=json
+
+  # Pass Tier 2 status settings into snflwr-api for the Parent/Admin Dashboards
+  snflwr-api:
+    environment:
+      - UPTIME_ENABLED=${UPTIME_ENABLED:-true}
+      - UPTIME_URL=${UPTIME_URL:-http://localhost:3004}
+      - SEARCH_ENABLED=${SEARCH_ENABLED:-false}
+      - SEARCH_URL=${SEARCH_URL:-http://localhost:8082}
+
+  # 1. Uptime Kuma v2 (MIT) — Local status page & alerting (loopback-only admin UI)
+  # Monitor http://snflwr-api:39150/health, http://open-webui:8080/health, and set
+  # BACKUP_HEARTBEAT_URL in .env.home to an Uptime Kuma Push monitor URL!
+  snflwr-uptime:
+    image: louislam/uptime-kuma:${UPTIME_KUMA_IMAGE_TAG:-2}
+    container_name: snflwr-uptime
+    ports:
+      - "127.0.0.1:${UPTIME_PORT:-3004}:3001"
+    volumes:
+      - snflwr-uptime-data:/app/data
+    restart: unless-stopped
+    networks:
+      # frontend-net only — isolated from Ollama on backend-net.
+      - snflwr-frontend-net
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3001').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+
+  # 2. Allowlisted K-12 SearXNG (AGPLv3) — Opt-in only (`--profile search`)
+  # Locked to SafeSearch=2 + vetted K-12 domain allowlist in docker/searxng/settings.yml.
+  snflwr-search:
+    image: searxng/searxng:${SEARXNG_IMAGE_TAG:-latest}
+    container_name: snflwr-search
+    profiles:
+      - search
+    ports:
+      - "127.0.0.1:${SEARCH_PORT:-8082}:8080"
+    environment:
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-snflwr-local-k12-search-secret-change-me}
+      - SEARXNG_BASE_URL=${SEARCH_URL:-http://localhost:8082}
+    volumes:
+      - ../searxng/settings.yml:/etc/searxng/settings.yml:ro
+      - ../searxng/limiter.toml:/etc/searxng/limiter.toml:ro
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    restart: unless-stopped
+    networks:
+      # frontend-net only — isolated from Ollama on backend-net.
+      - snflwr-frontend-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  snflwr-uptime-data:
+    driver: local

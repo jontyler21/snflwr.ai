@@ -252,7 +252,17 @@ services:
       - USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS=false
       - USER_PERMISSIONS_FEATURES_WEB_SEARCH=true
       - USER_PERMISSIONS_FEATURES_IMAGE_GENERATION=false
+      # Sandboxed student code execution: explicitly pin BOTH code execution and
+      # code interpreter to Pyodide (WebAssembly Python running 100% inside the
+      # student's browser tab — zero server-side execution, zero container/host
+      # filesystem access, zero LAN access). Server-side Jupyter is locked OFF.
       - USER_PERMISSIONS_FEATURES_CODE_INTERPRETER=true
+      - ENABLE_CODE_EXECUTION=true
+      - CODE_EXECUTION_ENGINE=pyodide
+      - ENABLE_CODE_INTERPRETER=true
+      - CODE_INTERPRETER_ENGINE=pyodide
+      - CODE_EXECUTION_JUPYTER_URL=
+      - CODE_INTERPRETER_JUPYTER_URL=
       - USER_PERMISSIONS_FEATURES_NOTES=false
       - USER_PERMISSIONS_FEATURES_CHANNELS=false
       - USER_PERMISSIONS_FEATURES_API_KEYS=false

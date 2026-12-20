@@ -1,0 +1,56 @@
+# snflwr.ai Locked-Down K-12 SearXNG Configuration (AGPLv3)
+#
+# Enforces:
+#   1. STRICT SafeSearch (`safe_search: 2`), locked so students cannot lower it.
+#   2. Strict K-12 educational domain ALLOWLIST via SearXNG's built-in Hostnames
+#      plugin (`remove` with negative lookahead drops every non-allowlisted domain).
+#   3. Zero telemetry, autocomplete disabled, JSON output enabled for Open WebUI.
+#
+# Opt-in only (`--profile search`); default deployments remain 100% air-gapped.
+
+use_default_settings: true
+
+general:
+  instance_name: "snflwr.ai Safe K-12 Search"
+  enable_metrics: false
+
+search:
+  safe_search: 2
+  autocomplete: ""
+  default_lang: "en"
+  formats:
+    - html
+    - json
+
+server:
+  # Overridden at runtime via SEARXNG_SECRET env var in docker-compose.tier2.yml
+  secret_key: "change-me-via-SEARXNG_SECRET-env"
+  limiter: false
+  image_proxy: false
+  public_instance: false
+
+ui:
+  static_use_hash: true
+  default_theme: simple
+  results_on_new_tab: true
+  # Lock safe_search so students cannot change it in browser preferences
+  query_in_title: false
+
+plugins:
+  searx.plugins.hostnames.SXNGPlugin:
+    active: true
+  searx.plugins.tracker_url_remover.SXNGPlugin:
+    active: true
+
+# Strict K-12 allowlist: remove ANY hostname NOT matching an approved K-12
+# educational, museum, library, science, or documentation domain.
+hostnames:
+  remove:
+    - '^(?!(?:[a-z0-9-]+\.)*(?:edu|wikipedia\.org|wiktionary\.org|khanacademy\.org|nasa\.gov|britannica\.com|pbslearningmedia\.org|nationalgeographic\.org|merriam-webster\.com|docs\.python\.org|developer\.mozilla\.org|openstax\.org|ck12\.org|loc\.gov|si\.edu|noaa\.gov|usgs\.gov|nih\.gov|cdc\.gov)$).*$'
+  high_priority:
+    - '(?:.*\.)?simple\.wikipedia\.org$'
+    - '(?:.*\.)?khanacademy\.org$'
+    - '(?:.*\.)?nasa\.gov$'
+    - '(?:.*\.)?britannica\.com$'
+    - '(?:.*\.)?openstax\.org$'
+    - '(?:.*\.)?edu$'

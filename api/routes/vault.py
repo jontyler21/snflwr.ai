@@ -158,3 +158,66 @@ async def wipe_profile_vault(
     removed = study_vault.wipe_profile_vault(profile_id)
     audit_log("vault_wipe_profile", "vault", profile_id, auth_session)
     return {"wiped": True, "profile_id": profile_id, "notes_removed": removed}
+
+
+@router.get("/{profile_id}/flashcards")
+async def list_profile_flashcards(
+    profile_id: str,
+    auth_session: AuthSession = Depends(VerifyProfileAccess),
+) -> Dict[str, Any]:
+    """Preview spaced-repetition flashcards generated from compliant study notes."""
+    from core.study_vault import collect_profile_flashcards
+
+    cards = collect_profile_flashcards(profile_id, vault=study_vault)
+    return {
+        "profile_id": profile_id,
+        "count": len(cards),
+        "flashcards": [c.to_dict() for c in cards],
+    }
+
+
+@router.get("/{profile_id}/flashcards/export")
+async def export_profile_flashcards(
+    profile_id: str,
+    format: str = Query(default="apkg", pattern="^(apkg|anki_tsv)$"),
+    auth_session: AuthSession = Depends(VerifyProfileAccess),
+):
+    """Export compliant Study Vault flashcards as an Anki `.apkg` or `.tsv` deck."""
+    from fastapi.responses import Response
+
+    from core.study_vault import (
+        collect_profile_flashcards,
+        export_flashcards_apkg,
+        export_flashcards_tsv,
+    )
+
+    cards = collect_profile_flashcards(profile_id, vault=study_vault)
+    if not cards:
+        raise HTTPException(
+            status_code=404,
+            detail="No compliant academic study notes available to export as flashcards.",
+        )
+
+    safe_slug = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in profile_id)[:32]
+    audit_log("vault_export_flashcards", "vault", f"{profile_id}:{format}", auth_session)
+
+    if format == "anki_tsv":
+        tsv = export_flashcards_tsv(cards)
+        return Response(
+            content=tsv.encode("utf-8"),
+            media_type="text/tab-separated-values; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="snflwr-{safe_slug}-flashcards.tsv"'
+            },
+        )
+
+    apkg_bytes = export_flashcards_apkg(
+        cards, deck_name=f"snflwr.ai Study Vault ({safe_slug})"
+    )
+    return Response(
+        content=apkg_bytes,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="snflwr-{safe_slug}-deck.apkg"'
+        },
+    )
