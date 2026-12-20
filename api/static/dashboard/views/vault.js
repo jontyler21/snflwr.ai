@@ -3,7 +3,7 @@
 // open the bundled SilverBullet (MIT) Markdown vault, or wipe a child's vault (COPPA).
 
 import { apiRequest } from '../core/api.js';
-import { getParentId } from '../core/session.js';
+import { getParentId, getToken } from '../core/session.js';
 import { el } from '../core/dom.js';
 import { card } from '../components/card.js';
 import { showToast } from '../components/toast.js';
@@ -243,18 +243,50 @@ export async function render(container, params = {}) {
         notesListContainer.appendChild(itemEl);
       }
 
-      const exportApkg = el('a', {
+      async function downloadFlashcards(format, ext, btnEl) {
+        const origText = btnEl.textContent;
+        btnEl.disabled = true;
+        btnEl.textContent = 'Exporting…';
+        try {
+          const resp = await fetch(
+            `/api/vault/${encodeURIComponent(activeProfileId)}/flashcards/export?format=${encodeURIComponent(format)}`,
+            { headers: { Authorization: 'Bearer ' + (getToken() || '') } }
+          );
+          if (!resp.ok) {
+            const errData = await resp.json().catch(() => ({}));
+            throw new Error((errData && errData.detail) || `Export failed (${resp.status})`);
+          }
+          const blob = await resp.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `study_flashcards_${activeProfileId.slice(0, 8)}.${ext}`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+          showToast(`Exported flashcards (.${ext})`, 'success');
+        } catch (err) {
+          showToast(err.message || 'Export failed', 'error');
+        } finally {
+          btnEl.disabled = false;
+          btnEl.textContent = origText;
+        }
+      }
+
+      const exportApkg = el('button', {
+        type: 'button',
         class: 'btn btn-secondary',
-        href: `/api/vault/${encodeURIComponent(activeProfileId)}/flashcards/export?format=apkg`,
-        download: '',
         text: 'Export Anki Deck (.apkg)',
       });
-      const exportTsv = el('a', {
+      exportApkg.addEventListener('click', () => downloadFlashcards('apkg', 'apkg', exportApkg));
+
+      const exportTsv = el('button', {
+        type: 'button',
         class: 'btn btn-secondary',
-        href: `/api/vault/${encodeURIComponent(activeProfileId)}/flashcards/export?format=anki_tsv`,
-        download: '',
         text: 'Export Flashcards (.tsv)',
       });
+      exportTsv.addEventListener('click', () => downloadFlashcards('anki_tsv', 'tsv', exportTsv));
       const wipeBtn = el('button', {
         type: 'button',
         class: 'btn btn-danger',
