@@ -322,13 +322,36 @@ class SessionManager:
         if self.db is None:
             return True, 9999
 
-        # Get total time used today
+        # Get total time used today (completed sessions) plus any currently open session
         today = datetime.now(timezone.utc).date().isoformat()
         rows = self.db.execute_query(
-            "SELECT SUM(COALESCE(duration_minutes,0)) as total FROM sessions WHERE profile_id = ? AND started_at LIKE ?",
+            "SELECT SUM(COALESCE(duration_minutes,0)) as total, "
+            "MIN(CASE WHEN ended_at IS NULL THEN started_at END) as active_started_at "
+            "FROM sessions WHERE profile_id = ? AND started_at LIKE ?",
             (profile_id, f"{today}%"),
         )
-        total = rows[0]["total"] or 0
+        row0 = rows[0] if rows else {}
+        total = (row0["total"] or 0) if isinstance(row0, dict) else (row0[0] or 0)
+
+        active_started_at = (
+            row0.get("active_started_at")
+            if isinstance(row0, dict)
+            else (row0[1] if len(row0) > 1 else None)
+        )
+        if active_started_at:
+            try:
+                started = datetime.fromisoformat(active_started_at)
+                if started.tzinfo is None:
+                    started = started.replace(tzinfo=timezone.utc)
+                elapsed = int(
+                    (datetime.now(timezone.utc) - started).total_seconds() // 60
+                )
+                if elapsed > 0:
+                    total += elapsed
+            except (ValueError, TypeError) as e:
+                logger.debug(
+                    f"Could not compute active session elapsed minutes for {profile_id}: {e}"
+                )
 
         # Get profile-specific daily time limit
         daily_limit = 120  # Default
@@ -540,6 +563,22 @@ class SessionManager:
                 "SELECT conversation_id FROM conversations WHERE session_id = ?",
                 (session_id,),
             )
+            # Lazily load encryption manager once so Fernet-encrypted messages
+            # stored by ConversationStore render as readable transcripts for parents.
+            _enc = None
+            try:
+                from storage.encryption import EncryptionManager
+
+                _enc = EncryptionManager()
+            except Exception:
+                _enc = None
+
+            def _decrypt_msg(raw):
+                if not isinstance(raw, str) or not raw or _enc is None:
+                    return raw
+                dec = _enc.decrypt_string(raw)
+                return dec if dec is not None else raw
+
             messages = []
             for row in rows:
                 conv_id = row["conversation_id"] if isinstance(row, dict) else row[0]
@@ -551,14 +590,16 @@ class SessionManager:
                 )
                 for m in msg_rows:
                     if isinstance(m, dict):
-                        messages.append(m)
+                        item = dict(m)
+                        item["content"] = _decrypt_msg(item.get("content"))
+                        messages.append(item)
                     else:
                         messages.append(
                             {
                                 "message_id": m[0],
                                 "conversation_id": m[1],
                                 "role": m[2],
-                                "content": m[3],
+                                "content": _decrypt_msg(m[3]),
                                 "timestamp": m[4],
                                 "model_used": m[5],
                                 "response_time_ms": m[6],

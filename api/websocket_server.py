@@ -215,7 +215,11 @@ class ConnectionManager:
             logger.error(f"Redis error publishing message: {e}")
 
     async def connect(
-        self, websocket: WebSocket, parent_id: str, connection_id: Optional[str] = None
+        self,
+        websocket: WebSocket,
+        parent_id: str,
+        connection_id: Optional[str] = None,
+        role: str = "parent",
     ) -> str:
         """
         Register an already-accepted WebSocket connection.
@@ -227,6 +231,7 @@ class ConnectionManager:
             websocket: WebSocket connection (must already be accepted)
             parent_id: Parent user ID
             connection_id: Optional connection ID (generated if not provided)
+            role: Authenticated user role ('parent' or 'admin')
 
         Returns:
             connection_id: Unique connection identifier
@@ -244,6 +249,7 @@ class ConnectionManager:
             self.connection_metadata[websocket] = {
                 "connection_id": connection_id,
                 "parent_id": parent_id,
+                "role": role,
                 "connected_at": datetime.now(timezone.utc),
                 "last_heartbeat": datetime.now(timezone.utc),
             }
@@ -534,8 +540,41 @@ async def handle_websocket_message(websocket: WebSocket, data: Dict[str, Any]):
         )
 
     elif message_type == "subscribe_profile":
-        # Handle profile-specific subscription (future feature)
+        # Verify the connected parent owns this profile (or is a genuine admin)
         profile_id = data.get("profile_id")
+        metadata = websocket_manager.connection_metadata.get(websocket) or {}
+        conn_parent_id = metadata.get("parent_id")
+        conn_role = metadata.get("role", "parent")
+        authorized = False
+        if profile_id and conn_role == "admin":
+            authorized = True
+        elif profile_id and conn_parent_id:
+            try:
+                rows = auth_manager.db.execute_query(
+                    "SELECT parent_id FROM child_profiles WHERE profile_id = ?",
+                    (profile_id,),
+                )
+                if rows:
+                    row0 = rows[0]
+                    owner_id = (
+                        row0["parent_id"] if isinstance(row0, dict) else row0[0]
+                    )
+                    authorized = owner_id == conn_parent_id
+            except Exception as sub_err:
+                logger.warning(f"WebSocket profile ownership check failed: {sub_err}")
+                authorized = False
+
+        if not authorized:
+            await websocket_manager.send_personal_message(
+                websocket,
+                {
+                    "type": "error",
+                    "message": "Access denied: cannot subscribe to this profile",
+                    "profile_id": profile_id,
+                },
+            )
+            return
+
         await websocket_manager.send_personal_message(
             websocket,
             {

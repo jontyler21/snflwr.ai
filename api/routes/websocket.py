@@ -156,7 +156,9 @@ async def websocket_monitor_endpoint(websocket: WebSocket):
         parent_id = session.user_id
 
         # Register connection (websocket already accepted above)
-        connection_id = await websocket_manager.connect(websocket, parent_id)
+        connection_id = await websocket_manager.connect(
+            websocket, parent_id, role=session.role
+        )
 
         logger.info(
             f"Parent {parent_id} connected to real-time monitoring "

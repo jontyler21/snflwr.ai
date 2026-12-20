@@ -300,6 +300,10 @@ async def send_chat_message(
                         parent_id=profile.parent_id,
                         session_type="student",
                     )
+                    try:
+                        profile_manager.increment_session_count(request.profile_id)
+                    except Exception:
+                        pass
                 except SessionLimitError as e:
                     logger.warning(f"Session limit exceeded: {e}")
                     raise HTTPException(
@@ -312,6 +316,30 @@ async def send_chat_message(
                     raise HTTPException(
                         status_code=500, detail="Failed to create session"
                     )
+
+        # Enforce parent-configured daily time limit (for student turns)
+        if not skip_safety and not is_admin_test:
+            try:
+                limit_res = session_manager.check_daily_time_limit(request.profile_id)
+                if (
+                    isinstance(limit_res, tuple)
+                    and len(limit_res) == 2
+                    and limit_res[0] is False
+                ):
+                    return ChatResponse(
+                        message=(
+                            "You've reached your daily tutoring time limit for today! "
+                            "Great work — take a break and ask a parent if you need extra study time."
+                        ),
+                        blocked=True,
+                        block_reason="daily_time_limit_reached",
+                        block_category="time_limit",
+                        model=request.model,
+                        timestamp=datetime.now(timezone.utc).isoformat(),
+                        session_id=session.session_id,
+                    )
+            except Exception as limit_exc:
+                logger.debug("Daily time limit check skipped: %s", limit_exc)
 
         # Load prior conversation messages for multi-turn context (skipped for admin test)
         history_messages = []
@@ -742,6 +770,12 @@ async def send_chat_message(
                     safety_filtered=response_filter is not None
                     and not response_filter.is_safe,
                 )
+
+                # Keep session & profile usage counters accurate for Parent Dashboard Analytics
+                session_manager.increment_question_count(session.session_id)
+                session_manager.update_activity(session.session_id)
+                profile_manager.increment_question_count(request.profile_id)
+                profile_manager.update_last_active(request.profile_id)
             except DB_ERRORS as e:
                 logger.warning(f"Failed to store conversation messages: {e}")
 

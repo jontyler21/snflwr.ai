@@ -390,14 +390,20 @@ class TestHandleWebsocketMessage:
         assert new_hb >= original_hb
 
     async def test_handle_message_subscribe_profile(self):
-        """subscribe_profile message sends subscribed confirmation."""
+        """subscribe_profile message sends subscribed confirmation for owned child."""
         manager = ConnectionManager()
         ws = make_mock_websocket()
         await manager.connect(ws, "parent-sub")
         ws.send_json.reset_mock()
 
-        with patch("api.websocket_server.websocket_manager", manager):
-            await handle_websocket_message(ws, {"type": "subscribe_profile", "profile_id": "child-1"})
+        with (
+            patch("api.websocket_server.websocket_manager", manager),
+            patch("api.websocket_server.auth_manager") as mock_auth,
+        ):
+            mock_auth.db.execute_query.return_value = [{"parent_id": "parent-sub"}]
+            await handle_websocket_message(
+                ws, {"type": "subscribe_profile", "profile_id": "child-1"}
+            )
 
         ws.send_json.assert_called_once()
         sent = ws.send_json.call_args[0][0]
