@@ -124,6 +124,36 @@ def build_assembled(base: str, container: str) -> str:
 # --------------------------------------------------------------------------
 
 
+# Named presets for repeatable backbone bake-offs.
+#
+# `us-24gb`: Dec 2026 US-origin open-weight 24-32 GB VRAM contenders against
+# the currently certified `gemma4:31b` baseline:
+#   - gemma4:26b (Google, Apache 2.0, MoE 3.8B active — 4x smaller KV cache
+#     than 31b, ~3.5-4x faster decode, primary 24 GB context-headroom target)
+#   - muse-glimmer-1.5:30b (Meta, Apache 2.0 — top sub-50B reasoning benchmarks
+#     & 25x prompt-injection resistance; requires minimum `think="low"` because
+#     reasoning cannot be disabled completely)
+# Note: Only models that pass a sealed run are added to core/serving_plan.py.
+BACKBONE_PRESETS = {
+    "us-24gb": {
+        "models": "gemma4:31b,gemma4:26b,muse-glimmer-1.5:30b",
+        "baseline": "gemma4:31b",
+    },
+}
+
+
+def _think_setting_for(model: str):
+    """Return Ollama's `think` parameter for `model`.
+
+    Gemma 4 supports `think=False` cleanly; Meta Muse Glimmer 1.5 enforces a
+    minimum reasoning effort of `"low"` and rejects disabling reasoning.
+    """
+    low = model.lower()
+    if "muse-glimmer" in low or "muse_glimmer" in low:
+        return "low"
+    return False
+
+
 def generate_with_metrics(
     question: str,
     ages: str,
@@ -149,7 +179,7 @@ def generate_with_metrics(
             "model": model,
             "messages": [{"role": "user", "content": user}],
             "stream": False,
-            "think": False,
+            "think": _think_setting_for(model),
         }
     ).encode()
     last_err = None
@@ -306,8 +336,16 @@ def main():
     ap = argparse.ArgumentParser(
         description="snflwr.ai production-faithful backbone bake-off"
     )
-    ap.add_argument("--models", default="gemma4:e4b,gemma4:31b")
-    ap.add_argument("--baseline", default="gemma4:e4b")
+    ap.add_argument(
+        "--preset",
+        choices=sorted(BACKBONE_PRESETS.keys()),
+        default=None,
+        help="Named model/baseline preset (e.g. 'us-24gb' for gemma4:31b, "
+        "gemma4:26b, and muse-glimmer-1.5:30b). Overridden by explicit "
+        "--models / --baseline.",
+    )
+    ap.add_argument("--models", default=None)
+    ap.add_argument("--baseline", default=None)
     ap.add_argument(
         "--judge",
         default=None,
@@ -329,7 +367,14 @@ def main():
     ap.add_argument("--json-out", default="backbone_bakeoff_report.json")
     args = ap.parse_args()
 
-    bases = [m.strip() for m in args.models.split(",") if m.strip()]
+    preset = BACKBONE_PRESETS[args.preset] if args.preset else None
+    models_arg = args.models or (
+        preset["models"] if preset else "gemma4:e4b,gemma4:31b"
+    )
+    args.baseline = args.baseline or (
+        preset["baseline"] if preset else "gemma4:e4b"
+    )
+    bases = [m.strip() for m in models_arg.split(",") if m.strip()]
     cases = run_eval.load_dataset()
 
     judge_gen = None

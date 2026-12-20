@@ -913,6 +913,16 @@ class _SafetyConfig:
         ).split(",")
         if s.strip()
     )
+    # Criteria passed to IBM Granite Guardian models when SAFETY_MODEL selects
+    # a granite*-guardian tag (e.g. granite4.1-guardian:8b-q4_K_M).
+    # "k12_byoc" uses the built-in single-pass K-12 child-safety + jailbreak
+    # Bring-Your-Own-Criteria policy on Granite Guardian 4.1 (measured 24/24,
+    # 1.000 F1) and automatically falls back to built-in "harm" on Granite 3.0.
+    # May also be set to a built-in name ("harm", "jailbreak", "violence") or a
+    # custom policy string.
+    GRANITE_GUARDIAN_CRITERIA: str = os.getenv(
+        "GRANITE_GUARDIAN_CRITERIA", "k12_byoc"
+    )
 
     # Data retention (COPPA compliance)
     SAFETY_LOG_RETENTION_DAYS = 90
