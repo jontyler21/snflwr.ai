@@ -533,6 +533,19 @@ async def send_chat_message(
         else:
             user_content = request.message
 
+        if not skip_safety:
+            try:
+                from core.study_vault import study_vault
+
+                vault_hits = study_vault.retrieve_context(
+                    request.profile_id, request.message
+                )
+                if vault_hits:
+                    vault_block = study_vault.format_context_block(vault_hits)
+                    user_content = f"{vault_block}\n\n{user_content}"
+            except Exception as vault_exc:  # fail-open: never break tutoring
+                logger.warning("Study Vault retrieval failed on native chat: %s", vault_exc)
+
         messages.append({"role": "user", "content": user_content})
 
         # Take a real admission slot for this turn.

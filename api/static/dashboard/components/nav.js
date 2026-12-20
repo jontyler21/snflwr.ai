@@ -15,6 +15,7 @@ const NAV_ITEMS = [
   { view: 'safety', icon: '🛡️', label: 'Safety' },
   { view: 'activity', icon: '📊', label: 'Activity' },
   { view: 'children', icon: '👦', label: 'Children' },
+  { view: 'vault', icon: '📓', label: 'Study Vault' },
   { view: 'settings', icon: '⚙️', label: 'Settings' },
 ];
 

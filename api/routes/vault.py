@@ -1,0 +1,160 @@
+"""Academic Study Vault API Routes (/api/vault).
+
+Exposes parent/admin CRUD, working-memory search preview, and COPPA full-vault
+deletion over the SilverBullet-compatible Markdown vault (`core/study_vault.py`).
+
+[LOCKED] SECURED:
+- All routes require authentication (`get_current_session`).
+- Per-profile routes enforce parent-owns-child or admin authorization via
+  `VerifyProfileAccess`.
+- Every write runs NY S9051B personal-disclosure & Stage 3 safety validation.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from api.middleware.auth import (
+    VerifyProfileAccess,
+    audit_log,
+    get_current_session,
+)
+from core.authentication import AuthSession
+from core.study_vault import (
+    ALLOWED_SUBJECTS,
+    MAX_NOTE_BODY_CHARS,
+    MAX_NOTE_TITLE_CHARS,
+    study_vault,
+)
+from utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+router = APIRouter()
+
+
+class VaultNoteRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=MAX_NOTE_TITLE_CHARS)
+    content: str = Field(..., min_length=1, max_length=MAX_NOTE_BODY_CHARS)
+    subject: str = Field(default="general", max_length=40)
+    tags: List[str] = Field(default_factory=list, max_length=12)
+    note_id: Optional[str] = Field(default=None, max_length=64)
+
+
+@router.get("/status")
+async def get_vault_status(
+    auth_session: AuthSession = Depends(get_current_session),
+) -> Dict[str, Any]:
+    """Return Study Vault configuration, SilverBullet link, and compliance mode."""
+    info = study_vault.status()
+    info["allowed_subjects"] = list(ALLOWED_SUBJECTS)
+    return info
+
+
+@router.get("/{profile_id}/notes")
+async def list_profile_notes(
+    profile_id: str,
+    auth_session: AuthSession = Depends(VerifyProfileAccess),
+) -> Dict[str, Any]:
+    """List all Markdown study notes in a child's vault (including SilverBullet edits)."""
+    notes = study_vault.list_notes(profile_id)
+    return {
+        "profile_id": profile_id,
+        "count": len(notes),
+        "notes": [n.to_dict() for n in notes],
+        "silverbullet_url": study_vault.status()["silverbullet_url"],
+    }
+
+
+@router.get("/{profile_id}/search")
+async def search_profile_vault(
+    profile_id: str,
+    q: str = Query(..., min_length=1, max_length=400),
+    max_notes: int = Query(default=3, ge=1, le=10),
+    auth_session: AuthSession = Depends(VerifyProfileAccess),
+) -> Dict[str, Any]:
+    """Preview which academic notes the tutor's working memory retrieves for a query."""
+    hits = study_vault.retrieve_context(profile_id, q, max_notes=max_notes)
+    return {
+        "profile_id": profile_id,
+        "query": q,
+        "count": len(hits),
+        "hits": [
+            {
+                "note_id": h.note.note_id,
+                "title": h.note.title,
+                "subject": h.note.subject,
+                "score": h.score,
+                "excerpt": h.excerpt,
+            }
+            for h in hits
+        ],
+    }
+
+
+@router.get("/{profile_id}/notes/{note_id}")
+async def get_profile_note(
+    profile_id: str,
+    note_id: str,
+    auth_session: AuthSession = Depends(VerifyProfileAccess),
+) -> Dict[str, Any]:
+    """Read a single study note from a child's vault."""
+    note = study_vault.get_note(profile_id, note_id)
+    if note is None:
+        raise HTTPException(status_code=404, detail="Study note not found")
+    return note.to_dict()
+
+
+@router.post("/{profile_id}/notes", status_code=201)
+async def save_profile_note(
+    profile_id: str,
+    body: VaultNoteRequest,
+    auth_session: AuthSession = Depends(VerifyProfileAccess),
+) -> Dict[str, Any]:
+    """Create or update an academic Markdown note (validated for S9051B & safety)."""
+    saved, validation = study_vault.save_note(
+        profile_id,
+        title=body.title,
+        content=body.content,
+        subject=body.subject,
+        tags=body.tags,
+        note_id=body.note_id,
+    )
+    if not validation.allowed or saved is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": validation.reason,
+                "category": validation.category,
+            },
+        )
+    audit_log("vault_save_note", "vault", f"{profile_id}/{saved.note_id}", auth_session)
+    return saved.to_dict()
+
+
+@router.delete("/{profile_id}/notes/{note_id}")
+async def delete_profile_note(
+    profile_id: str,
+    note_id: str,
+    auth_session: AuthSession = Depends(VerifyProfileAccess),
+) -> Dict[str, Any]:
+    """Delete one study note from a child's vault."""
+    deleted = study_vault.delete_note(profile_id, note_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Study note not found")
+    audit_log("vault_delete_note", "vault", f"{profile_id}/{note_id}", auth_session)
+    return {"deleted": True, "profile_id": profile_id, "note_id": note_id}
+
+
+@router.delete("/{profile_id}")
+async def wipe_profile_vault(
+    profile_id: str,
+    auth_session: AuthSession = Depends(VerifyProfileAccess),
+) -> Dict[str, Any]:
+    """Wipe a child's entire Study Vault (COPPA right to delete)."""
+    removed = study_vault.wipe_profile_vault(profile_id)
+    audit_log("vault_wipe_profile", "vault", profile_id, auth_session)
+    return {"wiped": True, "profile_id": profile_id, "notes_removed": removed}

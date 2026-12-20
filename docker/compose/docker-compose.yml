@@ -131,9 +131,15 @@ services:
     container_name: snflwr-api
     volumes:
       - snflwr-data:/app/data
+      - snflwr-vault-data:/app/data/vault
       - snflwr-logs:/app/logs
     environment:
       - ENVIRONMENT=production
+      - VAULT_ENABLED=${VAULT_ENABLED:-true}
+      - VAULT_PATH=/app/data/vault
+      - VAULT_URL=${VAULT_URL:-http://localhost:3001}
+      - VAULT_MAX_NOTES=${VAULT_MAX_NOTES:-3}
+      - VAULT_MAX_CONTEXT_CHARS=${VAULT_MAX_CONTEXT_CHARS:-1200}
       - OLLAMA_BASE_URL=http://ollama:11434
       - OLLAMA_PROXY_TARGET=http://ollama:11434
       - OLLAMA_DEFAULT_MODEL=${OLLAMA_DEFAULT_MODEL:-}
@@ -422,6 +428,27 @@ services:
     networks:
       - snflwr-net
 
+  # SilverBullet (MIT) — open-source Markdown Study Vault sidecar (working memory).
+  snflwr-vault:
+    image: ghcr.io/silverbulletmd/silverbullet:${SILVERBULLET_IMAGE_TAG:-latest}
+    container_name: snflwr-vault
+    volumes:
+      - snflwr-vault-data:/space
+    environment:
+      - SB_USER=${VAULT_AUTH_USER:-}
+    ports:
+      - "127.0.0.1:${VAULT_PORT:-3001}:3000"
+    restart: unless-stopped
+    networks:
+      # snflwr-net only — cannot reach Ollama on snflwr-ollama-net.
+      - snflwr-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
 volumes:
   open-webui-data:
     driver: local
@@ -432,6 +459,8 @@ volumes:
   redis-data:
     driver: local
   snflwr-data:
+    driver: local
+  snflwr-vault-data:
     driver: local
   snflwr-logs:
     driver: local

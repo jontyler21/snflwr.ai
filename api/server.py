@@ -145,6 +145,7 @@ from api.routes import (
     safety,
     system,
     thin_client,
+    vault,
     websocket,
 )
 
@@ -165,6 +166,7 @@ app.include_router(admin_dashboard.router, tags=["admin-dashboard"])
 app.include_router(thin_client.router, prefix="/api/thin-client", tags=["thin-client"])
 app.include_router(inference.router, prefix="/api/inference", tags=["inference"])
 app.include_router(billing.router, prefix="/api/billing", tags=["billing"])
+app.include_router(vault.router, prefix="/api/vault", tags=["vault"])
 
 # Operational endpoints (health/metrics) and system endpoints (root, favicon,
 # internal profile lookup, first-run setup) — registered with no prefix so

@@ -13,6 +13,7 @@ import { render as renderOverview } from './views/overview.js';
 import { render as renderSafety } from './views/safety.js';
 import { render as renderActivity } from './views/activity.js';
 import { render as renderChildren } from './views/children.js';
+import { render as renderVault } from './views/vault.js';
 import { render as renderSettings } from './views/settings.js';
 
 const VIEW_MAP = {
@@ -20,6 +21,7 @@ const VIEW_MAP = {
   safety: renderSafety,
   activity: renderActivity,
   children: renderChildren,
+  vault: renderVault,
   settings: renderSettings,
 };
 

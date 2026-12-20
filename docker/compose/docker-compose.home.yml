@@ -49,9 +49,16 @@ services:
     container_name: snflwr-api
     volumes:
       - snflwr-home-data:/app/data
+      - snflwr-vault-data:/app/data/vault
       - snflwr-home-logs:/app/logs
     environment:
       - ENVIRONMENT=${ENVIRONMENT:-development}
+      # Academic Study Vault (working memory + SilverBullet MIT sidecar)
+      - VAULT_ENABLED=${VAULT_ENABLED:-true}
+      - VAULT_PATH=/app/data/vault
+      - VAULT_URL=${VAULT_URL:-http://localhost:3001}
+      - VAULT_MAX_NOTES=${VAULT_MAX_NOTES:-3}
+      - VAULT_MAX_CONTEXT_CHARS=${VAULT_MAX_CONTEXT_CHARS:-1200}
       # Ollama — snflwr-api proxies OWU requests to the real Ollama backend
       - OLLAMA_BASE_URL=http://ollama:11434
       - OLLAMA_PROXY_TARGET=http://ollama:11434
@@ -381,12 +388,38 @@ services:
       # backend only — a backup sidecar, no need to reach OWUI.
       - snflwr-backend-net
 
+  # SilverBullet (MIT) — self-hosted open-source Markdown Study Vault sidecar.
+  # Shares snflwr-vault-data with snflwr-api (/app/data/vault <-> /space) so
+  # academic notes edited in SilverBullet or the Parent Dashboard stay in sync
+  # and feed safe, NY S9051B-filtered working memory into the tutor.
+  snflwr-vault:
+    image: ghcr.io/silverbulletmd/silverbullet:${SILVERBULLET_IMAGE_TAG:-latest}
+    container_name: snflwr-vault
+    volumes:
+      - snflwr-vault-data:/space
+    environment:
+      - SB_USER=${VAULT_AUTH_USER:-}
+    ports:
+      - "127.0.0.1:${VAULT_PORT:-3001}:3000"
+    restart: unless-stopped
+    networks:
+      # frontend-net only — cannot reach Ollama directly.
+      - snflwr-frontend-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
 volumes:
   ollama-data:
     driver: local
   open-webui-data:
     driver: local
   snflwr-home-data:
+    driver: local
+  snflwr-vault-data:
     driver: local
   snflwr-home-logs:
     driver: local

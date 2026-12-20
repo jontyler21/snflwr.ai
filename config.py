@@ -279,6 +279,21 @@ class _SystemConfig:
         os.getenv("SYCOPHANCY_CHECK_TIMEOUT_S", "8")
     )
 
+    # --- Academic Study Vault (working memory + SilverBullet MIT sidecar) ---
+    # Stores plain-Markdown study notes per child profile inside a shared
+    # SilverBullet-compatible vault directory. Strictly academic-only:
+    # personal, health, emotional, and PII content is rejected/scrubbed on
+    # both write AND read (NY S9051B §1801 & COPPA/FERPA compliance).
+    VAULT_ENABLED: bool = os.getenv("VAULT_ENABLED", "true").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    VAULT_PATH: str = os.getenv("VAULT_PATH", "")  # empty -> <DATA_DIR>/vault
+    VAULT_URL: str = os.getenv("VAULT_URL", "http://localhost:3001")
+    VAULT_MAX_NOTES: int = int(os.getenv("VAULT_MAX_NOTES", "3"))
+    VAULT_MAX_CONTEXT_CHARS: int = int(os.getenv("VAULT_MAX_CONTEXT_CHARS", "1200"))
+
     # Email Configuration (SMTP for parent alerts)
     SMTP_ENABLED: bool = os.getenv("SMTP_ENABLED", "false").lower() == "true"
     SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com")

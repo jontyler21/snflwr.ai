@@ -1412,6 +1412,19 @@ async def proxy_chat(
         forwarded_messages = age_messages
         body_changed = True
 
+    try:
+        from core.study_vault import maybe_prepend_vault_context
+
+        vault_messages, vault_hits = maybe_prepend_vault_context(
+            forwarded_messages, ctx.profile_id, ctx.user_question
+        )
+        if vault_messages is not None and vault_hits > 0:
+            forwarded_messages = vault_messages
+            body_changed = True
+            ctx.tracer.data["vault_hits"] = vault_hits
+    except Exception as vault_exc:  # fail-open: never break tutoring on vault read error
+        logger.warning("Study Vault retrieval failed (continuing): %s", vault_exc)
+
     annotated_messages, arith_flagged = maybe_annotate_arithmetic(
         forwarded_messages, ctx.user_question, enabled=system_config.ARITH_CHECK_ENABLED
     )
