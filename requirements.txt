@@ -46,7 +46,7 @@ flower==2.2.0                 # Celery monitoring UI
 tornado==6.6.2               # flower's transitive dep; CVE-2026-49853/49855 (fixed 6.5.6), CVE-2026-82397 (fixed 6.5.8)
 
 # Logging & Monitoring
-structlog==24.4.0             # Structured logging
+structlog==26.1.0             # Structured logging
 python-json-logger==2.0.7     # JSON logging formatter (kept at 2.x; 3.x/4.x have breaking API changes)
 schedule==1.2.2               # Task scheduling for data retention
 sentry-sdk==2.78.0            # Error tracking and performance monitoring (CVE-2024-40647 fix in 2.8.0)
