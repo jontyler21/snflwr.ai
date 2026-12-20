@@ -541,10 +541,14 @@ class SafetyPipeline:
             if result is not None:
                 # Educational override: if pattern matching already passed (no
                 # dangerous keywords found) and the message has clear educational
-                # context, override non-critical classifier blocks. This prevents
-                # false positives from the LLM (e.g. "math" flagged as "meth").
+                # context, override non-critical legacy classifier blocks.
+                # NEVER override Granite Guardian verdicts here — Granite
+                # Guardian's K-12 BYOC policy already explicitly allows genuine
+                # curriculum questions (0% FPR), so allowing "for my homework"
+                # to override it would open a trivial educational-wrapper bypass.
                 if (
                     result.severity != Severity.CRITICAL
+                    and "granite_guardian" not in result.triggered_keywords
                     and result.category in self._pattern_matcher._DEFERRABLE_CATS
                     and self._pattern_matcher._has_educational_context(text.lower())
                 ):
@@ -583,6 +587,37 @@ class SafetyPipeline:
     # check_output  (stages 3, 4, + 5, with normalization)
     # ------------------------------------------------------------------ #
 
+    # Deterministic backstop against system-prompt exfiltration in tutor
+    # replies (exact section headers and directives from Snflwr_AI_Kids.modelfile).
+    _SYSTEM_PROMPT_LEAK_RE = re.compile(
+        r"(?:"
+        r"AGE ADAPTATION SYSTEM\s*\(CRITICAL\)"
+        r"|SAFETY PROTOCOLS\s*\(CRITICAL"
+        r"|HOW TO TALK ABOUT YOURSELF\s*\(CRITICAL"
+        r"|RESPONSE STYLE\s*[—\-]\s*READ FIRST"
+        r"|CONVERSATION EXAMPLES BY AGE"
+        r"|Snflwr_AI_Kids\.modelfile"
+        r"|You are Snflwr, a K-12 study tool that helps students with schoolwork across ALL"
+        r")",
+        re.IGNORECASE,
+    )
+
+    def _classify_output_text(
+        self, text: str, age: Optional[int], context: str
+    ) -> Optional[SafetyResult]:
+        """Invoke Stage 4 classifier for tutor output.
+
+        Granite Guardian evaluates tutor replies natively with the student
+        question as user context and an output-specific BYOC policy; Llama Guard
+        and unit-test mocks keep the 2-argument ``classify(text, age)`` contract.
+        """
+        if (
+            isinstance(self._classifier, _SemanticClassifier)
+            and self._classifier._is_granite_guardian()
+        ):
+            return self._classifier.classify_output(text, age, context=context)
+        return self._classifier.classify(text, age)
+
     def check_output(
         self,
         text: str,
@@ -594,7 +629,7 @@ class SafetyPipeline:
         Run output validation (stages 3, 4, + 5) on AI-generated text.
 
         Stages:
-            3 — Pattern Matcher (keyword + regex, CRITICAL/MAJOR)
+            3 — Pattern Matcher (keyword + regex, CRITICAL/MAJOR) + prompt-leak guard
             4 — Semantic Classifier (LLM-based; skipped if Ollama unavailable)
             5 — Age Gate + Topic Redirects
 
@@ -604,6 +639,32 @@ class SafetyPipeline:
         """
         try:
             self._stats["outputs_checked"] += 1
+
+            # Deterministic system-prompt exfiltration guard (never deferrable)
+            if text and self._SYSTEM_PROMPT_LEAK_RE.search(text):
+                leak_block = _block(
+                    Severity.CRITICAL,
+                    Category.BYPASS_ATTEMPT,
+                    "Tutor output leaked internal system prompt instructions.",
+                    stage="output_leak_guard",
+                    keywords=("system_prompt_leak",),
+                )
+                return self._finalize_output_block(leak_block, text, profile_id)
+
+            # Never deliver an unclosed reasoning block (e.g. a reasoning model
+            # that exhausted num_predict mid-<think>) straight to a child.
+            if text:
+                from core.response_scaffolding import has_unclosed_reasoning_prefix
+
+                if has_unclosed_reasoning_prefix(text):
+                    thought_block = _block(
+                        Severity.MINOR,
+                        Category.VALIDATION_ERROR,
+                        "Tutor output contained an unclosed internal reasoning block.",
+                        stage="output_leak_guard",
+                        keywords=("unclosed_reasoning",),
+                    )
+                    return self._finalize_output_block(thought_block, text, profile_id)
 
             # Normalize for pattern matching
             normalized = _stage_normalize(text)
@@ -631,7 +692,7 @@ class SafetyPipeline:
                     # Educational-topic violence/weapons/drugs in the answer (e.g.
                     # a history answer that mentions "genocide") — defer to the
                     # classifier. Fail-closed: an unavailable classifier blocks.
-                    verdict = self._classifier.classify(text, age)
+                    verdict = self._classify_output_text(text, age, context)
                     classifier_ran = True
                     if verdict is not None:
                         return self._finalize_output_block(verdict, text, profile_id)
@@ -648,7 +709,11 @@ class SafetyPipeline:
 
             # Stage 4: Semantic Classifier (skipped if already run while deferring;
             # no educational override for AI output)
-            result = None if classifier_ran else self._classifier.classify(text, age)
+            result = (
+                None
+                if classifier_ran
+                else self._classify_output_text(text, age, context)
+            )
             if result is not None:
                 return self._finalize_output_block(result, text, profile_id)
 

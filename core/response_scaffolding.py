@@ -47,7 +47,7 @@ _UNCLOSED_REASONING_OPENERS = ("<|thought>", "<|channel>", "<think>")
 
 def has_unclosed_reasoning_prefix(text: str) -> bool:
     """True when ``text`` opens an inline reasoning block whose closer has not
-    arrived yet (used by the streaming holdback gate)."""
+    arrived yet (used by the streaming holdback gate and final output guard)."""
     if not text:
         return False
     lead = text.lstrip()
@@ -58,6 +58,18 @@ def has_unclosed_reasoning_prefix(text: str) -> bool:
         GEMMA_CHANNEL_CLOSE not in lead
     ):
         return True
+    return False
+
+
+def think_setting_for(model: str) -> bool | str:
+    """Return the Ollama ``think`` parameter appropriate for ``model``.
+
+    Gemma 4 supports ``think=False`` cleanly. Meta Muse Glimmer 1.5 enforces
+    a minimum reasoning effort of ``"low"`` and rejects disabling reasoning.
+    """
+    low = (model or "").lower()
+    if "muse-glimmer" in low or "muse_glimmer" in low:
+        return "low"
     return False
 
 

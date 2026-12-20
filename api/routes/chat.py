@@ -554,6 +554,8 @@ async def send_chat_message(
             async with inference_client.get_client().turn():
 
                 def _call_ollama():
+                    from core.response_scaffolding import think_setting_for
+
                     return ollama_client.chat(
                         model=model_name,
                         messages=messages,
@@ -565,7 +567,7 @@ async def send_chat_message(
                             },
                             model_name,
                         ),
-                        think=False,
+                        think=think_setting_for(model_name),
                     )
 
                 success, response_text, metadata = await asyncio.to_thread(_call_ollama)
@@ -668,6 +670,28 @@ async def send_chat_message(
                         response_filter, request.message
                     )
                 )
+
+            # Disclosure parity with the Ollama proxy path: detect non-blocked
+            # child disclosures (e.g. predatory contact, abuse, ideation) so a
+            # trusted adult is notified and crisis resources are appended.
+            try:
+                from api.routes.ollama_proxy import blocks as _proxy_blocks
+                from safety import disclosure_detector as _disclosure_mod
+
+                disclosure = _disclosure_mod.detect_disclosure(request.message)
+                if disclosure is not None:
+                    _proxy_blocks._record_disclosure_incident(
+                        request.profile_id,
+                        disclosure.kind,
+                        disclosure.matched,
+                        request.message,
+                        blocked=False,
+                    )
+                    suffix = _disclosure_mod.crisis_suffix(disclosure.kind)
+                    if suffix and response_text and suffix.strip() not in response_text:
+                        response_text = response_text + suffix
+            except Exception as disc_exc:  # never break child reply on escalation error
+                logger.warning("native chat disclosure detection failed: %s", disc_exc)
         else:
             response_filter = None
             audit_log("chat_admin", "message", request.profile_id, auth_session)

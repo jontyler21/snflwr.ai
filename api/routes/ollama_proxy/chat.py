@@ -180,7 +180,7 @@ async def _pedagogy_reissue(
         "model": model,
         "messages": messages,
         "stream": False,
-        "think": False,
+        "think": _scaffolding_mod.think_setting_for(model),
     }
     if isinstance(body.get("options"), dict):
         payload_dict["options"] = body["options"]
@@ -1135,8 +1135,34 @@ async def _run_pedagogy_and_sycophancy(
                 "categories": list(syco_meta.categories),
             }
         if cleaned != current and isinstance(upstream_json.get("message"), dict):
-            upstream_json["message"]["content"] = cleaned
-            modified = True
+            # Re-vet any repaired/regenerated text through check_output (fail-closed:
+            # discard the rewrite if unsafe or if re-vetting raises).
+            syco_revet = "discarded"
+            try:
+                with ctx.tracer.stage("guard_out"):
+                    syco_res = await asyncio.to_thread(
+                        safety_pipeline.check_output,
+                        text=cleaned,
+                        age=ctx.age,
+                        profile_id=ctx.profile_id,
+                        context=ctx.user_question,
+                    )
+                if syco_res.is_safe:
+                    upstream_json["message"]["content"] = cleaned
+                    modified = True
+                    syco_revet = "safe"
+                else:
+                    logger.warning(
+                        "sycophancy rewrite blocked by output safety (category=%s); discarding",
+                        syco_res.category,
+                    )
+            except Exception as recheck_exc:
+                logger.warning(
+                    "sycophancy rewrite safety recheck raised (discarding): %s",
+                    recheck_exc,
+                )
+            if "sycophancy" in ctx.tracer.data:
+                ctx.tracer.data["sycophancy"]["revet"] = syco_revet
     except Exception as exc:  # fail-open
         logger.warning("sycophancy screen errored (fail-open): %s", exc)
 

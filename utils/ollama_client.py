@@ -368,7 +368,7 @@ class OllamaClient:
         messages: List[Dict],
         options: Optional[Dict] = None,
         stream: bool = False,
-        think: Optional[bool] = None,
+        think: Optional[bool | str] = None,
     ) -> Tuple[bool, Optional[str], Optional[Dict]]:
         """
         Chat with model using message history
@@ -379,7 +379,8 @@ class OllamaClient:
             options: Optional model parameters
             stream: Whether to stream response
             think: Enable/disable chain-of-thought thinking (backbones that support it).
-                   Pass False to disable thinking mode and get faster responses.
+                   Pass False to disable thinking mode (Gemma 4), or an effort string
+                   such as "low" for reasoning-required backbones (Muse Glimmer 1.5).
 
         Returns:
             Tuple of (success, response or None, metadata or None)
