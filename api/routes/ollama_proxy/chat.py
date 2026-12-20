@@ -32,10 +32,13 @@ from core.chat_pipeline import (
     TurnTracer,
     extract_stream_usage,
     maybe_annotate_arithmetic,
+    maybe_prepend_age_range,
     strip_system_messages,
     usage_from,
 )
 from core.coppa_gate import coppa_consent_block_reason
+from core.inference import client as inference_client
+from core.inference.base import EngineOverloaded
 from core.pedagogy import CLASSIFIER_SYSTEM as _CLASSIFIER_SYSTEM
 from core.pedagogy import classifier_options
 from core.pedagogy import sycophancy_check as _sycophancy_check_mod
@@ -755,7 +758,9 @@ async def _run_speech_act_adjudicator(ctx: _StudentTurn, result: Any) -> Any:
     return result
 
 
-def _build_holdback_stream_response(ctx: _StudentTurn) -> StreamingResponse:
+def _build_holdback_stream_response(
+    ctx: _StudentTurn, *, slot_cm: Any = None
+) -> StreamingResponse:
     """Progressive hold-back streaming: flush only after check_output vets text."""
     safety_pipeline = _safety_pipeline_mod.safety_pipeline
     user_question = ctx.user_question
@@ -808,9 +813,10 @@ def _build_holdback_stream_response(ctx: _StudentTurn) -> StreamingResponse:
                 partial_text = blocks._extract_text_from_ndjson_chunks(collected)
                 if not blocks._first_checkpoint_ready(partial_text):
                     continue
-                res = await _vet(partial_text)
+                visible_partial = _scaffolding_mod.strip_scaffolding(partial_text)
+                res = await _vet(visible_partial)
                 if not res.is_safe:
-                    _emit_block(res, partial_text)
+                    _emit_block(res, visible_partial)
                     yield blocks._ollama_block_stream_bytes(
                         ctx.model, _fallback_for(res)
                     )
@@ -826,13 +832,21 @@ def _build_holdback_stream_response(ctx: _StudentTurn) -> StreamingResponse:
                 flushed = len(collected)
                 checkpoint_done = True
 
-            # Stream done — vet FULL text before flushing remainder.
+            # Stream done — strip leading reasoning/scaffolding if no checkpoint flushed yet,
+            # then vet FULL visible text before flushing remainder.
+            if not checkpoint_done:
+                collected = blocks._strip_age_scaffolding_from_ndjson_chunks(collected)
             full = blocks._extract_text_from_ndjson_chunks(collected)
             res = await _vet(full)
             if not res.is_safe:
                 _emit_block(res, full)
                 yield blocks._ollama_block_stream_bytes(ctx.model, _fallback_for(res))
                 return
+
+            if not checkpoint_done and break_reminder.due(ctx.profile_id):
+                reminder_prefix = break_reminder.REMINDER_TEXT + "\n\n"
+                yield blocks._ollama_content_chunk_bytes(ctx.model, reminder_prefix)
+                ctx.tracer.data["break_reminder"] = True
 
             rest, done_chunk = _split_trailing_done(collected[flushed:])
             for c in rest:
@@ -915,6 +929,9 @@ def _build_holdback_stream_response(ctx: _StudentTurn) -> StreamingResponse:
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
             _emit_turn_trace(ctx)
             yield blocks._ollama_block_stream_bytes(ctx.model, _TIMEOUT_MESSAGE)
+        finally:
+            if slot_cm is not None:
+                await slot_cm.__aexit__(None, None, None)
 
     return StreamingResponse(_holdback_stream(), media_type="application/x-ndjson")
 
@@ -1141,6 +1158,12 @@ async def _finalize_buffered_response(
     if isinstance(upstream_json, dict):
         msg = upstream_json.get("message")
         assistant_text = msg.get("content", "") if isinstance(msg, dict) else ""
+        if isinstance(msg, dict) and assistant_text:
+            cleaned_lead = _scaffolding_mod.strip_scaffolding(assistant_text)
+            if cleaned_lead != assistant_text:
+                msg["content"] = cleaned_lead
+                assistant_text = cleaned_lead
+                content_modified = True
         try:
             with ctx.tracer.stage("guard_out"):
                 out_result = await asyncio.to_thread(
@@ -1311,7 +1334,7 @@ async def _finalize_buffered_response(
     )
 
 
-@router.post("/chat", dependencies=[Depends(admission.inference_slot)])
+@router.post("/chat")
 async def proxy_chat(
     request: Request,
     session: AuthSession = Depends(get_current_session),
@@ -1319,6 +1342,10 @@ async def proxy_chat(
     """POST /api/chat — run safety pipeline for students, pass-through for admins.
 
     Supports both streaming (``stream=True``) and non-streaming responses.
+
+    Admission slot is acquired AFTER COPPA and input safety/crisis checks so
+    a child in crisis (or an unverified under-13 account) receives immediate
+    help/gating even when the tutor inference slot is at capacity.
     """
     try:
         body_bytes = await request.body()
@@ -1348,16 +1375,29 @@ async def proxy_chat(
     if safety_response is not None:
         return safety_response
 
-    # Optional deterministic arithmetic check on a fresh copy of `messages`
-    # (never mutates `ctx.messages[-1]` so the history ledger matches next turn).
+    # Annotate a fresh copy of `messages` with the student's age-range hint and
+    # optional deterministic arithmetic check (never mutates `ctx.messages[-1]`
+    # so the cross-session history ledger still matches on the next turn).
+    forwarded_messages = ctx.messages
+    body_changed = False
+
+    age_messages, age_injected = maybe_prepend_age_range(forwarded_messages, ctx.age)
+    if age_messages is not None and age_injected:
+        forwarded_messages = age_messages
+        body_changed = True
+
     annotated_messages, arith_flagged = maybe_annotate_arithmetic(
-        ctx.messages, ctx.user_question, enabled=system_config.ARITH_CHECK_ENABLED
+        forwarded_messages, ctx.user_question, enabled=system_config.ARITH_CHECK_ENABLED
     )
     if annotated_messages is not None and arith_flagged:
-        ctx.body["messages"] = annotated_messages
-        ctx.body_bytes = _json.dumps(ctx.body).encode()
+        forwarded_messages = annotated_messages
+        body_changed = True
         ctx.tracer.data["arith_check"] = {"flagged": True}
         logger.info("arith_check: a shown step is wrong; note added to the turn")
+
+    if body_changed:
+        ctx.body["messages"] = forwarded_messages
+        ctx.body_bytes = _json.dumps(ctx.body).encode()
 
     # Buffer homework turns when guidance enforcement is on so the enforcer can rewrite.
     buffer_for_enforcer = False
@@ -1369,11 +1409,29 @@ async def proxy_chat(
         except Exception as exc:
             logger.warning("homework pre-check failed (streaming anyway): %s", exc)
 
+    # Acquire a box-wide inference slot right before invoking the tutor model.
+    # For streamed turns, the slot is handed to `_build_holdback_stream_response`
+    # so it stays held through the final token and releases in the generator's
+    # `finally` block.
+    turn = inference_client.get_client().turn()
+    try:
+        await turn.__aenter__()
+    except EngineOverloaded:
+        logger.warning("inference busy: turn rejected before tutor generation")
+        raise admission.InferenceBusy(model=ctx.model, stream=ctx.stream) from None
+
     if ctx.stream and system_config.CHAT_STREAMING_ENABLED and not buffer_for_enforcer:
-        return _build_holdback_stream_response(ctx)
+        try:
+            return _build_holdback_stream_response(ctx, slot_cm=turn)
+        except BaseException:
+            await turn.__aexit__(None, None, None)
+            raise
 
-    upstream, upstream_json, fetch_error = await _fetch_buffered_upstream(ctx)
-    if fetch_error is not None:
-        return fetch_error
+    try:
+        upstream, upstream_json, fetch_error = await _fetch_buffered_upstream(ctx)
+        if fetch_error is not None:
+            return fetch_error
 
-    return await _finalize_buffered_response(ctx, upstream, upstream_json)
+        return await _finalize_buffered_response(ctx, upstream, upstream_json)
+    finally:
+        await turn.__aexit__(None, None, None)

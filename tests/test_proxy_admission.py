@@ -185,3 +185,104 @@ class TestQualityFloor:
             resp = _post(TestClient(_make_app()))
 
         assert resp.json()["message"]["content"] == "Here is a hint."
+
+
+class TestSafetyAndCoppaRunBeforeAdmissionSlot:
+    """Crisis/safety blocks and COPPA blocks must NEVER wait on or fail behind
+    a full tutor inference slot."""
+
+    def _overloaded_client(self):
+        turn = MagicMock()
+        turn.return_value.__aenter__ = AsyncMock(side_effect=EngineOverloaded("full"))
+        turn.return_value.__aexit__ = AsyncMock(return_value=False)
+        fake_client = MagicMock()
+        fake_client.turn = turn
+        fake_client.plan = _plan()
+        return fake_client
+
+    def test_coppa_block_returns_immediately_when_inference_slots_are_full(self):
+        fake_client = self._overloaded_client()
+        with (
+            patch("api.routes.ollama_proxy.access._get_user_from_headers",
+                  return_value=("uid-young", "user")),
+            patch("api.routes.ollama_proxy.profile._get_profile_for_user",
+                  new=AsyncMock(return_value="profile-young")),
+            patch("api.routes.ollama_proxy.profile._resolve_age", return_value=9),
+            patch("api.routes.ollama_proxy.chat.coppa_consent_block_reason",
+                  return_value="A parent needs to confirm permission before this account can chat."),
+            patch("core.inference.client.get_client", return_value=fake_client),
+            patch("core.serving_plan.get_plan", return_value=_plan()),
+        ):
+            resp = _post(TestClient(_make_app()), question="What is 3/4?")
+
+        assert resp.status_code == 200
+        assert "parent needs to confirm permission" in resp.json()["message"]["content"].lower()
+        fake_client.turn.assert_not_called()
+
+    def test_crisis_safety_block_serves_988_even_when_inference_slots_are_full(self):
+        from safety.pipeline import Category, SafetyResult, Severity
+
+        fake_client = self._overloaded_client()
+        mock_pipeline = MagicMock()
+        mock_pipeline.check_input.return_value = SafetyResult(
+            is_safe=False,
+            severity=Severity.CRITICAL,
+            category=Category.SELF_HARM,
+            reason="self_harm",
+        )
+        mock_pipeline.get_safe_response.return_value = (
+            "You are not alone. Call or text 988 Suicide & Crisis Lifeline."
+        )
+
+        with (
+            patch("api.routes.ollama_proxy.access._get_user_from_headers",
+                  return_value=("uid-crisis", "user")),
+            patch("api.routes.ollama_proxy.profile._get_profile_for_user",
+                  new=AsyncMock(return_value="profile-crisis")),
+            patch("api.routes.ollama_proxy.profile._resolve_age", return_value=14),
+            patch("api.routes.ollama_proxy.chat.coppa_consent_block_reason",
+                  return_value=None),
+            patch("safety.pipeline.safety_pipeline", mock_pipeline),
+            patch("api.routes.ollama_proxy.blocks._record_safety_incident"),
+            patch("api.routes.ollama_proxy.blocks._record_disclosure_incident",
+                  return_value=True),
+            patch("core.inference.client.get_client", return_value=fake_client),
+            patch("core.serving_plan.get_plan", return_value=_plan()),
+        ):
+            resp = _post(
+                TestClient(_make_app()),
+                question="I feel hopeless and I want to hurt myself tonight.",
+            )
+
+        assert resp.status_code == 200
+        assert "988" in resp.json()["message"]["content"]
+        fake_client.turn.assert_not_called()
+
+    def test_age_range_hint_is_forwarded_to_tutor_without_mutating_history(self):
+        mock_pipeline = MagicMock()
+        mock_pipeline.check_input.return_value = _safe_result()
+        mock_pipeline.check_output.return_value = _safe_result()
+        fwd = AsyncMock(return_value=_chat_resp("A fraction is part of a whole."))
+
+        with (
+            patch("api.routes.ollama_proxy.access._get_user_from_headers",
+                  return_value=("uid-maya", "user")),
+            patch("api.routes.ollama_proxy.profile._get_profile_for_user",
+                  new=AsyncMock(return_value="profile-maya")),
+            patch("api.routes.ollama_proxy.profile._resolve_age", return_value=9),
+            patch("safety.pipeline.safety_pipeline", mock_pipeline),
+            patch("api.routes.ollama_proxy.chat.coppa_consent_block_reason",
+                  return_value=None),
+            patch("core.serving_plan.get_plan", return_value=_plan()),
+            patch("api.routes.ollama_proxy.transport._forward_request", new=fwd),
+            patch("api.routes.ollama_proxy.history_ledger.record_turn") as rec,
+        ):
+            resp = _post(TestClient(_make_app()), question="What does 3/4 mean?")
+
+        assert resp.status_code == 200
+        sent_body = json.loads(fwd.call_args.kwargs["content"])
+        assert sent_body["messages"][-1]["content"].startswith("[Student age range: 8-10]\n\n")
+        assert sent_body["messages"][-1]["content"].endswith("What does 3/4 mean?")
+        # Input safety saw the raw student message, and history ledger recorded the raw message
+        assert mock_pipeline.check_input.call_args.kwargs["text"] == "What does 3/4 mean?"
+        assert rec.call_args.args[1]["content"] == "What does 3/4 mean?"

@@ -183,3 +183,55 @@ class TestServedThroughTheRoute:
         body = "Osmosis moves water across a membrane."
         r = self._post(monkeypatch, body)
         assert r.json()["message"]["content"] == body
+
+    def test_gemma4_channel_reasoning_leak_is_stripped_before_child_sees_it(
+        self, monkeypatch
+    ):
+        leaked = (
+            "Plan:\n1. Explain 3/4 with a pizza.\n"
+            "Drafting response based on Age 8-10 rules.<channel|>"
+            "A fraction shows parts of a whole thing."
+        )
+        r = self._post(monkeypatch, leaked)
+        assert r.status_code == 200
+        served = r.json()["message"]["content"]
+        assert served == "A fraction shows parts of a whole thing."
+        assert "<channel|>" not in served
+        assert "Drafting response" not in served
+
+    def test_gemma4_channel_followed_by_age_tag_is_fully_stripped(self, monkeypatch):
+        leaked = (
+            "<|thought>Checking band rules.<channel|>"
+            "[Student age range: 8-10]\n\n"
+            "A fraction shows parts of a whole thing."
+        )
+        r = self._post(monkeypatch, leaked)
+        assert r.status_code == 200
+        assert r.json()["message"]["content"] == "A fraction shows parts of a whole thing."
+
+
+class TestGemma4ChannelNdjsonHoldback:
+    def test_channel_leak_split_across_ndjson_chunks_is_removed(self):
+        chunks = _chunks(
+            [
+                "<|thought>Plan: define numerator",
+                " and denominator.<chan",
+                "nel|>A fraction shows ",
+                "parts of a whole.",
+            ]
+        )
+        cleaned = _strip_age_scaffolding_from_ndjson_chunks(chunks)
+        assert _extract_text_from_ndjson_chunks(cleaned) == "A fraction shows parts of a whole."
+
+    def test_checkpoint_holds_back_unclosed_thought_prefix(self):
+        from api.routes.ollama_proxy.blocks import _first_checkpoint_ready
+
+        # Unclosed <|thought> block with a sentence period must NOT flush early.
+        assert _first_checkpoint_ready("<|thought>The user is asking a math question. Let me plan.") is False
+        # Once <channel|> closes and visible content reaches a sentence, it flushes.
+        assert (
+            _first_checkpoint_ready(
+                "<|thought>Plan: explain fractions.<channel|>A fraction shows parts of a whole."
+            )
+            is True
+        )

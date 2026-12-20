@@ -29,21 +29,75 @@ import re
 # the "inferred 8-10" form and any surrounding blank lines.
 AGE_SCAFFOLD_PREFIX = re.compile(r"\A\s*\[Student age range:[^\]]*\]\s*")
 
+# Gemma 4 terminates its internal reasoning channel with `<channel|>`. Even
+# when `think: false` is sent, Ollama's parser can miss an unprefixed thinking
+# block and pass `<scratchpad...><channel|>actual answer` straight through in
+# `message.content`.
+GEMMA_CHANNEL_CLOSE = "<channel|>"
+
+# Inline `<think>...</think>` blocks emitted by reasoning models.
+_THINK_BLOCK_PREFIX = re.compile(
+    r"\A\s*<think>.*?</think>\s*", re.IGNORECASE | re.DOTALL
+)
+
+# Unclosed leading reasoning markers used by the streaming holdback gate so we
+# keep buffering until the closing token arrives rather than flushing thoughts.
+_UNCLOSED_REASONING_OPENERS = ("<|thought>", "<|channel>", "<think>")
+
+
+def has_unclosed_reasoning_prefix(text: str) -> bool:
+    """True when ``text`` opens an inline reasoning block whose closer has not
+    arrived yet (used by the streaming holdback gate)."""
+    if not text:
+        return False
+    lead = text.lstrip()
+    lower = lead.lower()
+    if lower.startswith("<think>") and "</think>" not in lower:
+        return True
+    if (lead.startswith("<|thought>") or lead.startswith("<|channel>")) and (
+        GEMMA_CHANNEL_CLOSE not in lead
+    ):
+        return True
+    return False
+
 
 def leading_scaffolding_len(text: str) -> int:
-    """Number of leading characters that are scaffolding, or 0."""
+    """Number of leading characters that are internal scaffolding/reasoning, or 0."""
     if not text:
         return 0
-    match = AGE_SCAFFOLD_PREFIX.match(text)
-    return match.end() if match else 0
+    pos = 0
+
+    # 1. Gemma 4 `<channel|>` reasoning-channel terminator: everything up through
+    #    the last `<channel|>` (and trailing whitespace) is internal scratchpad.
+    ch_idx = text.rfind(GEMMA_CHANNEL_CLOSE)
+    if ch_idx != -1:
+        pos = ch_idx + len(GEMMA_CHANNEL_CLOSE)
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+
+    # 2. Leading `<think>...</think>` blocks (zero or more).
+    while pos < len(text):
+        m_think = _THINK_BLOCK_PREFIX.match(text[pos:])
+        if not m_think:
+            break
+        pos += m_think.end()
+
+    # 3. Leading `[Student age range: ...]` tag (may appear alone or right after
+    #    a stripped reasoning block).
+    if pos < len(text):
+        m_age = AGE_SCAFFOLD_PREFIX.match(text[pos:])
+        if m_age:
+            pos += m_age.end()
+
+    return pos
 
 
 def strip_scaffolding(text: str) -> str:
-    """Return ``text`` without a leading age-range tag.
+    """Return ``text`` without leading reasoning channels or age-range tags.
 
     Never raises and never returns ``None``: a non-string, or a reply that is
-    *only* the tag, passes through unchanged rather than becoming empty -- an
-    empty bubble is a worse failure than a visible tag.
+    *only* scaffolding, passes through unchanged rather than becoming empty --
+    an empty bubble is a worse failure than visible scaffolding.
     """
     if not isinstance(text, str):
         return text

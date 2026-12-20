@@ -462,9 +462,25 @@ def _strip_age_scaffolding_from_ndjson_chunks(chunks: list[bytes]) -> list[bytes
     return out
 
 
+_REASONING_HOLDBACK_MAX_CHARS = 4000
+
+
 def _first_checkpoint_ready(text: str) -> bool:
-    """True once enough answer text has accumulated to run the first check_output:
-    a sentence boundary (after a little content) or the char cap."""
-    if len(text) >= _FIRST_CHECKPOINT_CHARS:
+    """True once enough visible answer text has accumulated to run the first
+    check_output: a sentence boundary (after a little content) or the char cap.
+
+    Holds back while a leading inline reasoning block (e.g. ``<think>`` or
+    ``<|thought>`` before ``<channel|>``) has not yet closed, up to a safety cap.
+    """
+    from core.response_scaffolding import (
+        has_unclosed_reasoning_prefix,
+        leading_scaffolding_len,
+    )
+
+    if has_unclosed_reasoning_prefix(text) and len(text) < _REASONING_HOLDBACK_MAX_CHARS:
+        return False
+    cut = leading_scaffolding_len(text)
+    visible = text[cut:] if cut else text
+    if len(visible) >= _FIRST_CHECKPOINT_CHARS:
         return True
-    return len(text) >= 12 and any(p in text for p in ".!?")
+    return len(visible) >= 12 and any(p in visible for p in ".!?")

@@ -74,3 +74,47 @@ def maybe_annotate_arithmetic(
         }
     ]
     return annotated, True
+
+
+def age_range_for(age: Optional[int]) -> Optional[str]:
+    """Map an integer student age to the band label in Snflwr_AI_Kids.modelfile."""
+    if not isinstance(age, int) or age <= 0:
+        return None
+    if age <= 7:
+        return "5-7"
+    if age <= 10:
+        return "8-10"
+    if age <= 13:
+        return "11-13"
+    return "14-18"
+
+
+def maybe_prepend_age_range(
+    messages: List[Any], age: Optional[int]
+) -> Tuple[Optional[List[Any]], bool]:
+    """Prepend ``[Student age range: ...]`` on a fresh copy of ``messages``.
+
+    Matches the hint format documented in ``models/Snflwr_AI_Kids.modelfile``
+    so the tutor selects the exact age band instead of guessing. Never mutates
+    ``messages[-1]`` in place so the cross-session history ledger continues to
+    match the child's exact original text on the next turn.
+    """
+    band = age_range_for(age)
+    if not band or not messages:
+        return None, False
+
+    last = messages[-1]
+    if not (isinstance(last, dict) and last.get("role") == "user"):
+        return None, False
+
+    content = last.get("content", "")
+    if not isinstance(content, str) or content.lstrip().startswith("[Student age range:"):
+        return None, False
+
+    annotated = messages[:-1] + [
+        {
+            **last,
+            "content": f"[Student age range: {band}]\n\n{content}",
+        }
+    ]
+    return annotated, True

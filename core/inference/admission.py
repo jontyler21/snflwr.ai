@@ -183,6 +183,21 @@ class _SharedSlots:
         )
         return con
 
+    @staticmethod
+    def _pid_is_dead(pid: int) -> bool:
+        """True if *pid* is definitely not alive on this host (POSIX)."""
+        if os.name != "posix" or not isinstance(pid, int) or pid <= 0:
+            return False
+        if pid == os.getpid():
+            return False
+        try:
+            os.kill(pid, 0)
+            return False
+        except ProcessLookupError:
+            return True
+        except (PermissionError, OSError):
+            return False
+
     def reserve(self, max_concurrent: int) -> Optional[int]:
         """Take a slot if the BOX has one free. Returns a row id, or None."""
         if not self._ready:
@@ -197,6 +212,18 @@ class _SharedSlots:
                 con.execute(
                     "DELETE FROM inflight WHERE acquired_at < ?", (now - _SLOT_TTL_S,)
                 )
+                rows = con.execute("SELECT id, pid FROM inflight").fetchall()
+                dead_ids = [rid for rid, rpid in rows if self._pid_is_dead(rpid)]
+                if dead_ids:
+                    placeholders = ",".join("?" for _ in dead_ids)
+                    con.execute(
+                        f"DELETE FROM inflight WHERE id IN ({placeholders})",
+                        dead_ids,
+                    )
+                    logger.warning(
+                        "inference admission: reaped %d orphaned slot(s) from dead worker PID(s)",
+                        len(dead_ids),
+                    )
                 (count,) = con.execute("SELECT COUNT(*) FROM inflight").fetchone()
                 if count >= max_concurrent:
                     con.execute("ROLLBACK")
@@ -392,7 +419,13 @@ class Admission:
         try:
             yield
         finally:
-            _DEPTH.reset(token)
+            try:
+                _DEPTH.reset(token)
+            except ValueError:
+                # StreamingResponse runs its generator in a child anyio task
+                # whose context was copied from the route handler; decrement
+                # directly so the semaphore and shared slot always release.
+                _DEPTH.set(max(0, _DEPTH.get() - 1))
             self._in_flight -= 1
             if self._shared and row_id is not None:
                 await asyncio.to_thread(self._shared.release, row_id)

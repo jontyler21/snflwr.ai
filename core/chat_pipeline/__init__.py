@@ -2,15 +2,19 @@
 
 from core.chat_pipeline.timing import TurnTracer, usage_from
 from core.chat_pipeline.turn_prep import (
+    age_range_for,
     extract_stream_usage,
     maybe_annotate_arithmetic,
+    maybe_prepend_age_range,
     strip_system_messages,
 )
 
 __all__ = [
     "TurnTracer",
+    "age_range_for",
     "extract_stream_usage",
     "maybe_annotate_arithmetic",
+    "maybe_prepend_age_range",
     "strip_system_messages",
     "usage_from",
 ]

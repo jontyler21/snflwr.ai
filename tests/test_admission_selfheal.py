@@ -102,3 +102,35 @@ def test_reserve_still_refuses_when_the_box_is_full(slots):
     assert slots.reserve(1) is None
     slots.release(first)
     assert slots.reserve(1) is not None
+
+
+def test_dead_worker_pid_row_is_reaped_immediately(slots):
+    """An OOM-killed or SIGKILL'd worker cannot release its slot row; reserve()
+    should reap rows belonging to dead local PIDs instead of wedging the box
+    until the full TTL expires."""
+    import os
+    import time
+
+    if os.name != "posix":
+        pytest.skip("POSIX PID check only")
+
+    # PID 999999 is not running on Linux (pid_max <= 4194304, verify dead first)
+    dead_pid = 999999
+    while True:
+        try:
+            os.kill(dead_pid, 0)
+            dead_pid += 1
+        except ProcessLookupError:
+            break
+
+    con = sqlite3.connect(slots._path)
+    con.execute(
+        "INSERT INTO inflight (pid, acquired_at) VALUES (?, ?)",
+        (dead_pid, time.time()),
+    )
+    con.commit()
+    con.close()
+
+    row = slots.reserve(1)
+    assert row is not None and row >= 0, "dead worker PID row was not reaped"
+    slots.release(row)

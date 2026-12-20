@@ -614,6 +614,10 @@ async def send_chat_message(
         else:
             response_text = response_text.strip()
 
+        from core.response_scaffolding import strip_scaffolding
+
+        response_text = strip_scaffolding(response_text).strip()
+
         if not response_text:
             logger.error(
                 "Model returned empty response after stripping thinking tokens"
