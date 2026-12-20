@@ -38,6 +38,7 @@ from core.chat_pipeline import (
 from core.coppa_gate import coppa_consent_block_reason
 from core.pedagogy import CLASSIFIER_SYSTEM as _CLASSIFIER_SYSTEM
 from core.pedagogy import classifier_options
+from core.pedagogy import sycophancy_check as _sycophancy_check_mod
 from core.pedagogy import trigger as _pedagogy_trigger_mod
 from core.profile_gate import no_profile_block_reason
 from core.proxy_messages import BUSY_MESSAGE as _BUSY_MESSAGE
@@ -1107,7 +1108,7 @@ async def _run_pedagogy_and_sycophancy(
                 ctx.body_bytes, ctx.fwd_headers, current, nudge, ctx.model
             )
 
-        cleaned, syco_meta = await _pedagogy_mod.sycophancy_check.check_and_repair(
+        cleaned, syco_meta = await _sycophancy_check_mod.check_and_repair(
             current, regenerate=_syco_regen
         )
         if syco_meta.action not in ("disabled", "clean", "empty"):
