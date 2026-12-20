@@ -15,11 +15,11 @@ function copyText(text, label) {
     .catch(() => toast('Could not copy command', 'error'));
 }
 
-function statCard(label, value, sub, accentClass) {
-  return el('div', { class: 'stat-card' + (accentClass ? ' ' + accentClass : '') }, [
+function statCard(label, value, sub, accent) {
+  return el('div', { class: 'stat-card accent-' + (accent || 'blue') }, [
+    el('div', { class: 'stat-value', text: String(value) }),
     el('div', { class: 'stat-label', text: label }),
-    el('div', { class: 'stat-val', text: String(value) }),
-    el('div', { class: 'stat-sub', text: sub || '' }),
+    el('div', { class: 'cell-sub', text: sub || '' }),
   ]);
 }
 
@@ -109,11 +109,11 @@ export async function renderUpdates(main) {
     const lockSub = `${lock.pinned_count || 0} pins / ${lock.locked_count || 0} locked`;
 
     main.appendChild(
-      el('div', { class: 'stats-grid', id: 'updates-summary-grid' }, [
-        statCard('App Version', relValue, relSub, rel.update_available ? 'accent-warn' : ''),
-        statCard('requirements.lock', lockValue, lockSub, lock.in_sync ? '' : 'accent-danger'),
-        statCard('Safe Updates', summary.safe_updates_available || 0, 'Patch & minor available'),
-        statCard('Held Majors', summary.major_updates_held || 0, 'Compatibility holds'),
+      el('div', { class: 'stat-grid', id: 'updates-summary-grid' }, [
+        statCard('App Version', relValue, relSub, rel.update_available ? 'amber' : 'blue'),
+        statCard('requirements.lock', lockValue, lockSub, lock.in_sync ? 'emerald' : 'red'),
+        statCard('Safe Updates', summary.safe_updates_available || 0, 'Patch & minor available', 'violet'),
+        statCard('Held Majors', summary.major_updates_held || 0, 'Compatibility holds', 'amber'),
       ])
     );
 
@@ -128,7 +128,7 @@ export async function renderUpdates(main) {
       const copyBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Copy' });
       copyBtn.addEventListener('click', () => copyText(cmd, 'Command'));
       cmdList.appendChild(
-        el('div', { class: 'msg-row', style: '' }, [
+        el('div', { class: 'msg-row' }, [
           el('div', {}, [
             el('div', { class: 'cell-sub', text: label }),
             el('code', { class: 'cell-mono', text: cmd }),
