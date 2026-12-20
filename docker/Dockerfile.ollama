@@ -29,7 +29,7 @@
 # Or use the interactive enterprise build script which detects RAM:
 #   enterprise/build.sh
 
-FROM ollama/ollama:0.16.2
+FROM ollama/ollama:0.40.23
 
 ARG CHAT_MODEL
 ARG SAFETY_MODEL
