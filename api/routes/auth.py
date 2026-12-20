@@ -171,6 +171,26 @@ def register(
 
         user_id = result
 
+        # Generate and dispatch the verification email promised below (best-effort
+        # so registration still succeeds when SMTP is disabled or mocked).
+        try:
+            tok_res = auth_manager.generate_verification_token(user_id)
+            if (
+                isinstance(tok_res, tuple)
+                and len(tok_res) == 3
+                and tok_res[0]
+                and isinstance(tok_res[1], str)
+                and tok_res[1]
+            ):
+                email_service.send_verification_email(
+                    user_id=user_id,
+                    user_email=request.email,
+                    user_name=request.email.split("@")[0],
+                    verification_token=tok_res[1],
+                )
+        except Exception as verify_err:
+            logger.warning(f"Verification email dispatch skipped/failed: {verify_err}")
+
         # Set CSRF token cookie for new account
         csrf_token = set_csrf_cookie(response)
 

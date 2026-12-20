@@ -445,6 +445,20 @@ class AgeVerificationManager:
                     # request). Raising rolls the audit-log insert back.
                     raise RuntimeError("profile vanished mid-transaction")
 
+            # COPPA 16 CFR § 312.6(a)(4): also wipe any academic Study Vault
+            # Markdown files on disk for this profile so no child notes survive
+            # consent revocation.
+            try:
+                from core.study_vault import study_vault
+
+                study_vault.wipe_profile_vault(profile_id)
+            except Exception as vault_exc:
+                logger.warning(
+                    "Study Vault wipe after consent revocation failed for profile %r: %s",
+                    sanitize_log_value(profile_id),
+                    vault_exc,
+                )
+
             logger.warning(
                 "Parental consent revoked + data deleted for profile %r: %r",
                 sanitize_log_value(profile_id),

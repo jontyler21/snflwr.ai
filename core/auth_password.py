@@ -96,10 +96,10 @@ class _PasswordMixin:
                 (new_hash, user_id),
             )
 
-            # Invalidate all sessions for security
+            # Invalidate all sessions and tokens for security
             self.db.execute_write(
-                "UPDATE auth_tokens SET is_valid = FALSE WHERE parent_id = ?",
-                (user_id,),
+                "UPDATE auth_tokens SET is_valid = FALSE WHERE parent_id = ? OR user_id = ?",
+                (user_id, user_id),
             )
 
             # Remove from cache (Redis or fallback)
@@ -143,7 +143,13 @@ class _PasswordMixin:
             if not result:
                 return False, "Invalid or expired reset token"
 
-            token_id, user_id, expires_at = result[0]
+            row = result[0]
+            if isinstance(row, tuple):
+                token_id, user_id, expires_at = row
+            else:
+                token_id = row["token_id"]
+                user_id = row["user_id"]
+                expires_at = row["expires_at"]
 
             # Check expiration using proper datetime comparison
             expires_dt = (
@@ -182,10 +188,10 @@ class _PasswordMixin:
                 (now.isoformat(), token_id),
             )
 
-            # Invalidate all sessions for security
+            # Invalidate all sessions and tokens for security
             self.db.execute_write(
-                "UPDATE auth_tokens SET is_valid = FALSE WHERE parent_id = ?",
-                (user_id,),
+                "UPDATE auth_tokens SET is_valid = FALSE WHERE parent_id = ? OR user_id = ?",
+                (user_id, user_id),
             )
 
             # Clear session cache (Redis or fallback)

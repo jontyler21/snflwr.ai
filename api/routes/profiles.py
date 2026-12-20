@@ -635,6 +635,29 @@ def export_profile_data(
             "last_active": profile.last_active,
         }
 
+        # Include Study Vault notes (COPPA/FERPA Right to Data Portability)
+        vault_notes_data = []
+        try:
+            from core.study_vault import study_vault
+
+            for summary in study_vault.list_notes(profile_id):
+                full_note = study_vault.get_note(profile_id, summary.note_id)
+                if full_note is not None:
+                    vault_notes_data.append(
+                        {
+                            "note_id": full_note.note_id,
+                            "title": full_note.title,
+                            "subject": full_note.subject,
+                            "tags": list(full_note.tags),
+                            "updated_at": full_note.updated_at,
+                            "content": full_note.content,
+                        }
+                    )
+        except Exception as vault_err:
+            logger.warning(
+                f"Could not include Study Vault notes in export for {sanitize_log_value(profile_id)!r}: {vault_err}"
+            )
+
         # Build comprehensive export
         export_data = {
             # Profile information
@@ -645,6 +668,9 @@ def export_profile_data(
             # Safety incidents
             "safety_incidents": incidents,
             "total_incidents": len(incidents),
+            # Study Vault academic notes
+            "study_vault_notes": vault_notes_data,
+            "total_vault_notes": len(vault_notes_data),
             # Usage statistics
             "usage_statistics": stats,
             # Export metadata
@@ -656,6 +682,7 @@ def export_profile_data(
                     "profile",
                     "conversations",
                     "safety_incidents",
+                    "study_vault_notes",
                     "usage_statistics",
                 ],
                 "compliance": {

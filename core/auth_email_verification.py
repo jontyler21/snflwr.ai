@@ -96,7 +96,13 @@ class EmailVerificationMixin:
             if not result:
                 return False, None, "Invalid or expired verification token"
 
-            token_id, user_id, expires_at = result[0]
+            row = result[0]
+            if isinstance(row, tuple):
+                token_id, user_id, expires_at = row
+            else:
+                token_id = row["token_id"]
+                user_id = row["user_id"]
+                expires_at = row["expires_at"]
 
             # Check expiration using proper datetime comparison
             expires_dt = (
