@@ -421,9 +421,12 @@ async function loadProfiles(container) {
       document.createTextNode(p.name + ' '),
       ...badges,
     ]);
+    const rawGrade = normalizeGradeValue(p.grade_level || p.grade || '');
+    const gradeObj = GRADES.find((g) => g.v === rawGrade);
+    const gradeLabel = gradeObj && gradeObj.v ? gradeObj.l : (p.grade_level || p.grade || 'Grade N/A');
     const metaEl = el('div', {
       class: 'profile-meta',
-      text: 'Age ' + p.age + ' · Grade ' + (p.grade_level || p.grade || '?') + ' · Limit: ' + limitLabel,
+      text: 'Age ' + p.age + ' · ' + gradeLabel + ' · Limit: ' + limitLabel,
     });
     const nameMeta = el('div', {}, [nameEl, metaEl]);
     const profileTop = el('div', { class: 'profile-top' }, [avatar, nameMeta]);

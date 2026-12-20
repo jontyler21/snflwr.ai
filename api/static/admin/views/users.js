@@ -163,7 +163,7 @@ function showProvisionFamilyModal(onCreated) {
             mkInput('Phone (optional)', 'tel', 'fam-parent-phone', ''),
           ]),
           el('div', { class: 'modal-section-row' }, [
-            el('div', { class: 'modal-section-label', text: 'Children (atomic OWUI + Snflwr profiles)' }),
+            el('div', { class: 'modal-section-label', text: 'Children (Chat Login + Safety Profile)' }),
             addChildBtn,
           ]),
           childrenList,
@@ -344,7 +344,7 @@ export async function renderUsers(main) {
       el('div', { class: 'page-header page-header-row' }, [
         el('div', {}, [
           el('h2', { text: 'Parent Accounts' }),
-          el('p', { class: 'page-desc', text: `${total} registered parent account(s)` }),
+          el('p', { class: 'page-desc', text: `${total} registered parent ${total === 1 ? 'account' : 'accounts'}` }),
         ]),
         el('div', { class: 'header-actions' }, [provisionBtn, addParentBtn, batchDelBtn]),
       ])

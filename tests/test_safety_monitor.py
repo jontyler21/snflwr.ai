@@ -221,6 +221,8 @@ class TestSafetyAlert:
             "timestamp",
             "conversation_snippet",
             "requires_action",
+            "alert_type",
+            "related_incident_id",
         }
         assert set(d.keys()) == expected_keys
 
@@ -236,6 +238,13 @@ class TestSafetyAlert:
         assert d["severity"] == "high"
         assert d["requires_action"] is True
         assert d["conversation_snippet"] == "hello..."
+
+    def test_to_dict_exposes_related_incident_link(self):
+        """The parent dashboard deduplicates alerts against their linked incident."""
+        alert = self._make_alert(related_incident_id=42, alert_type="bullying")
+        d = alert.to_dict()
+        assert d["related_incident_id"] == 42
+        assert d["alert_type"] == "bullying"
 
 
 # ============================================================================

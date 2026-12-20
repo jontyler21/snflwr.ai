@@ -123,15 +123,15 @@ export async function renderUpdates(main) {
       { label: 'Guarded Open WebUI container upgrade (snapshot + smoke + auto-rollback)', cmd: commands.owui || 'scripts/guarded_upgrade.sh owui' },
       { label: 'Guarded Ollama engine upgrade (snapshot + smoke + auto-rollback)', cmd: commands.ollama || 'scripts/guarded_upgrade.sh ollama' },
     ];
-    const cmdList = el('div', { class: 'card-body' });
+    const cmdList = el('div', { class: 'card-body cmd-list' });
     cmdRows.forEach(({ label, cmd }) => {
       const copyBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Copy' });
       copyBtn.addEventListener('click', () => copyText(cmd, 'Command'));
       cmdList.appendChild(
-        el('div', { class: 'msg-row' }, [
-          el('div', {}, [
+        el('div', { class: 'cmd-row' }, [
+          el('div', { class: 'cmd-row-info' }, [
             el('div', { class: 'cell-sub', text: label }),
-            el('code', { class: 'cell-mono', text: cmd }),
+            el('code', { class: 'cmd-code', text: cmd }),
           ]),
           copyBtn,
         ])
@@ -139,13 +139,13 @@ export async function renderUpdates(main) {
     });
     main.appendChild(
       el('div', { class: 'card' }, [
-        el('div', { class: 'card-head' }, [el('h3', { text: 'Safe Upgrade Commands' })]),
+        el('div', { class: 'card-header' }, [el('h3', { text: 'Safe Upgrade Commands' })]),
         cmdList,
       ])
     );
 
     // Filter controls
-    const filterBar = el('div', { class: 'header-actions' });
+    const filterBar = el('div', { class: 'header-actions filter-bar' });
     [
       { id: 'updates', label: `Safe Updates (${summary.safe_updates_available || 0})` },
       { id: 'held', label: `Held Majors (${summary.major_updates_held || 0})` },
@@ -188,7 +188,7 @@ export async function renderUpdates(main) {
         const statusText = p.has_safe_update ? p.bump : (p.held_reason ? 'held' : 'current');
         tbody.appendChild(
           el('tr', {}, [
-            el('td', { class: 'cell-mono', text: p.manifest }),
+            el('td', { class: 'cell-mono cell-manifest', text: p.manifest }),
             el('td', { class: 'cell-name', text: p.name }),
             el('td', { class: 'cell-mono', text: p.current }),
             el('td', { class: 'cell-mono', text: p.target }),
@@ -221,7 +221,7 @@ export async function renderUpdates(main) {
 
     main.appendChild(
       el('div', { class: 'card' }, [
-        el('div', { class: 'card-head' }, [
+        el('div', { class: 'card-header' }, [
           el('h3', { text: 'Dependency Inventory' }),
           filterBar,
         ]),

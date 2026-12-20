@@ -137,7 +137,7 @@ a:hover {
 
 .sidebar-header .brand-sub {
   font-size: var(--text-xs);
-  color: var(--text-light);
+  color: var(--text-on-dark-muted);
   margin-top: 2px;
   margin-left: 2rem;
 }
@@ -152,7 +152,7 @@ a:hover {
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  color: var(--text-light);
+  color: var(--text-on-dark-muted);
   text-decoration: none;
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
@@ -203,7 +203,7 @@ a:hover {
 
 .sidebar-footer .user-info {
   font-size: var(--text-sm);
-  color: var(--text-light);
+  color: var(--text-on-dark-muted);
   margin-bottom: var(--space-3);
   word-break: break-all;
 }
@@ -1495,35 +1495,55 @@ tr:hover td {
    semantic safety palette; calm and reassuring, with a staggered reveal.
    ========================================================================= */
 .sfx-modal {
-  max-width: 460px;
-  padding: var(--space-7) var(--space-7) var(--space-6);
+  position: relative;
+  max-width: 480px;
+  padding: var(--space-6);
   text-align: left;
-  opacity: 0;
-  transform: translateY(10px) scale(0.985);
-  transition: opacity 0.42s ease, transform 0.42s cubic-bezier(0.16, 1, 0.3, 1);
+  background: var(--bg-card);
+  opacity: 1;
+  transform: none;
+  max-height: 90vh;
+  overflow-y: auto;
 }
 .sfx-modal.is-in { opacity: 1; transform: none; }
+.sfx-close {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  font-size: 1.35rem;
+  color: var(--text-secondary);
+}
+.sfx-close:hover {
+  background: var(--bg-page);
+  color: var(--text-primary);
+}
 
 /* Hero ------------------------------------------------------------------- */
-.sfx-hero { text-align: center; margin-bottom: var(--space-6); }
+.sfx-hero { text-align: center; margin-bottom: var(--space-4); }
 .sfx-shield {
-  width: 64px; height: 64px; margin: 0 auto var(--space-4);
+  width: 52px; height: 52px; margin: 0 auto var(--space-3);
   display: grid; place-items: center;
   border-radius: var(--radius-full);
   color: var(--color-safe);
   background: var(--color-safe-bg);
   box-shadow: 0 0 0 1px var(--color-safe-border) inset, 0 0 0 0 var(--color-safe-border);
 }
-.sfx-modal.is-in .sfx-shield { animation: sfx-halo 0.9s ease-out 0.15s both; }
-.sfx-shield-svg { width: 34px; height: 34px; }
+.sfx-modal.is-in .sfx-shield { animation: sfx-halo 0.9s ease-out 0.1s both; }
+.sfx-shield-svg { width: 30px; height: 30px; }
 .sfx-shield-check {
-  stroke-dasharray: 16; stroke-dashoffset: 16;
+  stroke-dasharray: 16; stroke-dashoffset: 0;
 }
-.sfx-modal.is-in .sfx-shield-check { animation: sfx-draw 0.5s ease-out 0.5s forwards; }
-@keyframes sfx-draw { to { stroke-dashoffset: 0; } }
+.sfx-modal.is-in .sfx-shield-check { animation: sfx-draw 0.4s ease-out 0.1s forwards; }
+@keyframes sfx-draw { from { stroke-dashoffset: 16; } to { stroke-dashoffset: 0; } }
 @keyframes sfx-halo {
   0% { box-shadow: 0 0 0 1px var(--color-safe-border) inset, 0 0 0 0 rgba(21,128,61,0.35); }
-  100% { box-shadow: 0 0 0 1px var(--color-safe-border) inset, 0 0 0 16px rgba(21,128,61,0); }
+  100% { box-shadow: 0 0 0 1px var(--color-safe-border) inset, 0 0 0 14px rgba(21,128,61,0); }
 }
 .sfx-eyebrow {
   margin: 0 0 var(--space-1);
@@ -1531,15 +1551,26 @@ tr:hover td {
   letter-spacing: 0.08em; text-transform: uppercase;
   color: var(--color-safe);
 }
-.sfx-title { margin: 0 0 var(--space-2); font-size: 1.375rem; font-weight: var(--font-bold); color: var(--text-primary); }
-.sfx-sub { margin: 0 auto; max-width: 34ch; font-size: 0.875rem; line-height: 1.55; color: var(--text-secondary); }
+.sfx-title { margin: 0 0 var(--space-2); font-size: 1.25rem; font-weight: var(--font-bold); color: var(--text-primary); }
+.sfx-sub { margin: 0 auto; max-width: 38ch; font-size: 0.875rem; line-height: 1.5; color: var(--text-secondary); }
 
-/* Staggered reveal of body rows ----------------------------------------- */
+/* Body rows — always visible and legible immediately ---------------------- */
 .sfx-body { display: flex; flex-direction: column; gap: var(--space-3); }
-[data-reveal] { opacity: 0; transform: translateY(8px); transition: opacity 0.4s ease, transform 0.4s ease; }
-.sfx-modal.is-in [data-reveal="1"] { opacity: 1; transform: none; transition-delay: 0.30s; }
-.sfx-modal.is-in [data-reveal="2"] { opacity: 1; transform: none; transition-delay: 0.40s; }
-.sfx-modal.is-in [data-reveal="3"] { opacity: 1; transform: none; transition-delay: 0.50s; }
+[data-reveal] { opacity: 1; transform: none; }
+
+/* Profile card vertical alignment + mobile alert stacking */
+.profile-card { display: flex; flex-direction: column; }
+.profile-card .profile-stats { margin-top: auto; }
+@media (max-width: 600px) {
+  .alert-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-3);
+  }
+  .alert-card > .btn {
+    align-self: flex-start;
+  }
+}
 
 /* Notification-email row ------------------------------------------------- */
 .sfx-row {

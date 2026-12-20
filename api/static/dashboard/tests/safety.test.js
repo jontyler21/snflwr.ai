@@ -87,3 +87,20 @@ test('crisis detected via category/type substring (case-insensitive)', () => {
   assert.equal(deriveSafetyState([{ category: 'Crisis_Escalation', resolved: false }], []).hasCrisis, true);
   assert.equal(deriveSafetyState([{ type: 'ESCALATION', resolved: false }], []).hasCrisis, true);
 });
+
+test('deduplicates an unresolved incident already linked to an unresolved alert', () => {
+  const alerts = [
+    { alert_id: 1, severity: 'major', related_incident_id: 42, acknowledged: false, resolved: false },
+  ];
+  const incidents = [
+    { incident_id: 42, severity: 'major', resolved: false },
+    { incident_id: 99, severity: 'minor', resolved: false },
+  ];
+  const s = deriveSafetyState(alerts, incidents);
+  assert.equal(s.level, 'attention');
+  assert.equal(s.attentionCount, 2);
+
+  // Only the linked pair -> count is 1, not 2
+  const single = deriveSafetyState(alerts, [incidents[0]]);
+  assert.equal(single.attentionCount, 1);
+});

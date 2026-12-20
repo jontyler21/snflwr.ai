@@ -464,7 +464,7 @@ export async function renderStudents(main) {
       el('div', { class: 'page-header page-header-row' }, [
         el('div', {}, [
           el('h2', { text: 'Students' }),
-          el('p', { class: 'page-desc', text: `${total} student profile(s)` }),
+          el('p', { class: 'page-desc', text: `${total} student ${total === 1 ? 'profile' : 'profiles'}` }),
         ]),
         el('div', { class: 'header-actions' }, [importBtn, addBtn, batchDelBtn]),
       ])
@@ -526,7 +526,7 @@ export async function renderStudents(main) {
         if (p.owui_user_id) {
           complianceBadges.push(el('span', { class: 'badge badge-verified', text: 'OWUI Linked' }));
         } else {
-          complianceBadges.push(el('span', { class: 'badge badge-inactive', text: 'No OWUI' }));
+          complianceBadges.push(el('span', { class: 'badge badge-inactive', text: 'No Chat Login' }));
         }
         complianceBadges.push(document.createTextNode(' '));
         if (p.age != null && p.age < 13) {

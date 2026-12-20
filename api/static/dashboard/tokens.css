@@ -17,8 +17,9 @@
   --text-secondary: #4B5563;  /* slate-600, 7:1 on bg-card   */
   --text-light:     #596270;  /* darkened slate, 6.1:1 AA    */
   --text-muted:     #596270;  /* alias for footer/captions   */
-  --text-on-dark:   #E9EDF4;  /* on sidebar/dark bg           */
-  --text-placeholder: #6B7280; /* 4.8:1 AA on white          */
+  --text-on-dark:       #E9EDF4;  /* on sidebar/dark bg           */
+  --text-on-dark-muted: #CBD5E1;  /* slate-300, 10.5:1 on sidebar */
+  --text-placeholder:   #6B7280;  /* 4.8:1 AA on white            */
 
   --border:       #E4E7EC;
   --border-strong:#C4CAD6;

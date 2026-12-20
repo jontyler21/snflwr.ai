@@ -135,6 +135,16 @@ export function showSafetySetup({ profile, onDone }) {
   };
   document.addEventListener('keydown', onKey);
 
+  // ---- Close button (explicit escape affordance) ---------------------------
+  const closeBtn = el('button', {
+    class: 'btn-icon sfx-close',
+    type: 'button',
+    'aria-label': 'Close',
+    text: '×',
+  });
+  closeBtn.addEventListener('click', () => close(true));
+  modal.appendChild(closeBtn);
+
   // ---- Hero ----------------------------------------------------------------
   const hero = el('div', { class: 'sfx-hero' });
   const badge = el('div', { class: 'sfx-shield' });
@@ -142,12 +152,22 @@ export function showSafetySetup({ profile, onDone }) {
   hero.appendChild(badge);
   hero.appendChild(el('p', {
     class: 'sfx-eyebrow',
-    text: profile && profile.age_verification ? 'Profile created' : 'Parental consent & alerts',
+    text: underThirteen
+      ? 'COPPA Parental Consent'
+      : (profile && profile.age_verification ? 'Profile created' : 'Safety & alerts'),
   }));
-  hero.appendChild(el('h3', { id: 'sfx-title', class: 'sfx-title', text: `${childName} is protected` }));
+  hero.appendChild(el('h3', {
+    id: 'sfx-title',
+    class: 'sfx-title',
+    text: underThirteen
+      ? `Complete consent for ${childName}`
+      : `${childName} is protected`,
+  }));
   hero.appendChild(el('p', {
     class: 'sfx-sub',
-    text: 'Every message is checked by the safety pipeline. Confirm where we reach you if something needs your attention.',
+    text: underThirteen
+      ? `${childName}'s profile is saved, and safety filtering is ready. Send a one-tap consent link to activate chat access.`
+      : 'Every message is checked by the safety pipeline. Confirm where we reach you if something needs your attention.',
   }));
   modal.appendChild(hero);
 
@@ -159,7 +179,7 @@ export function showSafetySetup({ profile, onDone }) {
   emailIcon.appendChild(mailIcon());
   emailRow.appendChild(emailIcon);
   const emailMain = el('div', { class: 'sfx-row-main' });
-  emailMain.appendChild(el('div', { class: 'sfx-row-title', text: 'Alerts reach you here' }));
+  emailMain.appendChild(el('div', { class: 'sfx-row-title', text: 'Alerts & consent links reach you here' }));
   const emailNoteEl = el('div', {
     class: 'sfx-row-note',
     text: activeEmail ? maskEmail(activeEmail) : 'No email on file — add one in Settings.',
@@ -184,12 +204,13 @@ export function showSafetySetup({ profile, onDone }) {
 
   // ---- Row 3: COPPA consent (under-13 only) --------------------------------
   let consentNoteEl = null;
+  let doneBtn = null;
   if (underThirteen) {
     const consent = el('div', { class: 'sfx-consent', 'data-reveal': '3' });
     consent.appendChild(el('div', { class: 'sfx-consent-head', text: 'One more step — parental consent' }));
     consentNoteEl = el('div', {
       class: 'sfx-consent-note',
-      text: `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. We'll email a one-tap confirmation link${activeEmail ? ' to ' + maskEmail(activeEmail) : ''}.`,
+      text: `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. Click below to email a one-tap confirmation link${activeEmail ? ' to ' + maskEmail(activeEmail) : ''}.`,
     });
     consent.appendChild(consentNoteEl);
     const learn = el('div', { class: 'sfx-legal' });
@@ -202,7 +223,7 @@ export function showSafetySetup({ profile, onDone }) {
     }));
     consent.appendChild(learn);
     const statusEl = el('div', { class: 'sfx-consent-status', role: 'status' });
-    const sendBtn = el('button', { class: 'btn btn-primary sfx-consent-btn', type: 'button', text: 'Send consent request' });
+    const sendBtn = el('button', { class: 'btn btn-primary sfx-consent-btn', type: 'button', text: 'Send consent email' });
     sendBtn.addEventListener('click', () => {
       if (!activeEmail) {
         statusEl.className = 'sfx-consent-status is-err';
@@ -226,10 +247,11 @@ export function showSafetySetup({ profile, onDone }) {
           statusEl.className = 'sfx-consent-status is-ok';
           statusEl.replaceChildren(
             checkIcon(),
-            el('span', { text: `Sent to ${maskEmail(activeEmail)}. Check your inbox to activate ${childName}.` }),
+            el('span', { text: `Consent link sent to ${maskEmail(activeEmail)}. Open it to activate ${childName}.` }),
           );
-          sendBtn.textContent = 'Resend';
+          sendBtn.textContent = 'Resend consent email';
           sendBtn.disabled = false;
+          if (doneBtn) doneBtn.textContent = 'Done — I’ll check my inbox';
         })
         .catch((err) => {
           statusEl.className = 'sfx-consent-status is-err';
@@ -255,7 +277,7 @@ export function showSafetySetup({ profile, onDone }) {
         emailNoteEl.textContent = maskEmail(activeEmail);
         if (consentNoteEl) {
           consentNoteEl.textContent =
-            `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. We'll email a one-tap confirmation link to ${maskEmail(activeEmail)}.`;
+            `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. Click below to email a one-tap confirmation link to ${maskEmail(activeEmail)}.`;
         }
       }
     })
@@ -265,10 +287,10 @@ export function showSafetySetup({ profile, onDone }) {
 
   // ---- Footer --------------------------------------------------------------
   const footer = el('div', { class: 'sfx-footer' });
-  const doneBtn = el('button', {
-    class: 'btn btn-primary sfx-done',
+  doneBtn = el('button', {
+    class: underThirteen ? 'btn btn-outline sfx-done' : 'btn btn-primary sfx-done',
     type: 'button',
-    text: underThirteen ? 'Done — I’ll confirm by email' : "Done — we're set",
+    text: underThirteen ? 'I’ll finish later' : "Done — we're set",
   });
   doneBtn.addEventListener('click', () => close(true));
   footer.appendChild(doneBtn);
@@ -279,5 +301,6 @@ export function showSafetySetup({ profile, onDone }) {
   document.body.appendChild(overlay);
 
   requestAnimationFrame(() => modal.classList.add('is-in'));
-  doneBtn.focus();
+  const primaryFocus = modal.querySelector('.sfx-consent-btn') || doneBtn;
+  primaryFocus.focus();
 }

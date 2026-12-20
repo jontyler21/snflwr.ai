@@ -154,8 +154,9 @@ function renderIncidents(container, profileId, profileName) {
 
     const summaryEl = document.getElementById('incidents-summary');
     if (summaryEl) {
+      const incWord = filtered.length === 1 ? 'incident' : 'incidents';
       summaryEl.textContent =
-        filtered.length + ' incident(s) in the last ' + selectedDays + ' days' +
+        filtered.length + ' ' + incWord + ' in the last ' + selectedDays + ' days' +
         (selectedSeverity !== 'all' ? ' (' + selectedSeverity + ')' : '');
     }
 

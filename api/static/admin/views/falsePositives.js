@@ -34,7 +34,7 @@ export async function renderFalsePositives(main) {
         el('h2', { text: 'False Positives' }),
         el('p', {
           class: 'page-desc',
-          text: `${items.length} unreviewed report(s) submitted by parents and educators`,
+          text: `${items.length} unreviewed ${items.length === 1 ? 'report' : 'reports'} submitted by parents and educators`,
         }),
       ])
     );

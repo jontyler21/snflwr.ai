@@ -87,11 +87,6 @@ export async function render(container) {
   );
   container.appendChild(card({ title: 'Account', body: accountBody }));
 
-  // --- Safety & disclosures card ---
-  container.appendChild(
-    card({ title: 'Safety & Disclosures', body: renderDisclosuresBody() })
-  );
-
   // --- Notification email card (semantic <form> so Enter submits) ---
   const emailBody = el('div', { class: 'settings-section' });
   emailBody.appendChild(
@@ -260,6 +255,11 @@ export async function render(container) {
   billingBody.appendChild(billingBtn);
   billingBody.appendChild(billingMsg);
   container.appendChild(card({ title: 'Billing', body: billingBody }));
+
+  // --- Safety & disclosures card ---
+  container.appendChild(
+    card({ title: 'Safety & Disclosures', body: renderDisclosuresBody() })
+  );
 
   // --- Sign out card ---
   const signOutBody = el('div', { class: 'settings-section' });

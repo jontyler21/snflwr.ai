@@ -17,12 +17,25 @@ function isCrisis(item) {
 }
 
 export function deriveSafetyState(alerts = [], incidents = []) {
-  const all = [...alerts, ...incidents];
+  const unresolvedAlerts = alerts.filter(isUnresolved);
+  const coveredIncidentIds = new Set(
+    unresolvedAlerts
+      .map((a) => a && a.related_incident_id)
+      .filter((id) => id != null && id !== '')
+      .map((id) => String(id))
+  );
+  const unresolvedIncidents = incidents.filter((inc) => {
+    if (!isUnresolved(inc)) return false;
+    if (inc && inc.incident_id != null && coveredIncidentIds.has(String(inc.incident_id))) {
+      return false;
+    }
+    return true;
+  });
   // Crisis/attention are derived from UNRESOLVED items only: a resolved critical
   // incident from the past must not pin the dashboard to a permanent red state.
   // The "never show all-clear while something is unresolved" guarantee still
   // holds because attentionCount counts every unresolved item regardless.
-  const unresolved = all.filter(isUnresolved);
+  const unresolved = [...unresolvedAlerts, ...unresolvedIncidents];
   const attentionCount = unresolved.length;
   const hasCrisis = unresolved.some(isCrisis);
   let level = 'clear';

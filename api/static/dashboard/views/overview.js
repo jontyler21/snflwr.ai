@@ -182,11 +182,11 @@ export async function render(container) {
       const statsEl = el('div', { class: 'profile-stats' }, [
         el('div', { class: 'profile-stat' }, [
           el('div', { class: 'value', text: String(sessions) }),
-          el('div', { class: 'label', text: 'Sessions' }),
+          el('div', { class: 'label', text: sessions === 1 ? 'Session' : 'Sessions' }),
         ]),
         el('div', { class: 'profile-stat' }, [
           el('div', { class: 'value', text: alertsError ? '—' : String(childAlerts) }),
-          el('div', { class: 'label', text: 'Alerts' }),
+          el('div', { class: 'label', text: childAlerts === 1 ? 'Alert' : 'Alerts' }),
         ]),
       ]);
 

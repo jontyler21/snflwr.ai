@@ -68,8 +68,8 @@ export async function renderSafety(main, { onPendingCountChanged }) {
           el('p', {
             class: 'page-desc',
             text: includeAcknowledged
-              ? `${alerts.length} total alert(s) (${pendingCount} pending)`
-              : `${pendingCount} unacknowledged alert(s)`,
+              ? `${alerts.length} total ${alerts.length === 1 ? 'alert' : 'alerts'} (${pendingCount} pending)`
+              : `${pendingCount} unacknowledged ${pendingCount === 1 ? 'alert' : 'alerts'}`,
           }),
         ]),
         el('div', { class: 'header-actions' }, [toggleLabel, batchDelBtn]),

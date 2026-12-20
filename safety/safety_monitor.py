@@ -118,6 +118,8 @@ class SafetyAlert:
             "timestamp": self.timestamp.isoformat(),
             "conversation_snippet": self.conversation_snippet,
             "requires_action": self.requires_action,
+            "alert_type": self.alert_type,
+            "related_incident_id": self.related_incident_id,
         }
 
 

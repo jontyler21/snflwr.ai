@@ -85,7 +85,9 @@ export async function renderOverview(main, { navigate, onStatsLoaded }) {
     }),
     quickLink({
       bg: 'red', icon: '🛡️', title: 'Review Safety Alerts',
-      sub: stats.pending_alerts ? `${stats.pending_alerts} pending alert(s)` : 'All caught up',
+      sub: stats.pending_alerts
+        ? `${stats.pending_alerts} pending ${stats.pending_alerts === 1 ? 'alert' : 'alerts'}`
+        : 'All caught up',
       onClick: () => navigate('safety'),
     }),
     quickLink({
