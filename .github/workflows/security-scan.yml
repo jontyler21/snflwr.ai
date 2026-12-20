@@ -137,7 +137,7 @@ jobs:
         fetch-depth: 0 # Full history for secret scanning
 
     - name: TruffleHog Secret Scan
-      uses: trufflesecurity/trufflehog@v3.88.0
+      uses: trufflesecurity/trufflehog@v3.100.2
       with:
         extra_args: --only-verified
 
