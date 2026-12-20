@@ -409,6 +409,17 @@ async def delete_profile(
         db.execute_write(
             "DELETE FROM child_profiles WHERE profile_id = ?", (profile_id,)
         )
+        # COPPA/FERPA: wipe Study Vault Markdown files on disk for this profile
+        try:
+            from core.study_vault import study_vault
+
+            study_vault.wipe_profile_vault(profile_id)
+        except Exception as vault_exc:
+            logger.warning(
+                "Study Vault wipe failed after admin profile delete %r: %s",
+                sanitize_log_value(profile_id),
+                vault_exc,
+            )
         # Best-effort: remove the corresponding Open WebUI account too.
         if owui_user_id:
             open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
@@ -450,6 +461,17 @@ async def batch_delete_profiles(
             f"DELETE FROM child_profiles WHERE profile_id IN ({placeholders})",
             tuple(ids),
         )
+        # COPPA/FERPA: wipe Study Vault Markdown files on disk for deleted profiles
+        try:
+            from core.study_vault import study_vault
+
+            for pid in ids:
+                study_vault.wipe_profile_vault(pid)
+        except Exception as vault_exc:
+            logger.warning(
+                "Study Vault wipe failed after admin batch profile delete: %s",
+                vault_exc,
+            )
         # Best-effort: remove corresponding Open WebUI accounts.
         if owui_ids:
             open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")

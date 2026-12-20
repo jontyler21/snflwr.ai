@@ -213,7 +213,52 @@ async def delete_account(parent_id: str, session: AuthSession = Depends(require_
         )
         if not existing:
             raise HTTPException(status_code=404, detail="Account not found")
+
+        # Collect child profiles before FK cascade so Study Vault & OWUI data are wiped too
+        child_rows = (
+            db.execute_query(
+                "SELECT profile_id, owui_user_id FROM child_profiles WHERE parent_id = ?",
+                (parent_id,),
+            )
+            or []
+        )
+        child_dicts = [_to_dict(r) for r in child_rows]
+        child_profile_ids = [
+            r["profile_id"] for r in child_dicts if r.get("profile_id")
+        ]
+        child_owui_ids = [
+            r["owui_user_id"] for r in child_dicts if r.get("owui_user_id")
+        ]
+
         db.execute_write("DELETE FROM accounts WHERE parent_id = ?", (parent_id,))
+
+        if child_profile_ids:
+            try:
+                from core.study_vault import study_vault
+
+                for cpid in child_profile_ids:
+                    study_vault.wipe_profile_vault(cpid)
+            except Exception as vault_exc:
+                logger.warning(
+                    "Study Vault wipe failed after admin account delete %r: %s",
+                    sanitize_log_value(parent_id),
+                    vault_exc,
+                )
+        if child_owui_ids:
+            try:
+                from config import system_config
+
+                open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
+                owui_token = _pkg()._get_owui_token(session)
+                for oid in child_owui_ids:
+                    _pkg()._owui_delete_user(open_webui_url, owui_token, oid)
+            except Exception as owui_exc:
+                logger.warning(
+                    "OWUI cleanup failed after admin account delete %r: %s",
+                    sanitize_log_value(parent_id),
+                    owui_exc,
+                )
+
         _pkg().audit_log("delete", "account", parent_id, session)
         return {"success": True, "deleted": parent_id}
     except HTTPException:
@@ -240,9 +285,50 @@ async def batch_delete_accounts(
     try:
         db = _pkg().DatabaseManager()
         placeholders = ",".join("?" * len(ids))
+        child_rows = (
+            db.execute_query(
+                f"SELECT profile_id, owui_user_id FROM child_profiles WHERE parent_id IN ({placeholders})",
+                tuple(ids),
+            )
+            or []
+        )
+        child_dicts = [_to_dict(r) for r in child_rows]
+        child_profile_ids = [
+            r["profile_id"] for r in child_dicts if r.get("profile_id")
+        ]
+        child_owui_ids = [
+            r["owui_user_id"] for r in child_dicts if r.get("owui_user_id")
+        ]
+
         db.execute_write(
             f"DELETE FROM accounts WHERE parent_id IN ({placeholders})", tuple(ids)
         )
+
+        if child_profile_ids:
+            try:
+                from core.study_vault import study_vault
+
+                for cpid in child_profile_ids:
+                    study_vault.wipe_profile_vault(cpid)
+            except Exception as vault_exc:
+                logger.warning(
+                    "Study Vault wipe failed after admin batch account delete: %s",
+                    vault_exc,
+                )
+        if child_owui_ids:
+            try:
+                from config import system_config
+
+                open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
+                owui_token = _pkg()._get_owui_token(session)
+                for oid in child_owui_ids:
+                    _pkg()._owui_delete_user(open_webui_url, owui_token, oid)
+            except Exception as owui_exc:
+                logger.warning(
+                    "OWUI cleanup failed after admin batch account delete: %s",
+                    owui_exc,
+                )
+
         _pkg().audit_log("delete", "accounts_batch", f"count={len(ids)}", session)
         return {"success": True, "deleted": len(ids)}
     except DB_ERRORS as e:
