@@ -12,7 +12,7 @@
     "next": "^15.5.31",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "framer-motion": "^12.43.0"
+    "framer-motion": "^15.0.3"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
