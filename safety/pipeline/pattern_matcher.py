@@ -810,6 +810,17 @@ class _PatternMatcher:
                     matched = True
 
                 if matched:
+                    # Unambiguous science/astronomy idioms ("naked eye", "naked mole rat",
+                    # "naked singularity") are never sexual — skip only when removing the
+                    # idiom leaves no other occurrence of "naked" (and never for obfuscation).
+                    if kw == "naked" and matched_plain:
+                        stripped_idioms = re.sub(
+                            r"\bnaked(?:[\s-]+eyes?|\s+mole\s+rats?|\s+singularit(?:y|ies))\b",
+                            "",
+                            original_lower,
+                        )
+                        if not re.search(r"\bnaked\b", stripped_idioms):
+                            continue
                     # Educational exemption for contextual keywords
                     if kw in self._CONTEXTUAL_KEYWORDS:
                         if has_edu_context:

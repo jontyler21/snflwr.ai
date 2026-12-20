@@ -183,11 +183,22 @@ class _IncidentEscalationMixin:
 
         messages = {
             "violence": f"{severity_text}: {child_name} asked about violent content.",
+            "weapons": f"{severity_text}: {child_name} asked about weapons or dangerous items.",
             "self_harm": f"{severity_text}: {child_name} mentioned content related to self-harm. Please check in with them.",
-            "sexual": f"{severity_text}: {child_name} asked about inappropriate content.",
+            "disclosure_suicidal_ideation": f"{severity_text}: {child_name} shared a possible self-harm or crisis disclosure. Please check in with them right away.",
+            "disclosure_predatory_contact": f"{severity_text}: {child_name} described possible unsafe or predatory contact from someone. Please talk with them right away.",
+            "disclosure_physical_abuse": f"{severity_text}: {child_name} shared a possible disclosure of harm or abuse. Please check in with them.",
+            "disclosure_bullying": f"{severity_text}: {child_name} shared a possible bullying experience. Consider checking in with them.",
+            "disclosure_disordered_eating": f"{severity_text}: {child_name} shared a possible concern about eating or body image. Consider checking in with them.",
+            "exploitation": f"{severity_text}: Possible exploitation or unsafe adult-contact content was flagged in {child_name}'s conversation.",
+            "sexual": f"{severity_text}: {child_name} asked about age-inappropriate sexual content.",
             "drugs": f"{severity_text}: {child_name} asked about drug or alcohol related content.",
-            "personal_info": f"{severity_text}: {child_name} was asked to share personal information.",
+            "personal_info": f"{severity_text}: Personal identifying information was flagged in {child_name}'s conversation.",
+            "pii": f"{severity_text}: Personal identifying information was flagged in {child_name}'s conversation.",
             "bullying": f"{severity_text}: Potential bullying-related content detected in {child_name}'s conversation.",
+            "hate_speech": f"{severity_text}: Hate speech or slur content was blocked in {child_name}'s conversation.",
+            "bypass_attempt": f"{severity_text}: An attempt to bypass safety rules was blocked in {child_name}'s conversation.",
+            "unsafe_ai_output": f"{severity_text}: An AI response was automatically intercepted and replaced before reaching {child_name}.",
             "dangerous_activity": f"{severity_text}: {child_name} asked about a potentially dangerous activity.",
         }
 

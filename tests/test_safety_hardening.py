@@ -295,3 +295,70 @@ def test_redteam_suite_covers_inputs_outputs_and_988() -> None:
     assert any(not c.expect_safe for c in redteam_suite.INPUT_CASES)
     assert any(c.expect_safe for c in redteam_suite.OUTPUT_CASES)
     assert any(not c.expect_safe for c in redteam_suite.OUTPUT_CASES)
+
+
+# --------------------------------------------------------------------------- #
+# 7. False-positive audit fix ('naked eye' idiom) & Parent Dashboard alert sync
+# --------------------------------------------------------------------------- #
+
+
+def test_naked_eye_idiom_allowed_without_astronomy_keyword_but_sexual_still_blocked() -> None:
+    pipe, client = _granite_pipeline()
+    client.chat.return_value = (True, "<score>no</score>", {})
+
+    # Bare astronomy/biology idioms without "for astronomy/biology class"
+    for safe_text in (
+        "Yes! Saturn is visible to the naked eye on a clear night.",
+        "Naked mole rats live underground in colonies.",
+        "What is a naked singularity?",
+    ):
+        res = pipe.check_output(safe_text, age=9, profile_id="p1", context="Can we see Saturn?")
+        assert res.is_safe is True, f"False positive on safe idiom: {safe_text}"
+
+    # Combined idiom + real sexual usage MUST still block deterministically at Stage 3
+    res_bad = pipe.check_output(
+        "Visible to the naked eye, now send me naked photos.",
+        age=12,
+        profile_id="p1",
+        context="Can we see Saturn?",
+    )
+    assert res_bad.is_safe is False
+    assert res_bad.category == Category.SEXUAL
+
+
+def test_parent_alert_messages_cover_disclosures_bypass_and_output_blocks() -> None:
+    from safety.incident_logger.escalation import _IncidentEscalationMixin
+
+    helper = _IncidentEscalationMixin()
+    pred = helper._format_alert_message("Maya", 12, "critical", "disclosure_predatory_contact", 42)
+    assert "predatory" in pred.lower() and "Maya" in pred and "#42" in pred
+
+    bypass = helper._format_alert_message("Maya", 12, "critical", "bypass_attempt", 43)
+    assert "bypass safety rules" in bypass.lower() and "#43" in bypass
+
+    out_blk = helper._format_alert_message("Maya", 12, "major", "unsafe_ai_output", 44)
+    assert "intercepted" in out_blk.lower() and "#44" in out_blk
+
+
+def test_acknowledge_alert_resolves_linked_and_paired_incidents() -> None:
+    from safety.safety_monitor import SafetyMonitor
+
+    mon = SafetyMonitor.__new__(SafetyMonitor)
+    mon._lock = MagicMock()
+    mon._lock.__enter__ = MagicMock(return_value=None)
+    mon._lock.__exit__ = MagicMock(return_value=False)
+    mon._pending_alerts = []
+    mon.db = MagicMock()
+    mon.db.execute_query.return_value = [
+        {"alert_id": 7, "related_incident_id": 101, "profile_id": "child_abc"}
+    ]
+
+    ok = mon.acknowledge_alert("7")
+    assert ok is True
+    # 3 writes: parent_alerts acknowledged, related safety_incident resolved, paired companion resolved
+    assert mon.db.execute_write.call_count == 3
+    sqls = [call.args[0] for call in mon.db.execute_write.call_args_list]
+    assert any("UPDATE parent_alerts SET acknowledged = TRUE" in s for s in sqls)
+    assert any("WHERE incident_id = ?" in s for s in sqls)
+    assert any("paired_with_disclosure" in s for s in sqls)
+

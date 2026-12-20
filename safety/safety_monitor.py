@@ -904,16 +904,48 @@ class SafetyMonitor:
             return False
         try:
             existing = self.db.execute_query(
-                "SELECT alert_id FROM parent_alerts WHERE alert_id = ?",
+                "SELECT pa.alert_id, pa.related_incident_id, si.profile_id "
+                "FROM parent_alerts pa "
+                "LEFT JOIN safety_incidents si ON pa.related_incident_id = si.incident_id "
+                "WHERE pa.alert_id = ?",
                 (int(target),),
             )
             if not (isinstance(existing, list) and existing):
                 return False
+            row0 = existing[0]
+            rel_id = (
+                row0["related_incident_id"]
+                if hasattr(row0, "keys")
+                else (row0[1] if len(row0) > 1 else None)
+            )
+            profile_id = (
+                row0["profile_id"]
+                if hasattr(row0, "keys")
+                else (row0[2] if len(row0) > 2 else None)
+            )
             self.db.execute_write(
                 "UPDATE parent_alerts SET acknowledged = TRUE, acknowledged_at = ? "
                 "WHERE alert_id = ?",
                 (datetime.now(timezone.utc).isoformat(), int(target)),
             )
+            # Keep safety_incidents consistent with alert acknowledgment so the
+            # parent's Overview/Safety banner clears instead of re-surfacing the
+            # same underlying incident as unresolved.
+            if rel_id is not None:
+                self.db.execute_write(
+                    "UPDATE safety_incidents SET resolved = TRUE, "
+                    "resolution_notes = COALESCE(NULLIF(resolution_notes, ''), 'Acknowledged by parent') "
+                    "WHERE incident_id = ? AND (resolved IS NULL OR resolved = FALSE)",
+                    (int(rel_id),),
+                )
+                if profile_id:
+                    self.db.execute_write(
+                        "UPDATE safety_incidents SET resolved = TRUE, "
+                        "resolution_notes = COALESCE(NULLIF(resolution_notes, ''), 'Acknowledged with paired alert') "
+                        "WHERE profile_id = ? AND (resolved IS NULL OR resolved = FALSE) "
+                        "AND metadata LIKE '%\"paired_with_disclosure\": true%'",
+                        (profile_id,),
+                    )
             logger.info(f"Persisted alert acknowledged: {sanitize_log_value(target)!r}")
             return True
         except DB_ERRORS as e:

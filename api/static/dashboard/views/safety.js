@@ -2,7 +2,7 @@
 
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
-import { deriveSafetyState, formatAlertFields } from '../core/safety.js';
+import { deriveSafetyState, formatAlertFields, formatIncidentTypeLabel } from '../core/safety.js';
 import { el } from '../core/dom.js';
 import { renderBanner } from '../components/banner.js';
 import { skeleton } from '../components/skeleton.js';
@@ -185,7 +185,7 @@ function renderIncidents(container, profileId, profileName) {
       const severity = String(inc.severity || 'medium').toLowerCase();
       const isResolved = Boolean(inc.resolved || inc.is_resolved || inc.resolved_at);
       const snippet = inc.content_snippet || inc.content || '—';
-      const incType = inc.incident_type || inc.type || '—';
+      const incType = formatIncidentTypeLabel(inc.incident_type || inc.type);
 
       const tdTime = document.createElement('td');
       tdTime.textContent = formatTime(inc.created_at || inc.timestamp);

@@ -3,6 +3,7 @@
 // open the bundled SilverBullet (MIT) Markdown vault, or wipe a child's vault (COPPA).
 
 import { apiRequest } from '../core/api.js';
+import { getParentId } from '../core/session.js';
 import { el } from '../core/dom.js';
 import { card } from '../components/card.js';
 import { showToast } from '../components/toast.js';
@@ -40,13 +41,14 @@ export async function render(container, params = {}) {
     ])
   );
 
+  const parentId = getParentId();
   let status = null;
   let appsStatus = null;
   let profiles = [];
   try {
     const [st, profResp, appsResp] = await Promise.all([
       apiRequest('GET', '/api/vault/status'),
-      apiRequest('GET', '/api/profiles'),
+      apiRequest('GET', '/api/profiles/parent/' + encodeURIComponent(parentId) + '?include_inactive=true'),
       apiRequest('GET', '/api/apps/status').catch(() => null),
     ]);
     status = st;

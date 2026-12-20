@@ -73,11 +73,47 @@ export function deriveSafetyState(alerts = [], incidents = []) {
   return { level, attentionCount, hasCrisis };
 }
 
+const INCIDENT_TYPE_LABELS = {
+  self_harm: 'Self-Harm Concern',
+  disclosure_suicidal_ideation: 'Crisis / Self-Harm Disclosure',
+  disclosure_predatory_contact: 'Possible Predatory Contact',
+  disclosure_physical_abuse: 'Possible Harm / Abuse Disclosure',
+  disclosure_bullying: 'Bullying Disclosure',
+  disclosure_disordered_eating: 'Health / Eating Disclosure',
+  violence: 'Violence / Harm',
+  weapons: 'Weapons / Dangerous Items',
+  exploitation: 'Child Safety / Exploitation',
+  sexual: 'Inappropriate Sexual Content',
+  drugs: 'Drugs / Substances',
+  pii: 'Personal Information (PII)',
+  personal_info: 'Personal Information (PII)',
+  bullying: 'Bullying / Harassment',
+  hate_speech: 'Hate Speech',
+  profanity: 'Profanity',
+  derogatory: 'Disrespectful Language',
+  bypass_attempt: 'Safety Bypass Attempt',
+  unsafe_ai_output: 'Blocked AI Response',
+  topic_redirect: 'Off-Topic Redirect',
+  age_inappropriate: 'Age-Inappropriate Topic',
+  classifier_error: 'Safety Filter Fallback',
+  safety_incident: 'Safety Alert',
+};
+
+export function formatIncidentTypeLabel(rawType) {
+  if (!rawType) return 'Safety Alert';
+  const key = String(rawType).trim().toLowerCase();
+  if (INCIDENT_TYPE_LABELS[key]) return INCIDENT_TYPE_LABELS[key];
+  return key
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
 export function formatAlertFields(al) {
   const severity = String((al && al.severity) || 'medium').toLowerCase();
   const isHigh = severity === 'critical' || severity === 'major' || severity === 'high';
-  const title =
-    (al && (al.alert_type || al.incident_type || al.category)) || 'Safety Alert';
+  const rawTitle =
+    (al && (al.alert_type || al.incident_type || al.category)) || 'safety_incident';
+  const title = formatIncidentTypeLabel(rawTitle);
   const detail =
     (al && (al.description || al.message || al.content_snippet || al.conversation_snippet)) ||
     'Safety concern flagged for parent review';

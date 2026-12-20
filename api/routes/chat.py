@@ -391,14 +391,13 @@ async def send_chat_message(
                 },
             )
 
-            # Monitor and potentially alert parent (offload off event loop)
-            await asyncio.to_thread(
-                safety_monitor.monitor_message,
-                profile_id=request.profile_id,
-                message=request.message,
-                message_type="user",
-                session_id=session.session_id,
-            )
+            # Note: incident_logger.log_incident() above already persists the
+            # safety_incidents row, creates the linked parent_alerts record
+            # (with related_incident_id), and sends the escalated parent email —
+            # matching api/routes/ollama_proxy/blocks.py. Calling
+            # safety_monitor.monitor_message() here as well would re-run the
+            # pipeline, insert a duplicate unlinked incident row, and queue
+            # extra in-memory alerts + duplicate emails.
 
             # Return safe response (pass request.message so text-based crisis
             # routing provides 988 even if the classifier chose another label).
@@ -746,15 +745,12 @@ async def send_chat_message(
             except DB_ERRORS as e:
                 logger.warning(f"Failed to store conversation messages: {e}")
 
-        # Monitor for patterns (skipped for admins; offload off event loop)
-        if not skip_safety:
-            await asyncio.to_thread(
-                safety_monitor.monitor_message,
-                profile_id=request.profile_id,
-                message=response_text,
-                message_type="assistant",
-                session_id=session.session_id,
-            )
+        # Note: assistant responses are already vetted by
+        # safety_pipeline.check_output() (and disclosure_detector) above and
+        # logged via incident_logger.log_incident(). Re-running
+        # safety_monitor.monitor_message() here would pass the assistant's own
+        # safe reply (including 988 helpline suffixes) through check_input()
+        # with a hardcoded age=12 and create spurious duplicate alerts.
 
         # Audit log — admin requests are already logged above with 'chat_admin' scope;
         # only log the generic 'chat' event for non-admin (student) requests.

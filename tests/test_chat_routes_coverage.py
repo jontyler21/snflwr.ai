@@ -616,12 +616,13 @@ class TestThinkTagStripping(_HandlerTestBase):
             )
         assert exc_info.value.status_code == 503
 
-    def test_over_100k_chars_no_stripping(self):
-        """Responses over 100K characters skip think-tag stripping entirely."""
-        big_text = "<think>should stay</think>" + "x" * 100_001
+    def test_over_100k_chars_still_strips_linear_time(self):
+        """Responses over 100K characters still strip <think> blocks without ReDoS."""
+        big_text = "<think>should not leak</think>" + "x" * 100_001
         result = self._run_handler(ollama_text=big_text)
-        # The <think> block should still be present because stripping was skipped
-        assert "<think>" in result.message
+        assert "<think>" not in result.message
+        assert "should not leak" not in result.message
+        assert len(result.message) == 100_001
 
 
 # ---------------------------------------------------------------------------
