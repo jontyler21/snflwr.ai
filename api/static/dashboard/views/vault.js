@@ -41,13 +41,16 @@ export async function render(container, params = {}) {
   );
 
   let status = null;
+  let appsStatus = null;
   let profiles = [];
   try {
-    const [st, profResp] = await Promise.all([
+    const [st, profResp, appsResp] = await Promise.all([
       apiRequest('GET', '/api/vault/status'),
       apiRequest('GET', '/api/profiles'),
+      apiRequest('GET', '/api/apps/status').catch(() => null),
     ]);
     status = st;
+    appsStatus = appsResp;
     profiles = Array.isArray(profResp) ? profResp : profResp?.profiles || [];
   } catch (err) {
     container.appendChild(
@@ -98,6 +101,40 @@ export async function render(container, params = {}) {
     })
   );
   container.appendChild(card({ title: 'Working Memory Status', body: statusBody }));
+
+  // --- Tier 1 Bundled Learning Apps Card ---
+  const tier1Apps = (appsStatus?.apps || []).filter((a) => a.id !== 'vault');
+  if (tier1Apps.length) {
+    const suiteBody = el('div', { class: 'settings-section' });
+    for (const app of tier1Apps) {
+      const rightEl =
+        app.enabled && app.url
+          ? el('a', {
+              class: 'btn btn-secondary btn-sm',
+              href: app.url,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              text: 'Open ↗',
+            })
+          : el('span', {
+              class: 'settings-value',
+              text: app.enabled ? 'Active (built into Chat)' : 'Optional (enable Tier 1 overlay)',
+            });
+
+      const rowWrap = el('div', { class: 'settings-section' }, [
+        el('div', { class: 'settings-row' }, [
+          el('strong', { text: `${app.name} (${app.license})` }),
+          rightEl,
+        ]),
+        el('p', { class: 'settings-hint', text: `${app.description} · ${app.compliance}` }),
+      ]);
+      rowWrap.style.borderBottom = '1px solid var(--border-color, #e2e8f0)';
+      rowWrap.style.paddingBottom = '0.6rem';
+      rowWrap.style.marginBottom = '0.6rem';
+      suiteBody.appendChild(rowWrap);
+    }
+    container.appendChild(card({ title: 'Bundled Learning Apps (Tier 1)', body: suiteBody }));
+  }
 
   if (!profiles.length) {
     container.appendChild(

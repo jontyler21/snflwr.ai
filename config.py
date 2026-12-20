@@ -294,6 +294,47 @@ class _SystemConfig:
     VAULT_MAX_NOTES: int = int(os.getenv("VAULT_MAX_NOTES", "3"))
     VAULT_MAX_CONTEXT_CHARS: int = int(os.getenv("VAULT_MAX_CONTEXT_CHARS", "1200"))
 
+    # --- Tier 1 Supplemental Appliance Apps (docker-compose.tier1.yml) ---
+    # Unified auto-HTTPS gateway (Caddy, Apache 2.0)
+    PROXY_ENABLED: bool = os.getenv("PROXY_ENABLED", "false").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    PROXY_URL: str = os.getenv("PROXY_URL", "https://localhost:8443")
+
+    # 100% local offline voice STT/TTS (Speaches: faster-whisper + Kokoro/Piper, MIT)
+    # COPPA voiceprint guarantee: child audio never leaves the local machine/LAN.
+    VOICE_ENABLED: bool = os.getenv("VOICE_ENABLED", "false").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    VOICE_URL: str = os.getenv("VOICE_URL", "http://snflwr-voice:8000")
+    VOICE_STT_MODEL: str = os.getenv(
+        "VOICE_STT_MODEL", "Systran/faster-whisper-small.en"
+    )
+    VOICE_TTS_MODEL: str = os.getenv(
+        "VOICE_TTS_MODEL", "speaches-ai/Kokoro-82M-v1.0-ONNX"
+    )
+
+    # Static visual scratchpad / geometry whiteboard (Excalidraw, MIT)
+    WHITEBOARD_ENABLED: bool = os.getenv("WHITEBOARD_ENABLED", "false").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    WHITEBOARD_URL: str = os.getenv("WHITEBOARD_URL", "http://localhost:3003")
+
+    # Curated offline K-12 encyclopedia & simulations (Kiwix-Serve, GPLv3)
+    LIBRARY_ENABLED: bool = os.getenv("LIBRARY_ENABLED", "false").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    LIBRARY_URL: str = os.getenv("LIBRARY_URL", "http://localhost:3002")
+    LIBRARY_DATA_DIR: str = os.getenv("LIBRARY_DATA_DIR", "")
+
     # Email Configuration (SMTP for parent alerts)
     SMTP_ENABLED: bool = os.getenv("SMTP_ENABLED", "false").lower() == "true"
     SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com")

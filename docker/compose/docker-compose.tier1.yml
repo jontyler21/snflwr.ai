@@ -1,0 +1,161 @@
+# snflwr.ai — Tier 1 Supplemental Apps Overlay
+#
+# Ships the full K-12 self-hosted learning appliance on top of docker-compose.home.yml:
+#   1. Caddy (Apache 2.0)        — Unified auto-HTTPS gateway (Chat, Dashboard, Vault, Whiteboard, Library)
+#   2. Speaches (MIT, CPU-only)  — 100% offline Speech-to-Text (faster-whisper) & Read-Aloud TTS (Kokoro/Piper)
+#                                  wired directly into Open WebUI (zero child voice audio leaves the LAN; COPPA safe)
+#   3. Excalidraw (MIT)          — Static visual whiteboard / geometry scratchpad (zero tracking, zero backend)
+#   4. Kiwix-Serve (GPLv3)       — Curated offline K-12 reference library (Wikipedia for Schools, PhET, Gutenberg)
+#                                  enabled with `--profile library` after running scripts/download_offline_library.py
+#
+# Usage:
+#   # Core Tier 1 (Caddy HTTPS + Offline Voice + Excalidraw Whiteboard + SilverBullet Study Vault):
+#   docker compose \
+#     -f docker/compose/docker-compose.home.yml \
+#     -f docker/compose/docker-compose.tier1.yml \
+#     up -d
+#
+#   # With Offline Encyclopedia (after downloading .zim packs):
+#   python3 scripts/download_offline_library.py --pack starter
+#   docker compose \
+#     -f docker/compose/docker-compose.home.yml \
+#     -f docker/compose/docker-compose.tier1.yml \
+#     --profile library \
+#     up -d
+
+services:
+  # Wire Open WebUI to the local CPU-only Speaches voice server (100% offline STT + TTS)
+  open-webui:
+    environment:
+      - AUDIO_STT_ENGINE=openai
+      - AUDIO_STT_OPENAI_API_BASE_URL=http://snflwr-voice:8000/v1
+      - AUDIO_STT_OPENAI_API_KEY=snflwr-local-voice
+      - AUDIO_STT_MODEL=${VOICE_STT_MODEL:-Systran/faster-whisper-small.en}
+      - AUDIO_TTS_ENGINE=openai
+      - AUDIO_TTS_OPENAI_API_BASE_URL=http://snflwr-voice:8000/v1
+      - AUDIO_TTS_OPENAI_API_KEY=snflwr-local-voice
+      - AUDIO_TTS_MODEL=${VOICE_TTS_MODEL:-speaches-ai/Kokoro-82M-v1.0-ONNX}
+      - AUDIO_TTS_VOICE=${VOICE_TTS_VOICE:-af_heart}
+
+  # Pass Tier 1 app URLs & enabled flags into snflwr-api so the Parent Dashboard
+  # renders live status and one-click launchers.
+  snflwr-api:
+    environment:
+      - PROXY_ENABLED=${PROXY_ENABLED:-true}
+      - PROXY_URL=${PROXY_URL:-https://localhost:8443}
+      - VOICE_ENABLED=${VOICE_ENABLED:-true}
+      - VOICE_URL=${VOICE_URL:-http://snflwr-voice:8000}
+      - VOICE_STT_MODEL=${VOICE_STT_MODEL:-Systran/faster-whisper-small.en}
+      - VOICE_TTS_MODEL=${VOICE_TTS_MODEL:-speaches-ai/Kokoro-82M-v1.0-ONNX}
+      - WHITEBOARD_ENABLED=${WHITEBOARD_ENABLED:-true}
+      - WHITEBOARD_URL=${WHITEBOARD_URL:-http://localhost:3003}
+      - LIBRARY_ENABLED=${LIBRARY_ENABLED:-false}
+      - LIBRARY_URL=${LIBRARY_URL:-http://localhost:3002}
+      - LIBRARY_DATA_DIR=/app/data/library
+    volumes:
+      - ${LIBRARY_HOST_DIR:-../../data/library}:/app/data/library:ro
+
+  # 1. Caddy — Unified HTTPS Reverse Proxy (Apache 2.0)
+  snflwr-proxy:
+    image: caddy:${CADDY_IMAGE_TAG:-2.9-alpine}
+    container_name: snflwr-proxy
+    ports:
+      - "${PROXY_HTTP_PORT:-8080}:80"
+      - "${PROXY_HTTPS_PORT:-8443}:443"
+    environment:
+      - SNFLWR_SITE_ADDRESS=${SNFLWR_SITE_ADDRESS:-https://localhost}
+      - CADDY_TLS_DIRECTIVE=${CADDY_TLS_DIRECTIVE:-internal}
+    volumes:
+      - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - snflwr-caddy-data:/data
+      - snflwr-caddy-config:/config
+    depends_on:
+      snflwr-api:
+        condition: service_healthy
+      open-webui:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      # frontend-net only — cannot reach Ollama directly on backend-net.
+      - snflwr-frontend-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --no-check-certificate --spider https://127.0.0.1:443/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # 2. Speaches (MIT) — 100% Offline Local STT (faster-whisper) & TTS (Kokoro/Piper)
+  # Runs on CPU so it never competes with the tutor model or Granite Guardian for VRAM.
+  # Child audio stays strictly on-device (COPPA voiceprint protection).
+  snflwr-voice:
+    image: ghcr.io/speaches-ai/speaches:${SPEACHES_IMAGE_TAG:-0.8.3-cpu}
+    container_name: snflwr-voice
+    ports:
+      - "127.0.0.1:${VOICE_PORT:-8001}:8000"
+    environment:
+      - WHISPER__INFERENCE_DEVICE=cpu
+      - WHISPER__COMPUTE_TYPE=int8
+      - WHISPER__TTL=300
+    volumes:
+      - snflwr-voice-cache:/home/ubuntu/.cache/huggingface
+    restart: unless-stopped
+    networks:
+      # frontend-net only — isolated from Ollama on backend-net.
+      - snflwr-frontend-net
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)\" || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+
+  # 3. Excalidraw (MIT) — Self-hosted static visual whiteboard & geometry scratchpad
+  # Zero telemetry, zero backend, local-first browser autosave.
+  snflwr-whiteboard:
+    image: excalidraw/excalidraw:${EXCALIDRAW_IMAGE_TAG:-latest}
+    container_name: snflwr-whiteboard
+    ports:
+      - "127.0.0.1:${WHITEBOARD_PORT:-3003}:80"
+    restart: unless-stopped
+    networks:
+      # frontend-net only — isolated from Ollama on backend-net.
+      - snflwr-frontend-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:80/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # 4. Kiwix-Serve (GPLv3) — Curated Offline K-12 Reference Library (.zim archives)
+  # Enabled via `--profile library` once at least one .zim pack is downloaded:
+  #   python3 scripts/download_offline_library.py --pack starter
+  snflwr-library:
+    image: ghcr.io/kiwix/kiwix-serve:${KIWIX_IMAGE_TAG:-3.8.2}
+    container_name: snflwr-library
+    profiles:
+      - library
+    ports:
+      - "127.0.0.1:${LIBRARY_PORT:-3002}:8080"
+    volumes:
+      - ${LIBRARY_HOST_DIR:-../../data/library}:/data:ro
+    command: ["*.zim"]
+    restart: unless-stopped
+    networks:
+      # frontend-net only — isolated from Ollama on backend-net.
+      - snflwr-frontend-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  snflwr-caddy-data:
+    driver: local
+  snflwr-caddy-config:
+    driver: local
+  snflwr-voice-cache:
+    driver: local

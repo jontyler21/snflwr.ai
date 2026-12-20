@@ -1,0 +1,54 @@
+# snflwr.ai Unified HTTPS Gateway (Caddy, Apache 2.0)
+#
+# Provides one HTTPS entry point for Student Chat, Parent/Admin Portals,
+# SilverBullet Study Vault, Excalidraw Whiteboard, and Kiwix Offline Library.
+#
+# Local LAN / Home default (SNFLWR_SITE_ADDRESS=https://localhost):
+#   Uses Caddy's built-in internal CA (`tls internal`) so SilverBullet's PWA
+#   Service Worker, CSRF_COOKIE_SECURE=true, and microphone access (WebRTC /
+#   Web Audio for offline voice dictation) work on Chromebooks & iPads.
+#
+# Public domain (SNFLWR_SITE_ADDRESS=tutor.yourschool.org):
+#   Remove `tls internal` (or set CADDY_TLS_DIRECTIVE to an email) for
+#   automatic Let's Encrypt certificates.
+
+{$SNFLWR_SITE_ADDRESS:https://localhost} {
+	tls {$CADDY_TLS_DIRECTIVE:internal}
+
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Parent/Admin Dashboards, Auth Action Pages, and Safety API
+	@snflwr_api {
+		path /dashboard /dashboard/* /admin /admin/* /api/* /verify-email /reset-password /preferences/* /health /docs /redoc /openapi.json /favicon.ico
+	}
+	handle @snflwr_api {
+		reverse_proxy snflwr-api:39150
+	}
+
+	# SilverBullet Academic Study Vault (MIT)
+	handle_path /vault* {
+		reverse_proxy snflwr-vault:3000
+	}
+
+	# Excalidraw Visual Scratchpad / Geometry Whiteboard (MIT)
+	handle_path /whiteboard* {
+		reverse_proxy snflwr-whiteboard:80
+	}
+
+	# Kiwix Offline Curriculum Encyclopedia & Reference Library (GPLv3)
+	handle_path /library* {
+		reverse_proxy snflwr-library:8080
+	}
+
+	# Default: Student Chat UI (Open WebUI — talks only to snflwr-api safety proxy)
+	handle {
+		reverse_proxy open-webui:8080
+	}
+}

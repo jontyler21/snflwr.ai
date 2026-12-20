@@ -133,6 +133,7 @@ from api.routes import (
     admin,
     admin_dashboard,
     analytics,
+    apps,
     auth,
     billing,
     chat,
@@ -167,6 +168,7 @@ app.include_router(thin_client.router, prefix="/api/thin-client", tags=["thin-cl
 app.include_router(inference.router, prefix="/api/inference", tags=["inference"])
 app.include_router(billing.router, prefix="/api/billing", tags=["billing"])
 app.include_router(vault.router, prefix="/api/vault", tags=["vault"])
+app.include_router(apps.router, prefix="/api/apps", tags=["apps"])
 
 # Operational endpoints (health/metrics) and system endpoints (root, favicon,
 # internal profile lookup, first-run setup) — registered with no prefix so
