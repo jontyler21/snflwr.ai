@@ -3,24 +3,24 @@
 # Install with: pip install --only-binary :all: -r requirements.txt
 
 # Core Dependencies
-python-dotenv==1.2.2          # Environment configuration
+python-dotenv==1.2.4          # Environment configuration
 
 # Cryptography & Security
-cryptography==50.0.0          # Encryption utilities (CVE fixes through 50.0.0)
+cryptography==50.0.2          # Encryption utilities (CVE fixes through 50.0.0)
 argon2-cffi==25.1.0           # Password hashing (Argon2)
 
 # HTTP & API
-requests==2.33.0              # HTTP client (CVE-2024-47081, CVE-2026-25645 fix)
-urllib3==2.7.0                # HTTP library (CVE-2025-66471, CVE-2026-21441 fix)
-idna==3.19                    # transitive (httpx/requests/anyio); CVE-2026-45409 (fixed 3.15). Pinned so the floor holds
+requests==2.34.2              # HTTP client (CVE-2024-47081, CVE-2026-25645 fix)
+urllib3==2.8.1                # HTTP library (CVE-2025-66471, CVE-2026-21441 fix)
+idna==3.22                    # transitive (httpx/requests/anyio); CVE-2026-45409 (fixed 3.15). Pinned so the floor holds
 
 # Web Framework
-fastapi==0.135.1              # API framework (starlette CVE-2025-54121, CVE-2025-62727 fix)
-starlette==1.6.0             # CVE-2026-54283 (form() limits ignored -> pre-auth DoS via csrf middleware), CVE-2026-48818 (StaticFiles SSRF on Windows USB builds). fastapi does not cap it, so it floated: image 1.0.0 vs test env 0.52.1
-uvicorn[standard]==0.34.3     # ASGI server
-pydantic==2.12.5              # Data validation
-email-validator==2.3.0        # Required for Pydantic EmailStr
-python-multipart==0.0.32      # Form data parsing (CVE fixes through 0.0.32)
+fastapi==0.168.3              # API framework (starlette CVE-2025-54121, CVE-2025-62727 fix)
+starlette==1.11.2             # CVE-2026-54283 (form() limits ignored -> pre-auth DoS via csrf middleware), CVE-2026-48818 (StaticFiles SSRF on Windows USB builds). fastapi does not cap it, so it floated: image 1.0.0 vs test env 0.52.1
+uvicorn[standard]==0.58.0     # ASGI server
+pydantic==2.14.4              # Data validation
+email-validator==2.4.0        # Required for Pydantic EmailStr
+python-multipart==0.0.37      # Form data parsing (CVE fixes through 0.0.32)
 # python-jose REMOVED 2026-09-08. It was never imported anywhere in the tree
 # (`grep -rn 'from jose\|import jose'` -> no hits; the app uses session tokens
 # from core/authentication.py, not JOSE), and it was the sole source of SEVEN
@@ -34,11 +34,11 @@ python-multipart==0.0.32      # Form data parsing (CVE fixes through 0.0.32)
 # neither package.
 
 # Redis (needed for rate limiter imports even when disabled)
-redis==5.2.1                  # Redis client
+redis==5.3.1                  # Redis client
 
 # AI/ML Integration
-ollama==0.4.7                 # Ollama Python client
-aiohttp==3.14.3               # Async HTTP client (CVE fixes through 3.14.3)
+ollama==0.6.5                 # Ollama Python client
+aiohttp==3.14.5               # Async HTTP client (CVE fixes through 3.14.3)
 
 # Logging
 structlog==24.4.0             # Structured logging

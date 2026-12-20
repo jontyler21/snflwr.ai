@@ -308,8 +308,12 @@ class ModelManager:
                         cached.use_count += 1
 
                     return True, response, None
-                else:
-                    return False, None, error
+                err_msg = (
+                    str(error.get("error", error))
+                    if isinstance(error, dict)
+                    else (str(error) if error is not None else None)
+                )
+                return False, None, err_msg
 
             except (OllamaError, ConnectionError, OSError) as e:
                 logger.error(f"Generation failed for model {model_name}: {e}")
