@@ -5,6 +5,23 @@ All notable changes to snflwr.ai will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-20
+
+### Added
+- **US-Origin IBM Granite Guardian Safety Stack** — switched default neural safety classifier across config, Docker, installers, launchers, and enterprise build scripts to `granite4.1-guardian:8b-q4_K_M` (Apache 2.0, single-pass `k12_byoc` policy — 24/24, 1.000 precision/recall, 0% FPR) with `granite3-guardian:8b` and `granite3-guardian:2b` fallbacks, plus guard benchmark (`evals/safety/bench_guard.py`) and red-team suites (`evals/safety/redteam_suite.py`).
+- **SilverBullet Study Vault** — open-source Markdown working memory per child profile with strict NY S9051B / COPPA-safe academic filtering, one-click Anki (`.apkg` / `.tsv`) flashcard export, symlink-escape protection, and cascading COPPA export & hard-delete.
+- **Tier 1 & Tier 2 Sandboxed Learning Suite** — browser-only pinned Pyodide WASM Python sandbox (zero host execution access), Excalidraw whiteboard, Kiwix offline reference library, Speaches local voice (STT/TTS), allowlisted SearXNG search, Caddy automatic HTTPS, and Uptime Kuma monitoring.
+- **Built-In Dependency & Release Updater** — CLI (`core/updater.py`), Admin UI Updates tab, Dependabot configuration, and weekly dependency-updater workflow.
+- **Real-Server Playwright E2E, PostgreSQL + Redis CI, and Staging Verifier** — added `scripts/staging_verify.py`, real-server Playwright dashboard E2E tests, and PostgreSQL 17 + Redis full-stack integration jobs.
+- **Refreshed Website & AI-Readable Discovery Pages** — rebuilt `website/` with fixed vector OG preview card, dedicated `#safety` section, instant SSR first paint, `/sitemap.xml`, semantic HTML `/ai-summary/` (`FAQPage` + `TechArticle` JSON-LD), `/llms.txt`, `/llms-full.txt`, and AI crawler directives in `robots.txt`.
+
+### Fixed
+- **6-Slice Vertical Production & Security Audit** — resolved 16 production, security, COPPA, SQLCipher, and dashboard bugs across auth password-reset/email verification, cascading COPPA Study Vault & Open WebUI account hard-delete, encrypted session transcript decryption, active daily time limit enforcement, WebSocket `subscribe_profile` IDOR, Bearer-authenticated Anki blob downloads, Caddy `/health/*` routing, wrong-key SQLCipher handling, alert/incident acknowledgment sync, and `naked-eye` safety false positives.
+- **CI/CD & Security Scanning 100% Green** — resolved PostgreSQL `LIKE` `%` parameter escaping in `safety/safety_monitor.py`, aligned CI matrix to Python 3.11/3.12 and Postgres 17, fixed CodeQL (`py/log-injection`, `py/incomplete-url-substring-sanitization`), Bandit (`B324`/`B608`), and `pip-audit` dependency CVEs.
+
+### Changed
+- **Parent & Admin Dashboard Ergonomics** — polished contrast, modal dialogs, alert deduplication, human-readable incident type labels, stat-grid layout, and mobile responsiveness.
+
 ## [Unreleased] - 2026-07-07
 
 ### Added

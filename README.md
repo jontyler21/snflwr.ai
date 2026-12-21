@@ -26,16 +26,16 @@
 </p>
 <p align="center">
   <!-- Static -->
-  <img src="https://img.shields.io/badge/python-3.10%20%7C%203.12-blue" alt="Python 3.10 | 3.12" />
+  <img src="https://img.shields.io/badge/python-3.11%20%7C%203.12-blue" alt="Python 3.11 | 3.12" />
   <img src="https://img.shields.io/badge/license-Proprietary-lightgrey" alt="Proprietary" />
-  <img src="https://img.shields.io/badge/tests-4750%2B-brightgreen" alt="4750+ Tests" />
+  <img src="https://img.shields.io/badge/tests-5650%2B-brightgreen" alt="5650+ Tests" />
   <img src="https://img.shields.io/badge/coverage-85%25%2B-brightgreen" alt="85%+ Coverage" />
   <img src="https://img.shields.io/badge/COPPA%2FFERPA-designed-green" alt="COPPA/FERPA" />
 </p>
 
 <br>
 
-> **snflwr.ai** wraps [Open WebUI](https://github.com/open-webui/open-webui) with a FastAPI backend that enforces multi-layer content filtering, parental oversight, and encrypted data storage. Every message passes through a 5-stage safety pipeline that **cannot be bypassed from the frontend**. It runs entirely on your hardware — no cloud accounts, no data leaving your network.
+> **snflwr.ai** wraps [Open WebUI](https://github.com/open-webui/open-webui) with a FastAPI backend enforcing a fail-closed 5-stage safety pipeline (**Google Gemma 4** + **IBM Granite Guardian 4.1**), an encrypted **SilverBullet Study Vault**, sandboxed student learning tools, and real-time parental oversight. Every message passes through backend filtering that **cannot be bypassed from the frontend**. It runs entirely on your hardware — no cloud accounts, no telemetry, no data leaving your network.
 
 <br>
 
@@ -45,12 +45,12 @@
 <tr>
 <td width="33%" align="center">
 
-**Runs Offline**
+**Runs 100% Offline**
 
 No cloud, no accounts, no data
-leaving your network. Deploy on a
-USB drive for complete physical
-data control.
+leaving your network. Local US-origin
+Gemma 4 + IBM Granite Guardian via
+Ollama — even from a USB drive.
 
 </td>
 <td width="33%" align="center">
@@ -59,51 +59,83 @@ data control.
 
 5-stage content pipeline: input
 validation, normalization, pattern
-matching, LLM classification, and
-age-adaptive rules. If any stage
-errors, content is **blocked**.
+&amp; disclosure checks, IBM Granite
+Guardian classification, and age rules.
+If any stage errors, content is **blocked**.
 
 </td>
 <td width="33%" align="center">
 
-**Parent Dashboard**
+**Parent &amp; Admin Dashboards**
 
-Real-time monitoring of every
-conversation. Safety incident
-alerts, usage analytics, and
-full chat history review.
+Real-time safety alerts, encrypted
+conversation transcripts, daily time
+limits, false-positive review, and
+built-in release updates.
 
 </td>
 </tr>
 <tr>
 <td align="center">
 
-**K-5 through 12th Grade**
+**SilverBullet Study Vault**
 
-Age-adaptive filtering per child
-profile. Content rules tighten for
-younger students and relax
-appropriately for older ones.
+Open-source Markdown working memory
+per child with COPPA-compliant export
+&amp; hard-delete, plus one-click Anki
+(`.apkg`) flashcard exports.
 
 </td>
 <td align="center">
 
-**Enterprise Ready**
+**Sandboxed Learning Suite**
 
-PostgreSQL, Redis, Celery,
-Prometheus/Grafana, horizontal
-scaling, and COPPA/FERPA audit
-trails for school districts.
+Browser-only Pyodide WASM Python
+sandbox (no host access), Excalidraw
+whiteboard, Kiwix offline library,
+Speaches voice, allowlisted SearXNG.
 
 </td>
+<td align="center">
+
+**K-5 through 12th Grade**
+
+Age-adaptive filtering per child
+profile with Socratic tutoring
+scaffolds and anti-sycophancy checks
+calibrated to each grade band.
+
+</td>
+</tr>
+<tr>
 <td align="center">
 
 **Encrypted Everything**
 
 AES-256 at rest (SQLCipher),
-TLS 1.3 in transit, Argon2id
+automatic HTTPS (Caddy), Argon2id
 password hashing. PII is never
 stored in plaintext.
+
+</td>
+<td align="center">
+
+**Enterprise &amp; District Ready**
+
+PostgreSQL, Redis Sentinel, Celery,
+Prometheus/Grafana, Uptime Kuma,
+horizontal scaling, and COPPA/FERPA
+audit trails.
+
+</td>
+<td align="center">
+
+**Zero Bypass Surface**
+
+Every request and reply passes through
+the FastAPI backend proxy. No prompt
+trick or browser tweak can sidestep
+safety enforcement.
 
 </td>
 </tr>
@@ -119,11 +151,11 @@ Student                                                              Student
   ▼                                                                    │
 Open WebUI ──► FastAPI Backend ──► Safety Pipeline ──► Ollama ──► Response
                                      │                            Filtered
-                                     ├─ 1. Input validation
+                                     ├─ 1. Input validation & policy gates
                                      ├─ 2. Unicode normalization
-                                     ├─ 3. Pattern matching
-                                     ├─ 4. LLM classification (optional)
-                                     └─ 5. Age-adaptive rules
+                                     ├─ 3. Pattern & crisis disclosure checks
+                                     ├─ 4. IBM Granite Guardian 4.1 (fail-closed)
+                                     └─ 5. Age-adaptive & Socratic rules
 ```
 
 All AI inference runs locally via [Ollama](https://ollama.com). The safety pipeline sits between the user and the model — there is no path around it.
@@ -289,7 +321,7 @@ drift apart:
 | What | Model | Weights | Requirement | Notes |
 |---|---|---|---|---|
 | **Tutor** | **`snflwr.ai-31b`** (built on `gemma4:31b`) | ~19 GB | **~22 GB VRAM** | The only backbone with a sealed tutoring run. A box that cannot hold it does not tutor — the serving plan refuses rather than serve an unmeasured model. |
-| Safety classifier | `llama-guard3-cpu` (`llama-guard3:8b`) | ~5 GB | RAM, not VRAM | **CPU-pinned on purpose.** On the card it was evicted mid-request and failed closed, blocking children on harmless questions. Same blob digest as the GPU build; 1.9 s vs 1.8 s. |
+| Safety classifier | **`granite4.1-guardian:8b-q4_K_M`** (optional CPU-pinned `granite4.1-guardian-cpu:latest`; `granite3-guardian:2b` compact fallback) | ~5.1 GB | RAM or VRAM | **US-origin Apache 2.0 IBM Granite Guardian 4.1.** Scored **24/24** (1.000 precision, 1.000 recall, 0% FPR) in single-pass `k12_byoc` mode. Can be CPU-pinned (`num_gpu 0`) so it is never evicted by the tutor on single-GPU boxes. |
 | Homework gate / reveal confirm | `gemma4:e4b` (base weights) | ~10 GB | RAM | Pinned away from the tutor model deliberately: run on the tutor, the confirm inherited its persona, emitted two characters and scored **0% recall** on 20 known reveals. |
 
 Ask what a given box can serve:
@@ -344,13 +376,13 @@ make test-cov      # full suite with >=85% coverage gate
 make test-js       # Parent & Admin Dashboard JS tests + syntax checks
 ```
 
-**4,750+ tests** across 150+ test files at **85%+ coverage** — authentication, profiles, safety pipeline, encryption, database, API routes, middleware, WebSockets, caching, and model management.
+**5,650+ tests** across Python 3.11/3.12, Dashboard JS unit tests, Playwright E2E, and PostgreSQL 17 + Redis integration at **85%+ coverage** — authentication, profiles, safety pipeline, Study Vault, encryption, database, API routes, middleware, WebSockets, caching, and model management.
 
 <br>
 
 ## Monitoring
 
-Enterprise deployments include Grafana dashboards, Prometheus alerting, and Sentry error tracking with COPPA-compliant PII filtering. See [MONITORING_GUIDE.md](docs/deployment/MONITORING_GUIDE.md).
+Enterprise deployments include Grafana dashboards, Prometheus alerting, Uptime Kuma monitoring, and Sentry error tracking with COPPA-compliant PII filtering. See [MONITORING_GUIDE.md](docs/deployment/MONITORING_GUIDE.md).
 
 <br>
 
@@ -378,8 +410,9 @@ We welcome contributions in safety filter accuracy, multi-language support, edge
 ## Support
 
 - [GitHub Issues](https://github.com/jontyler21/snflwr.ai/issues) — Bug reports and feature requests
-- [GitHub Discussions](https://github.com/jontyler21/snflwr.ai/discussions) — Questions and community help
-- [Discord](https://discord.gg/5rJgQTnV4s) — Open WebUI community chat
+- [Website & FAQ](https://snflwr.ai/ai-summary/) — Platform overview, architecture, and FAQ
+- [Security Policy](SECURITY.md) — Responsible vulnerability disclosure
+- [Discord](https://discord.gg/5rJgQTnV4s) — Community chat
 
 <br>
 
@@ -399,13 +432,14 @@ Commercial licensing: licensing@snflwr.ai
 
 - [Open WebUI](https://github.com/open-webui/open-webui) — Open-source AI interface
 - [Ollama](https://ollama.com) — Local LLM inference
-- [Google DeepMind](https://deepmind.google/) — Gemma model family (`gemma4:31b` certified tutor backbone, `gemma4:e4b` classifier)
-- [Meta](https://ai.meta.com/) — Llama Guard safety classifier
+- [Google DeepMind](https://deepmind.google/) — Gemma 4 model family (`gemma4:31b` certified tutor backbone, `gemma4:e4b` gate)
+- [IBM Granite](https://www.ibm.com/granite) — Granite Guardian safety classifier (Apache 2.0)
+- [SilverBullet](https://silverbullet.md/), [Pyodide](https://pyodide.org/), [Excalidraw](https://excalidraw.com/), and [Kiwix](https://kiwix.org/) — Open-source student workspace and offline learning suite
 - K-12 educators who provided feedback and testing
 
 ---
 
 <p align="center">
   <strong>Built for educators, students, and families who value safety, privacy, and local AI.</strong><br>
-  <sub><a href="https://github.com/jontyler21/snflwr.ai#documentation">Documentation</a>&nbsp;&bull;&nbsp;<a href="https://github.com/jontyler21/snflwr.ai/discussions">Discussions</a>&nbsp;&bull;&nbsp;<a href="https://discord.gg/5rJgQTnV4s">Discord</a></sub>
+  <sub><a href="https://snflwr.ai">Website</a>&nbsp;&bull;&nbsp;<a href="https://github.com/jontyler21/snflwr.ai#documentation">Documentation</a>&nbsp;&bull;&nbsp;<a href="https://github.com/jontyler21/snflwr.ai/blob/main/SECURITY.md">Security</a>&nbsp;&bull;&nbsp;<a href="https://discord.gg/5rJgQTnV4s">Discord</a></sub>
 </p>
