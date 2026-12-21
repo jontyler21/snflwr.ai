@@ -571,7 +571,9 @@ async def send_chat_message(
                     vault_block = study_vault.format_context_block(vault_hits)
                     user_content = f"{vault_block}\n\n{user_content}"
             except Exception as vault_exc:  # fail-open: never break tutoring
-                logger.warning("Study Vault retrieval failed on native chat: %s", vault_exc)
+                logger.warning(
+                    "Study Vault retrieval failed on native chat: %s", vault_exc
+                )
 
         messages.append({"role": "user", "content": user_content})
 

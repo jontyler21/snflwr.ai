@@ -397,13 +397,17 @@ class RedisCache:
 
             if value is not None:
                 self._stats["hits"] += 1
-                logger.debug(f"Cache HIT: {cache_key}")
+                from utils.logger import sanitize_log_value
+
+                logger.debug(f"Cache HIT: {sanitize_log_value(cache_key)}")
                 if _metrics_available:
                     record_cache_operation("get", "hit", duration)
                 return self._deserialize(value)
             else:
                 self._stats["misses"] += 1
-                logger.debug(f"Cache MISS: {cache_key}")
+                from utils.logger import sanitize_log_value
+
+                logger.debug(f"Cache MISS: {sanitize_log_value(cache_key)}")
                 if _metrics_available:
                     record_cache_operation("get", "miss", duration)
                 return None
@@ -446,7 +450,9 @@ class RedisCache:
 
             self._client.setex(cache_key, ttl, serialized_value)
             self._stats["sets"] += 1
-            logger.debug(f"Cache SET: {cache_key} (TTL: {ttl}s)")
+            from utils.logger import sanitize_log_value
+
+            logger.debug(f"Cache SET: {sanitize_log_value(cache_key)} (TTL: {ttl}s)")
             if _metrics_available:
                 record_cache_operation("set", "success", time.time() - start_time)
             return True

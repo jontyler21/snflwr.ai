@@ -198,8 +198,12 @@ async def export_profile_flashcards(
             detail="No compliant academic study notes available to export as flashcards.",
         )
 
-    safe_slug = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in profile_id)[:32]
-    audit_log("vault_export_flashcards", "vault", f"{profile_id}:{format}", auth_session)
+    safe_slug = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in profile_id)[
+        :32
+    ]
+    audit_log(
+        "vault_export_flashcards", "vault", f"{profile_id}:{format}", auth_session
+    )
 
     if format == "anki_tsv":
         tsv = export_flashcards_tsv(cards)

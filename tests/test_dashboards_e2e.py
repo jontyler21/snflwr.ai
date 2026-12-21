@@ -362,13 +362,12 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         page.click('.alert-card button:has-text("Acknowledge")')
         page.wait_for_selector(".alert-card", state="detached", timeout=10000)
 
-        # Open child incidents view and resolve the incident
+        # Open child incidents view — acknowledging the alert auto-resolves its
+        # linked safety incident so the Overview/Safety banner clears cleanly.
         page.goto(
             f"{base_url}/dashboard#/safety?profileId={profile_id}&profileName=Alex",
             wait_until="networkidle",
         )
-        page.wait_for_selector('button:has-text("Resolve")', timeout=10000)
-        page.click('button:has-text("Resolve")')
         page.wait_for_selector("text=Resolved", timeout=10000)
 
         # 5. Settings & Sign Out -> returns cleanly to Sign In (no deadlock)

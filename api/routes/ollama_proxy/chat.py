@@ -1422,7 +1422,9 @@ async def proxy_chat(
             forwarded_messages = vault_messages
             body_changed = True
             ctx.tracer.data["vault_hits"] = vault_hits
-    except Exception as vault_exc:  # fail-open: never break tutoring on vault read error
+    except (
+        Exception
+    ) as vault_exc:  # fail-open: never break tutoring on vault read error
         logger.warning("Study Vault retrieval failed (continuing): %s", vault_exc)
 
     annotated_messages, arith_flagged = maybe_annotate_arithmetic(

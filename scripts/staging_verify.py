@@ -103,7 +103,14 @@ def check_api_and_security_headers(
                     bad_reasons.append(f"HTTP {resp.status_code}")
                 if not csp:
                     bad_reasons.append("missing Content-Security-Policy")
-                if "fonts.googleapis.com" in csp or "fonts.gstatic.com" in csp:
+                from urllib.parse import urlparse
+
+                _forbidden_hosts = {"fonts.googleapis.com", "fonts.gstatic.com"}
+                _csp_hosts = {
+                    (urlparse(tok).hostname or tok.rstrip(";")).lower()
+                    for tok in csp.split()
+                }
+                if _csp_hosts & _forbidden_hosts:
                     bad_reasons.append("external Google Fonts in CSP")
                 if "'unsafe-inline'" in csp:
                     bad_reasons.append("'unsafe-inline' in CSP")
@@ -185,7 +192,9 @@ def check_coppa_compliance_env() -> CheckResult:
     admin_email = os.getenv("ADMIN_EMAIL", "").strip()
     issues: List[str] = []
     if not privacy_url or not privacy_url.startswith(("https://", "http://")):
-        issues.append("PRIVACY_POLICY_URL missing or not http(s):// (COPPA 312.4(c)(1)(iv))")
+        issues.append(
+            "PRIVACY_POLICY_URL missing or not http(s):// (COPPA 312.4(c)(1)(iv))"
+        )
     if not admin_email or "@" not in admin_email:
         issues.append("ADMIN_EMAIL missing or invalid")
     return CheckResult(

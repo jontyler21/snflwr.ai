@@ -271,7 +271,9 @@ def _parse_frontmatter(raw: str) -> Tuple[Dict[str, Any], str]:
         if not stripped or stripped.startswith("#"):
             continue
         if stripped.startswith("- ") and current_list_key:
-            meta.setdefault(current_list_key, []).append(stripped[2:].strip().strip("\"'"))
+            meta.setdefault(current_list_key, []).append(
+                stripped[2:].strip().strip("\"'")
+            )
             continue
         if ":" in stripped:
             key, val = stripped.split(":", 1)
@@ -282,9 +284,7 @@ def _parse_frontmatter(raw: str) -> Tuple[Dict[str, Any], str]:
                 current_list_key = key
             elif val.startswith("[") and val.endswith("]"):
                 items = [
-                    x.strip().strip("\"'")
-                    for x in val[1:-1].split(",")
-                    if x.strip()
+                    x.strip().strip("\"'") for x in val[1:-1].split(",") if x.strip()
                 ]
                 meta[key] = items
                 current_list_key = None
@@ -305,9 +305,7 @@ def _render_markdown(
     safe_title = title.replace("\n", " ").replace('"', "'").strip()
     safe_subject = _slugify(subject, fallback="general")
     clean_tags = [
-        _slugify(t, fallback="")
-        for t in tags
-        if isinstance(t, str) and t.strip()
+        _slugify(t, fallback="") for t in tags if isinstance(t, str) and t.strip()
     ]
     clean_tags = [t for t in dict.fromkeys(clean_tags) if t][:12]
 
@@ -395,9 +393,7 @@ def _get_vault_pattern_matcher():
 
 def _tokenize(text: str) -> List[str]:
     return [
-        tok
-        for tok in _TOKEN_RE.findall((text or "").lower())
-        if tok not in _STOPWORDS
+        tok for tok in _TOKEN_RE.findall((text or "").lower()) if tok not in _STOPWORDS
     ]
 
 
@@ -448,7 +444,9 @@ class StudyVault:
             pdir.mkdir(parents=True, exist_ok=True)
         return pdir
 
-    def _note_path(self, profile_id: str, note_id: str, *, create: bool = False) -> Path:
+    def _note_path(
+        self, profile_id: str, note_id: str, *, create: bool = False
+    ) -> Path:
         pdir = self._profile_dir(profile_id, create=create)
         safe_slug = _slugify(note_id, fallback="note")
         path = (pdir / f"{safe_slug}.md").resolve()
@@ -571,7 +569,13 @@ class StudyVault:
             return 0
         count = sum(1 for _ in pdir.rglob("*.md"))
         shutil.rmtree(pdir, ignore_errors=True)
-        logger.info("Wiped Study Vault for profile %s (%d notes removed)", profile_id, count)
+        from utils.logger import sanitize_log_value
+
+        logger.info(
+            "Wiped Study Vault for profile %s (%d notes removed)",
+            sanitize_log_value(profile_id),
+            count,
+        )
         return count
 
     def retrieve_context(
@@ -616,7 +620,9 @@ class StudyVault:
                 if not doc_toks:
                     continue
                 tf = Counter(doc_toks)
-                title_toks = set(_tokenize(f"{note.title} {note.subject} {' '.join(note.tags)}"))
+                title_toks = set(
+                    _tokenize(f"{note.title} {note.subject} {' '.join(note.tags)}")
+                )
                 score = 0.0
                 for qt in q_set:
                     # Exact or prefix stem match (e.g. "fraction" <-> "fractions")
@@ -629,7 +635,8 @@ class StudyVault:
                         idf = math.log(1.0 + (num_docs + 1.0) / (df.get(qt, 0) + 1.0))
                         score += (1.0 + math.log(matched_tf)) * idf
                         if qt in title_toks or any(
-                            len(qt) >= 4 and (t.startswith(qt[:5]) or qt.startswith(t[:5]))
+                            len(qt) >= 4
+                            and (t.startswith(qt[:5]) or qt.startswith(t[:5]))
                             for t in title_toks
                         ):
                             score += 1.5 * idf
@@ -640,13 +647,21 @@ class StudyVault:
                 return []
 
             scored.sort(key=lambda pair: (pair[0], pair[1].updated_at), reverse=True)
-            k = max_notes if max_notes is not None else int(
-                os.getenv("VAULT_MAX_NOTES", str(system_config.VAULT_MAX_NOTES))
+            k = (
+                max_notes
+                if max_notes is not None
+                else int(
+                    os.getenv("VAULT_MAX_NOTES", str(system_config.VAULT_MAX_NOTES))
+                )
             )
-            budget = max_chars if max_chars is not None else int(
-                os.getenv(
-                    "VAULT_MAX_CONTEXT_CHARS",
-                    str(system_config.VAULT_MAX_CONTEXT_CHARS),
+            budget = (
+                max_chars
+                if max_chars is not None
+                else int(
+                    os.getenv(
+                        "VAULT_MAX_CONTEXT_CHARS",
+                        str(system_config.VAULT_MAX_CONTEXT_CHARS),
+                    )
                 )
             )
             hits: List[VaultSearchHit] = []
@@ -662,10 +677,14 @@ class StudyVault:
                     if len(compact) <= remaining
                     else compact[: max(40, remaining - 1)].rstrip() + "…"
                 )
-                hits.append(VaultSearchHit(note=note, score=round(score, 3), excerpt=excerpt))
+                hits.append(
+                    VaultSearchHit(note=note, score=round(score, 3), excerpt=excerpt)
+                )
                 used_chars += len(excerpt) + len(note.title) + 20
             return hits
-        except Exception as exc:  # fail-safe: working memory outage must never break tutoring
+        except (
+            Exception
+        ) as exc:  # fail-safe: working memory outage must never break tutoring
             logger.warning("Study Vault retrieval skipped due to error: %s", exc)
             return []
 
@@ -689,7 +708,11 @@ class StudyVault:
         note_count = 0
         if root.exists():
             for child in root.iterdir():
-                if child.is_dir() and not child.name.startswith(".") and not child.name.startswith("_"):
+                if (
+                    child.is_dir()
+                    and not child.name.startswith(".")
+                    and not child.name.startswith("_")
+                ):
                     profile_count += 1
                     note_count += sum(
                         1
@@ -761,9 +784,7 @@ def maybe_prepend_vault_context(
 # Spaced-Repetition Flashcard & Anki (.tsv / .apkg) Export (zero dependencies)
 # =============================================================================
 
-_QA_PAIR_RE = re.compile(
-    r"(?ms)^Q:\s*(.+?)\nA:\s*(.+?)(?=\nQ:|\n##|\Z)"
-)
+_QA_PAIR_RE = re.compile(r"(?ms)^Q:\s*(.+?)\nA:\s*(.+?)(?=\nQ:|\n##|\Z)")
 _DOUBLE_COLON_RE = re.compile(r"^(?P<front>[^:\n]{2,140}?)\s*::\s*(?P<back>.+)$")
 _HEADING_RE = re.compile(r"^#{2,3}\s+(.+?)\s*$")
 
@@ -800,10 +821,7 @@ def extract_flashcards_from_note(note: VaultNote) -> List[StudyFlashcard]:
         return []
 
     base_tags = tuple(
-        dict.fromkeys(
-            [f"snflwr::{note.subject}"]
-            + [t for t in note.tags if t]
-        )
+        dict.fromkeys([f"snflwr::{note.subject}"] + [t for t in note.tags if t])
     )
     cards: List[StudyFlashcard] = []
     body = note.content.strip()
@@ -815,7 +833,11 @@ def extract_flashcards_from_note(note: VaultNote) -> List[StudyFlashcard]:
         if q and a:
             cards.append(
                 StudyFlashcard(
-                    front=q, back=a, tags=base_tags, note_id=note.note_id, subject=note.subject
+                    front=q,
+                    back=a,
+                    tags=base_tags,
+                    note_id=note.note_id,
+                    subject=note.subject,
                 )
             )
     if cards:
@@ -952,8 +974,22 @@ def export_flashcards_apkg(
                 }
             ],
             "flds": [
-                {"name": "Front", "ord": 0, "sticky": False, "rtl": False, "font": "Arial", "size": 20},
-                {"name": "Back", "ord": 1, "sticky": False, "rtl": False, "font": "Arial", "size": 20},
+                {
+                    "name": "Front",
+                    "ord": 0,
+                    "sticky": False,
+                    "rtl": False,
+                    "font": "Arial",
+                    "size": 20,
+                },
+                {
+                    "name": "Back",
+                    "ord": 1,
+                    "sticky": False,
+                    "rtl": False,
+                    "font": "Arial",
+                    "size": 20,
+                },
             ],
             "css": ".card { font-family: system-ui, sans-serif; font-size: 20px; text-align: center; color: #1e293b; background-color: #ffffff; }",
             "latexPre": "",
@@ -962,7 +998,17 @@ def export_flashcards_apkg(
         }
     }
     decks = {
-        "1": {"id": 1, "name": "Default", "mod": now_sec, "usn": 0, "desc": "", "dyn": 0, "conf": 1, "extendRev": 50, "extendNew": 10},
+        "1": {
+            "id": 1,
+            "name": "Default",
+            "mod": now_sec,
+            "usn": 0,
+            "desc": "",
+            "dyn": 0,
+            "conf": 1,
+            "extendRev": 50,
+            "extendNew": 10,
+        },
         str(deck_id): {
             "id": deck_id,
             "name": deck_name,
@@ -985,9 +1031,29 @@ def export_flashcards_apkg(
             "autoplay": True,
             "timer": 0,
             "replayq": True,
-            "new": {"bury": True, "delays": [1, 10], "initialFactor": 2500, "ints": [1, 4, 7], "order": 1, "perDay": 20},
-            "rev": {"bury": True, "ease4": 1.3, "fuzz": 0.05, "ivlFct": 1, "maxIvl": 36500, "perDay": 100},
-            "lapse": {"delays": [10], "leechAction": 0, "leechFails": 8, "minInt": 1, "mult": 0},
+            "new": {
+                "bury": True,
+                "delays": [1, 10],
+                "initialFactor": 2500,
+                "ints": [1, 4, 7],
+                "order": 1,
+                "perDay": 20,
+            },
+            "rev": {
+                "bury": True,
+                "ease4": 1.3,
+                "fuzz": 0.05,
+                "ivlFct": 1,
+                "maxIvl": 36500,
+                "perDay": 100,
+            },
+            "lapse": {
+                "delays": [10],
+                "leechAction": 0,
+                "leechFails": 8,
+                "minInt": 1,
+                "mult": 0,
+            },
         }
     }
 
@@ -997,8 +1063,7 @@ def export_flashcards_apkg(
     try:
         conn = sqlite3.connect(str(db_path))
         cur = conn.cursor()
-        cur.executescript(
-            """
+        cur.executescript("""
             CREATE TABLE col (
                 id integer primary key, crt integer not null, mod integer not null,
                 scm integer not null, ver integer not null, dty integer not null,
@@ -1028,8 +1093,7 @@ def export_flashcards_apkg(
             CREATE TABLE graves (
                 usn integer not null, oid integer not null, type integer not null
             );
-            """
-        )
+            """)
         cur.execute(
             "INSERT INTO col VALUES (1, ?, ?, ?, 11, 0, 0, 0, ?, ?, ?, ?, '{}')",
             (
@@ -1050,7 +1114,12 @@ def export_flashcards_apkg(
                 f"{card.note_id}:{card.front}:{idx}".encode("utf-8")
             ).hexdigest()[:10]
             flds = f"{card.front}\x1f{card.back}"
-            csum = int(hashlib.sha1(card.front.encode("utf-8")).hexdigest()[:8], 16)
+            csum = int(
+                hashlib.sha1(
+                    card.front.encode("utf-8"), usedforsecurity=False
+                ).hexdigest()[:8],
+                16,
+            )
             tags_str = f" {' '.join(card.tags)} " if card.tags else ""
             cur.execute(
                 "INSERT INTO notes VALUES (?, ?, ?, ?, -1, ?, ?, ?, ?, 0, '')",
@@ -1071,4 +1140,3 @@ def export_flashcards_apkg(
         return buf.getvalue()
     finally:
         db_path.unlink(missing_ok=True)
-

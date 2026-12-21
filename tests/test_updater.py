@@ -44,7 +44,9 @@ def _make_fake_repo(tmp_path: Path) -> Path:
 
 
 def _fake_http_get(url: str, _timeout: float = 8.0):
-    if "api.github.com" in url:
+    from urllib.parse import urlparse
+
+    if urlparse(url).hostname == "api.github.com":
         return 200, {
             "tag_name": "v1.3.0",
             "html_url": "https://github.com/jontyler21/snflwr.ai/releases/tag/v1.3.0",

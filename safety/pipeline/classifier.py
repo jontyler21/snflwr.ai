@@ -460,7 +460,10 @@ class _SemanticClassifier:
             criteria_key = (raw_criteria or "k12_byoc").strip().lower()
             criteria_label = (
                 criteria_key
-                if (len(criteria_key) <= 32 and not any(ch.isspace() for ch in criteria_key))
+                if (
+                    len(criteria_key) <= 32
+                    and not any(ch.isspace() for ch in criteria_key)
+                )
                 else "custom"
             )
             category = self._GRANITE_CRITERIA_CATEGORY.get(
@@ -474,9 +477,7 @@ class _SemanticClassifier:
                 keywords=("granite_guardian", criteria_label),
             )
 
-        logger.error(
-            "Failed to parse Granite Guardian response (raw=%s)", raw[:200]
-        )
+        logger.error("Failed to parse Granite Guardian response (raw=%s)", raw[:200])
         return _block(
             Severity.MAJOR,
             Category.CLASSIFIER_ERROR,

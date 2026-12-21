@@ -87,7 +87,12 @@ CATALOG: Dict[str, ZimPack] = {
 }
 
 BUNDLES: Dict[str, tuple[str, ...]] = {
-    "starter": ("simple_wiki", "phet_science", "gutenberg_classics", "wiktionary_simple"),
+    "starter": (
+        "simple_wiki",
+        "phet_science",
+        "gutenberg_classics",
+        "wiktionary_simple",
+    ),
     "full": tuple(CATALOG.keys()),
 }
 
@@ -142,7 +147,9 @@ def download_file(url: str, dest_dir: Path, *, timeout: int = 60) -> Path:
     if not target.is_relative_to(dest_dir.resolve()):
         raise ValueError("Path traversal rejected")
     if target.exists() and target.stat().st_size > 0:
-        print(f"  [skip] {filename} already exists ({target.stat().st_size // (1024*1024)} MB)")
+        print(
+            f"  [skip] {filename} already exists ({target.stat().st_size // (1024*1024)} MB)"
+        )
         return target
 
     part = target.with_suffix(".zim.part")
@@ -188,8 +195,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         description="Download curated K-12 offline reference .zim packs for snflwr.ai (Kiwix-Serve)"
     )
-    ap.add_argument("--list", action="store_true", help="List available curated K-12 packs")
-    ap.add_argument("--status", action="store_true", help="Show installed .zim archives")
+    ap.add_argument(
+        "--list", action="store_true", help="List available curated K-12 packs"
+    )
+    ap.add_argument(
+        "--status", action="store_true", help="Show installed .zim archives"
+    )
     ap.add_argument(
         "--pack",
         default=None,

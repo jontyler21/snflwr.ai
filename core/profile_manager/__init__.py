@@ -399,7 +399,9 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
 
                 study_vault.wipe_profile_vault(profile_id)
             except Exception as vault_exc:
-                logger.warning("Study Vault cleanup failed on profile delete: %s", vault_exc)
+                logger.warning(
+                    "Study Vault cleanup failed on profile delete: %s", vault_exc
+                )
             return True
         except DB_ERRORS as e:
             raise ProfileError(f"Failed to delete profile: {e}")

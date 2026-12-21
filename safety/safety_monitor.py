@@ -582,9 +582,7 @@ class SafetyMonitor:
                     raw_name = row0[0] if len(row0) > 0 else None
                     enc_name = row0[1] if len(row0) > 1 else None
                 if raw_name is not None or enc_name is not None:
-                    return (
-                        field_crypto.decrypt_name(enc_name, raw_name) or "Your Child"
-                    )
+                    return field_crypto.decrypt_name(enc_name, raw_name) or "Your Child"
 
             return "Your Child"
 
@@ -954,8 +952,8 @@ class SafetyMonitor:
                         "UPDATE safety_incidents SET resolved = TRUE, "
                         "resolution_notes = COALESCE(NULLIF(resolution_notes, ''), 'Acknowledged with paired alert') "
                         "WHERE profile_id = ? AND (resolved IS NULL OR resolved = FALSE) "
-                        "AND metadata LIKE '%\"paired_with_disclosure\": true%'",
-                        (profile_id,),
+                        "AND metadata LIKE ?",
+                        (profile_id, '%"paired_with_disclosure": true%'),
                     )
             logger.info(f"Persisted alert acknowledged: {sanitize_log_value(target)!r}")
             return True

@@ -360,5 +360,9 @@ def test_acknowledge_alert_resolves_linked_and_paired_incidents() -> None:
     sqls = [call.args[0] for call in mon.db.execute_write.call_args_list]
     assert any("UPDATE parent_alerts SET acknowledged = TRUE" in s for s in sqls)
     assert any("WHERE incident_id = ?" in s for s in sqls)
-    assert any("paired_with_disclosure" in s for s in sqls)
+    assert any(
+        "metadata LIKE ?" in call.args[0]
+        and any("paired_with_disclosure" in str(p) for p in call.args[1])
+        for call in mon.db.execute_write.call_args_list
+    )
 

@@ -108,7 +108,9 @@ def maybe_prepend_age_range(
         return None, False
 
     content = last.get("content", "")
-    if not isinstance(content, str) or content.lstrip().startswith("[Student age range:"):
+    if not isinstance(content, str) or content.lstrip().startswith(
+        "[Student age range:"
+    ):
         return None, False
 
     annotated = messages[:-1] + [

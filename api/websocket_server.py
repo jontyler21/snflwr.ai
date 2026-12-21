@@ -556,9 +556,7 @@ async def handle_websocket_message(websocket: WebSocket, data: Dict[str, Any]):
                 )
                 if rows:
                     row0 = rows[0]
-                    owner_id = (
-                        row0["parent_id"] if isinstance(row0, dict) else row0[0]
-                    )
+                    owner_id = row0["parent_id"] if isinstance(row0, dict) else row0[0]
                     authorized = owner_id == conn_parent_id
             except Exception as sub_err:
                 logger.warning(f"WebSocket profile ownership check failed: {sub_err}")

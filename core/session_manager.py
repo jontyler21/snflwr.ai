@@ -350,7 +350,7 @@ class SessionManager:
                     total += elapsed
             except (ValueError, TypeError) as e:
                 logger.debug(
-                    f"Could not compute active session elapsed minutes for {profile_id}: {e}"
+                    f"Could not compute active session elapsed minutes for {sanitize_log_value(profile_id)!r}: {e}"
                 )
 
         # Get profile-specific daily time limit
@@ -375,7 +375,7 @@ class SessionManager:
                     daily_limit = profile_limit
         except DB_ERRORS as e:
             logger.debug(
-                f"Failed to get daily time limit for profile {profile_id}, using default: {e}"
+                f"Failed to get daily time limit for profile {sanitize_log_value(profile_id)!r}, using default: {e}"
             )
 
         remaining = daily_limit - total

@@ -35,7 +35,9 @@ def _bool_env(name: str, default: bool) -> bool:
 
 
 def _library_dir() -> Path:
-    configured = os.getenv("LIBRARY_DATA_DIR", "").strip() or system_config.LIBRARY_DATA_DIR
+    configured = (
+        os.getenv("LIBRARY_DATA_DIR", "").strip() or system_config.LIBRARY_DATA_DIR
+    )
     if configured:
         return Path(configured)
     data_dir = os.getenv("SNFLWR_DATA_DIR", "").strip() or str(
@@ -69,7 +71,9 @@ async def get_supplemental_apps_status(
     proxy_url = (os.getenv("PROXY_URL", system_config.PROXY_URL) or "").rstrip("/")
 
     voice_enabled = _bool_env("VOICE_ENABLED", system_config.VOICE_ENABLED)
-    whiteboard_enabled = _bool_env("WHITEBOARD_ENABLED", system_config.WHITEBOARD_ENABLED)
+    whiteboard_enabled = _bool_env(
+        "WHITEBOARD_ENABLED", system_config.WHITEBOARD_ENABLED
+    )
     library_enabled = _bool_env("LIBRARY_ENABLED", system_config.LIBRARY_ENABLED)
     uptime_enabled = _bool_env("UPTIME_ENABLED", system_config.UPTIME_ENABLED)
     search_enabled = _bool_env("SEARCH_ENABLED", system_config.SEARCH_ENABLED)
@@ -142,8 +146,12 @@ async def get_supplemental_apps_status(
             "description": "CPU-only local Speech-to-Text (faster-whisper) and Read-Aloud TTS (Kokoro/Piper) for K-5 early readers and accessibility.",
             "compliance": "COPPA local-only audio (zero voiceprints leave LAN; 0 VRAM used)",
             "details": {
-                "stt_model": os.getenv("VOICE_STT_MODEL", system_config.VOICE_STT_MODEL),
-                "tts_model": os.getenv("VOICE_TTS_MODEL", system_config.VOICE_TTS_MODEL),
+                "stt_model": os.getenv(
+                    "VOICE_STT_MODEL", system_config.VOICE_STT_MODEL
+                ),
+                "tts_model": os.getenv(
+                    "VOICE_TTS_MODEL", system_config.VOICE_TTS_MODEL
+                ),
             },
         },
         {
@@ -178,7 +186,11 @@ async def get_supplemental_apps_status(
             "license": "MIT",
             "tier": "tier2",
             "enabled": uptime_enabled,
-            "url": os.getenv("UPTIME_URL", system_config.UPTIME_URL) if uptime_enabled else None,
+            "url": (
+                os.getenv("UPTIME_URL", system_config.UPTIME_URL)
+                if uptime_enabled
+                else None
+            ),
             "description": "Self-hosted status dashboard and push-heartbeat alerting for snflwr-api, Ollama, and backup-cron.",
             "compliance": "Loopback-only admin UI; isolated from Ollama backend network",
             "details": {},
@@ -189,7 +201,11 @@ async def get_supplemental_apps_status(
             "license": "AGPL-3.0",
             "tier": "tier2",
             "enabled": search_enabled,
-            "url": os.getenv("SEARCH_URL", system_config.SEARCH_URL) if search_enabled else None,
+            "url": (
+                os.getenv("SEARCH_URL", system_config.SEARCH_URL)
+                if search_enabled
+                else None
+            ),
             "description": "Optional live reference search strictly restricted to SafeSearch=2 and vetted educational domains (.edu, Khan Academy, NASA, Britannica, Wikipedia, OpenStax).",
             "compliance": "Default OFF (--profile search); non-allowlisted domains dropped",
             "details": {"safe_search": 2, "allowlist_enforced": True},

@@ -217,7 +217,7 @@ class _SharedSlots:
                 if dead_ids:
                     placeholders = ",".join("?" for _ in dead_ids)
                     con.execute(
-                        f"DELETE FROM inflight WHERE id IN ({placeholders})",
+                        f"DELETE FROM inflight WHERE id IN ({placeholders})",  # nosec B608
                         dead_ids,
                     )
                     logger.warning(

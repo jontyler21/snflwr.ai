@@ -478,7 +478,10 @@ def _first_checkpoint_ready(text: str) -> bool:
         leading_scaffolding_len,
     )
 
-    if has_unclosed_reasoning_prefix(text) and len(text) < _REASONING_HOLDBACK_MAX_CHARS:
+    if (
+        has_unclosed_reasoning_prefix(text)
+        and len(text) < _REASONING_HOLDBACK_MAX_CHARS
+    ):
         return False
     cut = leading_scaffolding_len(text)
     visible = text[cut:] if cut else text
