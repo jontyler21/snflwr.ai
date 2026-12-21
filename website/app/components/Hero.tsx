@@ -5,10 +5,10 @@ import { motion, useReducedMotion } from 'framer-motion'
 import SunflowerSprout from './SunflowerSprout'
 
 const stats = [
-  { num: '4,750+', label: 'Tests' },
+  { num: '5,650+', label: 'Automated Tests' },
   { num: '85%+', label: 'Coverage' },
-  { num: '5-stage', label: 'Safety pipeline' },
-  { num: '100%', label: 'Offline capable' },
+  { num: '5-stage', label: 'Safety Pipeline' },
+  { num: '100%', label: 'Offline Capable' },
 ]
 
 export default function Hero() {
@@ -61,9 +61,8 @@ export default function Hero() {
         {/* Headline */}
         <motion.h1
           id="hero-headline"
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 20 }}
+          initial={false}
           animate={{ opacity: 1, y: 0 }}
-          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.6, delay: 0.2 }}
           className="text-5xl md:text-7xl lg:text-8xl font-black tracking-tighter leading-[1.05] mb-8"
         >
           Safe AI for every
@@ -77,35 +76,31 @@ export default function Hero() {
 
         {/* Tagline */}
         <motion.p
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
+          initial={false}
           animate={{ opacity: 1, y: 0 }}
-          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.5, delay: 0.35 }}
-          className="text-xl md:text-2xl lg:text-3xl text-white/75 font-medium italic mb-6"
+          className="text-xl md:text-2xl lg:text-3xl text-white/80 font-medium italic mb-6"
         >
           Your child talks to AI. You control what it says back.
         </motion.p>
 
         {/* Sub-description */}
         <motion.p
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+          initial={false}
           animate={{ opacity: 1, y: 0 }}
-          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.5, delay: 0.45 }}
-          className="text-base md:text-lg text-white/70 leading-relaxed max-w-4xl mx-auto mb-6"
+          className="text-base md:text-lg text-white/75 leading-relaxed max-w-4xl mx-auto mb-6"
         >
-          snflwr.ai wraps Open WebUI with a FastAPI backend enforcing multi-layer content
-          filtering, parental oversight, and encrypted data storage. Every message passes
-          through a{' '}
-          <strong className="text-white font-semibold">5-stage safety pipeline</strong>{' '}
-          that cannot be bypassed from the frontend. Runs entirely on your hardware —
-          no cloud accounts, no data leaving your network.
+          snflwr.ai wraps Open WebUI with a FastAPI backend enforcing a{' '}
+          <strong className="text-white font-semibold">fail-closed 5-stage safety pipeline</strong>{' '}
+          (Gemma 4 + Llama Guard 3 / IBM Granite Guardian), an encrypted Study Vault,
+          sandboxed student tools, and real-time parental oversight. Runs entirely on
+          your hardware — no cloud accounts, no data leaving your network.
         </motion.p>
 
         {/* CTAs */}
         <motion.div
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+          initial={false}
           animate={{ opacity: 1, y: 0 }}
-          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.5, delay: 0.55 }}
-          className="flex flex-col sm:flex-row gap-6 justify-center mt-10 mb-32"
+          className="flex flex-col sm:flex-row gap-6 justify-center mt-10 mb-24"
         >
           <div
             className="relative inline-flex self-center"
@@ -141,18 +136,22 @@ export default function Hero() {
 
         {/* Stats bar */}
         <motion.div
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
+          initial={false}
           animate={{ opacity: 1, y: 0 }}
-          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.5, delay: 0.7 }}
           role="list"
           aria-label="Platform statistics"
-          className="flex flex-wrap justify-center gap-0 divide-x divide-white/10 bg-white/[0.03] border border-white/[0.07] rounded-2xl backdrop-blur-sm overflow-hidden"
+          className="grid grid-cols-2 sm:grid-cols-4 bg-white/[0.03] border border-white/[0.08] rounded-2xl backdrop-blur-sm overflow-hidden"
         >
-          {stats.map((stat) => (
+          {stats.map((stat, i) => (
             <div
               key={stat.label}
               role="listitem"
-              className="flex flex-col items-center justify-center px-8 py-5 flex-1 min-w-[120px]"
+              className={[
+                'flex flex-col items-center justify-center px-6 py-5 border-white/10',
+                i % 2 === 1 ? 'border-l' : '',
+                i >= 2 ? 'border-t sm:border-t-0' : '',
+                i > 0 ? 'sm:border-l' : '',
+              ].join(' ')}
             >
               <span className="text-2xl font-extrabold text-white tracking-tight">
                 {stat.num}

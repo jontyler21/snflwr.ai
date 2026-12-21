@@ -10,8 +10,8 @@ export default function CTA() {
 
   return (
     <section
-      id="safety"
-      className="relative py-32 overflow-hidden"
+      id="get-started"
+      className="relative py-32 overflow-hidden scroll-mt-16"
       aria-labelledby="cta-heading"
     >
       {/* Background glows */}
@@ -26,11 +26,7 @@ export default function CTA() {
       />
 
       <div className="relative z-10 max-w-4xl mx-auto px-6 sm:px-8 lg:px-12 text-center">
-        <motion.div
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 24, scale: 0.97 }}
-          whileInView={{ opacity: 1, y: 0, scale: 1 }}
-          viewport={{ once: true }}
-          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.6, ease: 'easeOut' }}
+        <div
           className="relative p-px rounded-3xl"
           style={{
             background: 'linear-gradient(135deg, rgba(251,191,36,0.4) 0%, rgba(16,185,129,0.4) 50%, rgba(251,191,36,0.2) 100%)',
@@ -49,46 +45,24 @@ export default function CTA() {
           />
 
           <div className="relative rounded-[calc(1.5rem-1px)] bg-[#0d0d0f] px-10 py-14">
-            <motion.p
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.4, delay: 0.1 }}
-              className="text-xs font-bold uppercase tracking-[0.15em] text-amber-500 mb-5"
-            >
+            <p className="text-xs font-bold uppercase tracking-[0.15em] text-amber-500 mb-5">
               © 2026 snflwr.ai
-            </motion.p>
+            </p>
 
-            <motion.h2
+            <h2
               id="cta-heading"
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.5, delay: 0.15 }}
               className="text-4xl md:text-5xl font-black tracking-tighter text-white mb-5"
             >
               Ready to deploy safe AI?
-            </motion.h2>
+            </h2>
 
-            <motion.p
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.4, delay: 0.25 }}
-              className="text-white/50 mb-10 leading-relaxed"
-            >
-              8 GB RAM recommended · 10 GB free disk · Docker Desktop
-            </motion.p>
+            <p className="text-white/65 mb-10 leading-relaxed">
+              8 GB+ RAM recommended · 10 GB+ free disk · Docker Desktop or Native Launcher
+            </p>
 
-            <motion.div
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.4, delay: 0.35 }}
-              className="flex flex-col sm:flex-row gap-3 justify-center"
-            >
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
               <div
-                className="relative inline-flex"
+                className="relative inline-flex justify-center"
                 onMouseEnter={() => setGhHovered(true)}
                 onMouseLeave={() => setGhHovered(false)}
               >
@@ -112,16 +86,16 @@ export default function CTA() {
                 </a>
               </div>
               <a
-                href="https://jontyler21.github.io/snflwr.ai/"
+                href="https://github.com/jontyler21/snflwr.ai/tree/main/docs"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-full border border-white/15 text-white/80 hover:text-white hover:border-white/30 font-semibold text-sm transition-all duration-200 hover:bg-white/[0.04]"
+                className="inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-full border border-white/15 text-white/85 hover:text-white hover:border-white/30 font-semibold text-sm transition-all duration-200 hover:bg-white/[0.04]"
               >
                 Read the docs
               </a>
-            </motion.div>
+            </div>
           </div>
-        </motion.div>
+        </div>
       </div>
     </section>
   )

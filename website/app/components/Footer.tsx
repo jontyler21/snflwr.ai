@@ -20,12 +20,12 @@ const navLinks: { heading: string; links: { label: string; href: string; externa
       },
       {
         label: 'Documentation',
-        href: 'https://jontyler21.github.io/snflwr.ai/',
+        href: 'https://github.com/jontyler21/snflwr.ai/tree/main/docs',
         external: true,
       },
       {
-        label: 'Discussions',
-        href: 'https://github.com/jontyler21/snflwr.ai/discussions',
+        label: 'Security Policy',
+        href: 'https://github.com/jontyler21/snflwr.ai/blob/main/SECURITY.md',
         external: true,
       },
     ],

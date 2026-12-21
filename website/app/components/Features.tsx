@@ -10,8 +10,8 @@ const features = [
         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
       </svg>
     ),
-    title: 'Runs Offline',
-    desc: 'No cloud, no accounts, no data leaving your network. Deploy on a USB drive for complete physical data control. All AI inference runs locally via Ollama.',
+    title: 'Runs 100% Offline',
+    desc: 'No cloud, no telemetry, no data leaving your network. Local Ollama inference runs US-origin Gemma 4 and Llama Guard 3 or IBM Granite Guardian — even from a USB drive.',
     accent: false,
   },
   {
@@ -22,7 +22,7 @@ const features = [
       </svg>
     ),
     title: 'Fail-Closed Safety',
-    desc: '5-stage content pipeline: input validation, normalization, pattern matching, LLM classification, and age-adaptive rules. If any stage errors, content is blocked — never passed through.',
+    desc: '5-stage content pipeline: input validation, Unicode normalization, pattern matching, neural safety classification, and age-adaptive rules. If any stage errors, content is blocked.',
     accent: true,
   },
   {
@@ -32,8 +32,30 @@ const features = [
         <path d="M3 9h18M9 21V9" />
       </svg>
     ),
-    title: 'Parent Dashboard',
-    desc: 'Real-time monitoring of every conversation. Safety incident alerts, usage analytics, and full chat history review. Know exactly what your child is asking.',
+    title: 'Parent & Admin Dashboards',
+    desc: 'Real-time safety alerts, encrypted conversation transcripts, daily time limits, false-positive review, and one-click release updates from a clean web console.',
+    accent: false,
+  },
+  {
+    icon: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+      </svg>
+    ),
+    title: 'SilverBullet Study Vault',
+    desc: 'Open-source Markdown working memory per child for study notes and revision guides, with COPPA-compliant export/wipe and one-click Anki (.apkg) flashcard exports.',
+    accent: false,
+  },
+  {
+    icon: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <polyline points="16 18 22 12 16 6" />
+        <polyline points="8 6 2 12 8 18" />
+      </svg>
+    ),
+    title: 'Sandboxed Learning Suite',
+    desc: 'Browser-only Pyodide WASM Python sandbox (no host access), Excalidraw whiteboard, Kiwix offline reference library, Speaches local voice, and allowlisted SearXNG search.',
     accent: false,
   },
   {
@@ -46,18 +68,7 @@ const features = [
       </svg>
     ),
     title: 'K-5 through 12th Grade',
-    desc: 'Age-adaptive filtering per child profile. Content rules tighten for younger students and relax appropriately for older ones — calibrated, not one-size-fits-all.',
-    accent: false,
-  },
-  {
-    icon: (
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="2" y="3" width="20" height="14" rx="2" />
-        <path d="M8 21h8M12 17v4" />
-      </svg>
-    ),
-    title: 'Enterprise Ready',
-    desc: 'PostgreSQL, Redis, Celery, Prometheus/Grafana, horizontal scaling, and COPPA/FERPA audit trails. Built for school districts and enterprises, not just home deployments.',
+    desc: 'Age-adaptive rules per child profile with Socratic tutoring scaffolds and anti-sycophancy checks — calibrated for every grade band, never one-size-fits-all.',
     accent: false,
   },
   {
@@ -68,7 +79,29 @@ const features = [
       </svg>
     ),
     title: 'Encrypted Everything',
-    desc: 'AES-256 at rest via SQLCipher, TLS 1.3 in transit, Argon2id password hashing. PII is never stored in plaintext. COPPA, FERPA, and GDPR endpoints included.',
+    desc: 'AES-256 at rest via SQLCipher, automatic HTTPS via Caddy, and Argon2id password hashing. PII is never stored in plaintext. COPPA, FERPA, and GDPR endpoints built in.',
+    accent: false,
+  },
+  {
+    icon: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="2" y="3" width="20" height="14" rx="2" />
+        <path d="M8 21h8M12 17v4" />
+      </svg>
+    ),
+    title: 'Enterprise & District Ready',
+    desc: 'PostgreSQL, Redis Sentinel, Celery, Prometheus/Grafana, Uptime Kuma monitoring, horizontal scaling, and tamper-evident audit trails for school districts.',
+    accent: false,
+  },
+  {
+    icon: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" />
+        <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+      </svg>
+    ),
+    title: 'Zero Bypass Surface',
+    desc: 'Every student request and model reply flows through the backend FastAPI safety proxy. No prompt trick, browser DevTools edit, or frontend tweak can sidestep filtering.',
     accent: false,
   },
 ]
@@ -80,7 +113,7 @@ const cardVariants: Variants = {
     y: 0,
     scale: 1,
     filter: 'blur(0px)',
-    transition: { duration: 0.5, delay: i * 0.08, ease: [0.25, 0.1, 0.25, 1] },
+    transition: { duration: 0.5, delay: i * 0.06, ease: [0.25, 0.1, 0.25, 1] },
   }),
 }
 
@@ -92,7 +125,7 @@ export default function Features() {
   return (
     <section
       id="features"
-      className="relative py-32 overflow-hidden"
+      className="relative py-32 overflow-hidden scroll-mt-16"
       aria-labelledby="features-heading"
     >
       {/* Subtle background glow */}
@@ -108,35 +141,19 @@ export default function Features() {
       <div className="relative z-10 max-w-6xl mx-auto px-6 sm:px-8 lg:px-12 xl:px-16">
         {/* Section header */}
         <div className="text-center mb-16 max-w-2xl mx-auto">
-          <motion.p
-            initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.4 }}
-            className="text-xs font-bold uppercase tracking-[0.15em] text-amber-500 mb-4"
-          >
+          <p className="text-xs font-bold uppercase tracking-[0.15em] text-amber-500 mb-4">
             Why snflwr.ai?
-          </motion.p>
-          <motion.h2
+          </p>
+          <h2
             id="features-heading"
-            initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.5, delay: 0.1 }}
             className="text-4xl md:text-5xl font-black tracking-tight text-white mb-5"
           >
             Everything you need for safe AI in K-12
-          </motion.h2>
-          <motion.p
-            initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.4, delay: 0.2 }}
-            className="text-white/50 leading-relaxed"
-          >
+          </h2>
+          <p className="text-white/65 leading-relaxed">
             Designed for educators, parents, and school districts who need real
             safety guarantees — not just content policies that can be edited in a browser.
-          </motion.p>
+          </p>
         </div>
 
         {/* Grid */}
@@ -149,8 +166,8 @@ export default function Features() {
             <motion.li
               key={f.title}
               custom={i}
-              initial={prefersReducedMotion ? false : 'hidden'}
-              animate={prefersReducedMotion ? 'visible' : (inView ? 'visible' : 'hidden')}
+              initial={false}
+              animate={inView || prefersReducedMotion ? 'visible' : 'visible'}
               variants={cardVariants}
               whileHover={prefersReducedMotion ? {} : { y: -4, scale: 1.01 }}
               transition={{ type: 'spring', stiffness: 300, damping: 20 }}
@@ -158,7 +175,7 @@ export default function Features() {
                 'group relative p-7 rounded-2xl border transition-colors duration-300 cursor-default',
                 f.accent
                   ? 'border-amber-500/30 bg-gradient-to-br from-amber-500/10 to-emerald-500/5'
-                  : 'border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/[0.12]',
+                  : 'border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/[0.14]',
               ].join(' ')}
             >
               {/* Glow on hover for accent card */}
@@ -178,7 +195,7 @@ export default function Features() {
                   'w-11 h-11 rounded-xl flex items-center justify-center mb-5',
                   f.accent
                     ? 'bg-amber-500/20 text-amber-400'
-                    : 'bg-white/[0.06] text-white/60 group-hover:text-white/80 transition-colors',
+                    : 'bg-white/[0.06] text-white/70 group-hover:text-white/90 transition-colors',
                 ].join(' ')}
                 aria-hidden="true"
               >
@@ -188,7 +205,7 @@ export default function Features() {
               <h3 className="text-base font-bold text-white mb-2 tracking-tight">
                 {f.title}
               </h3>
-              <p className="text-sm text-white/50 leading-relaxed">{f.desc}</p>
+              <p className="text-sm text-white/65 leading-relaxed">{f.desc}</p>
             </motion.li>
           ))}
         </ul>

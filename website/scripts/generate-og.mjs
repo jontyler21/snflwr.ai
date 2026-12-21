@@ -1,104 +1,25 @@
-import satori from 'satori';
-import sharp from 'sharp';
-import { readFileSync } from 'fs';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
+import { execFileSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const fontsDir = join(__dirname, '../node_modules/@fontsource/inter/files');
+const svgPath = join(__dirname, '../public/og-image.svg');
+const pngPath = join(__dirname, '../public/og-image.png');
 
-const interSemiBold = readFileSync(join(fontsDir, 'inter-latin-600-normal.woff'));
-const interBold = readFileSync(join(fontsDir, 'inter-latin-700-normal.woff'));
-const interExtraBold = readFileSync(join(fontsDir, 'inter-latin-800-normal.woff'));
+const chrome = process.env.CHROME_BIN || 'google-chrome';
 
-const svg = await satori(
-  {
-    type: 'div',
-    props: {
-      style: {
-        width: '100%',
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: '#111827',
-        fontFamily: 'Inter',
-      },
-      children: [
-        // Sunflower
-        {
-          type: 'div',
-          props: {
-            style: { fontSize: 72, marginBottom: 24 },
-            children: '🌻',
-          },
-        },
-        // Brand name
-        {
-          type: 'div',
-          props: {
-            style: {
-              fontSize: 80,
-              fontWeight: 800,
-              color: '#FFFFFF',
-              letterSpacing: '-2px',
-            },
-            children: 'snflwr.ai',
-          },
-        },
-        // Tagline
-        {
-          type: 'div',
-          props: {
-            style: {
-              fontSize: 36,
-              fontWeight: 600,
-              color: '#F59E0B',
-              marginTop: 16,
-            },
-            children: 'Safe AI for K-12',
-          },
-        },
-        // Subtitle
-        {
-          type: 'div',
-          props: {
-            style: {
-              fontSize: 22,
-              color: '#9CA3AF',
-              marginTop: 20,
-            },
-            children: 'Your child talks to AI. You control what it says back.',
-          },
-        },
-        // Accent line
-        {
-          type: 'div',
-          props: {
-            style: {
-              width: 200,
-              height: 3,
-              background: '#F59E0B',
-              opacity: 0.5,
-              borderRadius: 2,
-              marginTop: 40,
-            },
-          },
-        },
-      ],
-    },
-  },
-  {
-    width: 1200,
-    height: 630,
-    fonts: [
-      { name: 'Inter', data: interSemiBold, weight: 600 },
-      { name: 'Inter', data: interBold, weight: 700 },
-      { name: 'Inter', data: interExtraBold, weight: 800 },
-    ],
-  }
+execFileSync(
+  chrome,
+  [
+    '--headless=new',
+    '--disable-gpu',
+    '--no-sandbox',
+    '--hide-scrollbars',
+    '--window-size=1200,630',
+    `--screenshot=${pngPath}`,
+    `file://${svgPath}`,
+  ],
+  { stdio: 'inherit' },
 );
 
-await sharp(Buffer.from(svg)).png().toFile('public/og-image.png');
-console.log('Generated public/og-image.png (1200x630)');
+console.log(`Generated ${pngPath} (1200x630) from ${svgPath}`);

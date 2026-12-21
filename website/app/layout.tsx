@@ -11,7 +11,7 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: 'snflwr.ai — K-12 Safe AI Learning Platform',
   description:
-    'Your child talks to AI. You control what it says back. snflwr.ai wraps Open WebUI with a 5-stage safety pipeline, parental dashboard, and fully offline deployment. No cloud, no accounts.',
+    'Your child talks to AI. You control what it says back. snflwr.ai wraps Open WebUI with a fail-closed 5-stage safety pipeline, encrypted Study Vault, sandboxed student tools, and parental oversight — 100% offline on your hardware.',
   keywords: [
     'K-12 AI',
     'safe AI for kids',
@@ -19,13 +19,17 @@ export const metadata: Metadata = {
     'parental controls AI',
     'offline AI',
     'child safe AI',
+    'COPPA FERPA AI',
     'snflwr.ai',
   ],
   authors: [{ name: 'snflwr.ai' }],
+  alternates: {
+    canonical: '/',
+  },
   openGraph: {
     title: 'snflwr.ai — Safe AI for K-12',
     description:
-      'Your child talks to AI. You control what it says back. Runs entirely on your hardware — no cloud, no data leaving your network.',
+      'Your child talks to AI. You control what it says back. Local Gemma 4 + Llama Guard 3 safety pipeline, encrypted Study Vault, and sandboxed student tools — zero cloud accounts.',
     url: 'https://snflwr.ai',
     siteName: 'snflwr.ai',
     images: [
@@ -83,10 +87,10 @@ export default function RootLayout({
               name: 'snflwr.ai',
               url: 'https://snflwr.ai',
               description:
-                'K-12 Safe AI Learning Platform — wraps Open WebUI with a 5-stage safety pipeline, parental dashboard, and fully offline deployment.',
+                'K-12 Safe AI Learning Platform — wraps Open WebUI with a fail-closed 5-stage safety pipeline, US-origin local models, encrypted Study Vault, sandboxed student tools, and parental oversight.',
               applicationCategory: 'EducationalApplication',
               license: 'https://github.com/jontyler21/snflwr.ai/blob/main/LICENSE',
-              operatingSystem: 'Any',
+              operatingSystem: 'macOS, Windows, Linux',
             }),
           }}
         />
