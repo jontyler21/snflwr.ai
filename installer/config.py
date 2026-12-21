@@ -66,9 +66,9 @@ def create_env_file(config):
             f.write(f"\n# Tutor context window (probed on this machine)\n")
             f.write(f"INFERENCE_NUM_CTX={config['INFERENCE_NUM_CTX']}\n")
 
-        # Safety model (llama-guard3:1b for semantic content classification)
+        # Safety model (IBM Granite Guardian for semantic content classification)
         safety_val = "true" if config.get("ENABLE_SAFETY_MODEL") else "false"
-        f.write(f"\n# Child Safety Model (llama-guard3:1b)\n")
+        f.write(f"\n# Child Safety Model (IBM Granite Guardian)\n")
         f.write(f"ENABLE_SAFETY_MODEL={safety_val}\n")
 
         # Enterprise service credentials (only for server deployments)

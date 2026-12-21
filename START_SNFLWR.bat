@@ -228,7 +228,7 @@ if not "!BASE_MODEL!"=="" (
 
 :: Pull child-safety model if enabled
 if /i "!ENABLE_SAFETY_MODEL!"=="true" (
-    if "!SAFETY_MODEL!"=="" set "SAFETY_MODEL=llama-guard3:8b"
+    if "!SAFETY_MODEL!"=="" set "SAFETY_MODEL=granite4.1-guardian:8b-q4_K_M"
     ollama list 2>nul | findstr /b "!SAFETY_MODEL!" >nul 2>&1
     if !ERRORLEVEL! neq 0 (
         echo Pulling child-safety model !SAFETY_MODEL!...

@@ -49,7 +49,7 @@ while [[ $# -gt 0 ]]; do
             echo ""
             echo "Options:"
             echo "  --model MODEL     Base model used to build snflwr.ai (e.g., gemma4:e4b)"
-            echo "  --safety MODEL    Safety classifier model (e.g., llama-guard3:8b)"
+            echo "  --safety MODEL    Safety classifier model (e.g., granite4.1-guardian:8b-q4_K_M)"
             echo "  --auto            Auto-select models based on server RAM"
             echo "  -h, --help        Show this help"
             echo ""
@@ -61,9 +61,9 @@ while [[ $# -gt 0 ]]; do
             echo "  gemma4:e4b    ~10 GB runtime  Default — recommended backbone (16 GB+)"
             echo "  (below ~12 GB usable: unsupported — build will refuse)"
             echo ""
-            echo "Safety classifier tiers (Meta Llama Guard):"
-            echo "  llama-guard3:1b   ~2 GB runtime   Fast, good accuracy"
-            echo "  llama-guard3:8b   ~5 GB runtime   Higher accuracy"
+            echo "Safety classifier tiers (IBM Granite Guardian, Apache 2.0):"
+            echo "  granite4.1-guardian:8b-q4_K_M  ~5 GB runtime   Default (24/24 K-12 benchmark)"
+            echo "  granite3-guardian:2b           ~3 GB runtime   Compact lower-RAM tier"
             echo ""
             echo "RAM budget: models + ~4 GB for services (PostgreSQL, Redis, etc.)"
             echo "Enterprise builds always enable the safety classifier."
@@ -146,9 +146,9 @@ chat_model_ram() {
 
 safety_model_ram() {
     case $1 in
-        llama-guard3:1b) echo 2 ;;
-        llama-guard3:8b) echo 5 ;;
-        *)               echo 2 ;;
+        granite3-guardian:2b|llama-guard3:1b) echo 3 ;;
+        granite4.1-guardian:*|granite3-guardian:8b|llama-guard3:8b) echo 5 ;;
+        *)               echo 3 ;;
     esac
 }
 
@@ -186,8 +186,8 @@ recommend_models() {
         # Guard still needs RAM alongside; keep a floor so we do not hand a
         # GPU box an image whose classifier cannot stay resident.
         if [ "$ram_gb" -ge 8 ]; then
-            local safety="llama-guard3:1b"
-            [ "$ram_gb" -ge 13 ] && safety="llama-guard3:8b"
+            local safety="granite3-guardian:2b"
+            [ "$ram_gb" -ge 13 ] && safety="granite4.1-guardian:8b-q4_K_M"
             echo "gemma4:e4b|${safety}"
             return 0
         fi
@@ -204,8 +204,8 @@ recommend_models() {
     # overall and 7 below on homework integrity. An image that cannot run a
     # measured-safe tutor must fail to build, not build a weaker one silently.
     local chat safety
-    if   [ "$budget" -ge 15 ]; then chat="gemma4:e4b";   safety="llama-guard3:8b"   # 10+5=15
-    elif [ "$budget" -ge 12 ]; then chat="gemma4:e4b";   safety="llama-guard3:1b"   # 10+2=12
+    if   [ "$budget" -ge 15 ]; then chat="gemma4:e4b";   safety="granite4.1-guardian:8b-q4_K_M"   # 10+5=15
+    elif [ "$budget" -ge 12 ]; then chat="gemma4:e4b";   safety="granite3-guardian:2b"            # 10+3~13
     else
         echo "UNSUPPORTED|"
         return 0
@@ -220,16 +220,16 @@ RAM_GB=$(detect_ram_gb)
 
 if [ "$AUTO_SELECT" = true ]; then
     if [ "$RAM_GB" -eq 0 ]; then
-        warn "Could not detect RAM. Using gemma4:e4b + llama-guard3:1b (16 GB+ assumed)"
+        warn "Could not detect RAM. Using gemma4:e4b + granite4.1-guardian:8b-q4_K_M (16 GB+ assumed)"
         CHAT_MODEL="${CHAT_MODEL:-gemma4:e4b}"
-        SAFETY_MODEL="${SAFETY_MODEL:-llama-guard3:1b}"
+        SAFETY_MODEL="${SAFETY_MODEL:-granite4.1-guardian:8b-q4_K_M}"
     else
         PAIR=$(recommend_models "$RAM_GB" "$VRAM_GB")
         if [ "${PAIR%%|*}" = "UNSUPPORTED" ] && [ -z "$CHAT_MODEL" ]; then
             # No safe backbone fits. Fail the BUILD rather than bake a weaker
             # tutor into an enterprise image that then ships to classrooms.
             echo "ERROR: ${RAM_GB} GB RAM is below the minimum for a supported backbone" >&2
-            echo "       (need ~15 GB for gemma4:e4b + llama-guard3:8b, or ~12 GB with the 1b guard)." >&2
+            echo "       (need ~15 GB for gemma4:e4b + granite4.1-guardian:8b-q4_K_M, or ~12 GB with granite3-guardian:2b)." >&2
             echo "       Set CHAT_MODEL=<tag> explicitly to override." >&2
             exit 1
         fi
@@ -318,33 +318,33 @@ if [ -z "$SAFETY_MODEL" ]; then
         echo ""
 
         if [ "$REMAINING" -ge 5 ]; then
-            REC_SAFETY="llama-guard3:8b"
+            REC_SAFETY="granite4.1-guardian:8b-q4_K_M"
         else
-            REC_SAFETY="llama-guard3:1b"
+            REC_SAFETY="granite3-guardian:2b"
         fi
 
-        if [ "$REMAINING" -lt 2 ]; then
+        if [ "$REMAINING" -lt 3 ]; then
             warn "Very tight RAM budget. Consider a smaller chat model or more RAM."
-            REC_SAFETY="llama-guard3:1b"
+            REC_SAFETY="granite3-guardian:2b"
         fi
     else
-        REC_SAFETY="llama-guard3:1b"
+        REC_SAFETY="granite4.1-guardian:8b-q4_K_M"
         echo "   Could not detect RAM. Default: ${REC_SAFETY}"
         echo ""
     fi
 
-    echo "   Available safety models (Meta Llama Guard):"
+    echo "   Available safety models (IBM Granite Guardian, Apache 2.0):"
     echo "   ─────────────────────────────────────────────────────────"
-    echo "    1) llama-guard3:1b    ~2 GB runtime   Fast, good accuracy"
-    echo "    2) llama-guard3:8b    ~5 GB runtime   Higher accuracy"
+    echo "    1) granite4.1-guardian:8b-q4_K_M  ~5 GB runtime   Default (24/24 K-12 benchmark)"
+    echo "    2) granite3-guardian:2b           ~3 GB runtime   Compact lower-RAM tier"
     echo "   ─────────────────────────────────────────────────────────"
     echo ""
 
     read -rp "   Select safety model [1-2] or Enter for ${REC_SAFETY}: " safety_choice
 
     case "${safety_choice}" in
-        1) SAFETY_MODEL="llama-guard3:1b" ;;
-        2) SAFETY_MODEL="llama-guard3:8b" ;;
+        1) SAFETY_MODEL="granite4.1-guardian:8b-q4_K_M" ;;
+        2) SAFETY_MODEL="granite3-guardian:2b" ;;
         "") SAFETY_MODEL="$REC_SAFETY" ;;
         *)
             warn "Invalid choice '${safety_choice}'. Using ${REC_SAFETY}"
@@ -380,7 +380,7 @@ if [ "$RAM_GB" -gt 0 ]; then
         warn "Selected models require ~${TOTAL_REQUIRED} GB but server has ${RAM_GB} GB RAM."
         warn "The system may swap heavily or OOM. Consider:"
         warn "  - A smaller chat model (e.g., one tier down)"
-        warn "  - llama-guard3:1b instead of 8b for the safety model"
+        warn "  - granite3-guardian:2b instead of 8b for the safety model"
         warn "  - Adding more RAM to the server"
         echo ""
         read -rp "   Continue anyway? [y/N]: " confirm

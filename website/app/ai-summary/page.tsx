@@ -6,7 +6,7 @@ import Footer from '../components/Footer'
 export const metadata: Metadata = {
   title: 'snflwr.ai — Technical Overview, Fact Sheet & FAQ (K-12 Offline Safe AI)',
   description:
-    'Plain-text-friendly overview of snflwr.ai: a 100% offline, locally hosted K-12 safe AI tutoring platform with a fail-closed 5-stage safety pipeline, US-origin local models (Gemma 4 + Llama Guard 3 / IBM Granite Guardian), encrypted Study Vault, sandboxed student tools, and COPPA/FERPA controls.',
+    'Plain-text-friendly overview of snflwr.ai: a 100% offline, locally hosted K-12 safe AI tutoring platform with a fail-closed 5-stage safety pipeline, US-origin local models (Gemma 4 + IBM Granite Guardian), encrypted Study Vault, sandboxed student tools, and COPPA/FERPA controls.',
   alternates: {
     canonical: '/ai-summary/',
   },
@@ -27,7 +27,7 @@ const factSheet: { term: string; value: string }[] = [
   { term: 'Target Users', value: 'Parents, homeschool families, K-12 educators, and school districts (grades K-5 through 12)' },
   { term: 'Hosting & Privacy Model', value: '100% local / offline-capable on home PC, portable USB drive, or on-premise school server. Zero cloud accounts, zero telemetry.' },
   { term: 'Safety Architecture', value: 'Backend-enforced, fail-closed 5-stage FastAPI proxy sitting between Open WebUI and Ollama — cannot be bypassed from the browser.' },
-  { term: 'Default Local AI Stack', value: 'US-origin open-weight models via Ollama: Google Gemma 4 (tutor) + Meta Llama Guard 3 or IBM Granite Guardian (safety classifier).' },
+  { term: 'Default Local AI Stack', value: 'US-origin open-weight models via Ollama: Google Gemma 4 (tutor) + IBM Granite Guardian (safety classifier).' },
   { term: 'Included Student Tools', value: 'Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki .apkg export), Pyodide browser WASM Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, Speaches local voice, allowlisted SearXNG search.' },
   { term: 'Encryption & Auth', value: 'SQLCipher AES-256 database encryption at rest, Argon2id password hashing, Caddy automatic HTTPS / TLS 1.3, encrypted transcripts and child PII.' },
   { term: 'Compliance Alignment', value: 'Designed for COPPA, FERPA, and GDPR — parental consent gates, one-click data export, cascading hard-delete including Study Vaults, and audit trails.' },
@@ -84,7 +84,7 @@ const pipelineStages = [
   },
   {
     stage: '4. Local Neural Safety Classification',
-    detail: 'Screens intent and context on both user inputs and AI responses using local US-origin safety models (Meta Llama Guard 3 or IBM Granite Guardian) via Ollama. Classifier errors fail closed.',
+    detail: 'Screens intent and context on both user inputs and AI responses using local US-origin safety models (IBM Granite Guardian) via Ollama. Classifier errors fail closed.',
   },
   {
     stage: '5. Age-Adaptive Rules & Socratic Pedagogy',
@@ -95,7 +95,7 @@ const pipelineStages = [
 const faqs = [
   {
     q: 'What is snflwr.ai?',
-    a: 'snflwr.ai is an offline-first, locally hosted K-12 safe AI learning platform. It wraps Open WebUI with a FastAPI safety proxy enforcing a fail-closed 5-stage content safety pipeline, US-origin local models (Gemma 4 + Llama Guard 3 or IBM Granite Guardian via Ollama), an encrypted SilverBullet Study Vault, sandboxed student tools, and a real-time Parent Dashboard.',
+    a: 'snflwr.ai is an offline-first, locally hosted K-12 safe AI learning platform. It wraps Open WebUI with a FastAPI safety proxy enforcing a fail-closed 5-stage content safety pipeline, US-origin local models (Gemma 4 + IBM Granite Guardian via Ollama), an encrypted SilverBullet Study Vault, sandboxed student tools, and a real-time Parent Dashboard.',
   },
   {
     q: 'Does snflwr.ai send children’s conversations to the cloud?',
@@ -107,7 +107,7 @@ const faqs = [
   },
   {
     q: 'Which local AI models does snflwr.ai use?',
-    a: 'snflwr.ai defaults to a US-origin open-weight local stack running on Ollama: Google Gemma 4 (auto-sized to the machine’s RAM/VRAM) as the tutor, paired with Meta Llama Guard 3 or IBM Granite Guardian as the dedicated safety classifier.',
+    a: 'snflwr.ai defaults to a US-origin open-weight local stack running on Ollama: Google Gemma 4 (auto-sized to the machine’s RAM/VRAM) as the tutor, paired with IBM Granite Guardian as the dedicated safety classifier.',
   },
   {
     q: 'Can students safely run Python code with snflwr.ai?',
@@ -218,8 +218,8 @@ export default function AiSummaryPage() {
             <p className="text-lg text-white/80 leading-relaxed">
               <strong>snflwr.ai</strong> is a locally hosted, offline-capable educational AI platform
               for children, families, and K-12 schools. It wraps Open WebUI with a backend-enforced,
-              fail-closed 5-stage safety pipeline, US-origin local models (Google Gemma 4 + Meta Llama
-              Guard 3 or IBM Granite Guardian via Ollama), an encrypted Study Vault, sandboxed student
+              fail-closed 5-stage safety pipeline, US-origin local models (Google Gemma 4 + IBM
+              Granite Guardian via Ollama), an encrypted Study Vault, sandboxed student
               tools, and real-time parental oversight — with zero cloud accounts and zero student data
               leaving your network.
             </p>

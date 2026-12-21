@@ -414,11 +414,11 @@ class TestClassifierStateMachine:
         from safety.pipeline import _SemanticClassifier
 
         clf = _SemanticClassifier.__new__(_SemanticClassifier)
-        clf._model = "llama-guard3:8b"
+        clf._model = "granite4.1-guardian:8b-q4_K_M"
         mock_client = MagicMock()
         mock_client.check_connection.return_value = (True, "0.1")
         mock_client.list_models.return_value = (
-            True, [{"name": "llama-guard3:8b"}], None,
+            True, [{"name": "granite4.1-guardian:8b-q4_K_M"}], None,
         )
         clf._client = mock_client
         assert clf._probe_ollama() is True
@@ -427,7 +427,7 @@ class TestClassifierStateMachine:
         from safety.pipeline import _SemanticClassifier
 
         clf = _SemanticClassifier.__new__(_SemanticClassifier)
-        clf._model = "llama-guard3:8b"
+        clf._model = "granite4.1-guardian:8b-q4_K_M"
         mock_client = MagicMock()
         mock_client.check_connection.return_value = (False, None)
         clf._client = mock_client

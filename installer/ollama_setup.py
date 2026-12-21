@@ -493,14 +493,14 @@ This ensures all data stays on your device - nothing is sent to the cloud.
 def setup_safety_model(ollama_available: bool = True) -> bool:
     """Ask if children will use the system and optionally pull the safety model.
 
-    The safety model (llama-guard3:8b by default) powers the ML-based semantic
-    classifier in the content-safety pipeline. Without it the deterministic
-    pattern-matching stages still protect, but the LLM layer adds significantly
-    deeper coverage.
+    The safety model (IBM Granite Guardian — granite4.1-guardian:8b-q4_K_M by
+    default) powers the ML-based semantic classifier in the content-safety
+    pipeline. Without it the deterministic pattern-matching stages still
+    protect, but the LLM layer adds significantly deeper coverage.
 
     Returns True if the safety model should be enabled.
     """
-    safety_model = os.getenv("SAFETY_MODEL", "llama-guard3:8b")
+    safety_model = os.getenv("SAFETY_MODEL", "granite4.1-guardian:8b-q4_K_M")
     print_header("Child Safety Configuration")
 
     print(

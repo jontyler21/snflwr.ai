@@ -61,25 +61,25 @@ enterprise/build.sh
 
 The build script detects your server hardware and prompts you to select:
 - **Chat model** — `gemma4:e4b` default backbone, sized on **VRAM when a GPU is present** (~6 GB VRAM is enough; the tutor is only ~3.3 GB resident) and on RAM otherwise (~15 GB); servers below the minimum are unsupported and the build refuses; `gemma4:31b` is an opt-in for stronger multi-step reasoning/math reliability)
-- **Safety classifier** (Meta Llama Guard) — `llama-guard3:8b` default, `llama-guard3:1b` small-hardware fallback
+- **Safety classifier** (IBM Granite Guardian, Apache 2.0) — `granite4.1-guardian:8b-q4_K_M` default, `granite3-guardian:2b` small-hardware fallback
 
-> **Sizing corrected 2026-09-20.** The safety classifier is CPU-pinned
-> (`llama-guard3-cpu`, `num_gpu 0`), so it is NOT co-resident with the tutor and
-> takes no VRAM. The tutor requirement is its own measured footprint plus a
-> reserve — ask `python3 scripts/certified_tutor.py`. `snflwr.ai-31b` is the only
-> certified tutor and it runs on a 23 GB card in production today.
+> **Sizing note.** The safety classifier can be CPU-pinned
+> (`granite4.1-guardian-cpu:latest`, `num_gpu 0`), so it is NOT co-resident with
+> the tutor and takes no VRAM. The tutor requirement is its own measured footprint
+> plus a reserve — ask `python3 scripts/certified_tutor.py`. `snflwr.ai-31b` is
+> the certified tutor and runs on a 23 GB card in production today.
 
 The LLM safety classifier is **mandatory** for enterprise deployments and cannot be disabled. It runs on every message alongside the deterministic pattern-matching pipeline.
 
 For non-interactive builds (CI/CD):
 ```bash
-enterprise/build.sh --model gemma4:e4b --safety llama-guard3:8b
+enterprise/build.sh --model gemma4:e4b --safety granite4.1-guardian:8b-q4_K_M
 enterprise/build.sh --auto    # auto-select based on server RAM
 ```
 
 This builds:
 - **snflwr-api** — FastAPI backend with safety pipeline
-- **snflwr-ollama** — Ollama with chat model + Llama Guard safety classifier + custom tutor models
+- **snflwr-ollama** — Ollama with chat model + IBM Granite Guardian safety classifier + custom tutor models
 - Pulls nginx, PostgreSQL, and Redis images
 
 ### 3. Configure SSL

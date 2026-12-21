@@ -1,6 +1,6 @@
 # snflwr.ai
 
-> snflwr.ai is an offline-first, K-12 safe AI learning platform that wraps Open WebUI with a backend-enforced, fail-closed 5-stage safety pipeline, US-origin local AI models (Gemma 4 + Llama Guard 3 or IBM Granite Guardian via Ollama), an encrypted Study Vault, sandboxed student tools, and real-time parental oversight. No cloud accounts, no telemetry, and no student data leaving the home or school network.
+> snflwr.ai is an offline-first, K-12 safe AI learning platform that wraps Open WebUI with a backend-enforced, fail-closed 5-stage safety pipeline, US-origin local AI models (Gemma 4 + IBM Granite Guardian via Ollama), an encrypted Study Vault, sandboxed student tools, and real-time parental oversight. No cloud accounts, no telemetry, and no student data leaving the home or school network.
 
 ## Core Pages
 
@@ -14,7 +14,7 @@
 - **Audience**: Parents, homeschool families, K-12 teachers, and school districts (grades K-5 through 12)
 - **Privacy & Hosting**: 100% local / offline-capable (home desktop, portable USB drive, or on-premise school server)
 - **Safety Model**: Fail-closed 5-stage backend proxy (input validation, Unicode normalization, pattern & crisis disclosure matching, neural safety classifier, age-adaptive rules) that cannot be bypassed from the browser
-- **Default Local AI Stack**: US-origin open-weight models via Ollama — Google Gemma 4 (tutor) + Meta Llama Guard 3 or IBM Granite Guardian (safety classifier)
+- **Default Local AI Stack**: US-origin open-weight models via Ollama — Google Gemma 4 (tutor) + IBM Granite Guardian 4.1 (Apache 2.0 safety classifier, with Granite Guardian 3.0 2B for compact hardware)
 - **Included Student Workspace**: Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki `.apkg` flashcard export), browser-only Pyodide WASM Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, Speaches local voice, and allowlisted SearXNG search
 - **Compliance & Security**: SQLCipher AES-256 encryption at rest, Argon2id password hashing, Caddy automatic HTTPS, COPPA/FERPA/GDPR export and hard-delete endpoints (including Study Vault wipe)
 - **Verification**: 5,650+ automated tests (Python, Dashboard JS, Playwright E2E, PostgreSQL + Redis integration) plus CodeQL, Bandit, Trivy, and `pip-audit` CI gates

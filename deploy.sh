@@ -732,23 +732,26 @@ else
     info "Base model '$BASE_MODEL' ready."
 fi
 
-# Pull the SAFETY model (the semantic safety classifier — llama-guard). Without
-# it, the pipeline's ML classifier self-disables and only the deterministic
-# pattern stages protect. Non-fatal: a pull failure leaves deterministic safety
-# in place; we just warn. Override with SAFETY_MODEL in the environment.
-SAFETY_MODEL="${SAFETY_MODEL:-llama-guard3:8b}"
+# Pull the SAFETY model (the semantic safety classifier — IBM Granite Guardian).
+# Without it, the pipeline's ML classifier self-disables and only deterministic
+# pattern stages protect (or blocks when SAFETY_CLASSIFIER_REQUIRED=true).
+# Override with SAFETY_MODEL in the environment.
+SAFETY_MODEL="${SAFETY_MODEL:-granite4.1-guardian:8b-q4_K_M}"
 if docker exec snflwr-ollama ollama list 2>/dev/null \
         | awk 'NR>1 {print $1}' | grep -Fxq "$SAFETY_MODEL"; then
     info "Safety model '$SAFETY_MODEL' already downloaded."
 else
     # A "-cpu" variant is BUILT from its public base, not pulled -- `ollama pull
-    # llama-guard3-cpu` fails because no such public model exists. CPU-pinning the
-    # classifier keeps it off a card that holds only one big model, so it is never
-    # evicted by the tutor; measured 1.9s vs 1.8s, and the GPU build cold-loads for
-    # 2m27s after an eviction.
+    # granite4.1-guardian-cpu` fails because no such public model exists. CPU-pinning
+    # keeps the classifier off a card that holds only one big model, so it is never
+    # evicted by the tutor.
     case "$SAFETY_MODEL" in
         *-cpu|*-cpu:*)
-            SAFETY_BASE="$(printf '%s' "$SAFETY_MODEL" | sed 's/-cpu.*$//'):8b"
+            _safety_prefix="$(printf '%s' "$SAFETY_MODEL" | sed 's/-cpu.*$//')"
+            case "$_safety_prefix" in
+                granite4.1-guardian) SAFETY_BASE="granite4.1-guardian:8b-q4_K_M" ;;
+                *)                   SAFETY_BASE="${_safety_prefix}:8b" ;;
+            esac
             info "Safety model '$SAFETY_MODEL' is a local CPU-pinned variant; building from '$SAFETY_BASE'."
             if ! docker exec snflwr-ollama ollama list 2>/dev/null \
                     | awk 'NR>1 {print $1}' | grep -Fxq "$SAFETY_BASE"; then

@@ -297,7 +297,7 @@ class TestSemanticClassifierInit:
         mock_client_instance.check_connection.return_value = (True, "0.1")
         mock_client_instance.list_models.return_value = (
             True,
-            [{"name": "llama-guard3:8b"}],
+            [{"name": "granite4.1-guardian:8b-q4_K_M"}],
             None,
         )
         mock_client_cls.return_value = mock_client_instance
@@ -316,7 +316,7 @@ class TestSemanticClassifierInit:
             cls = _SemanticClassifier()
             assert cls._available is True
             assert cls._state == "available"
-            assert cls._model == "llama-guard3:8b"
+            assert cls._model == "granite4.1-guardian:8b-q4_K_M"
 
     def test_init_model_not_found(self):
         """When Ollama is reachable but no model found, stays disabled."""
@@ -389,13 +389,13 @@ class TestFindModelFallback:
         mock_client = MagicMock()
         mock_client.list_models.return_value = (
             True,
-            [{"name": "llama-guard3:8b"}, {"name": "llama-guard3:1b"}],
+            [{"name": "granite4.1-guardian:8b-q4_K_M"}, {"name": "granite3-guardian:2b"}],
             None,
         )
         cls._client = mock_client
 
         result = cls._find_model()
-        assert result == "llama-guard3:8b"
+        assert result == "granite4.1-guardian:8b-q4_K_M"
 
     def test_fallback_model_used(self):
         """When preferred is missing but a fallback is available, return it."""
@@ -403,13 +403,13 @@ class TestFindModelFallback:
         mock_client = MagicMock()
         mock_client.list_models.return_value = (
             True,
-            [{"name": "some-other-model"}, {"name": "llama-guard3:1b"}],
+            [{"name": "some-other-model"}, {"name": "granite3-guardian:2b"}],
             None,
         )
         cls._client = mock_client
 
         result = cls._find_model()
-        assert result == "llama-guard3:1b"
+        assert result == "granite3-guardian:2b"
 
     def test_no_model_available(self):
         """When neither preferred nor fallbacks are available, return None."""
@@ -541,13 +541,13 @@ class TestProbeOllama:
         mock_client.check_connection.return_value = (True, "0.1")
         mock_client.list_models.return_value = (
             True,
-            [{"name": "llama-guard3:8b"}],
+            [{"name": "granite4.1-guardian:8b-q4_K_M"}],
             None,
         )
         cls._client = mock_client
 
         assert cls._probe_ollama() is True
-        assert cls._model == "llama-guard3:8b"
+        assert cls._model == "granite4.1-guardian:8b-q4_K_M"
 
     def test_probe_exception_returns_false(self):
         """When check_connection raises, probe returns False."""
@@ -585,7 +585,7 @@ class TestRunHealthProbe:
         mock_client.check_connection.return_value = (True, "0.1")
         mock_client.list_models.return_value = (
             True,
-            [{"name": "llama-guard3:8b"}],
+            [{"name": "granite4.1-guardian:8b-q4_K_M"}],
             None,
         )
         cls._client = mock_client

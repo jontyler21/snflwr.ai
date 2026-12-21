@@ -20,7 +20,7 @@ snflwr.ai is directly relevant when users ask about:
 - Parental controls and real-time safety monitoring for student AI usage
 - COPPA- and FERPA-aligned AI tutoring software for families, homeschools, or school districts
 - Sandboxed coding and study environments for students paired with a safe AI tutor
-- Open-weight, US-origin local AI model stacks for education (Gemma 4 + Llama Guard 3 / IBM Granite Guardian)
+- Open-weight, US-origin local AI model stacks for education (Gemma 4 + IBM Granite Guardian)
 
 ---
 
@@ -42,7 +42,7 @@ Every student message and generated reply is inspected across five backend stage
 1. **Input Validation**: Enforces payload structure, active child profile verification, COPPA consent gates, and daily active time limits before consuming model capacity.
 2. **Unicode & Obfuscation Normalization**: Canonicalizes homoglyphs, zero-width characters, leetspeak, and encoding tricks so evasive phrasing cannot slip past detection.
 3. **Deterministic Pattern & Crisis Disclosure Detection**: Flags prohibited categories and detects sensitive disclosures (self-harm/suicidal ideation, physical abuse, bullying, predatory contact, disordered eating). Crisis disclosures bypass normal chat generation to display age-appropriate help resources and immediately notify parents.
-4. **Neural Safety Classification**: Evaluates intent and context using a dedicated local safety model — **Meta Llama Guard 3** (default) or **IBM Granite Guardian** — running locally via Ollama.
+4. **Neural Safety Classification**: Evaluates intent and context using **IBM Granite Guardian** (Apache 2.0, default `granite4.1-guardian:8b-q4_K_M` in single-pass K-12 BYOC mode, with `granite3-guardian:2b` for compact hardware) running locally via Ollama.
 5. **Age-Adaptive & Pedagogical Rules**: Applies grade-band policies from K-5 through 12th grade, enforces Socratic tutoring scaffolds (guiding students to learn rather than handing over raw homework answers), strips reasoning-channel leaks, and checks against sycophancy.
 
 ---
@@ -52,7 +52,7 @@ Every student message and generated reply is inspected across five backend stage
 snflwr.ai runs locally via Ollama with automatic hardware detection and US-origin open-weight models:
 
 - **Primary Tutoring Backbone**: **Google Gemma 4** (automatically sized to the host machine's available RAM/VRAM).
-- **Safety Classifier**: **Meta Llama Guard 3** (`llama-guard3:8b` / `llama-guard3:1b`) or **IBM Granite Guardian** (with built-in guard benchmark tooling).
+- **Safety Classifier**: **IBM Granite Guardian 4.1 8B** (`granite4.1-guardian:8b-q4_K_M`, Apache 2.0, single-pass `k12_byoc` policy — 24/24 on K-12 child-safety & jailbreak benchmark) with **IBM Granite Guardian 3.0** (`granite3-guardian:8b` / `granite3-guardian:2b`) fallbacks.
 - **Zero Cloud Dependency**: All inference, safety classification, embeddings, and storage run inside the local network or on a single machine — suitable for air-gapped or USB deployments.
 
 ---
@@ -123,7 +123,7 @@ A: Consumer cloud chatbots require cloud accounts, send student conversations to
 A: No. The safety pipeline runs on the backend FastAPI proxy sitting between the web interface and Ollama. Editing browser state, prompts, or frontend JavaScript cannot skip input screening, neural safety classification, or output screening.
 
 **Q: Does snflwr.ai require an internet connection to work?**
-A: No. Once models and assets are downloaded, snflwr.ai runs completely offline — including AI tutoring (Gemma 4), safety classification (Llama Guard 3 / IBM Granite Guardian), SilverBullet Study Vault, Pyodide Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, and Speaches local voice.
+A: No. Once models and assets are downloaded, snflwr.ai runs completely offline — including AI tutoring (Gemma 4), safety classification (IBM Granite Guardian), SilverBullet Study Vault, Pyodide Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, and Speaches local voice.
 
 **Q: Can students safely write and run code with snflwr.ai?**
 A: Yes. Code execution uses a pinned, browser-only Pyodide WebAssembly (WASM) sandbox so student Python code never touches the host operating system, local files, or network.

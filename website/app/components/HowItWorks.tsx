@@ -20,7 +20,7 @@ const steps = [
   {
     num: '3',
     title: 'Local US-origin AI processes via Ollama',
-    desc: 'Approved prompts run locally on Ollama using Gemma 4 alongside Llama Guard 3 or IBM Granite Guardian. Nothing leaves your machine, and GPU acceleration is auto-detected at setup.',
+    desc: 'Approved prompts run locally on Ollama using Gemma 4 alongside IBM Granite Guardian. Nothing leaves your machine, and GPU acceleration is auto-detected at setup.',
     extra: null,
   },
   {

@@ -279,7 +279,7 @@ print(recommend_num_gpu(sys.argv[1], vram_gb=float(sys.argv[2])))
 
 # Pull child-safety model if enabled
 if ($env:ENABLE_SAFETY_MODEL -eq "true") {
-    $safetyModel = if ($env:SAFETY_MODEL) { $env:SAFETY_MODEL } else { "llama-guard3:8b" }
+    $safetyModel = if ($env:SAFETY_MODEL) { $env:SAFETY_MODEL } else { "granite4.1-guardian:8b-q4_K_M" }
     if ($safetyModel -notin $modelNames) {
         Write-Host "Pulling child-safety model $safetyModel..." -ForegroundColor Yellow
         ollama pull $safetyModel

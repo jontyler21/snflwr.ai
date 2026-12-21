@@ -11,7 +11,7 @@ const features = [
       </svg>
     ),
     title: 'Runs 100% Offline',
-    desc: 'No cloud, no telemetry, no data leaving your network. Local Ollama inference runs US-origin Gemma 4 and Llama Guard 3 or IBM Granite Guardian — even from a USB drive.',
+    desc: 'No cloud, no telemetry, no data leaving your network. Local Ollama inference runs US-origin Gemma 4 and IBM Granite Guardian — even from a USB drive.',
     accent: false,
   },
   {

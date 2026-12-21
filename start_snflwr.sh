@@ -411,35 +411,53 @@ else
     export OLLAMA_DEFAULT_MODEL="$CHAT_MODEL"
 fi
 
-# Pull child-safety model if enabled. Use the higher-accuracy llama-guard3:8b
-# (~5GB) when there's headroom — the API already prefers it (config SAFETY_MODEL
-# defaults to :8b, falling back to :1b) — else the fast :1b. Export SAFETY_MODEL
-# so the classifier uses exactly what we pulled (no slow 8b-miss → 1b fallback).
-# It co-resides with the answer model via OLLAMA_MAX_LOADED_MODELS set above.
+# Pull child-safety model if enabled. Default is US-origin IBM Granite Guardian
+# 4.1 8B (Apache 2.0, 24/24 on K-12 benchmark) with granite3-guardian:2b for
+# lower-RAM boxes. Export SAFETY_MODEL so the classifier uses what we pulled.
 if [ "${ENABLE_SAFETY_MODEL:-false}" = "true" ]; then
     if [ -z "${SAFETY_MODEL:-}" ]; then
-        # Measured 2026-09-12: a CPU-pinned llama-guard3 is the SAME weights as
-        # the GPU build (identical blob digest, only num_gpu differs) at 1.9s vs
-        # 1.8s, and it uses no VRAM at all -- so the old VRAM branch, which
-        # downgraded small boxes to the weaker :1b, is the wrong axis. It also
-        # cannot be evicted by the tutor, after which the GPU build cold-loads
-        # for 2m27s. :1b remains a last resort and is NOT pulled by default.
         if { [ "$HAS_GPU" = true ] && [ "$VRAM_GB" -ge 16 ]; } || [ "$RAM_GB" -ge 24 ]; then
-            SAFETY_MODEL="llama-guard3:8b"
+            SAFETY_MODEL="granite4.1-guardian:8b-q4_K_M"
         elif [ "$RAM_GB" -ge 12 ]; then
-            SAFETY_MODEL="llama-guard3-cpu:latest"
+            SAFETY_MODEL="granite4.1-guardian-cpu:latest"
         else
-            SAFETY_MODEL="llama-guard3:1b"
+            SAFETY_MODEL="granite3-guardian:2b"
         fi
     fi
     export SAFETY_MODEL
     if ! ollama list | awk '{print $1}' | grep -qxF "$SAFETY_MODEL"; then
-        echo -e "${YELLOW}Pulling child-safety model $SAFETY_MODEL...${NC}"
-        if ollama pull "$SAFETY_MODEL"; then
-            echo -e "${GREEN}Safety model ready (${SAFETY_MODEL}).${NC}"
-        else
-            echo -e "${YELLOW}WARNING: Failed to pull safety model. Content filtering will use pattern-matching only.${NC}"
-        fi
+        case "$SAFETY_MODEL" in
+            *-cpu|*-cpu:*)
+                _safety_prefix="$(printf '%s' "$SAFETY_MODEL" | sed 's/-cpu.*$//')"
+                case "$_safety_prefix" in
+                    granite4.1-guardian) _safety_base="granite4.1-guardian:8b-q4_K_M" ;;
+                    *)                   _safety_base="${_safety_prefix}:8b" ;;
+                esac
+                echo -e "${YELLOW}Building CPU-pinned child-safety model $SAFETY_MODEL from $_safety_base...${NC}"
+                if ollama pull "$_safety_base"; then
+                    _guard_mf="$(mktemp)"
+                    printf 'FROM %s\nPARAMETER num_gpu 0\nPARAMETER temperature 0\n' "$_safety_base" > "$_guard_mf"
+                    if ollama create "$SAFETY_MODEL" -f "$_guard_mf"; then
+                        echo -e "${GREEN}Safety model ready (${SAFETY_MODEL}).${NC}"
+                    else
+                        echo -e "${YELLOW}WARNING: Failed to create CPU-pinned safety model; falling back to $_safety_base.${NC}"
+                        SAFETY_MODEL="$_safety_base"
+                        export SAFETY_MODEL
+                    fi
+                    rm -f "$_guard_mf"
+                else
+                    echo -e "${YELLOW}WARNING: Failed to pull safety model. Content filtering will use pattern-matching only.${NC}"
+                fi
+                ;;
+            *)
+                echo -e "${YELLOW}Pulling child-safety model $SAFETY_MODEL...${NC}"
+                if ollama pull "$SAFETY_MODEL"; then
+                    echo -e "${GREEN}Safety model ready (${SAFETY_MODEL}).${NC}"
+                else
+                    echo -e "${YELLOW}WARNING: Failed to pull safety model. Content filtering will use pattern-matching only.${NC}"
+                fi
+                ;;
+        esac
     fi
 fi
 

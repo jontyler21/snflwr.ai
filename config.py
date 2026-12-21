@@ -971,18 +971,17 @@ class _SafetyConfig:
     SPEECH_ACT_ADJUDICATOR_ENABLED: bool = (
         os.getenv("SPEECH_ACT_ADJUDICATOR_ENABLED", "false").lower() == "true"
     )
-    SAFETY_MODEL: str = os.getenv("SAFETY_MODEL", "llama-guard3:8b")
+    SAFETY_MODEL: str = os.getenv("SAFETY_MODEL", "granite4.1-guardian:8b-q4_K_M")
     SAFETY_MODEL_FALLBACKS: tuple = tuple(
         s.strip()
-        # llama-guard3:1b alone was a fallback to NOTHING on a box where no setup
-        # step pulls it: _find_model returned None and the classifier went
-        # disabled, with no exception and no failed healthcheck. :8b is listed
-        # first because it is what deploy.sh actually pulls; :1b is KEPT as a last
-        # resort -- measured 6/7 against the 8b's 6/7 on the same harm cases, with
-        # different blind spots, so it is a reasonable floor rather than a
-        # downgrade.
+        # Every fallback MUST be a tagged Ollama name (`ollama list` format) so
+        # SemanticClassifier._find_model's exact membership check matches cleanly.
+        # Primary is IBM Granite Guardian 4.1 8B (Apache 2.0, US-origin, 24/24
+        # in single-pass k12_byoc mode), falling back to Granite Guardian 3.0 8B
+        # and the compact 2B tier for lower-RAM machines.
         for s in os.getenv(
-            "SAFETY_MODEL_FALLBACKS", "llama-guard3:8b,llama-guard3:1b"
+            "SAFETY_MODEL_FALLBACKS",
+            "granite4.1-guardian:8b-q4_K_M,granite3-guardian:8b,granite3-guardian:2b",
         ).split(",")
         if s.strip()
     )

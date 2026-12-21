@@ -91,7 +91,7 @@ export default function Hero() {
         >
           snflwr.ai wraps Open WebUI with a FastAPI backend enforcing a{' '}
           <strong className="text-white font-semibold">fail-closed 5-stage safety pipeline</strong>{' '}
-          (Gemma 4 + Llama Guard 3 / IBM Granite Guardian), an encrypted Study Vault,
+          (Gemma 4 + IBM Granite Guardian), an encrypted Study Vault,
           sandboxed student tools, and real-time parental oversight. Runs entirely on
           your hardware — no cloud accounts, no data leaving your network.
         </motion.p>

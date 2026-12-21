@@ -520,7 +520,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--require-classifier",
         action="store_true",
-        help="Verify /health reports safety_classifier=available (llama-guard3)",
+        help="Verify /health reports safety_classifier=available (IBM Granite Guardian)",
     )
     parser.add_argument(
         "--coppa-env-check",

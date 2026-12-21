@@ -96,9 +96,17 @@ class _SemanticClassifier:
 
     def _find_model(self) -> Optional[str]:
         """Find the best available safety model from preferred + fallbacks."""
-        preferred = getattr(safety_config, "SAFETY_MODEL", "llama-guard3:8b")
+        preferred = getattr(
+            safety_config, "SAFETY_MODEL", "granite4.1-guardian:8b-q4_K_M"
+        )
         fallbacks = getattr(
-            safety_config, "SAFETY_MODEL_FALLBACKS", ["llama-guard3:1b"]
+            safety_config,
+            "SAFETY_MODEL_FALLBACKS",
+            (
+                "granite4.1-guardian:8b-q4_K_M",
+                "granite3-guardian:8b",
+                "granite3-guardian:2b",
+            ),
         )
         success, models, _err = self._client.list_models()
         if success and models:
@@ -174,7 +182,7 @@ class _SemanticClassifier:
                 subject="Safety classifier DISABLED",
                 description=(
                     f"The semantic safety classifier is '{self._state}' at startup. "
-                    "Likely cause: the safety model (llama-guard) is not pulled, or "
+                    "Likely cause: the safety model (IBM Granite Guardian) is not pulled, or "
                     "Ollama was unreachable at init. Deterministic safety stages "
                     "(1-3, 5) still protect, but the ML layer is OFF. Run "
                     "./deploy.sh to pull the safety model, or check Ollama."

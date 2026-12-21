@@ -29,7 +29,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'snflwr.ai — Safe AI for K-12',
     description:
-      'Your child talks to AI. You control what it says back. Local Gemma 4 + Llama Guard 3 safety pipeline, encrypted Study Vault, and sandboxed student tools — zero cloud accounts.',
+      'Your child talks to AI. You control what it says back. Local Gemma 4 + IBM Granite Guardian safety pipeline, encrypted Study Vault, and sandboxed student tools — zero cloud accounts.',
     url: 'https://snflwr.ai',
     siteName: 'snflwr.ai',
     images: [

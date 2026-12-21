@@ -12,9 +12,9 @@
 #   Smaller tiers were removed 2026-09-10: a different model family means a
 #   DIFFERENT tutor that the compliance work was never measured against.
 #
-#   SAFETY_MODEL (required) — LLM safety classifier (Meta Llama Guard):
-#     llama-guard3:1b   (~1 GB, +2 GB RAM)   - Faster, lighter
-#     llama-guard3:8b   (~4.9 GB, +8 GB RAM) - Higher accuracy
+#   SAFETY_MODEL (required) — LLM safety classifier (IBM Granite Guardian, Apache 2.0):
+#     granite4.1-guardian:8b-q4_K_M (~5.1 GB, +8 GB RAM) - Default (24/24 K-12 benchmark)
+#     granite3-guardian:2b          (~2.7 GB, +4 GB RAM) - Compact lower-RAM tier
 #
 # Profile → Model mapping:
 #   Student profiles → snflwr.ai (custom tutor persona w/ safety rules)
@@ -23,7 +23,7 @@
 # Usage (both build args are required — choose based on server hardware):
 #   docker build -f docker/Dockerfile.ollama \
 #     --build-arg CHAT_MODEL=gemma4:e4b \
-#     --build-arg SAFETY_MODEL=llama-guard3:1b \
+#     --build-arg SAFETY_MODEL=granite4.1-guardian:8b-q4_K_M \
 #     -t snflwr-ollama .
 #
 # Or use the interactive enterprise build script which detects RAM:
