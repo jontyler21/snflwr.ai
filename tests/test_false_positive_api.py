@@ -76,7 +76,8 @@ class TestFalsePositiveEndpoint:
     def test_endpoint_exists(self):
         """POST /api/safety/false-positive route is registered."""
         from api.server import app
-        routes = [r.path for r in app.routes]
+
+        routes = list(app.openapi()["paths"].keys())
         assert any("false-positive" in r for r in routes)
 
     def test_submit_false_positive_unauthenticated(self):
@@ -101,13 +102,15 @@ class TestAdminFalsePositiveEndpoints:
     def test_list_false_positives_route_registered(self):
         """GET /api/admin/false-positives route is registered."""
         from api.server import app
-        routes = [r.path for r in app.routes]
+
+        routes = list(app.openapi()["paths"].keys())
         assert any("false-positives" in r and "admin" in r for r in routes)
 
     def test_patch_false_positive_route_registered(self):
         """PATCH /api/admin/false-positives/{fp_id} route is registered."""
         from api.server import app
-        routes = [r.path for r in app.routes]
+
+        routes = list(app.openapi()["paths"].keys())
         assert any("false-positives" in r and "fp_id" in r for r in routes)
 
     def test_list_false_positives_requires_admin(self):

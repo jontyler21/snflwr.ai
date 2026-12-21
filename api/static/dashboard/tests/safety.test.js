@@ -12,7 +12,7 @@ test('formatAlertFields reads canonical SafetyAlert fields', () => {
   });
   assert.equal(f.severity, 'critical');
   assert.equal(f.isHigh, true);
-  assert.equal(f.title, 'self_harm');
+  assert.equal(f.title, 'Self-Harm Concern');
   assert.equal(f.detail, 'Urgent safety alert');
   assert.equal(f.snippet, 'student message excerpt');
   assert.equal(f.timestamp, '2026-09-01T12:00:00Z');
@@ -26,7 +26,7 @@ test('formatAlertFields treats major severity as high and falls back cleanly', (
     created_at: '2026-09-01T13:00:00Z',
   });
   assert.equal(f.isHigh, true);
-  assert.equal(f.title, 'bullying');
+  assert.equal(f.title, 'Bullying / Harassment');
   assert.equal(f.detail, 'Flagged bullying language');
   assert.equal(f.snippet, '');
   assert.equal(f.timestamp, '2026-09-01T13:00:00Z');

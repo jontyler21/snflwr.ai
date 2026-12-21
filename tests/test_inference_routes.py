@@ -290,6 +290,6 @@ class TestTheClientAndServerAgreeOnPaths:
     def test_the_driver_posts_to_the_route_the_server_exposes(self):
         from core.inference import remote_driver
 
-        routes = {r.path for r in app.routes if hasattr(r, "path")}
+        routes = set(app.openapi()["paths"].keys())
         assert remote_driver.CHAT_PATH in routes
         assert remote_driver.PLAN_PATH in routes

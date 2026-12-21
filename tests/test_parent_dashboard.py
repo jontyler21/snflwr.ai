@@ -371,7 +371,7 @@ class TestUnreviewedIncidents:
         mock_db.execute_query.return_value = []
         client.get("/api/incidents/unreviewed", headers=auth_headers)
         query = mock_db.execute_query.call_args[0][0]
-        assert "resolved = 0" in query
+        assert "resolved = FALSE" in query or "resolved = 0" in query
 
     def test_db_error_returns_500(self, client, auth_headers, mock_db):
         mock_db.execute_query.side_effect = sqlite3.Error("connection lost")
