@@ -65,6 +65,18 @@ export default function RootLayout({
   return (
     <html lang="en" className={inter.variable}>
       <head>
+        <link
+          rel="alternate"
+          type="text/markdown"
+          title="snflwr.ai LLM Index"
+          href="https://snflwr.ai/llms.txt"
+        />
+        <link
+          rel="alternate"
+          type="text/markdown"
+          title="snflwr.ai Full LLM Reference"
+          href="https://snflwr.ai/llms-full.txt"
+        />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{

@@ -1,4 +1,33 @@
+# Welcome search engines and AI retrieval/answer-engine crawlers.
+# Concise LLM index: https://snflwr.ai/llms.txt
+# Complete LLM reference: https://snflwr.ai/llms-full.txt
+# Semantic HTML fact sheet & FAQ: https://snflwr.ai/ai-summary/
+
 User-agent: *
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-Web
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+User-agent: DuckAssistBot
 Allow: /
 
 Sitemap: https://snflwr.ai/sitemap.xml

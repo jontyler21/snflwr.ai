@@ -5,9 +5,10 @@ const navLinks: { heading: string; links: { label: string; href: string; externa
   {
     heading: 'Product',
     links: [
-      { label: 'Features', href: '#features' },
-      { label: 'How It Works', href: '#how-it-works' },
-      { label: 'Safety & Privacy', href: '#safety' },
+      { label: 'Features', href: '/#features' },
+      { label: 'How It Works', href: '/#how-it-works' },
+      { label: 'Safety & Privacy', href: '/#safety' },
+      { label: 'Overview & FAQ', href: '/ai-summary/' },
     ],
   },
   {
@@ -27,6 +28,10 @@ const navLinks: { heading: string; links: { label: string; href: string; externa
         label: 'Security Policy',
         href: 'https://github.com/jontyler21/snflwr.ai/blob/main/SECURITY.md',
         external: true,
+      },
+      {
+        label: 'llms.txt',
+        href: '/llms.txt',
       },
     ],
   },

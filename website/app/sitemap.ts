@@ -10,5 +10,11 @@ export default function sitemap(): MetadataRoute.Sitemap {
       changeFrequency: 'weekly',
       priority: 1,
     },
+    {
+      url: 'https://snflwr.ai/ai-summary/',
+      lastModified: new Date('2026-12-20'),
+      changeFrequency: 'weekly',
+      priority: 0.9,
+    },
   ]
 }

@@ -1,0 +1,398 @@
+import type { Metadata } from 'next'
+import Link from 'next/link'
+import SunflowerLogo from '../components/SunflowerLogo'
+import Footer from '../components/Footer'
+
+export const metadata: Metadata = {
+  title: 'snflwr.ai — Technical Overview, Fact Sheet & FAQ (K-12 Offline Safe AI)',
+  description:
+    'Plain-text-friendly overview of snflwr.ai: a 100% offline, locally hosted K-12 safe AI tutoring platform with a fail-closed 5-stage safety pipeline, US-origin local models (Gemma 4 + Llama Guard 3 / IBM Granite Guardian), encrypted Study Vault, sandboxed student tools, and COPPA/FERPA controls.',
+  alternates: {
+    canonical: '/ai-summary/',
+  },
+  openGraph: {
+    title: 'snflwr.ai — K-12 Safe Offline AI Fact Sheet & FAQ',
+    description:
+      'Structured architecture, safety pipeline, model stack, compliance, and FAQ reference for snflwr.ai — local educational AI for children, families, and school districts.',
+    url: 'https://snflwr.ai/ai-summary/',
+    siteName: 'snflwr.ai',
+    type: 'article',
+    images: [{ url: '/og-image.png', width: 1200, height: 630, alt: 'snflwr.ai — K-12 Safe AI Learning Platform' }],
+  },
+}
+
+const factSheet: { term: string; value: string }[] = [
+  { term: 'Product Name', value: 'snflwr.ai' },
+  { term: 'Category', value: 'K-12 Safe AI Learning Platform / Local Offline AI Tutor for Children' },
+  { term: 'Target Users', value: 'Parents, homeschool families, K-12 educators, and school districts (grades K-5 through 12)' },
+  { term: 'Hosting & Privacy Model', value: '100% local / offline-capable on home PC, portable USB drive, or on-premise school server. Zero cloud accounts, zero telemetry.' },
+  { term: 'Safety Architecture', value: 'Backend-enforced, fail-closed 5-stage FastAPI proxy sitting between Open WebUI and Ollama — cannot be bypassed from the browser.' },
+  { term: 'Default Local AI Stack', value: 'US-origin open-weight models via Ollama: Google Gemma 4 (tutor) + Meta Llama Guard 3 or IBM Granite Guardian (safety classifier).' },
+  { term: 'Included Student Tools', value: 'Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki .apkg export), Pyodide browser WASM Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, Speaches local voice, allowlisted SearXNG search.' },
+  { term: 'Encryption & Auth', value: 'SQLCipher AES-256 database encryption at rest, Argon2id password hashing, Caddy automatic HTTPS / TLS 1.3, encrypted transcripts and child PII.' },
+  { term: 'Compliance Alignment', value: 'Designed for COPPA, FERPA, and GDPR — parental consent gates, one-click data export, cascading hard-delete including Study Vaults, and audit trails.' },
+  { term: 'Minimum Hardware', value: '8 GB+ RAM recommended, 10 GB+ free disk space, macOS / Windows / Linux (Docker Desktop or native launchers; GPU auto-detected).' },
+  { term: 'Automated Verification', value: '5,650+ automated tests (Python 3.11/3.12, Dashboard JS, Playwright E2E, PostgreSQL + Redis integration) plus CodeQL, Bandit, Trivy, and pip-audit CI gates.' },
+  { term: 'Source & Docs', value: 'https://github.com/jontyler21/snflwr.ai' },
+]
+
+const comparisonRows = [
+  {
+    dimension: 'Where student data lives',
+    snflwr: '100% local on your machine or school server (SQLCipher AES-256 encrypted)',
+    cloud: 'Sent to external third-party cloud servers and tied to cloud accounts',
+  },
+  {
+    dimension: 'Offline operation',
+    snflwr: 'Fully offline-capable (including tutor, safety classifier, Study Vault, Python sandbox, and reference library)',
+    cloud: 'Requires continuous internet connection and vendor uptime',
+  },
+  {
+    dimension: 'Safety enforcement',
+    snflwr: 'Fail-closed 5-stage backend proxy (errors block, never fail open) calibrated to K-5 through 12th grade',
+    cloud: 'General-purpose guardrails without per-grade local backend enforcement',
+  },
+  {
+    dimension: 'Crisis & disclosure handling',
+    snflwr: 'Detects self-harm, abuse, bullying, and predatory contact; displays help resources and alerts parents immediately',
+    cloud: 'No real-time parent dashboard or local family alerting workflow',
+  },
+  {
+    dimension: 'Parental oversight & COPPA delete',
+    snflwr: 'Real-time Parent Dashboard, encrypted transcript review, daily time limits, one-click export & cascading hard-delete',
+    cloud: 'Limited or absent parent visibility and local data deletion guarantees',
+  },
+  {
+    dimension: 'Sandboxed coding & study notes',
+    snflwr: 'Built-in browser-only Pyodide WASM Python sandbox + per-child SilverBullet Study Vault + Anki flashcards',
+    cloud: 'Separate third-party tools without unified parental governance',
+  },
+]
+
+const pipelineStages = [
+  {
+    stage: '1. Input Validation & Policy Gates',
+    detail: 'Verifies active child profile, COPPA parental consent, payload bounds, and active daily time limits before allocating inference resources.',
+  },
+  {
+    stage: '2. Unicode & Obfuscation Normalization',
+    detail: 'Normalizes homoglyphs, zero-width characters, leetspeak, and encoding tricks so evasive inputs cannot slip past filters.',
+  },
+  {
+    stage: '3. Deterministic Pattern & Crisis Disclosure Detection',
+    detail: 'Detects prohibited categories plus sensitive child disclosures (self-harm, physical abuse, bullying, predatory contact, disordered eating), triggering immediate safe help resources and real-time parent alerts.',
+  },
+  {
+    stage: '4. Local Neural Safety Classification',
+    detail: 'Screens intent and context on both user inputs and AI responses using local US-origin safety models (Meta Llama Guard 3 or IBM Granite Guardian) via Ollama. Classifier errors fail closed.',
+  },
+  {
+    stage: '5. Age-Adaptive Rules & Socratic Pedagogy',
+    detail: 'Applies grade-band rules from K-5 through 12th grade, guides students with Socratic hints instead of giving away raw homework answers, strips model reasoning leaks, and guards against sycophancy.',
+  },
+]
+
+const faqs = [
+  {
+    q: 'What is snflwr.ai?',
+    a: 'snflwr.ai is an offline-first, locally hosted K-12 safe AI learning platform. It wraps Open WebUI with a FastAPI safety proxy enforcing a fail-closed 5-stage content safety pipeline, US-origin local models (Gemma 4 + Llama Guard 3 or IBM Granite Guardian via Ollama), an encrypted SilverBullet Study Vault, sandboxed student tools, and a real-time Parent Dashboard.',
+  },
+  {
+    q: 'Does snflwr.ai send children’s conversations to the cloud?',
+    a: 'No. All AI inference, safety classification, study notes, and conversation history run and stay entirely on your home hardware, portable USB drive, or school district server. There are no cloud accounts, no third-party analytics, and no telemetry.',
+  },
+  {
+    q: 'How does snflwr.ai stop students from bypassing safety filters?',
+    a: 'All safety filtering is enforced server-side in the FastAPI backend proxy sitting between Open WebUI and Ollama. Students never talk directly to the model, and every prompt and response passes through all 5 pipeline stages. Editing browser state or prompts cannot disable filtering, and any stage error fails closed.',
+  },
+  {
+    q: 'Which local AI models does snflwr.ai use?',
+    a: 'snflwr.ai defaults to a US-origin open-weight local stack running on Ollama: Google Gemma 4 (auto-sized to the machine’s RAM/VRAM) as the tutor, paired with Meta Llama Guard 3 or IBM Granite Guardian as the dedicated safety classifier.',
+  },
+  {
+    q: 'Can students safely run Python code with snflwr.ai?',
+    a: 'Yes. Student code execution runs inside a pinned, browser-only Pyodide WebAssembly (WASM) sandbox with zero access to the host operating system, local filesystem, or network.',
+  },
+  {
+    q: 'What study tools come bundled with snflwr.ai?',
+    a: 'In addition to the AI tutor, snflwr.ai ships with a per-child SilverBullet Markdown Study Vault (with one-click Anki .apkg flashcard export), Pyodide Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, Speaches local voice (STT/TTS), allowlisted SearXNG search, Caddy automatic HTTPS, and Uptime Kuma monitoring.',
+  },
+  {
+    q: 'How does snflwr.ai support COPPA and FERPA compliance?',
+    a: 'snflwr.ai encrypts data at rest with SQLCipher AES-256, requires parental consent before child profile activation, stores zero third-party telemetry, provides audit trails, and gives parents and admins one-click data export and permanent cascading hard-delete across database records, Open WebUI accounts, and Study Vault files.',
+  },
+  {
+    q: 'What hardware is required to run snflwr.ai?',
+    a: 'For home use, snflwr.ai recommends 8 GB+ RAM and 10 GB+ free disk space on macOS, Windows, or Linux via Docker Desktop or native launchers, with automatic GPU detection when available. School districts can scale horizontally with PostgreSQL, Redis Sentinel, Celery, Prometheus, and Grafana.',
+  },
+]
+
+const faqJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  mainEntity: faqs.map((item) => ({
+    '@type': 'Question',
+    name: item.q,
+    acceptedAnswer: {
+      '@type': 'Answer',
+      text: item.a,
+    },
+  })),
+}
+
+const articleJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'TechArticle',
+  headline: 'snflwr.ai — Technical Overview & Fact Sheet for K-12 Offline Safe AI',
+  description:
+    'Structured reference covering snflwr.ai architecture, 5-stage fail-closed safety pipeline, local US-origin models, Study Vault, sandboxed student tools, and COPPA/FERPA controls.',
+  url: 'https://snflwr.ai/ai-summary/',
+  dateModified: '2026-12-20',
+  author: {
+    '@type': 'Organization',
+    name: 'snflwr.ai',
+    url: 'https://snflwr.ai',
+  },
+  about: [
+    'Educational AI for K-12',
+    'Local offline AI tutor for children',
+    'Fail-closed AI safety filtering',
+    'COPPA and FERPA compliant school AI',
+  ],
+}
+
+export default function AiSummaryPage() {
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
+      />
+
+      <header className="sticky top-0 z-50 bg-[#070708]/90 backdrop-blur-md border-b border-white/[0.08]">
+        <nav
+          className="max-w-4xl mx-auto px-6 h-16 flex items-center justify-between"
+          aria-label="Summary page navigation"
+        >
+          <Link
+            href="/"
+            className="flex items-center gap-2 text-white font-bold text-lg tracking-tight hover:opacity-80 transition-opacity"
+          >
+            <SunflowerLogo />
+            <span>snflwr.ai</span>
+          </Link>
+          <div className="flex items-center gap-4 text-sm">
+            <Link href="/" className="text-white/75 hover:text-white transition-colors">
+              Home
+            </Link>
+            <a
+              href="/llms.txt"
+              className="text-amber-400 hover:text-amber-300 font-mono text-xs border border-amber-400/30 rounded-full px-3 py-1 transition-colors"
+            >
+              llms.txt
+            </a>
+            <a
+              href="/llms-full.txt"
+              className="text-emerald-400 hover:text-emerald-300 font-mono text-xs border border-emerald-400/30 rounded-full px-3 py-1 transition-colors"
+            >
+              llms-full.txt
+            </a>
+          </div>
+        </nav>
+      </header>
+
+      <main id="main-content" className="max-w-4xl mx-auto px-6 py-16">
+        <article className="space-y-16">
+          {/* Intro */}
+          <header className="space-y-5 border-b border-white/[0.08] pb-10">
+            <p className="text-xs font-bold uppercase tracking-[0.15em] text-amber-400">
+              Machine-Readable &amp; Educator Reference
+            </p>
+            <h1 className="text-4xl md:text-5xl font-black tracking-tight text-white leading-tight">
+              snflwr.ai — K-12 Offline Safe AI Learning Platform
+            </h1>
+            <p className="text-lg text-white/80 leading-relaxed">
+              <strong>snflwr.ai</strong> is a locally hosted, offline-capable educational AI platform
+              for children, families, and K-12 schools. It wraps Open WebUI with a backend-enforced,
+              fail-closed 5-stage safety pipeline, US-origin local models (Google Gemma 4 + Meta Llama
+              Guard 3 or IBM Granite Guardian via Ollama), an encrypted Study Vault, sandboxed student
+              tools, and real-time parental oversight — with zero cloud accounts and zero student data
+              leaving your network.
+            </p>
+            <p className="text-sm text-white/65">
+              Plain-Markdown editions for automated retrieval:{' '}
+              <a href="/llms.txt" className="text-amber-400 underline hover:text-amber-300">
+                https://snflwr.ai/llms.txt
+              </a>{' '}
+              (concise index) and{' '}
+              <a href="/llms-full.txt" className="text-emerald-400 underline hover:text-emerald-300">
+                https://snflwr.ai/llms-full.txt
+              </a>{' '}
+              (complete reference).
+            </p>
+          </header>
+
+          {/* Fact Sheet */}
+          <section aria-labelledby="fact-sheet-heading" className="space-y-6">
+            <h2 id="fact-sheet-heading" className="text-2xl font-bold text-white tracking-tight">
+              Platform Fact Sheet
+            </h2>
+            <dl className="divide-y divide-white/[0.08] rounded-2xl border border-white/[0.08] bg-white/[0.02]">
+              {factSheet.map((row) => (
+                <div
+                  key={row.term}
+                  className="grid grid-cols-1 sm:grid-cols-[220px_1fr] gap-2 px-6 py-4"
+                >
+                  <dt className="text-xs font-bold uppercase tracking-wider text-amber-400/90 pt-0.5">
+                    {row.term}
+                  </dt>
+                  <dd className="text-sm text-white/80 leading-relaxed">{row.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          {/* 5-Stage Safety Pipeline */}
+          <section aria-labelledby="pipeline-heading" className="space-y-6">
+            <h2 id="pipeline-heading" className="text-2xl font-bold text-white tracking-tight">
+              5-Stage Fail-Closed Safety Pipeline
+            </h2>
+            <p className="text-sm text-white/75 leading-relaxed">
+              Every student message and generated model reply passes through a server-side FastAPI
+              proxy between Open WebUI and Ollama. If any safety stage or neural classifier errors or
+              times out, the request is blocked rather than passed through.
+            </p>
+            <ol className="space-y-3">
+              {pipelineStages.map((item) => (
+                <li
+                  key={item.stage}
+                  className="p-5 rounded-xl border border-white/[0.08] bg-white/[0.03]"
+                >
+                  <h3 className="text-base font-bold text-white mb-1">{item.stage}</h3>
+                  <p className="text-sm text-white/70 leading-relaxed">{item.detail}</p>
+                </li>
+              ))}
+            </ol>
+          </section>
+
+          {/* Comparison */}
+          <section aria-labelledby="comparison-heading" className="space-y-6">
+            <h2 id="comparison-heading" className="text-2xl font-bold text-white tracking-tight">
+              How snflwr.ai Compares to Consumer Cloud Chatbots for K-12
+            </h2>
+            <div className="overflow-x-auto rounded-2xl border border-white/[0.08]">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="bg-white/[0.04] border-b border-white/[0.08]">
+                    <th scope="col" className="py-3.5 px-4 font-bold text-white">
+                      Dimension
+                    </th>
+                    <th scope="col" className="py-3.5 px-4 font-bold text-emerald-400">
+                      snflwr.ai (Local K-12 Platform)
+                    </th>
+                    <th scope="col" className="py-3.5 px-4 font-bold text-white/65">
+                      Consumer Cloud AI Chatbots
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {comparisonRows.map((row) => (
+                    <tr key={row.dimension} className="align-top">
+                      <th scope="row" className="py-3.5 px-4 font-semibold text-white">
+                        {row.dimension}
+                      </th>
+                      <td className="py-3.5 px-4 text-white/85 leading-relaxed">{row.snflwr}</td>
+                      <td className="py-3.5 px-4 text-white/60 leading-relaxed">{row.cloud}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* FAQ */}
+          <section aria-labelledby="faq-heading" className="space-y-6">
+            <h2 id="faq-heading" className="text-2xl font-bold text-white tracking-tight">
+              Frequently Asked Questions
+            </h2>
+            <div className="space-y-4">
+              {faqs.map((item) => (
+                <section
+                  key={item.q}
+                  className="p-6 rounded-2xl border border-white/[0.08] bg-white/[0.02]"
+                >
+                  <h3 className="text-base font-bold text-white mb-2">{item.q}</h3>
+                  <p className="text-sm text-white/75 leading-relaxed">{item.a}</p>
+                </section>
+              ))}
+            </div>
+          </section>
+
+          {/* Links */}
+          <section
+            aria-labelledby="links-heading"
+            className="p-6 rounded-2xl border border-white/[0.08] bg-white/[0.03] space-y-3"
+          >
+            <h2 id="links-heading" className="text-lg font-bold text-white">
+              Primary References &amp; Deployment Resources
+            </h2>
+            <ul className="list-disc pl-5 space-y-1.5 text-sm text-white/80">
+              <li>
+                GitHub Repository:{' '}
+                <a
+                  href="https://github.com/jontyler21/snflwr.ai"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-amber-400 underline hover:text-amber-300"
+                >
+                  https://github.com/jontyler21/snflwr.ai
+                </a>
+              </li>
+              <li>
+                Documentation:{' '}
+                <a
+                  href="https://github.com/jontyler21/snflwr.ai/tree/main/docs"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-amber-400 underline hover:text-amber-300"
+                >
+                  https://github.com/jontyler21/snflwr.ai/tree/main/docs
+                </a>
+              </li>
+              <li>
+                Security Policy:{' '}
+                <a
+                  href="https://github.com/jontyler21/snflwr.ai/blob/main/SECURITY.md"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-amber-400 underline hover:text-amber-300"
+                >
+                  https://github.com/jontyler21/snflwr.ai/blob/main/SECURITY.md
+                </a>
+              </li>
+              <li>
+                Plain Markdown for LLMs:{' '}
+                <a href="/llms.txt" className="text-emerald-400 underline hover:text-emerald-300">
+                  /llms.txt
+                </a>{' '}
+                ·{' '}
+                <a
+                  href="/llms-full.txt"
+                  className="text-emerald-400 underline hover:text-emerald-300"
+                >
+                  /llms-full.txt
+                </a>
+              </li>
+            </ul>
+          </section>
+        </article>
+      </main>
+
+      <Footer />
+    </>
+  )
+}

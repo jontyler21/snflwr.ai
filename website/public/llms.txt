@@ -1,0 +1,29 @@
+# snflwr.ai
+
+> snflwr.ai is an offline-first, K-12 safe AI learning platform that wraps Open WebUI with a backend-enforced, fail-closed 5-stage safety pipeline, US-origin local AI models (Gemma 4 + Llama Guard 3 or IBM Granite Guardian via Ollama), an encrypted Study Vault, sandboxed student tools, and real-time parental oversight. No cloud accounts, no telemetry, and no student data leaving the home or school network.
+
+## Core Pages
+
+- [Homepage](https://snflwr.ai/): Product overview, core capabilities, and quick start.
+- [AI & Researcher Overview](https://snflwr.ai/ai-summary/): Plain, structured semantic HTML fact sheet, architecture breakdown, comparison table, and FAQ optimized for web fetchers and educators.
+- [Full Technical Reference (Markdown)](https://snflwr.ai/llms-full.txt): Complete plain-text Markdown documentation covering safety pipeline stages, model stack, Study Vault, sandboxed learning tools, COPPA/FERPA controls, hardware requirements, and deployment modes.
+
+## Key Facts
+
+- **Category**: K-12 Educational AI Platform / Local Safe AI Tutor for Children
+- **Audience**: Parents, homeschool families, K-12 teachers, and school districts (grades K-5 through 12)
+- **Privacy & Hosting**: 100% local / offline-capable (home desktop, portable USB drive, or on-premise school server)
+- **Safety Model**: Fail-closed 5-stage backend proxy (input validation, Unicode normalization, pattern & crisis disclosure matching, neural safety classifier, age-adaptive rules) that cannot be bypassed from the browser
+- **Default Local AI Stack**: US-origin open-weight models via Ollama — Google Gemma 4 (tutor) + Meta Llama Guard 3 or IBM Granite Guardian (safety classifier)
+- **Included Student Workspace**: Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki `.apkg` flashcard export), browser-only Pyodide WASM Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, Speaches local voice, and allowlisted SearXNG search
+- **Compliance & Security**: SQLCipher AES-256 encryption at rest, Argon2id password hashing, Caddy automatic HTTPS, COPPA/FERPA/GDPR export and hard-delete endpoints (including Study Vault wipe)
+- **Verification**: 5,650+ automated tests (Python, Dashboard JS, Playwright E2E, PostgreSQL + Redis integration) plus CodeQL, Bandit, Trivy, and `pip-audit` CI gates
+
+## Repository & Documentation
+
+- [GitHub Repository](https://github.com/jontyler21/snflwr.ai)
+- [Documentation](https://github.com/jontyler21/snflwr.ai/tree/main/docs)
+- [Security Policy](https://github.com/jontyler21/snflwr.ai/blob/main/SECURITY.md)
+- [License](https://github.com/jontyler21/snflwr.ai/blob/main/LICENSE)
+- [Issues & Support](https://github.com/jontyler21/snflwr.ai/issues)
+- [Commercial Licensing Contact](mailto:licensing@snflwr.ai)
