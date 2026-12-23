@@ -28,11 +28,6 @@ from utils.logger import get_logger, mask_email, sanitize_log_value
 logger = get_logger(__name__)
 
 
-# Long enough for a slow mail provider, short enough that a parent waiting on a page
-# is told to try again instead of watching it hang.
-_SMTP_TIMEOUT_SECONDS = 30
-
-
 def _one_line(value: str) -> str:
     """Strip CR/LF, so a name cannot inject email headers through the subject."""
     return (value or "").replace("\r", " ").replace("\n", " ")
@@ -954,9 +949,7 @@ class EmailService:
 
             # Send email
             with smtplib.SMTP(
-                system_config.SMTP_HOST,
-                system_config.SMTP_PORT,
-                timeout=_SMTP_TIMEOUT_SECONDS,
+                system_config.SMTP_HOST, system_config.SMTP_PORT, timeout=30
             ) as server:
                 if system_config.SMTP_USE_TLS:
                     server.starttls(context=context)
@@ -974,8 +967,8 @@ class EmailService:
 
             return True, None
 
-        # OSError: the mail server refused, dropped or never answered.
         except (smtplib.SMTPException, OSError) as e:
+            # OSError: server unreachable, connection refused, timeout, TLS
             return False, str(e)
 
     def _log_email_attempt(
