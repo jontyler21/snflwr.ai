@@ -242,6 +242,10 @@ def test_settings_that_production_startup_insists_on():
         assert origin.startswith("https://")
 
 
+def test_a_visitor_cannot_claim_the_new_installation():
+    assert _config()["WEB_SETUP_ENABLED"] == "false"
+
+
 def test_visitor_addresses_cannot_be_forged():
     assert "*" not in _config()["FORWARDED_ALLOW_IPS"]
 

@@ -427,6 +427,10 @@ class _SystemConfig:
     # a warning) while this is unset, because the policy is not yet published.
     PRIVACY_POLICY_URL: str = os.getenv("PRIVACY_POLICY_URL", "")
 
+    # Whether the first visitor may create the administrator in the web wizard.
+    # Turn off where strangers can reach the address before the owner does.
+    WEB_SETUP_ENABLED: bool = os.getenv("WEB_SETUP_ENABLED", "true").lower() == "true"
+
     # Open WebUI URL (for admin auth bridge — proxy login through Open WebUI)
     OPEN_WEBUI_URL: str = os.getenv(
         "OPEN_WEBUI_URL",

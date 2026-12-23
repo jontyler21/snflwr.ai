@@ -38,6 +38,7 @@ from core.system_setup import (
     check_system_initialized,
     execute_first_run_setup,
     lookup_profile_for_owui_user,
+    setup_needed,
     verify_internal_api_token,
 )
 
@@ -101,10 +102,9 @@ async def setup_status(_rate=Depends(_check_setup_rate_limit)):
     Used by the frontend to redirect to the setup wizard on first run.
     This endpoint requires no authentication.
     """
-    has_accounts = check_system_initialized()
     return {
-        "initialized": has_accounts,
-        "needs_setup": not has_accounts,
+        "initialized": check_system_initialized(),
+        "needs_setup": setup_needed(),
     }
 
 

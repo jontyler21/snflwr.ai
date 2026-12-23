@@ -24,6 +24,9 @@ data:
   API_PORT: "8000"
   API_WORKERS: "2"
   CSRF_COOKIE_SECURE: "true"
+  # The administrator comes from the Secret open-webui-admin. With the setup wizard
+  # on, the first visitor to the public address could become one instead.
+  WEB_SETUP_ENABLED: "false"
   # Whose X-Forwarded-For to believe: the ingress controller's pod, which has a
   # private address. Without this every visitor looks like the controller, so a
   # whole school shares one address in rate limits and consent records. Never "*",
