@@ -5,6 +5,7 @@ that consent is required, and link the online privacy notice. It must not make
 claims the product cannot back (the old footer said "COPPA Compliant" and
 "Offline Operation", neither of which the email can promise)."""
 
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
@@ -79,3 +80,70 @@ async def test_unbacked_claims_are_gone(svc):
         "4-layer",
     ):
         assert claim not in html
+
+
+@pytest.mark.asyncio
+async def test_notice_lists_everything_that_is_stored(svc):
+    """312.4(c)(1): the notice must name the information to be collected."""
+    html = " ".join((await _render(svc[0])).split())
+    for item in (
+        "date of birth",
+        "time spent, number of questions and subjects",
+        "study notes",
+        "IP address and browser",  # the parent's own consent record
+    ):
+        assert item in html
+    # There are no published terms to review yet.
+    assert "terms of service" not in html.lower()
+
+
+async def _confirm(service, **overrides):
+    details = {
+        "to_email": "p@test",
+        "child_name": "Sam",
+        "signature": "Pat Doe",
+        "consented_at": datetime(2026, 12, 23, 17, 5, tzinfo=timezone.utc),
+        **overrides,
+    }
+    with patch.object(service, "_send_email", return_value=(True, None)) as send:
+        ok = await service.send_parental_consent_confirmation(**details)
+    assert ok is True
+    return send.call_args.kwargs
+
+
+@pytest.mark.asyncio
+async def test_confirmation_says_what_was_agreed_and_how_to_withdraw(svc):
+    service, cfg = svc
+    cfg.BASE_URL = "https://snflwr.example"
+    sent = await _confirm(service)
+    html = " ".join(sent["html_body"].split())
+    assert sent["to_email"] == "p@test"
+    assert "Sam" in html and "Pat Doe" in html
+    assert "December 23, 2026" in html
+    assert "withdraw your consent at any time" in html
+    assert "Delete All Data" in html  # the button's own label
+    assert 'href="https://snflwr.example/dashboard#/children"' in html
+    assert "did not give this consent" in html
+
+
+@pytest.mark.asyncio
+async def test_confirmation_escapes_what_people_typed(svc):
+    service, cfg = svc
+    cfg.BASE_URL = "https://snflwr.example"
+    sent = await _confirm(
+        service, child_name="Sam\r\nBcc: x@test", signature="<b>Pat</b>"
+    )
+    assert "<b>Pat" not in sent["html_body"]
+    assert "\n" not in sent["subject"] and "\r" not in sent["subject"]
+
+
+@pytest.mark.asyncio
+async def test_confirmation_reports_failure(svc):
+    service, _ = svc
+    when = datetime(2026, 12, 23, tzinfo=timezone.utc)
+    args = dict(to_email="p@test", child_name="S", signature="P", consented_at=when)
+    # An unreachable mail server is a network error, not an SMTP one.
+    with patch("smtplib.SMTP", side_effect=ConnectionRefusedError("refused")):
+        assert await service.send_parental_consent_confirmation(**args) is False
+    service.enabled = False
+    assert await service.send_parental_consent_confirmation(**args) is False

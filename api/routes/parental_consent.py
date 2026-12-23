@@ -5,12 +5,14 @@ Implements verifiable parental consent workflow per COPPA regulations.
 
 Flow:
 1. Parent creates child profile (under 13)
-2. System sends verification email
+2. System sends the direct notice and a link to the account's own email address
 3. Parent clicks link → completes consent form
-4. System logs consent → activates profile
+4. System sends a confirmation to the same address, saying how to withdraw
+5. System logs consent → activates profile
 
-Methods supported:
-- Email + electronic signature
+Method: "email plus" (16 CFR 312.5(b)(2)(viii)). It is only available while a
+child's information is used internally and not disclosed to others, and step 4 is
+what makes it verifiable: without a delivered confirmation the profile stays closed.
 """
 
 import secrets
@@ -29,12 +31,30 @@ from core.age_verification import (
 )
 from core.authentication import AuthSession, auth_manager
 from core.email_service import email_service
+from core.profile_manager import field_crypto
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+CONSENT_METHOD = "email_plus"
+
+
+def _account_email(user_id: str) -> str:
+    """The parent account's own address. Consent email goes nowhere else.
+
+    Raises a 400 the parent can act on when there is none.
+    """
+    info = auth_manager.get_user_info(user_id) or {}
+    for candidate in (info.get("email"), info.get("username")):
+        if candidate and "@" in candidate:
+            return candidate.strip()
+    raise HTTPException(
+        status_code=400,
+        detail="Your account has no email address. Add one in Settings, then try again.",
+    )
 
 
 class ConsentRequest(BaseModel):
@@ -104,6 +124,18 @@ async def request_parental_consent(
                 detail=f"Parental consent not required for children age {child_age}",
             )
 
+        # Anyone signed in could otherwise approve their own profile from their own
+        # inbox, so the address must be the one on the account.
+        account_email = _account_email(auth_session.user_id)
+        if request_data.parent_email.strip().casefold() != account_email.casefold():
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Consent email can only be sent to the address on your account. "
+                    "To use a different one, change it in Settings first."
+                ),
+            )
+
         # Generate verification token
         token, token_hash = generate_consent_verification_token(
             parent_id=auth_session.user_id, profile_id=request_data.profile_id
@@ -154,7 +186,7 @@ async def request_parental_consent(
             logger.warning(f"Could not look up parent name: {name_err}")
 
         email_sent = await email_service.send_parental_consent_request(
-            to_email=request_data.parent_email,
+            to_email=account_email,
             parent_name=parent_name,
             child_name=request_data.child_name,
             child_age=request_data.child_age,
@@ -274,7 +306,10 @@ async def verify_parental_consent(
 
         # Verify the profile belongs to the parent associated with this token
         profile_rows = auth_manager.db.execute_query(
-            "SELECT parent_id, age FROM child_profiles WHERE profile_id = ?",
+            """
+            SELECT parent_id, age, name, encrypted_name
+            FROM child_profiles WHERE profile_id = ?
+            """,
             (profile_id,),
         )
         if not profile_rows:
@@ -283,9 +318,10 @@ async def verify_parental_consent(
         if isinstance(_prow, dict):
             profile_parent = _prow["parent_id"]
             profile_age = _prow.get("age")
+            stored_name = (_prow.get("encrypted_name"), _prow.get("name"))
         else:
-            profile_parent = _prow[0]
-            profile_age = _prow[1] if len(_prow) > 1 else None
+            profile_parent, profile_age = _prow[0], _prow[1]
+            stored_name = (_prow[3], _prow[2])
 
         # Re-check the under-13 gate at verify time (finding C2): /request checks
         # it, but /verify must not be reachable out-of-band for a 13+ profile.
@@ -310,11 +346,29 @@ async def verify_parental_consent(
         client_ip = request.client.host if request.client else None
         user_agent = request.headers.get("user-agent")
 
+        # Confirm to the parent BEFORE anything is recorded. If this cannot be
+        # delivered, consent is not verifiable: the profile stays closed and the
+        # link stays valid, so the parent can simply submit the form again.
+        confirmed = await email_service.send_parental_consent_confirmation(
+            to_email=_account_email(user_id),
+            child_name=field_crypto.decrypt_name(*stored_name) or "your child",
+            signature=verification.electronic_signature.strip(),
+            consented_at=datetime.now(timezone.utc),
+        )
+        if not confirmed:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "We could not send your confirmation email, so consent is not "
+                    "complete yet. Please try again in a few minutes."
+                ),
+            )
+
         # Log parental consent
         consent_id = age_manager.log_parental_consent(
             profile_id=profile_id,
             parent_id=user_id,
-            consent_method="email_verification",
+            consent_method=CONSENT_METHOD,
             ip_address=client_ip,
             user_agent=user_agent,
             electronic_signature=verification.electronic_signature,
@@ -323,12 +377,16 @@ async def verify_parental_consent(
 
         # Update profile consent status
         consent_date = datetime.now(timezone.utc).isoformat()
-        age_manager.update_profile_consent_status(
+        activated = age_manager.update_profile_consent_status(
             profile_id=profile_id,
             consent_given=True,
             consent_date=consent_date,
-            consent_method="email_verification",
+            consent_method=CONSENT_METHOD,
         )
+        if not activated:
+            raise HTTPException(
+                status_code=503, detail="Service temporarily unavailable"
+            )
 
         # Mark token as used
         auth_manager.db.execute_write(
@@ -346,7 +404,10 @@ async def verify_parental_consent(
 
         return {
             "status": "success",
-            "message": "Parental consent successfully verified",
+            "message": (
+                "Your consent is confirmed and the profile is active. We emailed you a "
+                "confirmation that explains how to withdraw it."
+            ),
             "consent_id": consent_id,
             "profile_id": profile_id,
             "verified_at": consent_date,
