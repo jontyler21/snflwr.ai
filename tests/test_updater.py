@@ -98,6 +98,30 @@ def test_check_all_updates_respects_holds_and_release_detection(tmp_path: Path):
     assert by_name["next"].latest == "16.5.3"
 
 
+def test_major_holds_are_not_older_than_the_pinned_versions():
+    """A hold below the current pin offers no updates at all, security fixes included."""
+    stale = []
+    for manifest in updater.PYTHON_MANIFESTS:
+        for line in (updater.REPO_ROOT / manifest).read_text().splitlines():
+            match = updater._PIN_LINE_RE.match(line)
+            hold = match and updater.PYTHON_MAJOR_HOLDS.get(
+                updater.canon_name(match["name"])
+            )
+            if hold and int(match["version"].split(".")[0]) > hold[0]:
+                stale.append(f"{manifest}: {match['name']}=={match['version']}")
+
+    package = json.loads(
+        (updater.REPO_ROOT / "website" / "package.json").read_text(encoding="utf-8")
+    )
+    for section in ("dependencies", "devDependencies"):
+        for name, spec in package[section].items():
+            hold = updater.NPM_MAJOR_HOLDS.get(name)
+            if hold and int(spec.lstrip("^~").split(".")[0]) > hold[0]:
+                stale.append(f"website/package.json: {name}@{spec}")
+
+    assert stale == []
+
+
 def test_rewrite_requirements_preserves_extras_and_comments(tmp_path: Path):
     req = tmp_path / "requirements.txt"
     req.write_text(

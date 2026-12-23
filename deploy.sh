@@ -412,7 +412,12 @@ elif [[ "$CERT_RC" -eq 3 ]]; then
     warn "Installing anyway: the dashboard, parent accounts and safety pipeline all work."
     warn "Tutoring stays OFF until this box has a card that fits a certified backbone."
 else
-    warn "Could not ask the certified registry (rc=$CERT_RC); falling back to the ladder's base model."
+    # Without an answer there is no tutor name to build or to write into
+    # $ENV_FILE, so carrying on would finish an install that can never tutor and
+    # blame the hardware for it. Nothing has been built or changed yet: stop.
+    error "Could not determine which tutor this machine can run (rc=$CERT_RC)."
+    error "See the cause with: python3 scripts/certified_tutor.py --vram-gb $DETECTED_VRAM_GB"
+    exit 1
 fi
 
 # --- Resolve final port ------------------------------------------------------
@@ -681,33 +686,6 @@ while [[ "$(docker inspect snflwr-api --format '{{.State.Health.Status}}' 2>/dev
 done
 echo ""
 info "API is healthy."
-
-# --- Post-deploy: does the RUNNING container have what we just built? ---------
-# Healthy only means it answers /health. It does not mean the image carries the
-# fix that motivated the deploy -- after PR #243 the live container served the
-# OLD homework gate while every artefact in the repo said otherwise.
-info "Verifying shipped safety behaviour in the running container..."
-SMOKE_RC=0
-docker exec snflwr-api python scripts/postdeploy_smoke.py || SMOKE_RC=$?
-if [[ $SMOKE_RC -eq 0 ]]; then
-    info "Shipped behaviour verified."
-elif [[ $SMOKE_RC -eq 3 ]]; then
-    # NEITHER verified NOR broken. A contended GPU stops the confirm self-test
-    # from running at all; on 2026-09-24 that was reported as "serving the wrong
-    # code" and told the operator to roll back a child-safety fix. It must also
-    # not be reported as success -- the check did not run.
-    warn "SAFETY BEHAVIOUR NOT VERIFIED: a check could not run (usually the"
-    warn "co-tenant holding the GPU). This deploy is NOT confirmed safe and is"
-    warn "NOT known broken. Take a GPU lease and re-run before any child uses it:"
-    warn "  curl -s -X POST http://localhost:11460/lease -H 'Content-Type: application/json' \\"
-    warn "       -d '{\"who\":\"snflwr\",\"reason\":\"postdeploy verify\",\"seconds\":600,\"mode\":\"exclusive\"}'"
-    warn "  docker exec snflwr-api python scripts/postdeploy_smoke.py"
-else
-    error "The running container does NOT have the expected safety behaviour."
-    error "It is healthy but serving the wrong code. Roll back with:"
-    error "  docker tag snflwr-api:<rollback-tag> snflwr-api:latest && ./deploy.sh"
-    exit 1
-fi
 
 wait_for_webui() {
     printf "  Waiting for Open WebUI"
@@ -997,6 +975,44 @@ else
 fi
 
 fi  # end: a certified backbone fits this hardware
+
+# --- Post-deploy: does the RUNNING container have what we just built? ---------
+# Healthy only means it answers /health. It does not mean the image carries the
+# fix that motivated the deploy -- after PR #243 the live container served the
+# OLD homework gate while every artefact in the repo said otherwise.
+#
+# It has to run after the model section: it asks the safety classifier and the
+# reveal confirm to do their jobs, and on a first install neither model exists
+# until that section has downloaded them.
+info "Verifying shipped safety behaviour in the running container..."
+SMOKE_ARGS=()
+if [[ -z "$CERT_MODEL" ]]; then
+    # No model was downloaded because this hardware cannot tutor. The check skips
+    # the absent models only if the running API agrees and refuses to tutor.
+    SMOKE_ARGS+=(--tutoring-off)
+fi
+SMOKE_RC=0
+docker exec snflwr-api python scripts/postdeploy_smoke.py \
+    ${SMOKE_ARGS[@]+"${SMOKE_ARGS[@]}"} || SMOKE_RC=$?
+if [[ $SMOKE_RC -eq 0 ]]; then
+    info "Shipped behaviour verified."
+elif [[ $SMOKE_RC -eq 3 ]]; then
+    # NEITHER verified NOR broken. A contended GPU stops the confirm self-test
+    # from running at all; on 2026-09-24 that was reported as "serving the wrong
+    # code" and told the operator to roll back a child-safety fix. It must also
+    # not be reported as success -- the check did not run.
+    warn "SAFETY BEHAVIOUR NOT VERIFIED: a check could not run (usually the"
+    warn "co-tenant holding the GPU). This deploy is NOT confirmed safe and is"
+    warn "NOT known broken. Take a GPU lease and re-run before any child uses it:"
+    warn "  curl -s -X POST http://localhost:11460/lease -H 'Content-Type: application/json' \\"
+    warn "       -d '{\"who\":\"snflwr\",\"reason\":\"postdeploy verify\",\"seconds\":600,\"mode\":\"exclusive\"}'"
+    warn "  docker exec snflwr-api python scripts/postdeploy_smoke.py"
+else
+    error "The running container does NOT have the expected safety behaviour."
+    error "It is healthy but serving the wrong code. Roll back with:"
+    error "  docker tag snflwr-api:<rollback-tag> snflwr-api:latest && ./deploy.sh"
+    exit 1
+fi
 
 # --- Connect Open WebUI to the snflwr-api proxy ------------------------------
 # Open WebUI v0.8.x ignores the OLLAMA_API_KEY env for Ollama connections (its

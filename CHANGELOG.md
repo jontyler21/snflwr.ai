@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+- **PostgreSQL installations: the first scheduled cleanup after this upgrade permanently deletes all data already past its retention period.** Earlier versions failed to delete it, so there may be a large backlog. Back up the database first, and check the periods in `SafetyConfig` (`config.py`): 180 days for conversation messages and ended sessions, 90 days for resolved safety incidents, 365 days for the audit log and 730 days for learning analytics.
+- Parents with email notifications enabled start receiving the daily safety digest once SMTP is configured. It never sent in earlier versions.
+- Home installs: run `./deploy.sh`. The old `http://<address>:3000`
+  keeps working until you set `WEBUI_BIND=127.0.0.1`; an install nobody has signed
+  in to is closed right away.
+
 ### Security
 - **Home installs are closed until the owner exists** — whoever opened the chat
   address first became the owner, and `./deploy.sh` put that address on the
@@ -23,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   models that skip the safety checks and the parent dashboard. `./deploy.sh`
   switches it and direct connections off, on existing installs too.
 - `.env.home` is readable only by its owner.
+- A failed background task no longer logs its arguments, which could include parents' email addresses and children's names.
 
 ### Added
 - `./deploy.sh --setup-email` sets up alert emails and sends a test first. The
@@ -38,10 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tier 1 gateway routing** — `docker/caddy/Caddyfile` sent all of `/api/` to
   snflwr-api, so Open WebUI's `/api/config` returned 404 and chat did not load. It
   also told browsers to require HTTPS for every port of `localhost`.
-
-**Upgrading a home install:** run `./deploy.sh`. The old `http://<address>:3000`
-keeps working until you set `WEBUI_BIND=127.0.0.1`; an install nobody has signed
-in to is closed right away.
+- **Scheduled data deletion on PostgreSQL** - the cleanup jobs used SQLite-only SQL, so expired data was kept, in some cases while the job reported success.
+- **Parent digests and queued emails** - both called an email method that did not exist. At home, where there is no Redis, the digest is now sent directly.
+- **Failed jobs are reported as failed** - a scheduled job that fails after its retries is recorded as failed and emails `ADMIN_EMAIL` when SMTP is configured.
+- **Transactions roll back on any error**, including SQLCipher errors, which previously left a transaction open.
 
 ## [1.1.0] - 2026-12-20
 

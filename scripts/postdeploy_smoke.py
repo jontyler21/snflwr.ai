@@ -12,8 +12,13 @@ running what it does.
 
 Each case below is a behaviour that shipped as a deliberate fix. Failure means
 the deploy did not take, not that the tests are wrong.
+
+``--tutoring-off`` is for hardware no certified tutor fits. deploy.sh downloads
+no models there, so the checks that ask a model to answer are skipped, but only
+once the running API confirms that it refuses to tutor.
 """
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -553,7 +558,40 @@ def _check_the_child_is_not_waiting_longer_than_the_bar() -> list:
     return []
 
 
-def main() -> int:
+def _tutoring_is_refused() -> bool:
+    """Whether the running API refuses to tutor.
+
+    deploy.sh passes --tutoring-off when it installed no models, on the grounds
+    that no child can chat here. An earlier install can still have a tutor
+    configured (a GPU driver that broke since, for example). Then children would
+    reach a model, so the caller must run the model checks after all.
+    """
+    try:
+        from core.serving_plan import get_plan
+
+        plan = get_plan(refresh=True)
+    except Exception as exc:  # noqa: BLE001 - unreadable means not refused
+        print(f"  [warn] serving plan could not be read ({exc})")
+        return False
+    if plan.tutoring_enabled:
+        print(
+            f"  [warn] no tutor was installed by this deploy, but the API serves "
+            f"{plan.tutor_model!r}; checking its models"
+        )
+        return False
+    print(f"  [ok ] tutoring is off, as deployed ({plan.reason})")
+    return True
+
+
+def main(argv: "list[str] | None" = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument(
+        "--tutoring-off",
+        action="store_true",
+        help="this hardware fits no certified tutor and no models were installed",
+    )
+    args = parser.parse_args([] if argv is None else argv)
+
     try:
         from core.pedagogy.trigger import is_homework_request, normalize
     except ImportError as exc:
@@ -575,12 +613,20 @@ def main() -> int:
         if actual != expected:
             failures.append(label)
 
+    if args.tutoring_off and _tutoring_is_refused():
+        return _report(failures)
+
     failures.extend(_check_the_running_prompt_is_the_certified_one())
     failures.extend(_check_safety_model_is_the_configured_one())
     failures.extend(_check_confirm_actually_detects_a_reveal())
     failures.extend(_check_ollama_can_still_reach_the_gpu())
     failures.extend(_check_the_child_is_not_waiting_longer_than_the_bar())
 
+    return _report(failures)
+
+
+def _report(failures: list) -> int:
+    """Print the outcome and return the exit code deploy.sh acts on."""
     # UNMEASURED is neither. Exit 3 so deploy.sh can say "not verified" without
     # saying "verified" (exit 0) or "roll back" (exit 1). Returning [] here --
     # as the first version of this fix did -- makes deploy.sh print "Shipped
@@ -615,4 +661,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

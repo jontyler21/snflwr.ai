@@ -13,7 +13,8 @@ locally via Task.apply() (synchronous, no broker). An entry runs only when its
 interval has elapsed since its last SUCCESSFUL run (state in
 <data>/maintenance_state.json); intervals shorter than a day run daily.
 
-Exit status is non-zero if any due entry failed, so the sidecar log shows it.
+Exit status is non-zero if any due entry failed, so the sidecar log shows it, and
+the operator (ADMIN_EMAIL) is emailed when SMTP is configured.
 """
 
 import importlib
@@ -50,6 +51,23 @@ def _interval_seconds(schedule) -> float:
     return 86400.0
 
 
+def _alert_operator(failed: list, log) -> None:
+    """Email the operator which jobs failed (skipped if email is not set up)."""
+    try:
+        service = importlib.import_module("core.email_service").email_service
+        sent, error = service.send_operator_alert(
+            subject="Scheduled maintenance failed",
+            description=(
+                f"These jobs failed: {', '.join(failed)}. They will be tried "
+                "again at the next daily run. See the maintenance log for details."
+            ),
+        )
+    except Exception as exc:  # alerting must not change the outcome of the run
+        sent, error = False, exc
+    if not sent:
+        log.error("maintenance: could not email the operator: %s", error)
+
+
 def run(now: datetime | None = None, state_path: Path | None = None) -> int:
     # Imported dynamically on purpose: scripts/ is type-checked in its own mypy
     # invocation, and statically importing tasks.background_tasks (which imports
@@ -62,7 +80,7 @@ def run(now: datetime | None = None, state_path: Path | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     state_path = state_path or _state_path()
     state = _load_state(state_path)
-    failures = 0
+    failed: list = []
 
     for name, entry in celery_app.conf.beat_schedule.items():
         if name in SKIP:
@@ -78,7 +96,7 @@ def run(now: datetime | None = None, state_path: Path | None = None) -> int:
             log.error(
                 "maintenance: %s -> task %s is not registered", name, entry["task"]
             )
-            failures += 1
+            failed.append(name)
             continue
         try:
             result = task.apply(
@@ -88,14 +106,16 @@ def run(now: datetime | None = None, state_path: Path | None = None) -> int:
                 raise result.result  # the task's own exception
         except Exception as exc:  # one job must not stop the others
             log.error("maintenance: %s FAILED: %s", name, exc)
-            failures += 1
+            failed.append(name)
             continue
         state[name] = now.isoformat()
         log.info("maintenance: %s ok (result=%r)", name, result.result)
 
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps(state, indent=1))
-    return 1 if failures else 0
+    if failed:
+        _alert_operator(failed, log)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
