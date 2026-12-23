@@ -650,7 +650,7 @@ class _SystemConfig:
             RuntimeError: If critical security issues are found in production
         """
         errors = []
-        warnings_list = []
+        warnings_list: List[str] = []
 
         is_prod = self.is_production()
         is_prod_like = self.is_production_like()
