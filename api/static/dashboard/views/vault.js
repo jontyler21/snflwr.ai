@@ -36,7 +36,7 @@ export async function render(container, params = {}) {
     el('div', { class: 'page-header' }, [
       el('h2', { text: 'Study Vault' }),
       el('p', {
-        text: 'Academic-only working memory synced with your self-hosted SilverBullet Markdown vault (NY S9051B & COPPA compliant).',
+        text: 'Academic-only working memory synced with your self-hosted SilverBullet Markdown vault. Personal, health and emotional details are filtered out.',
       }),
     ])
   );

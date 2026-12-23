@@ -233,7 +233,7 @@ class SQLiteAdapter(DatabaseAdapter):
                         cursor.close()
                     except sqlite3.Error as e:
                         logger.debug(f"Failed to close cursor (non-critical): {e}")
-            except sqlite3.Error:
+            except Exception:  # SQLCipher errors are not sqlite3.Error
                 if auto_commit:
                     conn.rollback()
                 raise
@@ -254,7 +254,7 @@ class SQLiteAdapter(DatabaseAdapter):
                         cursor.close()
                     except sqlite3.Error as e:
                         logger.debug(f"Failed to close cursor (non-critical): {e}")
-            except sqlite3.Error:
+            except Exception:  # SQLCipher errors are not sqlite3.Error
                 conn.rollback()
                 raise
 
@@ -267,7 +267,10 @@ class SQLiteAdapter(DatabaseAdapter):
             try:
                 yield conn
                 conn.commit()
-            except sqlite3.Error as e:
+            except Exception as e:
+                # Any error, not only sqlite3.Error: SQLCipher raises its own
+                # classes, and a half-finished transaction left open would be
+                # committed by the next write on this connection.
                 conn.rollback()
                 logger.error(f"Transaction failed, rolling back: {e}")
                 raise
@@ -588,7 +591,7 @@ class PostgreSQLAdapter(DatabaseAdapter):
         try:
             yield conn
             conn.commit()
-        except psycopg2.Error as e:
+        except Exception as e:
             conn.rollback()
             logger.error(f"Transaction failed, rolling back: {e}")
             raise

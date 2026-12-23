@@ -2,7 +2,7 @@
 
 import secrets
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -49,8 +49,8 @@ async def get_admin_stats(session: AuthSession = Depends(require_admin)):
         pending_alerts = result[0]["c"] if result else 0
 
         result = db.execute_query(
-            "SELECT COUNT(*) as c FROM sessions "
-            "WHERE started_at > datetime('now', '-7 days')"
+            "SELECT COUNT(*) as c FROM sessions " "WHERE started_at > ?",
+            ((datetime.now(timezone.utc) - timedelta(days=7)).isoformat(),),
         )
         recent_sessions = result[0]["c"] if result else 0
 

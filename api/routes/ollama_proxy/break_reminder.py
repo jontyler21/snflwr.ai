@@ -1,22 +1,23 @@
-"""Three-hour break reminder for the Open WebUI proxy path.
+"""Hourly "take a break, this is an AI" reminder for students.
 
 WHY THIS EXISTS
 ---------------
-California SB 243 (Bus. & Prof. Code §22602(c)(2)) requires an operator, for a
-user it knows is a minor, to
+Every snflwr student is a known minor, and three states set a clock for telling a
+minor that a chatbot is not a person:
 
-    "Provide by default a clear and conspicuous notification to the user at
-    least every three hours for continuing companion chatbot interactions that
-    reminds the user to take a break and that the companion chatbot is
-    artificially generated and not human."
+* Washington HB 2225 (Chapter 168, Laws of 2026; in force 2027-01-01): a clear
+  notice that it is "artificially generated and not human" at least every hour.
+* Connecticut Public Act 26-15 §5 (in force 2027-01-01): the same, hourly for
+  users under 18, unless a static notice is visible throughout.
+* California SB 243 (Bus. & Prof. Code §22602(c)(2)): at least every three hours,
+  and the notice must also prompt the user to take a break.
 
-Whether snflwr is a "companion chatbot" under that statute is arguable; the
-posture is to comply regardless (the statute carries a private right of action).
-Every snflwr student is a known minor. The persistent, non-dismissible
-disclosure banner (``scripts/owui_connect.py``) says "this is AI" but never
-says "take a break", and the proxy path has no session cap (the native route
-stops at ``max_session_hours``; the proxy does not). So the reminder is
-enforced here, per child.
+One notice carries both parts at the strictest interval. The persistent disclosure
+banner (``scripts/owui_connect.py``) also says "not a human", but it never says
+"take a break", and nothing else on the proxy path marks the passing of time.
+
+The notice rides on a reply, so it can only go out when the child writes. The
+default interval is therefore shorter than the hour it has to land within.
 
 HOW
 ---
@@ -42,29 +43,31 @@ from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-STATUTORY_INTERVAL_SECONDS = 3 * 3600
+MAX_INTERVAL_SECONDS = 3600
+DEFAULT_INTERVAL_SECONDS = 50 * 60
 DEFAULT_IDLE_RESET_SECONDS = 30 * 60
 
 _NAMESPACE = "snflwr_breakreminder"
 
 REMINDER_TEXT = (
     "⏰ Break reminder: you've been chatting for a while, so this is a good time "
-    "to stand up, stretch, or get a drink of water. Remember, I'm an AI, not a "
-    "human."
+    "to stand up, stretch, or get a drink of water. Remember, this is an AI tutor. "
+    "It is a computer program, not a human, and its answers are artificially "
+    "generated."
 )
 
 
 def _interval_from_env() -> int:
-    """Interval in seconds, never longer than the statutory three hours."""
+    """Interval in seconds, never longer than an hour."""
     try:
         value = int(
-            os.getenv("BREAK_REMINDER_INTERVAL_S", str(STATUTORY_INTERVAL_SECONDS))
+            os.getenv("BREAK_REMINDER_INTERVAL_S", str(DEFAULT_INTERVAL_SECONDS))
         )
     except ValueError:
-        return STATUTORY_INTERVAL_SECONDS
+        return DEFAULT_INTERVAL_SECONDS
     if value <= 0:
-        return STATUTORY_INTERVAL_SECONDS
-    return min(value, STATUTORY_INTERVAL_SECONDS)
+        return DEFAULT_INTERVAL_SECONDS
+    return min(value, MAX_INTERVAL_SECONDS)
 
 
 def with_reminder(text: str) -> str:
@@ -108,7 +111,7 @@ class BreakReminder:
                 return shared
         except Exception:  # pragma: no cover - import guard
             pass
-        # No Redis: the SQLite file every worker shares, so the three-hour clock
+        # No Redis: the SQLite file every worker shares, so the reminder clock
         # is per CHILD, not per worker process.
         from utils import shared_state
 
@@ -129,7 +132,7 @@ class BreakReminder:
     def _save(self, profile_id: str, state: Dict[str, float]) -> None:
         # Always keep a local copy: if the shared cache fails mid-stretch the
         # clock keeps running instead of restarting (which would delay the
-        # reminder past three hours).
+        # reminder).
         self._local[profile_id] = state
         if len(self._local) > 4096:
             cutoff = self._now() - self.idle_reset_seconds

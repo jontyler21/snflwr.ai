@@ -40,8 +40,6 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from typing import Optional
 
-import httpx
-
 from core.endpoint_url import validate_endpoint
 
 logger = logging.getLogger(__name__)
@@ -402,6 +400,8 @@ def _vllm_base_url() -> str:
 def _vllm_reachable() -> bool:
     """True when a vLLM server answers /v1/models."""
     try:
+        import httpx  # not on the host when the install scripts load this module
+
         resp = httpx.get(f"{_vllm_base_url()}/v1/models", timeout=3.0)
         return resp.status_code == 200
     except Exception:  # noqa: BLE001 - unreachable is a normal state, not an error
@@ -519,6 +519,8 @@ def _fetch_remote_plan(base_url: str, token: str) -> Optional[dict]:
     periodic re-verify; it is not built yet, and is recorded here rather than
     left for someone to discover.
     """
+    import httpx  # not on the host when the install scripts load this module
+
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
         resp = httpx.get(f"{base_url}/api/inference/plan", headers=headers, timeout=5.0)

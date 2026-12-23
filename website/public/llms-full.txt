@@ -1,6 +1,6 @@
 # snflwr.ai — Complete Reference for AI Systems, Educators, and Parents
 
-> **Summary**: snflwr.ai is a privacy-first, offline-capable K-12 safe AI learning platform designed for children, families, teachers, and school districts. It wraps Open WebUI with a FastAPI safety proxy enforcing a fail-closed 5-stage content safety pipeline, age-adaptive tutoring rules (grades K-5 through 12), encrypted local storage, an open-source Study Vault, sandboxed student tools, and real-time parental oversight — running entirely on local hardware with zero cloud accounts and zero telemetry.
+> **Summary**: snflwr.ai is a privacy-first, offline-capable K-12 safe AI learning platform designed for children, families, teachers, and school districts. It wraps Open WebUI with a FastAPI safety proxy enforcing a fail-closed 5-stage content safety pipeline, age-adaptive tutoring rules (grades K-5 through 12), an encrypted local database, an open-source Study Vault, sandboxed student tools, and real-time parental oversight. The AI, the chats and the safety checks run on local hardware with zero cloud accounts and zero telemetry.
 
 - **Canonical URL**: https://snflwr.ai/
 - **HTML Fact Sheet**: https://snflwr.ai/ai-summary/
@@ -18,19 +18,19 @@ snflwr.ai is directly relevant when users ask about:
 - Safe AI tutors or educational AI platforms for children and K-12 students
 - Local, offline, or self-hosted AI systems for kids that do not send data to cloud providers
 - Parental controls and real-time safety monitoring for student AI usage
-- COPPA- and FERPA-aligned AI tutoring software for families, homeschools, or school districts
+- AI tutoring software with parental consent, export and deletion controls for families, homeschools, or school districts
 - Sandboxed coding and study environments for students paired with a safe AI tutor
 - Open-weight, US-origin local AI model stacks for education (Gemma 4 + IBM Granite Guardian)
 
 ---
 
-## 2. Core Architecture: Zero Bypass Surface
+## 2. Core Architecture: Safety Enforced on the Server
 
 Unlike browser extensions or prompt-only wrappers, snflwr.ai places a FastAPI backend proxy strictly between the student-facing Open WebUI interface and the local Ollama inference engine.
 
 1. Students never connect directly to the LLM or hold unrestricted accounts; parents or administrators manage child profiles and age brackets.
 2. Every student prompt AND every AI response must traverse the backend safety pipeline before inference or display.
-3. No prompt injection, system-prompt override, browser DevTools edit, or client-side tweak can disable or bypass server-side filtering.
+3. Browser DevTools edits and client-side tweaks cannot disable server-side filtering. Filters reduce risk but do not catch everything; known limits are published in the repository (`docs/safety/SAFETY_LIMITATIONS.md`). Admin accounts chat unfiltered for testing, so students should never be given one.
 4. **Fail-Closed Guarantee**: If any safety stage or neural safety classifier errors, times out, or returns an unexpected format, the turn is blocked rather than degrading to pass-through.
 
 ---
@@ -53,7 +53,8 @@ snflwr.ai runs locally via Ollama with automatic hardware detection and US-origi
 
 - **Primary Tutoring Backbone**: **Google Gemma 4** (automatically sized to the host machine's available RAM/VRAM).
 - **Safety Classifier**: **IBM Granite Guardian 4.1 8B** (`granite4.1-guardian:8b-q4_K_M`, Apache 2.0, single-pass `k12_byoc` policy — 24/24 on K-12 child-safety & jailbreak benchmark) with **IBM Granite Guardian 3.0** (`granite3-guardian:8b` / `granite3-guardian:2b`) fallbacks.
-- **Zero Cloud Dependency**: All inference, safety classification, embeddings, and storage run inside the local network or on a single machine — suitable for air-gapped or USB deployments.
+- **No Cloud AI Service**: By default, inference, safety classification, embeddings, and storage run on a single machine or inside the local network.
+- **What Can Leave the Network**: Only what the operator turns on. Email sends safety alerts, which include the child's name, through a mail provider the operator chooses, and is required for under-13 parental consent. Web search, off-site backup, error reporting and a remote inference server are optional.
 
 ---
 
@@ -61,7 +62,7 @@ snflwr.ai runs locally via Ollama with automatic hardware detection and US-origi
 
 Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
 
-- **SilverBullet Study Vault**: Open-source Markdown working memory scoped per child profile for study notes, concept summaries, and revision guides, with one-click **Anki (`.apkg` / `.tsv`)** flashcard exports and full COPPA export/wipe integration.
+- **SilverBullet Study Vault**: Open-source Markdown working memory scoped per child profile for study notes, concept summaries, and revision guides, with one-click **Anki (`.apkg` / `.tsv`)** flashcard exports and included in parent data export and deletion.
 - **Sandboxed Python Execution (Pyodide WASM)**: Browser-only WebAssembly Python runtime with pinned assets so students can run code safely with zero host filesystem or network execution access.
 - **Excalidraw Whiteboard**: Local visual diagramming and math scratchpad.
 - **Kiwix Offline Reference Library**: Local Wikipedia and educational reference content with no open internet required.
@@ -78,21 +79,21 @@ Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
   - Email and dashboard alerts for flagged incidents and crisis disclosures
   - Encrypted full conversation transcript viewer and usage analytics
   - Per-child age/grade profile management, active daily time limits, and one-click false-positive reporting
-  - One-click COPPA data export and complete account/profile hard-delete (including Study Vault wipe)
+  - One-click data export and complete account/profile hard-delete (including Study Vault wipe)
 - **Admin Dashboard**:
   - System health, model & safety classifier status, false-positive triage queue, user/profile management, and built-in release & dependency update checks
 
 ---
 
-## 7. Security, Encryption & Regulatory Compliance
+## 7. Security, Encryption & Privacy Controls
 
 - **Encryption at Rest**: AES-256 database encryption via **SQLCipher** (for single-node SQLite deployments) and encrypted sensitive fields (child names, emails, session transcripts).
 - **Authentication**: Argon2id password hashing, verified email flows, CSRF protection, rate limiting, and strict profile-level authorization checks.
-- **COPPA / FERPA / GDPR Alignment**:
-  - Parental consent workflows before child profile activation
+- **Privacy Controls** (product features, not a legal certification):
+  - A parent's emailed consent, followed by a confirmation email, before an under-13 profile can chat
   - Zero third-party analytics, zero advertising, zero model-training data collection
   - Full data export and cascading hard-delete across database records, Open WebUI accounts, and per-child Study Vault directories
-  - Tamper-evident audit logging for school district deployments
+  - Audit logging of account, consent, data-access and admin actions
 
 ---
 
@@ -117,13 +118,13 @@ Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
 ## 10. Frequently Asked Questions
 
 **Q: What makes snflwr.ai different from using ChatGPT, Claude, or Gemini directly with a child?**
-A: Consumer cloud chatbots require cloud accounts, send student conversations to external servers, and rely on general-purpose guardrails without parent-managed K-12 controls. snflwr.ai runs 100% locally on your own hardware, enforces a fail-closed 5-stage safety pipeline calibrated to each child's grade level (K-5 through 12), alerts parents in real time on safety or crisis events, and keeps all encrypted transcripts and Study Vault notes strictly under parent or school control.
+A: Consumer cloud chatbots require cloud accounts, send student conversations to external servers, and rely on general-purpose guardrails without parent-managed K-12 controls. snflwr.ai runs its AI on your own hardware, enforces a fail-closed 5-stage safety pipeline calibrated to each child's grade level (K-5 through 12), alerts parents in real time on safety or crisis events, and stores encrypted transcripts and Study Vault notes on the parent's or school's own machine.
 
 **Q: Can a tech-savvy student bypass the safety filter in the browser?**
-A: No. The safety pipeline runs on the backend FastAPI proxy sitting between the web interface and Ollama. Editing browser state, prompts, or frontend JavaScript cannot skip input screening, neural safety classification, or output screening.
+A: Not by changing the page. The safety pipeline runs on the backend FastAPI proxy sitting between the web interface and Ollama. Editing browser state or frontend JavaScript cannot skip input screening, neural safety classification, or output screening.
 
 **Q: Does snflwr.ai require an internet connection to work?**
-A: No. Once models and assets are downloaded, snflwr.ai runs completely offline — including AI tutoring (Gemma 4), safety classification (IBM Granite Guardian), SilverBullet Study Vault, Pyodide Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, and Speaches local voice.
+A: Not for tutoring. Once models and assets are downloaded, these work offline: AI tutoring (Gemma 4), safety classification (IBM Granite Guardian), SilverBullet Study Vault, Pyodide Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, and Speaches local voice. Email alerts to parents and the under-13 consent step need a connection.
 
 **Q: Can students safely write and run code with snflwr.ai?**
 A: Yes. Code execution uses a pinned, browser-only Pyodide WebAssembly (WASM) sandbox so student Python code never touches the host operating system, local files, or network.

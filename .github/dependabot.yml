@@ -18,6 +18,9 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "redis"
         update-types: ["version-update:semver-major"]
+      # 3.x removes the PII controls utils/sentry_config.py relies on.
+      - dependency-name: "sentry-sdk"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "pip"
     directory: "/license-server"
@@ -39,6 +42,14 @@ updates:
     groups:
       website-minor-and-patch:
         update-types: ["minor", "patch"]
+    # Majors held on purpose; reasons are in NPM_MAJOR_HOLDS (core/updater.py).
+    ignore:
+      - dependency-name: "framer-motion"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker"
     directory: "/docker"
@@ -48,6 +59,10 @@ updates:
       time: "08:00"
       timezone: "UTC"
     open-pull-requests-limit: 3
+    # One PR, so one CI run, instead of one per bumped dependency.
+    groups:
+      docker:
+        patterns: ["*"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -57,3 +72,7 @@ updates:
       time: "08:00"
       timezone: "UTC"
     open-pull-requests-limit: 3
+    # One PR, so one CI run, instead of one per bumped dependency.
+    groups:
+      github-actions:
+        patterns: ["*"]

@@ -328,8 +328,8 @@ async def send_chat_message(
                 ):
                     return ChatResponse(
                         message=(
-                            "You've reached your daily tutoring time limit for today! "
-                            "Great work — take a break and ask a parent if you need extra study time."
+                            "You've reached your daily tutoring time limit for today. "
+                            "Take a break, and ask a parent if you need extra study time."
                         ),
                         blocked=True,
                         block_reason="daily_time_limit_reached",
@@ -716,6 +716,8 @@ async def send_chat_message(
             # Disclosure parity with the Ollama proxy path: detect non-blocked
             # child disclosures (e.g. predatory contact, abuse, ideation) so a
             # trusted adult is notified and crisis resources are appended.
+            suffix = None
+            disclosure = None
             try:
                 from api.routes.ollama_proxy import blocks as _proxy_blocks
                 from safety import disclosure_detector as _disclosure_mod
@@ -730,18 +732,28 @@ async def send_chat_message(
                         blocked=False,
                     )
                     suffix = _disclosure_mod.crisis_suffix(disclosure.kind)
-                    if suffix and response_text and suffix.strip() not in response_text:
-                        response_text = response_text + suffix
             except Exception as disc_exc:  # never break child reply on escalation error
                 logger.warning("native chat disclosure detection failed: %s", disc_exc)
+
+            # S9051-B phrase screen, on the model's own words only: not on a safe
+            # alternative or the crisis resources, whose wording is fixed.
+            if response_filter.is_safe:
+                from core.pedagogy.sycophancy_check import screen_text
+
+                response_text, _ = screen_text(
+                    response_text,
+                    allow=("emotion_question",) if disclosure is not None else (),
+                )
+
+            if suffix and response_text and suffix.strip() not in response_text:
+                response_text = response_text + suffix
         else:
             response_filter = None
             audit_log("chat_admin", "message", request.profile_id, auth_session)
 
-        # SB 243 §22602(c)(2) break reminder, same per-child clock as the proxy
-        # path (shared across workers). The native route caps sessions at
-        # max_session_hours (4), which is past the 3-hour mark, so it needs the
-        # reminder too. Before storage so the stored reply is what the child saw.
+        # Hourly "take a break, this is an AI" reminder, on the same per-child clock
+        # as the proxy path (shared across workers). Before storage so the stored
+        # reply is what the child saw.
         if not skip_safety:
             from api.routes.ollama_proxy import break_reminder
 

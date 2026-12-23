@@ -370,6 +370,20 @@ def _ollama_stream_bytes_for_text(
     return (_json.dumps(payload) + "\n").encode()
 
 
+def _without_content(line: bytes) -> bytes:
+    """The final ``done`` chunk with its text removed but its usage counts kept,
+    for a caller that has already sent that text itself."""
+    try:
+        obj = _json.loads(line)
+    except (_json.JSONDecodeError, ValueError):
+        return line
+    msg = obj.get("message") if isinstance(obj, dict) else None
+    if not isinstance(msg, dict) or not msg.get("content"):
+        return line
+    msg["content"] = ""
+    return (_json.dumps(obj) + "\n").encode()
+
+
 def _ollama_content_chunk_bytes(model: str, text: str) -> bytes:
     """One NON-final NDJSON chunk carrying ``text`` -- used to put a notice
     (the break reminder) ahead of a streamed reply without ending the stream."""

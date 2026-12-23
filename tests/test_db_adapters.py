@@ -22,6 +22,21 @@ from typing import List, Tuple
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _restore_db_adapters():
+    """Undo importlib.reload() under a mocked psycopg2.
+
+    The reload rebinds the live module's globals, so without this every later test
+    in the session that opens a PostgreSQL connection silently gets a MagicMock.
+    """
+    import storage.db_adapters as mod
+
+    original = dict(vars(mod))
+    yield
+    vars(mod).clear()
+    vars(mod).update(original)
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

@@ -202,7 +202,7 @@ async def bulk_import_students(
                 logger.error(f"COPPA consent log failed for {profile_id}: {e}")
 
         logger.info(
-            f"Imported student {s.email!r} → profile {profile_id!r}, owui {owui_user_id!r}"
+            f"Imported student {mask_email(s.email)} → profile {profile_id!r}, owui {owui_user_id!r}"
         )
         created.append(s.email)
 
