@@ -374,18 +374,10 @@ from config import safety_config
 assert safety_config.ENABLE_AUDIT_LOGGING == True
 ```
 
-### Environment Variables
+### Changing Retention Settings
 
-**Optional Configuration:**
-```bash
-# Override default retention periods
-export SAFETY_LOG_RETENTION_DAYS=90
-export AUDIT_LOG_RETENTION_DAYS=365
-
-# Override cleanup schedule
-export DATA_CLEANUP_ENABLED=true
-export DATA_CLEANUP_HOUR=2
-```
+Retention periods and the cleanup schedule are not environment variables. Change them
+in `SafetyConfig` in `config.py`, then restart the API and the Celery worker.
 
 ### Monitoring
 

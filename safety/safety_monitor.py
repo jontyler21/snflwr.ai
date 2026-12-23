@@ -496,8 +496,8 @@ class SafetyMonitor:
             self.db.execute_write(
                 """
                 UPDATE safety_incidents
-                SET parent_notified = 1, parent_notified_at = ?
-                WHERE profile_id = ? AND parent_notified = 0
+                SET parent_notified = TRUE, parent_notified_at = ?
+                WHERE profile_id = ? AND parent_notified = FALSE
                 """,
                 (datetime.now(timezone.utc).isoformat(), profile.profile_id),
             )

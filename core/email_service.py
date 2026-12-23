@@ -818,8 +818,43 @@ class EmailService:
             logger.exception(f"Failed to get parent email: {e}")
             return None
 
+    def send_email(
+        self,
+        to_email: str,
+        subject: str,
+        html_content: str,
+        text_content: Optional[str] = None,
+    ) -> tuple[bool, Optional[str]]:
+        """
+        Send an already-rendered email (background jobs, digests, batches)
+
+        Args:
+            to_email: Recipient email address
+            subject: Email subject
+            html_content: HTML email body
+            text_content: Optional plain-text alternative
+
+        Returns:
+            tuple: (success, error_message or None)
+        """
+        if not self.enabled:
+            logger.warning("SMTP not configured - email not sent (logged only)")
+            return False, "SMTP not enabled"
+
+        return self._send_email(
+            to_email=to_email,
+            # Subjects can carry a child's name: no line breaks into headers.
+            subject=subject.replace("\r", " ").replace("\n", " "),
+            html_body=html_content,
+            text_body=text_content,
+        )
+
     def _send_email(
-        self, to_email: str, subject: str, html_body: str
+        self,
+        to_email: str,
+        subject: str,
+        html_body: str,
+        text_body: Optional[str] = None,
     ) -> tuple[bool, Optional[str]]:
         """
         Send email via SMTP
@@ -828,6 +863,7 @@ class EmailService:
             to_email: Recipient email address
             subject: Email subject
             html_body: HTML email body
+            text_body: Optional plain-text alternative
 
         Returns:
             tuple: (success, error_message or None)
@@ -841,6 +877,10 @@ class EmailService:
             )
             message["To"] = to_email
 
+            # multipart/alternative lists the preferred part last
+            if text_body:
+                message.attach(MIMEText(text_body, "plain"))
+
             # Attach HTML body
             html_part = MIMEText(html_body, "html")
             message.attach(html_part)
@@ -850,7 +890,7 @@ class EmailService:
 
             # Send email
             with smtplib.SMTP(
-                system_config.SMTP_HOST, system_config.SMTP_PORT
+                system_config.SMTP_HOST, system_config.SMTP_PORT, timeout=30
             ) as server:
                 if system_config.SMTP_USE_TLS:
                     server.starttls(context=context)
@@ -868,7 +908,8 @@ class EmailService:
 
             return True, None
 
-        except smtplib.SMTPException as e:
+        except (smtplib.SMTPException, OSError) as e:
+            # OSError: server unreachable, connection refused, timeout, TLS
             return False, str(e)
 
     def _log_email_attempt(
