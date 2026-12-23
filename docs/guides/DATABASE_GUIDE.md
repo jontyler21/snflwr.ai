@@ -21,7 +21,7 @@ snflwr.ai supports two database backends, each optimized for different deploymen
 - ✅ **Offline First**: No server or network required
 - ✅ **Simple Deployment**: Just plug in USB and run
 - ✅ **Physical Control**: Parents can see/backup the `.db` file
-- ✅ **COPPA/FERPA Compliant**: No cloud data collection
+- ✅ **Data Control**: No cloud database
 - ✅ **Cross-Platform**: Works on Windows, macOS, Linux
 
 **Configuration:**
@@ -182,7 +182,7 @@ Parent's USB Device
 ✅ Parent has complete physical custody
 ✅ Can unplug and data goes with them
 ✅ No cloud/server dependency
-✅ COPPA/FERPA compliant by design
+✅ Parental export and deletion controls
 ```
 
 ### PostgreSQL Privacy Model
@@ -194,7 +194,7 @@ Server Database
 
 ⚠️  Data on school/cloud servers
 ⚠️  Requires trust in server operator
-✅ Still COPPA/FERPA compliant with proper policies
+⚠️  Needs the school's own privacy policies and agreements
 ```
 
 ---

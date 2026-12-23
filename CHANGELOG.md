@@ -5,6 +5,23 @@ All notable changes to snflwr.ai will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **New York AI chatbot rules, on by default** — New York's law on AI chatbots and minors (S9051-B, General Business Law article 48) takes effect on January 1, 2027. Every tutor reply is now screened for flattery, claims of feelings or friendship, questions about the student's emotions, and pressure to keep chatting. Offending sentences are cut or the reply is rewritten and passed through the safety check again; streamed replies are screened before they are shown. `SYCOPHANCY_CHECK_ENABLED` now defaults to `true`.
+- **Confirmation email after parental consent** — consent for a child under 13 is recorded, and the profile opened, only once a second email has gone to the parent saying what was agreed to and how to withdraw it (16 CFR 312.5(b)(2)(viii), "email plus"). If that email cannot be sent, the profile stays closed.
+- **AI disclosure banner in the shipped Compose files**, including the school stack, which had none.
+- **A test that guards public claims** (`tests/test_public_claims.py`) in the README, website, dashboard, installers and docs.
+
+### Changed
+- **Hourly AI reminder** — students are told at least once an hour that they are talking to an AI, not a person. The default is 50 minutes of chat, and `BREAK_REMINDER_INTERVAL_S` can no longer be set above one hour. It was 3 hours.
+- **Banner wording** now says plainly that the tutor is artificially generated and not human.
+- **Consent emails go only to the parent's own account address.** A request naming another address is refused. The email also lists what is collected, who receives it, how long it is kept and how to withdraw.
+- **Website, README, installers and docs describe what the code does.** Removed or corrected: "no data leaving your network" (alert emails carry the child's name through a mail provider), "100% offline", "encrypted Study Vault" (notes are plain Markdown), "zero bypass surface" (admin accounts chat unfiltered), "tamper-evident" audit logs, and statements that the product is COPPA or FERPA compliant.
+
+### Fixed
+- Bulk student import wrote each student's email address to the log in clear text. It is now masked.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added
