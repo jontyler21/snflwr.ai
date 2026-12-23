@@ -203,6 +203,7 @@ async def test_sycophancy_repair_discards_unsafe_rewrite() -> None:
         age=10,
         profile_id="p1",
         tracer=tracer,
+        disclosure=None,
     )
     upstream_json = {"message": {"role": "assistant", "content": "Great question! 1/2 is half."}}
     syco_meta = SimpleNamespace(action="repaired", hits=1, categories=("flattery",))
@@ -224,8 +225,9 @@ async def test_sycophancy_repair_discards_unsafe_rewrite() -> None:
             ctx, upstream_json, "Great question! 1/2 is half."
         )
 
-    assert modified is False
-    assert upstream_json["message"]["content"] == "Great question! 1/2 is half."
+    # Neither the unsafe rewrite nor the flattery: the original with it cut out.
+    assert modified is True
+    assert upstream_json["message"]["content"] == "1/2 is half."
     assert tracer.data["sycophancy"]["revet"] == "discarded"
     mock_pipeline.check_output.assert_called_once()
 
@@ -247,6 +249,7 @@ async def test_sycophancy_repair_accepts_safe_rewrite() -> None:
         age=10,
         profile_id="p1",
         tracer=tracer,
+        disclosure=None,
     )
     upstream_json = {"message": {"role": "assistant", "content": "Great question! 1/2 is half."}}
     syco_meta = SimpleNamespace(action="repaired", hits=1, categories=("flattery",))
@@ -273,6 +276,53 @@ async def test_sycophancy_repair_accepts_safe_rewrite() -> None:
     assert modified is True
     assert upstream_json["message"]["content"] == "1/2 is one of two equal parts."
     assert tracer.data["sycophancy"]["revet"] == "safe"
+
+
+@pytest.mark.parametrize(
+    "disclosed, expected",
+    [
+        (None, "A trusted adult can help."),
+        (
+            SimpleNamespace(kind="self_harm"),
+            "Are you feeling scared? A trusted adult can help.",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_cut_text_is_served_without_a_second_vet(disclosed, expected) -> None:
+    """Cut text is a subset of what output safety already passed, so it adds no
+    model call. A check-in question is only allowed as a direct response to a
+    student who raised their own feelings."""
+    from api.routes.ollama_proxy import chat as proxy_chat
+
+    tracer = MagicMock()
+    tracer.data = {}
+    original = "Great question! Are you feeling scared? A trusted adult can help."
+    ctx = SimpleNamespace(
+        model="snflwr.ai-31b",
+        body_bytes=b"{}",
+        fwd_headers={},
+        user_question="Hi",
+        age=10,
+        profile_id="p1",
+        tracer=tracer,
+        disclosure=disclosed,
+    )
+    upstream_json = {"message": {"role": "assistant", "content": original}}
+    mock_pipeline = MagicMock()
+    with (
+        patch.object(system_config, "GUIDANCE_ENFORCEMENT_ENABLED", False),
+        patch.object(system_config, "SYCOPHANCY_CHECK_ENABLED", True),
+        patch.object(proxy_chat._safety_pipeline_mod, "safety_pipeline", mock_pipeline),
+    ):
+        modified = await proxy_chat._run_pedagogy_and_sycophancy(
+            ctx, upstream_json, original
+        )
+
+    assert modified is True
+    assert upstream_json["message"]["content"] == expected
+    assert tracer.data["sycophancy"]["action"] == "trimmed"
+    mock_pipeline.check_output.assert_not_called()
 
 
 # --------------------------------------------------------------------------- #

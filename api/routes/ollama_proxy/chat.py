@@ -764,12 +764,32 @@ async def _run_speech_act_adjudicator(ctx: _StudentTurn, result: Any) -> Any:
     return result
 
 
+def _screen_allowance(ctx: _StudentTurn) -> Tuple[str, ...]:
+    """Screen categories this turn may use. Asking after a student's feelings is
+    only unlawful unprompted, so it stays when the student raised them."""
+    return ("emotion_question",) if ctx.disclosure is not None else ()
+
+
+def _trace_screen(ctx: _StudentTurn, meta: Any) -> None:
+    if meta.action not in ("disabled", "clean", "empty"):
+        ctx.tracer.data["sycophancy"] = {
+            "action": meta.action,
+            "hits": meta.hits,
+            "categories": list(meta.categories),
+        }
+
+
 def _build_holdback_stream_response(
     ctx: _StudentTurn, *, slot_cm: Any = None
 ) -> StreamingResponse:
-    """Progressive hold-back streaming: flush only after check_output vets text."""
+    """Progressive hold-back streaming: flush only after check_output vets text.
+
+    The S9051-B phrase screen runs on each part before it is sent. It cuts phrases
+    rather than rewriting them, because text already on screen cannot be replaced.
+    """
     safety_pipeline = _safety_pipeline_mod.safety_pipeline
     user_question = ctx.user_question
+    allow = _screen_allowance(ctx)
 
     async def _vet(text: str):
         with ctx.tracer.stage("guard_out"):
@@ -807,7 +827,8 @@ def _build_holdback_stream_response(
         reminder_prefix = ""
         appended_suffix = ""
         collected: List[bytes] = []
-        flushed = 0
+        delivered = ""  # what the student has been sent, after the phrase screen
+        consumed = 0  # how much of the tutor's text that accounts for
         checkpoint_done = False
         try:
             async for chunk in ctx.tracer.timed_stream(
@@ -820,6 +841,12 @@ def _build_holdback_stream_response(
                 if not blocks._first_checkpoint_ready(partial_text):
                     continue
                 visible_partial = _scaffolding_mod.strip_scaffolding(partial_text)
+                ready = _sycophancy_check_mod.finished_len(visible_partial)
+                head = _sycophancy_check_mod.cut_phrases(
+                    visible_partial[:ready], allow=allow
+                )
+                if not head.strip():
+                    continue  # nothing worth sending yet; keep collecting
                 res = await _vet(visible_partial)
                 if not res.is_safe:
                     _emit_block(res, visible_partial)
@@ -828,14 +855,14 @@ def _build_holdback_stream_response(
                     )
                     return
                 collected = blocks._strip_age_scaffolding_from_ndjson_chunks(collected)
-                # SB 243 §22602(c)(2) break reminder, leading the reply.
+                # Hourly break and not-a-human reminder, leading the reply.
                 if break_reminder.due(ctx.profile_id):
                     reminder_prefix = break_reminder.REMINDER_TEXT + "\n\n"
                     yield blocks._ollama_content_chunk_bytes(ctx.model, reminder_prefix)
                     ctx.tracer.data["break_reminder"] = True
-                for c in collected[flushed:]:
-                    yield c
-                flushed = len(collected)
+                yield blocks._ollama_content_chunk_bytes(ctx.model, head)
+                delivered = head
+                consumed = ready
                 checkpoint_done = True
 
             # Stream done — strip leading reasoning/scaffolding if no checkpoint flushed yet,
@@ -854,15 +881,25 @@ def _build_holdback_stream_response(
                 yield blocks._ollama_content_chunk_bytes(ctx.model, reminder_prefix)
                 ctx.tracer.data["break_reminder"] = True
 
-            rest, done_chunk = _split_trailing_done(collected[flushed:])
-            for c in rest:
-                yield c
+            screened, screen_meta = _sycophancy_check_mod.screen_text(full, allow=allow)
+            _trace_screen(ctx, screen_meta)
+            # Before anything is sent the whole reply can still be replaced;
+            # afterwards only the part that follows can be cut.
+            rest = (
+                _sycophancy_check_mod.cut_phrases(full[consumed:], allow=allow)
+                if checkpoint_done
+                else screened
+            )
+            if rest:
+                yield blocks._ollama_content_chunk_bytes(ctx.model, rest)
+                delivered += rest
+            _, done_chunk = _split_trailing_done(collected)
 
             # Append crisis suffix on inline disclosure matches (parity with buffered path).
             if ctx.disclosure is not None:
                 try:
                     suffix = _disclosure_detector_mod.crisis_suffix(ctx.disclosure.kind)
-                    if suffix and full and suffix.strip() not in full:
+                    if suffix and delivered and suffix.strip() not in delivered:
                         appended_suffix += suffix
                         yield blocks._ollama_content_chunk_bytes(ctx.model, suffix)
                 except Exception as exc:
@@ -911,7 +948,7 @@ def _build_holdback_stream_response(
                 )
 
             for c in done_chunk:
-                yield c
+                yield blocks._without_content(c)
 
             ctx.tracer.data["blocked"] = False
             ctx.tracer.data["safety"] = {"blocked_layer": None}
@@ -922,7 +959,7 @@ def _build_holdback_stream_response(
                 history_ledger.record_turn(
                     ctx.profile_id,
                     ctx.messages[-1],
-                    reminder_prefix + full + appended_suffix,
+                    reminder_prefix + delivered + appended_suffix,
                 )
         except httpx.ConnectError:
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
@@ -1120,7 +1157,7 @@ async def _run_pedagogy_and_sycophancy(
         except Exception as exc:  # fail-open: never let pedagogy break a turn
             logger.warning("guidance enforcer errored (fail-open): %s", exc)
 
-    # Runtime S9051B sycophancy screen on final delivered text (fail-open).
+    # Runtime S9051-B phrase screen on the final delivered text.
     try:
         current = assistant_text
         if isinstance(upstream_json.get("message"), dict):
@@ -1131,19 +1168,16 @@ async def _run_pedagogy_and_sycophancy(
                 ctx.body_bytes, ctx.fwd_headers, current, nudge, ctx.model
             )
 
+        allow = _screen_allowance(ctx)
         cleaned, syco_meta = await _sycophancy_check_mod.check_and_repair(
-            current, regenerate=_syco_regen
+            current, regenerate=_syco_regen, allow=allow
         )
-        if syco_meta.action not in ("disabled", "clean", "empty"):
-            ctx.tracer.data["sycophancy"] = {
-                "action": syco_meta.action,
-                "hits": syco_meta.hits,
-                "categories": list(syco_meta.categories),
-            }
-        if cleaned != current and isinstance(upstream_json.get("message"), dict):
-            # Re-vet any repaired/regenerated text through check_output (fail-closed:
-            # discard the rewrite if unsafe or if re-vetting raises).
-            syco_revet = "discarded"
+        _trace_screen(ctx, syco_meta)
+        if syco_meta.action == "repaired":
+            # New text: re-vet it through check_output (fail-closed). If it is
+            # unsafe, or re-vetting raises, serve the cut text instead, which is a
+            # subset of what check_output has already passed.
+            rewrite_safe = False
             try:
                 with ctx.tracer.stage("guard_out"):
                     syco_res = await asyncio.to_thread(
@@ -1153,13 +1187,11 @@ async def _run_pedagogy_and_sycophancy(
                         profile_id=ctx.profile_id,
                         context=ctx.user_question,
                     )
-                if syco_res.is_safe:
-                    upstream_json["message"]["content"] = cleaned
-                    modified = True
-                    syco_revet = "safe"
-                else:
+                rewrite_safe = bool(syco_res.is_safe)
+                if not rewrite_safe:
                     logger.warning(
-                        "sycophancy rewrite blocked by output safety (category=%s); discarding",
+                        "sycophancy rewrite blocked by output safety (category=%s); "
+                        "discarding",
                         syco_res.category,
                     )
             except Exception as recheck_exc:
@@ -1167,8 +1199,14 @@ async def _run_pedagogy_and_sycophancy(
                     "sycophancy rewrite safety recheck raised (discarding): %s",
                     recheck_exc,
                 )
-            if "sycophancy" in ctx.tracer.data:
-                ctx.tracer.data["sycophancy"]["revet"] = syco_revet
+            if not rewrite_safe:
+                cleaned, _ = _sycophancy_check_mod.screen_text(current, allow=allow)
+            ctx.tracer.data["sycophancy"]["revet"] = (
+                "safe" if rewrite_safe else "discarded"
+            )
+        if cleaned != current and isinstance(upstream_json.get("message"), dict):
+            upstream_json["message"]["content"] = cleaned
+            modified = True
     except Exception as exc:  # fail-open
         logger.warning("sycophancy screen errored (fail-open): %s", exc)
 
@@ -1309,7 +1347,7 @@ async def _finalize_buffered_response(
             "disclosure router replaced the reply for kind=%s", disclosure_kind
         )
 
-    # SB 243 §22602(c)(2) break reminder (skipped on safeguarding override so we
+    # Hourly break and not-a-human reminder (skipped on safeguarding override so we
     # never dilute crisis wording or reset the reminder clock without showing it).
     if (
         not disclosure_overridden

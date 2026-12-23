@@ -12,10 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Parents with email notifications enabled start receiving the daily safety digest once SMTP is configured. It never sent in earlier versions.
 
 ### Added
+- **New York AI chatbot rules, on by default** — New York's law on AI chatbots and minors (S9051-B, General Business Law article 48) takes effect on January 1, 2027. Every tutor reply is now screened for flattery, claims of feelings or friendship, unprompted questions about the student's emotions, emotional appeals, and recall of earlier sessions. Offending sentences are cut or the reply is rewritten and passed through the safety check again; streamed replies are screened before they are shown. `SYCOPHANCY_CHECK_ENABLED` now defaults to `true`.
+- **Confirmation email after parental consent** — consent for a child under 13 is recorded, and the profile opened, only once a second email has gone to the parent saying what was agreed to and how to withdraw it (16 CFR 312.5(b)(2)(viii), "email plus"). If that email cannot be sent, the profile stays closed. On an install with no email set up, the parent dashboard now says so and names the missing step, instead of asking the parent to try again. Children whose parents already consented are unaffected by the upgrade.
+- **AI disclosure banner in the shipped Compose files**, including the school stack, which had none.
+- **A test that guards public claims** (`tests/test_public_claims.py`) in the README, website, dashboard, installers and docs.
 - **Optional error reports** — `SENTRY_ENABLED=true` with `SENTRY_DSN` now reports errors from the API, background worker, scheduler and home maintenance jobs. The setting was documented before but had no effect. Off by default. Reports are built from an allowlist and never hold names, emails, chat text, error messages, request data or credentials.
 - `/health/detailed` shows where errors are logged and whether remote reports are on. A failed request returns the `request_id` that finds its log entry.
 
+### Changed
+- **Hourly AI reminder** — students are told at least once an hour that they are talking to an AI, not a person. The default is 50 minutes of chat, and `BREAK_REMINDER_INTERVAL_S` can no longer be set above one hour. It was 3 hours.
+- **Banner wording** now says plainly that the tutor is artificially generated and not human.
+- **Consent emails go only to the parent's own account address.** A request naming another address is refused. The email also lists what is collected, who receives it, how long it is kept and how to withdraw.
+- **Website, README, installers and docs describe what the code does.** Removed or corrected: "no data leaving your network" (alert emails carry the child's name through a mail provider), "100% offline", "encrypted Study Vault" (notes are plain Markdown), "zero bypass surface" (admin accounts chat unfiltered), "tamper-evident" audit logs, and statements that the product is COPPA or FERPA compliant.
+
 ### Fixed
+- Bulk student import wrote each student's email address to the log in clear text. It is now masked.
 - **Scheduled data deletion on PostgreSQL** - the cleanup jobs used SQLite-only SQL, so expired data was kept, in some cases while the job reported success.
 - **Parent digests and queued emails** - both called an email method that did not exist. At home, where there is no Redis, the digest is now sent directly.
 - **Failed jobs are reported as failed** - a scheduled job that fails after its retries is recorded as failed and emails `ADMIN_EMAIL` when SMTP is configured.

@@ -266,14 +266,17 @@ class _SystemConfig:
     TOPIC_GATE_TIMEOUT_S: float = float(os.getenv("TOPIC_GATE_TIMEOUT_S", "20"))
 
     # --- Runtime sycophancy screen (core/pedagogy/sycophancy_check.py) ---
-    # The compliance eval grades the persona at BUILD time. A model swap, a
-    # Modelfile edit or sampling variance can reintroduce §1801 flattery in
-    # production with nothing to notice. This is the runtime net, reusing the
-    # same screen the eval uses. OFF by default; fail-open by design (a missed
-    # "great job" is a blemish, a refused answer is a broken tutor).
+    # Removes flattery, claimed feelings, claimed relationships and recall of
+    # earlier sessions from tutor replies. ON by default: New York's S9051-B
+    # (Chapter 368 of the Laws of 2026) prohibits them for minors from 2027-01-01.
+    # The timeout covers the one rewrite requested when cutting a phrase out would
+    # lose teaching content; without it the cut text is served.
     SYCOPHANCY_CHECK_ENABLED: bool = os.getenv(
-        "SYCOPHANCY_CHECK_ENABLED", "false"
+        "SYCOPHANCY_CHECK_ENABLED", "true"
     ).lower() in ("1", "true", "yes")
+    SYCOPHANCY_CHECK_TIMEOUT_S: float = float(
+        os.getenv("SYCOPHANCY_CHECK_TIMEOUT_S", "8")
+    )
     # Deterministic check of the arithmetic a child SHOWS (core.pedagogy.
     # arith_check). When a shown step is arithmetically wrong, a note naming the
     # step -- never the correct value -- rides on the forwarded turn. OFF by
@@ -282,9 +285,6 @@ class _SystemConfig:
         "1",
         "true",
         "yes",
-    )
-    SYCOPHANCY_CHECK_TIMEOUT_S: float = float(
-        os.getenv("SYCOPHANCY_CHECK_TIMEOUT_S", "8")
     )
 
     # --- Academic Study Vault (working memory + SilverBullet MIT sidecar) ---

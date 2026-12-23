@@ -576,3 +576,46 @@ class TestBackgroundTasksOff:
         assert owui_connect.main() == 0  # re-applies, does not report "already ok"
         assert _kv(db_path)["task.title.enable"] is False
         assert owui_connect.main() == 2  # now genuinely already ok
+
+
+class TestDisclosureWording:
+    """Every place a student or parent is told this is an AI says the same thing."""
+
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_banner_says_it_is_not_human(self, owui_connect):
+        # Washington HB 2225 and Colorado HB 26-1263: "artificially generated and
+        # not human", shown for as long as the chat is on screen.
+        banner = owui_connect._DISCLOSURE_BANNER
+        assert "not a human" in banner["content"]
+        assert "artificially generated" in banner["content"]
+        assert banner["dismissible"] is False
+
+    @pytest.mark.parametrize(
+        "compose_file",
+        [
+            "frontend/open-webui/docker-compose.yaml",  # start_snflwr.sh and Windows
+            "docker/compose/docker-compose.yml",  # school
+        ],
+    )
+    def test_stacks_without_the_seeder_show_the_same_banner(
+        self, owui_connect, compose_file
+    ):
+        """Nothing runs owui_connect.py against these, so the banner has to come from
+        the environment."""
+        import yaml
+
+        compose = yaml.safe_load((self.ROOT / compose_file).read_text())
+        env = dict(
+            line.split("=", 1)
+            for line in compose["services"]["open-webui"]["environment"]
+        )
+        assert json.loads(env["WEBUI_BANNERS"]) == [owui_connect._DISCLOSURE_BANNER]
+
+    def test_dashboard_says_it_is_not_human(self):
+        source = (
+            self.ROOT / "api/static/dashboard/components/disclosures.js"
+        ).read_text()
+        notice = source.split("const AI_NOTICE =")[1].split(";")[0]
+        assert "not a human" in notice
+        assert "artificially generated" in notice
