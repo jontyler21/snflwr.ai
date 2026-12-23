@@ -56,16 +56,22 @@ PYTHON_MAJOR_HOLDS: Dict[str, Tuple[int, str]] = {
     "kombu": (5, "Aligned with Celery 5.x transport line"),
     "redis": (5, "Celery 5.x requires redis<6"),
     "mypy": (1, "MyPy 2.x changes strictness defaults"),
-    "pylint": (3, "Pylint 4.x alters rule defaults and scoring"),
-    "pytest-cov": (6, "Aligned with pytest 9 and CI coverage ratchet"),
-    "customtkinter": (5, "6.x has breaking desktop UI API changes"),
-    "pillow": (12, "Stay on Pillow 12.x for desktop tooling stability"),
+    "pylint": (4, "Pylint 5.x may alter rule defaults and scoring"),
+    "pytest-cov": (7, "Aligned with pytest 9 and CI coverage ratchet"),
+    "customtkinter": (6, "7.x requires re-checking the desktop launcher and wizard"),
+    "pillow": (13, "Stay on Pillow 13.x for desktop tooling stability"),
     "ipython": (8, "IPython 9.x drops Python 3.10 support"),
+    # 3.x removes send_default_pii/include_local_variables/push_scope, which
+    # utils/sentry_config.py relies on to keep child data out of error reports,
+    # and collects request bodies and user info by default.
+    "sentry-sdk": (2, "3.x removes the PII controls utils/sentry_config.py uses"),
 }
 
 NPM_MAJOR_HOLDS: Dict[str, Tuple[int, str]] = {
-    "next": (15, "Stay on Next.js 15.x until explicit 16.x migration"),
+    "next": (16, "Stay on Next.js 16.x until explicit 17.x migration"),
     "framer-motion": (12, "Stay on Framer Motion 12.x until explicit major migration"),
+    "typescript": (5, "Next.js support for the TypeScript 7 compiler is experimental"),
+    "@types/node": (22, "Matches the Node.js 22 runtime that builds the website"),
 }
 
 _PIN_LINE_RE = re.compile(
