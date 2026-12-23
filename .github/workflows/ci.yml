@@ -17,6 +17,18 @@ on:
       - 'website/**'
       - 'LICENSE'
       - '.github/ISSUE_TEMPLATE/**'
+      # Repository automation this pipeline neither runs nor tests. Dependabot
+      # PRs that bump an action in one of these files used to pay for the whole
+      # suite. security-scan.yml does NOT ignore them, so they are still scanned.
+      # ci.yml itself is deliberately absent: changing it must run it.
+      - '.github/dependabot.yml'
+      - '.github/workflows/dependency-updater.yml'
+      - '.github/workflows/dr-drill.yml'
+      - '.github/workflows/k8s-manifests-ci.yml'
+      - '.github/workflows/pages.yml'
+      - '.github/workflows/postgres-cnpg-ci.yml'
+      - '.github/workflows/redis-sentinel-ci.yml'
+      - '.github/workflows/security-scan.yml'
   pull_request:
     branches: [ main, develop ]
     # Duplicated deliberately: GitHub Actions does not support YAML
@@ -28,6 +40,14 @@ on:
       - 'website/**'
       - 'LICENSE'
       - '.github/ISSUE_TEMPLATE/**'
+      - '.github/dependabot.yml'
+      - '.github/workflows/dependency-updater.yml'
+      - '.github/workflows/dr-drill.yml'
+      - '.github/workflows/k8s-manifests-ci.yml'
+      - '.github/workflows/pages.yml'
+      - '.github/workflows/postgres-cnpg-ci.yml'
+      - '.github/workflows/redis-sentinel-ci.yml'
+      - '.github/workflows/security-scan.yml'
 
 permissions:
   contents: read
@@ -41,6 +61,7 @@ jobs:
   code-quality:
     name: Code Quality Checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
     - name: Checkout code
@@ -165,6 +186,7 @@ jobs:
   test:
     name: Run Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     strategy:
       matrix:
@@ -255,10 +277,13 @@ jobs:
       # Node is preinstalled on ubuntu-latest runners; no npm install needed.
       run: node --test api/static/dashboard/tests/*.test.js
 
-  # Job 4: Configuration Validation
+  # Job 4: Configuration & Database Schema Validation
+  # One job, not two: both install the same requirements.txt and then run for a
+  # few seconds, and every job is billed rounded up to a whole minute.
   config-validation:
-    name: Validate Configuration
+    name: Validate Configuration & Database Schema
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
     - name: Checkout code
@@ -324,26 +349,6 @@ jobs:
         fi
         echo "No hardcoded secrets detected"
 
-  # Job 5: Database Schema Validation
-  database-validation:
-    name: Database Schema Validation
-    runs-on: ubuntu-latest
-
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-        cache: 'pip'
-
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-
     - name: Create data directories
       run: mkdir -p data/logs
 
@@ -375,10 +380,11 @@ jobs:
         print(f'✅ All {len(required_tables)} required tables exist')
         "
 
-  # Job 6: Docker Build Test
+  # Job 5: Docker Build Test
   docker-build:
     name: Docker Build Test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
     - name: Checkout code
@@ -395,98 +401,17 @@ jobs:
       run: |
         docker run --rm snflwr-api:test python --version
 
-  # Job 7: Safety Filter Tests
-  safety-tests:
-    name: Safety Filter Validation
-    runs-on: ubuntu-latest
+  # The "Safety Filter Validation" and "Middleware Integration Tests" jobs that
+  # used to live here were removed 2026-12-23. They re-ran test_safety_pipeline,
+  # test_safety_monitor and test_middleware_integration, all of which "Run Tests"
+  # already runs with the same Redis settings (459 + 8 tests, counted in both
+  # logs of one run). "Run Tests" is what blocks on the child-safety pipeline.
 
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-        cache: 'pip'
-
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements-dev.txt
-
-    - name: Create data directories
-      run: mkdir -p data/logs
-
-    - name: Start Redis
-      run: |
-        sudo apt-get update -qq && sudo apt-get install -y -qq redis-server
-        redis-server --daemonize yes
-        redis-cli ping | grep -q PONG && echo "Redis ready"
-
-    - name: Run safety pipeline tests
-      env:
-        REDIS_ENABLED: 'true'
-        REDIS_HOST: 'localhost'
-        REDIS_PORT: '6379'
-      run: |
-        pytest tests/test_safety_pipeline.py tests/test_safety_monitor.py -v \
-          --override-ini="addopts=" \
-          --cov=safety --cov-report=term-missing:skip-covered
-
-  # Job 8: Middleware Integration Tests (CRITICAL)
-  middleware-tests:
-    name: Middleware Integration Tests
-    runs-on: ubuntu-latest
-
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-        cache: 'pip'
-
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements-dev.txt
-
-    - name: Create data directories
-      run: mkdir -p data/logs
-
-    - name: Start Redis
-      run: |
-        sudo apt-get update -qq && sudo apt-get install -y -qq redis-server
-        redis-server --daemonize yes
-        redis-cli ping | grep -q PONG && echo "Redis ready"
-
-    - name: Run middleware integration tests
-      env:
-        REDIS_ENABLED: 'true'
-        REDIS_HOST: 'localhost'
-        REDIS_PORT: '6379'
-      run: |
-        pytest tests/test_middleware_integration.py -v -m "not integration" \
-          --override-ini="addopts=" \
-          --no-cov
-
-    - name: Verify core safety claim
-      run: |
-        echo "✅ Middleware integration tests validate core safety claim:"
-        echo "   - Open WebUI middleware routes to Snflwr API"
-        echo "   - Safety pipeline cannot be bypassed"
-        echo "   - Authentication is enforced"
-        echo ""
-        echo "⚠️  Full integration tests require running stack (Ollama + API)"
-        echo "   Run with: pytest -m integration"
-
-  # Job 9: Headless Playwright UI E2E Tests
+  # Job 6: Headless Playwright UI E2E Tests
   ui-e2e:
     name: UI E2E (Playwright)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
     - name: Checkout code
@@ -510,10 +435,11 @@ jobs:
         pytest tests/test_dashboards_e2e.py tests/test_billing_ui_e2e.py \
           -m e2e --override-ini="addopts=" --no-cov -v
 
-  # Job 10: Real PostgreSQL + Redis Full-Stack Integration Tests
+  # Job 7: Real PostgreSQL + Redis Full-Stack Integration Tests
   postgres-redis-integration:
     name: PostgreSQL + Redis Integration
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     services:
       postgres:
@@ -571,46 +497,25 @@ jobs:
         pytest tests/integration/test_postgres_redis_stack.py \
           -m integration --override-ini="addopts=" --no-cov -v
 
-# Summary job that depends on all others
+  # Single roll-up check. It starts a runner only when something went wrong: a
+  # skipped job costs nothing, and GitHub reports it as passing if this is ever
+  # made a required check. 'cancelled' is included so that a job stopped by its
+  # timeout is never read as a pass; !cancelled() excludes superseded runs.
   ci-summary:
     name: CI Summary
     runs-on: ubuntu-latest
-    needs: [code-quality, test, config-validation, database-validation, docker-build, safety-tests, middleware-tests, ui-e2e, postgres-redis-integration]
-    if: always()
+    timeout-minutes: 5
+    needs: [code-quality, test, config-validation, docker-build, ui-e2e, postgres-redis-integration]
+    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
 
     steps:
-    - name: Check CI status
+    - name: Report CI failure
       run: |
-        echo "CI Pipeline Summary:"
-        echo "===================="
         echo "Code Quality:                ${{ needs.code-quality.result }}"
         echo "Tests:                       ${{ needs.test.result }}"
-        echo "Config Validation:           ${{ needs.config-validation.result }}"
-        echo "Database Validation:         ${{ needs.database-validation.result }}"
+        echo "Config & DB Validation:      ${{ needs.config-validation.result }}"
         echo "Docker Build:                ${{ needs.docker-build.result }}"
-        echo "Safety Tests:                ${{ needs.safety-tests.result }}"
-        echo "Middleware Tests:            ${{ needs.middleware-tests.result }}"
         echo "UI E2E (Playwright):         ${{ needs.ui-e2e.result }}"
         echo "PostgreSQL + Redis Int.:     ${{ needs.postgres-redis-integration.result }}"
-
-        FAILED=0
-        for job in \
-          "${{ needs.test.result }}" \
-          "${{ needs.safety-tests.result }}" \
-          "${{ needs.middleware-tests.result }}" \
-          "${{ needs.config-validation.result }}" \
-          "${{ needs.database-validation.result }}" \
-          "${{ needs.docker-build.result }}" \
-          "${{ needs.code-quality.result }}" \
-          "${{ needs.ui-e2e.result }}" \
-          "${{ needs.postgres-redis-integration.result }}"; do
-          if [[ "$job" != "success" ]]; then
-            FAILED=1
-          fi
-        done
-
-        if [[ "$FAILED" -eq 1 ]]; then
-          echo "::error::One or more CI checks failed — see job details above"
-          exit 1
-        fi
-        echo "All CI checks passed"
+        echo "::error::One or more CI checks failed — see job details above"
+        exit 1

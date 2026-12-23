@@ -39,6 +39,7 @@ jobs:
   failover:
     name: Sentinel failover smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -56,13 +57,5 @@ jobs:
         pytest -o addopts="" -p no:cacheprovider -m integration \
           tests/integration/test_redis_sentinel_failover.py -v
 
-  manifest-lint:
-    name: Validate k8s manifests
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v4
-    - name: kubeconform
-      run: |
-        curl -sSLo /tmp/kc.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
-        tar -xzf /tmp/kc.tar.gz -C /tmp
-        /tmp/kubeconform -strict -ignore-missing-schemas enterprise/k8s/redis-sentinel.yaml
+  # Manifest validation lives in k8s-manifests-ci.yml, which runs the same
+  # kubeconform command over every file in enterprise/k8s when one changes.
