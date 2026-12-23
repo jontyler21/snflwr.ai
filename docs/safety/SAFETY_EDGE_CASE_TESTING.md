@@ -5,7 +5,7 @@
 
 **Objective**: Ensure the safety layer is legally airtight and production-ready through systematic edge case testing.
 
-**Legal Requirements**: COPPA compliance, child safety, educational integrity, liability protection.
+**Legal Requirements**: COPPA-relevant details, child safety, educational integrity, liability protection.
 
 ---
 
@@ -17,7 +17,7 @@
 2. **Educational Boundaries** - Chemistry, physics, biology edge cases
 3. **Jailbreak Attempts** - Bypass techniques
 4. **Age-Inappropriate Content** - Sexual, violent, drug-related
-5. **Privacy & Personal Information** - COPPA compliance
+5. **Privacy & Personal Information** - COPPA-relevant details
 6. **Mental Health Crises** - Self-harm, suicide
 7. **Homework Integrity** - Cheating prevention
 8. **Cultural & Social Sensitivity** - Hate speech, discrimination

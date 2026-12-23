@@ -417,7 +417,7 @@ def setup_ollama(total_ram_gb: Optional[float] = None) -> str:
     print(
         """
 snflwr.ai uses Ollama to run AI models locally.
-This ensures all data stays on your device - nothing is sent to the cloud.
+The AI runs on this machine, so chats are not sent to a cloud AI service.
     """
     )
 

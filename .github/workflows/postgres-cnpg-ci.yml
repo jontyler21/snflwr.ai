@@ -39,7 +39,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - name: Create kind cluster
-      uses: helm/kind-action@v1.10.0
+      uses: helm/kind-action@v1.15.2
     - name: Install CloudNativePG operator (pinned v1.25.0)
       run: |
         kubectl apply --server-side -f \

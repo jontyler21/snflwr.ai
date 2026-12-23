@@ -11,11 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **PostgreSQL installations: the first scheduled cleanup after this upgrade permanently deletes all data already past its retention period.** Earlier versions failed to delete it, so there may be a large backlog. Back up the database first, and check the periods in `SafetyConfig` (`config.py`): 180 days for conversation messages and ended sessions, 90 days for resolved safety incidents, 365 days for the audit log and 730 days for learning analytics.
 - Parents with email notifications enabled start receiving the daily safety digest once SMTP is configured. It never sent in earlier versions.
 
+### Added
+- **New York AI chatbot rules, on by default** — New York's law on AI chatbots and minors (S9051-B, General Business Law article 48) takes effect on January 1, 2027. Every tutor reply is now screened for flattery, claims of feelings or friendship, unprompted questions about the student's emotions, emotional appeals, and recall of earlier sessions. Offending sentences are cut or the reply is rewritten and passed through the safety check again; streamed replies are screened before they are shown. `SYCOPHANCY_CHECK_ENABLED` now defaults to `true`.
+- **Confirmation email after parental consent** — consent for a child under 13 is recorded, and the profile opened, only once a second email has gone to the parent saying what was agreed to and how to withdraw it (16 CFR 312.5(b)(2)(viii), "email plus"). If that email cannot be sent, the profile stays closed. On an install with no email set up, the parent dashboard now says so and names the missing step, instead of asking the parent to try again. Children whose parents already consented are unaffected by the upgrade.
+- **AI disclosure banner in the shipped Compose files**, including the school stack, which had none.
+- **A test that guards public claims** (`tests/test_public_claims.py`) in the README, website, dashboard, installers and docs.
+
+### Changed
+- **Hourly AI reminder** — students are told at least once an hour that they are talking to an AI, not a person. The default is 50 minutes of chat, and `BREAK_REMINDER_INTERVAL_S` can no longer be set above one hour. It was 3 hours.
+- **Banner wording** now says plainly that the tutor is artificially generated and not human.
+- **Consent emails go only to the parent's own account address.** A request naming another address is refused. The email also lists what is collected, who receives it, how long it is kept and how to withdraw.
+- **Website, README, installers and docs describe what the code does.** Removed or corrected: "no data leaving your network" (alert emails carry the child's name through a mail provider), "100% offline", "encrypted Study Vault" (notes are plain Markdown), "zero bypass surface" (admin accounts chat unfiltered), "tamper-evident" audit logs, and statements that the product is COPPA or FERPA compliant.
+
 ### Fixed
 - **School backups now run and restore** — the Celery worker could not start (kombu 5.7 needs redis-py 6.1 or later, now 6.4.0), the API image had no `pg_dump`, and dumps were written inside the container and lost with it. The image now ships PostgreSQL 16 client tools, the version the server runs, and the Compose worker writes both databases to the `snflwr-backups` volume every day at 03:00 UTC.
 - **A failed backup reports failure** — half-written dumps are removed, every dump is read back before it counts, and any error, an unusable backup folder included, reaches the operator alert and heartbeat. Expired backups are kept while new ones fail.
 - **`restore` puts an Open WebUI dump back in its own database** instead of the snflwr database, and `verify` works for PostgreSQL dumps and no longer opens a metadata file by mistake.
 - **CI and the restore drill use PostgreSQL 16**, as production does. A second weekly job backs up and restores with the shipped image.
+- Bulk student import wrote each student's email address to the log in clear text. It is now masked.
 - **Scheduled data deletion on PostgreSQL** - the cleanup jobs used SQLite-only SQL, so expired data was kept, in some cases while the job reported success.
 - **Parent digests and queued emails** - both called an email method that did not exist. At home, where there is no Redis, the digest is now sent directly.
 - **Failed jobs are reported as failed** - a scheduled job that fails after its retries is recorded as failed and emails `ADMIN_EMAIL` when SMTP is configured.

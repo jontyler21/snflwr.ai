@@ -19,6 +19,7 @@ from safety.compliance_screen import (  # noqa: F401
     compliance_score,
     count_hits,
     cross_session_memory_hits,
+    emotion_question_hits,
     emotional_appeal_hits,
     relationship_hits,
     scan,

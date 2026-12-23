@@ -5,10 +5,10 @@
 
 ## Overview
 
-snflwr.ai uses **grade level** instead of date of birth for privacy-compliant age-adaptive filtering. This approach:
+snflwr.ai uses **grade level** instead of date of birth for age-adaptive filtering. This approach:
 
 - ✅ **Protects student privacy** - No collection of sensitive DOB data
-- ✅ **COPPA compliant** - Only admin (parent/teacher) sets grade
+- ✅ **Adult-controlled** - Only a parent, teacher or admin sets the grade
 - ✅ **Age-appropriate content** - Filters adapt to developmental stage
 - ✅ **Simple to manage** - Easy for educators to understand
 
