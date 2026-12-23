@@ -25,7 +25,7 @@ def setup_family_deployment():
 This mode is perfect for:
   - Individual families and homeschools
   - Privacy-focused parents who want data control
-  - Offline operation (no internet required)
+  - Offline tutoring (email alerts and under-13 consent need internet)
   - Simple plug-and-play deployment
     """
     )

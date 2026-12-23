@@ -12,7 +12,7 @@ export const EMAIL_OFF_TEXT =
 
 /** True only when the server says so. An older or failed response is not "off". */
 export function emailAlertsOff(account) {
-  return !!account && account.email_alerts_enabled === false;
+  return !!account && account.email_ready === false;
 }
 
 export function emailAlertsNotice() {

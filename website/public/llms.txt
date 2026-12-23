@@ -1,22 +1,23 @@
 # snflwr.ai
 
-> snflwr.ai is an offline-first, K-12 safe AI learning platform that wraps Open WebUI with a backend-enforced, fail-closed 5-stage safety pipeline, US-origin local AI models (Gemma 4 + IBM Granite Guardian via Ollama), an encrypted Study Vault, sandboxed student tools, and real-time parental oversight. No cloud accounts, no telemetry, and no student data leaving the home or school network.
+> snflwr.ai is an offline-first, K-12 safe AI learning platform that wraps Open WebUI with a backend-enforced, fail-closed 5-stage safety pipeline, US-origin local AI models (Gemma 4 + IBM Granite Guardian via Ollama), a per-child Study Vault, sandboxed student tools, and real-time parental oversight. The AI, the chats and the safety checks run on the family's or school's own hardware, with no cloud accounts and no telemetry.
 
 ## Core Pages
 
 - [Homepage](https://snflwr.ai/): Product overview, core capabilities, and quick start.
 - [AI & Researcher Overview](https://snflwr.ai/ai-summary/): Plain, structured semantic HTML fact sheet, architecture breakdown, comparison table, and FAQ optimized for web fetchers and educators.
-- [Full Technical Reference (Markdown)](https://snflwr.ai/llms-full.txt): Complete plain-text Markdown documentation covering safety pipeline stages, model stack, Study Vault, sandboxed learning tools, COPPA/FERPA controls, hardware requirements, and deployment modes.
+- [Full Technical Reference (Markdown)](https://snflwr.ai/llms-full.txt): Complete plain-text Markdown documentation covering safety pipeline stages, model stack, Study Vault, sandboxed learning tools, privacy controls, hardware requirements, and deployment modes.
 
 ## Key Facts
 
 - **Category**: K-12 Educational AI Platform / Local Safe AI Tutor for Children
 - **Audience**: Parents, homeschool families, K-12 teachers, and school districts (grades K-5 through 12)
-- **Privacy & Hosting**: 100% local / offline-capable (home desktop, portable USB drive, or on-premise school server)
-- **Safety Model**: Fail-closed 5-stage backend proxy (input validation, Unicode normalization, pattern & crisis disclosure matching, neural safety classifier, age-adaptive rules) that cannot be bypassed from the browser
+- **Privacy & Hosting**: Self-hosted (home desktop, portable USB drive, or on-premise school server); tutoring works offline
+- **What can leave the network**: Only what the operator turns on. Email sends safety alerts, which include the child's name, through a mail provider the operator chooses, and is required for under-13 consent. Web search, off-site backup, error reporting and a remote inference server are optional
+- **Safety Model**: Fail-closed 5-stage backend proxy (input validation, Unicode normalization, pattern & crisis disclosure matching, neural safety classifier, age-adaptive rules) that students cannot switch off from the browser. Admin accounts chat unfiltered for testing, so students should never be given one
 - **Default Local AI Stack**: US-origin open-weight models via Ollama — Google Gemma 4 (tutor) + IBM Granite Guardian 4.1 (Apache 2.0 safety classifier, with Granite Guardian 3.0 2B for compact hardware)
 - **Included Student Workspace**: Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki `.apkg` flashcard export), browser-only Pyodide WASM Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, Speaches local voice, and allowlisted SearXNG search
-- **Compliance & Security**: SQLCipher AES-256 encryption at rest, Argon2id password hashing, Caddy automatic HTTPS, COPPA/FERPA/GDPR export and hard-delete endpoints (including Study Vault wipe)
+- **Security & Privacy Controls**: SQLCipher AES-256 encryption of the home database, field-level encryption of names, birthdates, emails and chats, Argon2id password hashing, Caddy automatic HTTPS, parental consent, export and hard-delete endpoints (including Study Vault wipe)
 - **Verification**: 5,650+ automated tests (Python, Dashboard JS, Playwright E2E, PostgreSQL + Redis integration) plus CodeQL, Bandit, Trivy, and `pip-audit` CI gates
 
 ## Repository & Documentation

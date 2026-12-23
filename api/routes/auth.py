@@ -269,8 +269,9 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             "sign_in_email": info.get("username"),
             "notification_email": info.get("email"),
             "created_at": info.get("created_at"),
-            # The dashboard must not promise alerts that cannot be sent.
-            "email_alerts_enabled": system_config.SMTP_ENABLED,
+            # False on an install with no mail provider: neither safety alerts nor
+            # the under-13 consent email can reach the parent.
+            "email_ready": bool(email_service.enabled),
         }
 
     except HTTPException:

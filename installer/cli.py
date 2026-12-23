@@ -150,7 +150,7 @@ for your specific needs. The process takes about 2 minutes.
     print("1. Family/USB Deployment (Privacy-First)")
     print("   → Data stored on USB drive or local computer")
     print("   → Perfect for families and homeschools")
-    print("   → Works 100% offline")
+    print("   → Tutoring works offline; email alerts and under-13 consent need internet")
     print("   → Simple plug-and-play setup\n")
 
     print("2. Enterprise/Server Deployment (Scale)")

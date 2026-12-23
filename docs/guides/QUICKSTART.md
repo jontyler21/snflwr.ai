@@ -335,17 +335,18 @@ rm .env .env.backup
 
 **Family/USB Mode:**
 - ✅ ALL data stored on YOUR USB drive
-- ✅ NO data sent to cloud/servers
-- ✅ Works 100% offline
+- ✅ No cloud AI service: chats are answered on your own machine
+- ✅ Tutoring works offline
+- ⚠️ Email alerts include your child's name and go through the mail provider you set up. Email is required for under-13 consent
 - ✅ You physically control the data
-- ✅ COPPA/FERPA compliant by design
+- ✅ Parental consent, export and deletion controls
 
 **Enterprise Mode:**
 - Data stored on YOUR database server
 - Network encryption (TLS)
 - Access controls
 - Audit logging
-- COPPA/FERPA compliant with proper policies
+- Parental consent, export and deletion controls (your own policies and contracts are still needed)
 
 ---
 

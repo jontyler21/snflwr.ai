@@ -146,6 +146,7 @@ def live_stack():
             "DB_TYPE": "sqlite",
             "DB_ENCRYPTION_ENABLED": "false",
             "REDIS_ENABLED": "false",
+            "SMTP_ENABLED": "false",
             "CSRF_COOKIE_SECURE": "false",
             "SNFLWR_RATE_LIMIT_DB": "memory",
             "SNFLWR_SHARED_STATE_DB": "memory",
@@ -368,6 +369,12 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         page.select_option("#new-grade", "4th")
         page.click('.modal button[type="submit"]')
         page.wait_for_selector(".sfx-modal", timeout=10000)
+        # Email is off here, as on a fresh home install: the parent is told what to
+        # set up, and is not offered a button that can only fail.
+        page.wait_for_selector(
+            '.sfx-consent-note:has-text("email is not set up")', timeout=10000
+        )
+        assert not page.is_visible(".sfx-consent-btn")
         page.keyboard.press("Escape")
         page.wait_for_selector(".sfx-modal", state="detached", timeout=5000)
         page.wait_for_selector("text=Maya Rivera", timeout=10000)

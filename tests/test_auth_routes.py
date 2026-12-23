@@ -1289,18 +1289,20 @@ class TestGetAccount:
         assert result["sign_in_email"] == "parent@test.com"
         assert result["notification_email"] == "alerts@test.com"
 
-    @pytest.mark.parametrize("smtp_enabled", [True, False])
-    def test_get_account_says_whether_alerts_can_be_emailed(
-        self, parent_session, mock_deps, smtp_enabled
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_get_account_says_whether_email_can_be_sent(
+        self, parent_session, mock_deps, enabled
     ):
+        """The dashboard warns a parent when alerts and consent cannot be emailed."""
         from api.routes.auth import get_account
 
-        mock_deps["auth_manager"].get_user_info.return_value = {"username": "p@t.com"}
-        with patch("api.routes.auth.system_config") as config:
-            config.SMTP_ENABLED = smtp_enabled
-            result = get_account(session=parent_session)
-
-        assert result["email_alerts_enabled"] is smtp_enabled
+        mock_deps["auth_manager"].get_user_info.return_value = {
+            "username": "parent@test.com",
+            "email": "alerts@test.com",
+        }
+        with patch("api.routes.auth.email_service") as email:
+            email.enabled = enabled
+            assert get_account(session=parent_session)["email_ready"] is enabled
 
     def test_get_account_not_found(self, parent_session, mock_deps):
         """A missing account maps to 404."""

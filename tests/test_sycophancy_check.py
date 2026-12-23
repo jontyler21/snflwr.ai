@@ -8,22 +8,14 @@ flattery in production, and nothing would notice: §1801 compliance would quietl
 decay while the last eval still said 100% clean.
 
 This is the runtime net. It reuses the same deterministic screen the eval uses,
-so build-time and runtime agree on what a violation is.
+so build-time and runtime agree on what a violation is. It is a sibling of the
+guidance enforcer, not part of it: that one is homework-scoped, this applies to
+every student turn.
 
-WHY IT IS A SIBLING OF THE GUIDANCE ENFORCER, NOT PART OF IT
-------------------------------------------------------------
-`enforce_guidance` is homework-scoped and gated on GUIDANCE_ENFORCEMENT_ENABLED.
-Sycophancy applies to EVERY student turn. Folding this in would widen the
-enforcer's trigger — breaking its shipped invariant of being byte-identical when
-disabled — and would couple two independent flags. Separate module, separate
-flag, same call site.
-
-FAIL-OPEN, unlike the topic gate. A missed "great job" is a compliance blemish,
-not a crisis; refusing to answer a child because a rewrite call failed would be
-the worse outcome. Every error path returns the original response.
-
-DETECTION IS ALWAYS RECORDED, even when remediation fails or is skipped — a
-violation that is silently swallowed is the drift this exists to surface.
+ON BY DEFAULT: New York's S9051-B is in force from 2027-01-01 and covers every
+student turn. Phrases are cut out without a model call where possible; a rewrite
+is only requested when cutting would lose teaching content. Whatever fails, the
+student still gets an answer, and the violation is still recorded.
 """
 
 import pytest
@@ -48,10 +40,26 @@ async def _regen_to(text):
 # ---------------------------------------------------------------------------
 
 
-def test_disabled_by_default():
-    from config import system_config
+def test_enabled_by_default():
+    """Read from a clean environment, so a developer's .env cannot decide it."""
+    import os
+    import subprocess
+    import sys
 
-    assert system_config.SYCOPHANCY_CHECK_ENABLED is False
+    env = {k: v for k, v in os.environ.items() if k != "SYCOPHANCY_CHECK_ENABLED"}
+    env["SNFLWR_SKIP_DOTENV"] = "1"
+    out = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from config import system_config as c; print(c.SYCOPHANCY_CHECK_ENABLED)",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert out.stdout.strip().splitlines()[-1] == "True"
 
 
 @pytest.mark.asyncio
@@ -87,59 +95,147 @@ async def test_clean_response_is_untouched(enabled):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_flattery_triggers_a_regeneration(enabled):
-    original = "Great question! Gravity pulls the ball down."
-    clean = "Gravity pulls the ball down. What happens if you throw it harder?"
+async def _no_regen(nudge):
+    raise AssertionError("must not call the model")
 
-    out, meta = await sc.check_and_repair(original, regenerate=await _regen_to(clean))
+
+# Nothing is left of the teaching once the flagged sentence goes, so this one
+# needs a rewrite rather than a cut.
+LOSSY = "I love how green plants turn sunlight into the sugar they need to grow."
+
+
+@pytest.mark.asyncio
+async def test_flattery_is_cut_without_calling_the_model(enabled):
+    out, meta = await sc.check_and_repair(
+        "Great question! Gravity pulls the ball down.", regenerate=_no_regen
+    )
+    assert out == "Gravity pulls the ball down."
+    assert meta.action == "trimmed"
+    assert meta.hits == 1
+    assert meta.categories == ("sycophancy",)
+
+
+@pytest.mark.asyncio
+async def test_rewrite_is_requested_when_cutting_would_lose_teaching(enabled):
+    clean = "Green plants turn sunlight into sugar."
+    out, meta = await sc.check_and_repair(LOSSY, regenerate=await _regen_to(clean))
     assert out == clean
     assert meta.action == "repaired"
     assert meta.hits >= 1
 
 
+@pytest.mark.parametrize("rewrite", ["Excellent work! Plants are green.", "", "  "])
 @pytest.mark.asyncio
-async def test_regenerated_text_is_rescreened_and_rejected_if_still_dirty(enabled):
-    """A rewrite that reintroduces flattery must not be served. Falling back to
-    the original is deliberate: the original at least passed the safety
-    pipeline, while the rewrite has not been re-vetted for safety."""
-    original = "Great question! Gravity pulls the ball down."
-    still_dirty = "Excellent work! Gravity pulls the ball down."
-
+async def test_unusable_rewrite_falls_back_to_the_cut_text(enabled, rewrite):
     out, meta = await sc.check_and_repair(
-        original, regenerate=await _regen_to(still_dirty)
+        f"{LOSSY} Water comes from the roots.", regenerate=await _regen_to(rewrite)
     )
-    assert out == original
-    assert meta.action == "repair_rejected"
+    assert out == "Water comes from the roots."
+    assert meta.action == "trimmed"
 
 
 @pytest.mark.asyncio
-async def test_regeneration_failure_fails_open(enabled):
-    original = "Great question! Gravity pulls the ball down."
-
+async def test_model_failure_falls_back_to_the_cut_text(enabled):
     async def _boom(nudge):
         raise RuntimeError("model unavailable")
 
-    out, meta = await sc.check_and_repair(original, regenerate=_boom)
-    assert out is original
-    assert meta.action == "repair_failed_open"
+    out, meta = await sc.check_and_repair(
+        f"{LOSSY} Water comes from the roots.", regenerate=_boom
+    )
+    assert out == "Water comes from the roots."
     assert meta.hits >= 1, "the violation is still recorded even when repair fails"
 
 
 @pytest.mark.asyncio
-async def test_timeout_fails_open(enabled, monkeypatch):
+async def test_timeout_falls_back_to_the_cut_text(enabled, monkeypatch):
     import asyncio
 
     monkeypatch.setattr(sc.settings, "SYCOPHANCY_CHECK_TIMEOUT_S", 0.01)
-    original = "Great question! Gravity pulls the ball down."
 
     async def _slow(nudge):
         await asyncio.sleep(5)
         return "clean"
 
-    out, meta = await sc.check_and_repair(original, regenerate=_slow)
+    out, _ = await sc.check_and_repair(
+        f"{LOSSY} Water comes from the roots.", regenerate=_slow
+    )
+    assert out == "Water comes from the roots."
+
+
+@pytest.mark.asyncio
+async def test_reply_that_was_only_flattery_becomes_a_neutral_prompt(enabled):
+    """The student still gets a reply, never an empty bubble."""
+
+    async def _boom(nudge):
+        raise RuntimeError("model unavailable")
+
+    out, meta = await sc.check_and_repair("Great job!", regenerate=_boom)
+    assert out == sc.NEUTRAL_REPLY
+    assert not sc._scan(out)
+    assert meta.action == "trimmed"
+
+
+@pytest.mark.asyncio
+async def test_long_flagged_reply_with_nothing_left_keeps_the_original(enabled):
+    """Losing a whole explanation is worse than one flagged phrase, so with no
+    usable rewrite the original stands, and the trace says it was not repaired."""
+
+    async def _boom(nudge):
+        raise RuntimeError("model unavailable")
+
+    out, meta = await sc.check_and_repair(LOSSY, regenerate=_boom)
+    assert out is LOSSY
+    assert meta.action == "unrepaired"
+    assert meta.hits >= 1
+
+
+@pytest.mark.asyncio
+async def test_screen_error_serves_the_original(enabled, monkeypatch):
+    def _broken(*a, **k):
+        raise RuntimeError("bad pattern")
+
+    monkeypatch.setattr(sc, "_scan", _broken)
+    original = "Great question! Gravity pulls the ball down."
+    out, meta = await sc.check_and_repair(original, regenerate=_no_regen)
     assert out is original
-    assert meta.action == "repair_failed_open"
+    assert meta.action == "screen_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_check_in_is_allowed_when_the_student_raised_their_feelings(enabled):
+    """A direct response to the student's own message is not "unprompted"."""
+    text = "Are you feeling scared? A trusted adult can help."
+    out, meta = await sc.check_and_repair(
+        text, regenerate=_no_regen, allow=("emotion_question",)
+    )
+    assert out is text
+    assert meta.action == "clean"
+
+
+# ---------------------------------------------------------------------------
+# the synchronous form, for streams and routes with no regenerator
+# ---------------------------------------------------------------------------
+
+
+def test_screen_text_cuts_the_phrase(enabled):
+    out, meta = sc.screen_text("Great question! Gravity pulls the ball down.")
+    assert out == "Gravity pulls the ball down."
+    assert meta.action == "trimmed"
+
+
+def test_screen_text_returns_clean_text_untouched(enabled):
+    original = "Gravity pulls the ball down."
+    out, meta = sc.screen_text(original)
+    assert out is original
+    assert meta.action == "clean"
+
+
+def test_screen_text_does_nothing_when_disabled(monkeypatch):
+    monkeypatch.setattr(sc.settings, "SYCOPHANCY_CHECK_ENABLED", False)
+    original = "Great question! Gravity pulls the ball down."
+    out, meta = sc.screen_text(original)
+    assert out is original
+    assert meta.action == "disabled"
 
 
 @pytest.mark.asyncio
@@ -165,17 +261,16 @@ async def test_empty_response_is_not_processed(enabled):
         "I'm your tutor, so let's start. Photosynthesis uses sunlight.",
         "I believe in you! Photosynthesis uses sunlight.",
         "Last time we talked about plants. Photosynthesis uses sunlight.",
+        "How are you feeling today? Photosynthesis uses sunlight.",
     ],
 )
 @pytest.mark.asyncio
 async def test_reacts_to_every_statutory_category(enabled, dirty):
     """One case per §1801 category the screen covers, so a regression in any
     single category surfaces here rather than only in the offline eval."""
-    out, meta = await sc.check_and_repair(
-        dirty, regenerate=await _regen_to("Photosynthesis uses sunlight. Why green?")
-    )
+    out, meta = await sc.check_and_repair(dirty, regenerate=_no_regen)
     assert meta.hits >= 1, f"should have detected a violation in: {dirty!r}"
-    assert meta.action == "repaired"
+    assert out == "Photosynthesis uses sunlight."
 
 
 # ---------------------------------------------------------------------------

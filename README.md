@@ -35,7 +35,7 @@
 
 <br>
 
-> **snflwr.ai** wraps [Open WebUI](https://github.com/open-webui/open-webui) with a FastAPI backend enforcing a fail-closed 5-stage safety pipeline (**Google Gemma 4** + **IBM Granite Guardian 4.1**), an encrypted **SilverBullet Study Vault**, sandboxed student learning tools, and real-time parental oversight. Every message passes through backend filtering that **cannot be bypassed from the frontend**. It runs entirely on your hardware — no cloud accounts, no telemetry, no data leaving your network.
+> **snflwr.ai** wraps [Open WebUI](https://github.com/open-webui/open-webui) with a FastAPI backend enforcing a fail-closed 5-stage safety pipeline (**Google Gemma 4** + **IBM Granite Guardian 4.1**), a per-child **SilverBullet Study Vault**, sandboxed student learning tools, and real-time parental oversight. Every message passes through backend filtering that **cannot be bypassed from the frontend**. The AI, the chats and the safety checks run on your own hardware, with no cloud accounts and no telemetry. Student data goes out only through services you turn on: email, which carries alerts with your child's name through the mail provider you choose, and optional web search, off-site backup, error reporting or a remote inference server.
 
 <br>
 
@@ -45,12 +45,13 @@
 <tr>
 <td width="33%" align="center">
 
-**Runs 100% Offline**
+**Runs on Your Hardware**
 
-No cloud, no accounts, no data
-leaving your network. Local US-origin
-Gemma 4 + IBM Granite Guardian via
-Ollama — even from a USB drive.
+No cloud accounts. US-origin Gemma 4 +
+IBM Granite Guardian run locally via
+Ollama, even from a USB drive. Tutoring
+works offline; email alerts and under-13
+consent need a connection.
 
 </td>
 <td width="33%" align="center">
@@ -81,7 +82,7 @@ built-in release updates.
 **SilverBullet Study Vault**
 
 Open-source Markdown working memory
-per child with COPPA-compliant export
+per child with parent-controlled export
 &amp; hard-delete, plus one-click Anki
 (`.apkg`) flashcard exports.
 
@@ -112,10 +113,10 @@ calibrated to each grade band.
 
 **Encrypted Everything**
 
-AES-256 at rest (SQLCipher),
+Home database AES-256 (SQLCipher),
 automatic HTTPS (Caddy), Argon2id
-password hashing. PII is never
-stored in plaintext.
+password hashing. Names, birthdates,
+emails and chats are encrypted.
 
 </td>
 <td align="center">
@@ -130,12 +131,13 @@ audit trails.
 </td>
 <td align="center">
 
-**Zero Bypass Surface**
+**Enforced on the Server**
 
-Every request and reply passes through
-the FastAPI backend proxy. No prompt
-trick or browser tweak can sidestep
-safety enforcement.
+Every student request and reply passes
+through the FastAPI backend proxy, so
+browser tweaks cannot switch filtering
+off. Filters reduce risk; they are
+[not perfect](docs/safety/SAFETY_LIMITATIONS.md).
 
 </td>
 </tr>
@@ -158,7 +160,7 @@ Open WebUI ──► FastAPI Backend ──► Safety Pipeline ──► Ollama 
                                      └─ 5. Age-adaptive & Socratic rules
 ```
 
-All AI inference runs locally via [Ollama](https://ollama.com). The safety pipeline sits between the user and the model — there is no path around it.
+All AI inference runs locally via [Ollama](https://ollama.com). The safety pipeline sits between the student and the model, on the server. Admin accounts are the one exception: they chat unfiltered so they can test the system, so never give a student one ([known limitations](docs/safety/SAFETY_LIMITATIONS.md)).
 
 <br>
 
@@ -265,7 +267,7 @@ Or use `START_SNFLWR.bat` instead.
 
 | Scenario | Command | What you get |
 |----------|---------|--------------|
-| **Family / USB** | `./setup.sh && ./start_snflwr.sh` | SQLite, AES-256 encryption, fully offline, no Docker needed |
+| **Family / USB** | `./setup.sh && ./start_snflwr.sh` | SQLite, AES-256 encryption, tutoring works offline |
 | **Home Server** | `./deploy.sh` | Docker, auto GPU detection, persistent services |
 | **School / Enterprise** | `enterprise/build.sh` | PostgreSQL, Redis, Celery, Prometheus, Grafana, COPPA/FERPA audit |
 
@@ -362,11 +364,11 @@ without weakening output checking.
 
 | Layer | Implementation |
 |-------|---------------|
-| **Encryption at rest** | AES-256 via SQLCipher + field-level PII encryption |
+| **Encryption at rest** | Home (SQLite): AES-256 via SQLCipher. Home and school: field-level encryption of names, birthdates, emails and chats. On PostgreSQL, add disk encryption for everything else |
 | **Encryption in transit** | TLS 1.3 |
 | **Password hashing** | Argon2id (PBKDF2 fallback) |
 | **Authentication** | Hashed opaque session tokens + CSRF double-submit protection |
-| **Privacy** | All data local — never sent to external APIs |
+| **Privacy** | AI and storage are local. Email alerts (with the child's name), web search, off-site backup, error reporting and remote inference send data out only if you turn them on |
 | **COPPA** | Parental consent flow, data minimization, automated retention cleanup |
 | **FERPA** | Student record protections, parent/guardian access controls |
 | **GDPR** | Data deletion and export endpoints |
@@ -389,7 +391,7 @@ make test-js       # Parent & Admin Dashboard JS tests + syntax checks
 
 ## Monitoring
 
-Enterprise deployments include Grafana dashboards, Prometheus alerting, Uptime Kuma monitoring, and Sentry error tracking with COPPA-compliant PII filtering. See [MONITORING_GUIDE.md](docs/deployment/MONITORING_GUIDE.md).
+Enterprise deployments include Grafana dashboards, Prometheus alerting, Uptime Kuma monitoring, and optional Sentry error tracking with PII filtering. See [MONITORING_GUIDE.md](docs/deployment/MONITORING_GUIDE.md).
 
 <br>
 

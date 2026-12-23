@@ -20,7 +20,7 @@ const steps = [
   {
     num: '3',
     title: 'Local US-origin AI processes via Ollama',
-    desc: 'Approved prompts run locally on Ollama using Gemma 4 alongside IBM Granite Guardian. Nothing leaves your machine, and GPU acceleration is auto-detected at setup.',
+    desc: 'Approved prompts run locally on Ollama using Gemma 4 alongside IBM Granite Guardian. Prompts and replies are not sent to a cloud AI service, and GPU acceleration is auto-detected at setup.',
     extra: null,
   },
   {
@@ -61,8 +61,8 @@ export default function HowItWorks() {
             How It Works
           </h2>
           <p className="text-white/65 leading-relaxed">
-            The safety pipeline sits between the user and the model.
-            There is no path around it.
+            The safety pipeline sits between the student and the model,
+            on the server, where the browser cannot switch it off.
           </p>
         </div>
 

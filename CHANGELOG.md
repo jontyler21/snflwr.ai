@@ -10,46 +10,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrade notes
 - **PostgreSQL installations: the first scheduled cleanup after this upgrade permanently deletes all data already past its retention period.** Earlier versions failed to delete it, so there may be a large backlog. Back up the database first, and check the periods in `SafetyConfig` (`config.py`): 180 days for conversation messages and ended sessions, 90 days for resolved safety incidents, 365 days for the audit log and 730 days for learning analytics.
 - Parents with email notifications enabled start receiving the daily safety digest once SMTP is configured. It never sent in earlier versions.
-- Home installs: run `./deploy.sh`. The old `http://<address>:3000`
-  keeps working until you set `WEBUI_BIND=127.0.0.1`; an install nobody has signed
-  in to is closed right away.
-
-### Security
-- **Home installs are closed until the owner exists** — whoever opened the chat
-  address first became the owner, and `./deploy.sh` put that address on the
-  network before anyone had signed in. It now creates the owner account first and
-  lets other devices connect after that. Parent accounts can no longer be
-  self-registered on the home dashboard (`PARENT_REGISTRATION_ENABLED`).
-- **HTTPS for other devices at home** — a new gateway serves chat on 3443 and the
-  parent dashboard on 3444, with a page on 3080 that sets up each device. New
-  installs keep plain HTTP on the computer itself; `WEBUI_BIND=0.0.0.0` in
-  `.env.home` turns it back on for every device. See
-  `docs/guides/HOME_NETWORK_ACCESS.md`.
-- **The safety service is Open WebUI's only model provider at home** — Open WebUI
-  enables an OpenAI connection by default, and a key saved there gave every child
-  models that skip the safety checks and the parent dashboard. `./deploy.sh`
-  switches it and direct connections off, on existing installs too.
-- `.env.home` is readable only by its owner.
-- A failed background task no longer logs its arguments, which could include parents' email addresses and children's names.
 
 ### Added
-- `./deploy.sh --setup-email` sets up alert emails and sends a test first. The
-  deploy summary, `--status` and the parent dashboard say when alerts are off.
-- `./deploy.sh` generates `MASTER_KEY_PASSPHRASE`, which locks the key to names,
-  emails and chats, and adds it to an existing `.env.home` that lacks it. Keep a
-  copy of `.env.home` away from that computer.
-- The backup sidecar, which sends the parents' digest, gets the email settings.
+- **New York AI chatbot rules, on by default** — New York's law on AI chatbots and minors (S9051-B, General Business Law article 48) takes effect on January 1, 2027. Every tutor reply is now screened for flattery, claims of feelings or friendship, unprompted questions about the student's emotions, emotional appeals, and recall of earlier sessions. Offending sentences are cut or the reply is rewritten and passed through the safety check again; streamed replies are screened before they are shown. `SYCOPHANCY_CHECK_ENABLED` now defaults to `true`.
+- **Confirmation email after parental consent** — consent for a child under 13 is recorded, and the profile opened, only once a second email has gone to the parent saying what was agreed to and how to withdraw it (16 CFR 312.5(b)(2)(viii), "email plus"). If that email cannot be sent, the profile stays closed. On an install with no email set up, the parent dashboard now says so and names the missing step, instead of asking the parent to try again. Children whose parents already consented are unaffected by the upgrade.
+- **AI disclosure banner in the shipped Compose files**, including the school stack, which had none.
+- **A test that guards public claims** (`tests/test_public_claims.py`) in the README, website, dashboard, installers and docs.
+
+### Changed
+- **Hourly AI reminder** — students are told at least once an hour that they are talking to an AI, not a person. The default is 50 minutes of chat, and `BREAK_REMINDER_INTERVAL_S` can no longer be set above one hour. It was 3 hours.
+- **Banner wording** now says plainly that the tutor is artificially generated and not human.
+- **Consent emails go only to the parent's own account address.** A request naming another address is refused. The email also lists what is collected, who receives it, how long it is kept and how to withdraw.
+- **Website, README, installers and docs describe what the code does.** Removed or corrected: "no data leaving your network" (alert emails carry the child's name through a mail provider), "100% offline", "encrypted Study Vault" (notes are plain Markdown), "zero bypass surface" (admin accounts chat unfiltered), "tamper-evident" audit logs, and statements that the product is COPPA or FERPA compliant.
 
 ### Fixed
-- **Home dashboards are reachable** — the parent and admin dashboards were not
-  published on any port by `./deploy.sh`, and links in emails pointed at one.
-- **Tier 1 gateway routing** — `docker/caddy/Caddyfile` sent all of `/api/` to
-  snflwr-api, so Open WebUI's `/api/config` returned 404 and chat did not load. It
-  also told browsers to require HTTPS for every port of `localhost`.
+- Bulk student import wrote each student's email address to the log in clear text. It is now masked.
 - **Scheduled data deletion on PostgreSQL** - the cleanup jobs used SQLite-only SQL, so expired data was kept, in some cases while the job reported success.
 - **Parent digests and queued emails** - both called an email method that did not exist. At home, where there is no Redis, the digest is now sent directly.
 - **Failed jobs are reported as failed** - a scheduled job that fails after its retries is recorded as failed and emails `ADMIN_EMAIL` when SMTP is configured.
 - **Transactions roll back on any error**, including SQLCipher errors, which previously left a transaction open.
+
+### Security
+- A failed background task no longer logs its arguments, which could include parents' email addresses and children's names.
 
 ## [1.1.0] - 2026-12-20
 
