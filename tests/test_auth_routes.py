@@ -412,6 +412,27 @@ class TestRegister:
 # LOGOUT
 # ============================================================================
 
+class TestRegistrationClosed:
+    """The home stack closes registration; accounts come from the family's admin."""
+
+    def test_register_is_refused_before_anything_is_created(self, mock_deps):
+        from api.routes.auth import RegisterRequest, register
+
+        request = RegisterRequest(
+            email="child@test.com",
+            password="SecurePass123!",
+            verify_password="SecurePass123!",
+        )
+        with patch("api.routes.auth.system_config") as config:
+            config.PARENT_REGISTRATION_ENABLED = False
+            with pytest.raises(HTTPException) as exc:
+                register(request, MagicMock(), {})
+
+        assert exc.value.status_code == 403
+        assert "administrator" in exc.value.detail
+        mock_deps["auth_manager"].create_parent_account.assert_not_called()
+
+
 class TestLogout:
 
     def test_logout_success(self, parent_session, mock_deps):
@@ -1267,6 +1288,19 @@ class TestGetAccount:
         )
         assert result["sign_in_email"] == "parent@test.com"
         assert result["notification_email"] == "alerts@test.com"
+
+    @pytest.mark.parametrize("smtp_enabled", [True, False])
+    def test_get_account_says_whether_alerts_can_be_emailed(
+        self, parent_session, mock_deps, smtp_enabled
+    ):
+        from api.routes.auth import get_account
+
+        mock_deps["auth_manager"].get_user_info.return_value = {"username": "p@t.com"}
+        with patch("api.routes.auth.system_config") as config:
+            config.SMTP_ENABLED = smtp_enabled
+            result = get_account(session=parent_session)
+
+        assert result["email_alerts_enabled"] is smtp_enabled
 
     def test_get_account_not_found(self, parent_session, mock_deps):
         """A missing account maps to 404."""

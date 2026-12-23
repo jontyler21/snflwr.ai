@@ -5,6 +5,41 @@ All notable changes to snflwr.ai will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- **Home installs are closed until the owner exists** — whoever opened the chat
+  address first became the owner, and `./deploy.sh` put that address on the
+  network before anyone had signed in. It now creates the owner account first and
+  lets other devices connect after that. Parent accounts can no longer be
+  self-registered on the home dashboard (`PARENT_REGISTRATION_ENABLED`).
+- **HTTPS for other devices at home** — a new gateway serves chat on 3443 and the
+  parent dashboard on 3444, with a page on 3080 that sets up each device. New
+  installs keep plain HTTP on the computer itself; `WEBUI_BIND=0.0.0.0` in
+  `.env.home` turns it back on for every device. See
+  `docs/guides/HOME_NETWORK_ACCESS.md`.
+- **The safety service is Open WebUI's only model provider at home** — Open WebUI
+  enables an OpenAI connection by default, and a key saved there gave every child
+  models that skip the safety checks and the parent dashboard. `./deploy.sh`
+  switches it and direct connections off, on existing installs too.
+- `.env.home` is readable only by its owner.
+
+### Added
+- `./deploy.sh --setup-email` sets up alert emails and sends a test first. The
+  deploy summary, `--status` and the parent dashboard say when alerts are off.
+- The backup sidecar, which sends the parents' digest, gets the email settings.
+
+### Fixed
+- **Home dashboards are reachable** — the parent and admin dashboards were not
+  published on any port by `./deploy.sh`, and links in emails pointed at one.
+- **Tier 1 gateway routing** — `docker/caddy/Caddyfile` sent all of `/api/` to
+  snflwr-api, so Open WebUI's `/api/config` returned 404 and chat did not load. It
+  also told browsers to require HTTPS for every port of `localhost`.
+
+**Upgrading a home install:** run `./deploy.sh`. The old `http://<address>:3000`
+keeps working until you set `WEBUI_BIND=127.0.0.1`; an install nobody has signed
+in to is closed right away.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added

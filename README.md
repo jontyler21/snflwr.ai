@@ -274,11 +274,18 @@ Or use `START_SNFLWR.bat` instead.
 
 ```bash
 ./deploy.sh                          # handles secrets, GPU, images, model, browser
+./deploy.sh --setup-email            # turn on safety alert emails to parents
 ./deploy.sh --stop                   # stop all services
 ./deploy.sh --update                 # pull latest updates
 ./deploy.sh --logs                   # tail logs
 ./deploy.sh --model gemma4:12b      # use a smaller model
 ```
+
+The first run asks you to create the owner account before any other device can
+connect. Phones, tablets and laptops then use HTTPS; open the address it prints
+once on each device to set it up. Set up email as well: without it nobody is
+alerted when a child may be at risk, and children under 13 cannot chat. See
+**[Using snflwr.ai from other devices at home](docs/guides/HOME_NETWORK_ACCESS.md)**.
 
 </details>
 

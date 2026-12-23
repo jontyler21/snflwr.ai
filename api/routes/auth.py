@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from api.middleware.auth import audit_log, get_current_session, is_genuine_admin
 from api.middleware.csrf_protection import set_csrf_cookie
+from config import system_config
 from core.authentication import (
     AccountLockedError,
     AuthenticationError,
@@ -155,6 +156,12 @@ def register(
     rate_limit_info: dict = Depends(check_auth_rate_limit),
 ):
     """Register new parent account"""
+    if not system_config.PARENT_REGISTRATION_ENABLED:
+        raise HTTPException(
+            status_code=403,
+            detail="New accounts are created by the administrator of this snflwr.ai.",
+        )
+
     try:
         # Verify passwords match (auth_manager doesn't handle this)
         if request.password != request.verify_password:
@@ -262,6 +269,8 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             "sign_in_email": info.get("username"),
             "notification_email": info.get("email"),
             "created_at": info.get("created_at"),
+            # The dashboard must not promise alerts that cannot be sent.
+            "email_alerts_enabled": system_config.SMTP_ENABLED,
         }
 
     except HTTPException:

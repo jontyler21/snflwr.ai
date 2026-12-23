@@ -13,6 +13,7 @@
 import { apiRequest } from '../core/api.js';
 import { el } from '../core/dom.js';
 import { getEmail } from '../core/session.js';
+import { EMAIL_OFF_TEXT, emailAlertsOff } from './emailAlertsNotice.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -179,7 +180,8 @@ export function showSafetySetup({ profile, onDone }) {
   emailIcon.appendChild(mailIcon());
   emailRow.appendChild(emailIcon);
   const emailMain = el('div', { class: 'sfx-row-main' });
-  emailMain.appendChild(el('div', { class: 'sfx-row-title', text: 'Alerts & consent links reach you here' }));
+  const emailTitleEl = el('div', { class: 'sfx-row-title', text: 'Alerts & consent links reach you here' });
+  emailMain.appendChild(emailTitleEl);
   const emailNoteEl = el('div', {
     class: 'sfx-row-note',
     text: activeEmail ? maskEmail(activeEmail) : 'No email on file — add one in Settings.',
@@ -279,6 +281,10 @@ export function showSafetySetup({ profile, onDone }) {
           consentNoteEl.textContent =
             `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. Click below to email a one-tap confirmation link to ${maskEmail(activeEmail)}.`;
         }
+      }
+      if (emailAlertsOff(acct)) {
+        emailTitleEl.textContent = 'Email is not set up';
+        emailNoteEl.textContent = EMAIL_OFF_TEXT;
       }
     })
     .catch(() => { /* keep session fallback */ });

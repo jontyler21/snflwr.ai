@@ -10,6 +10,7 @@ import { statCard } from '../components/card.js';
 import { skeleton } from '../components/skeleton.js';
 import { emptyState } from '../components/emptyState.js';
 import { showSafetySetup } from '../components/safetySetup.js';
+import { emailAlertsNotice, emailAlertsOff } from '../components/emailAlertsNotice.js';
 
 function timeAgo(iso) {
   if (!iso) return 'Never';
@@ -69,6 +70,11 @@ export async function render(container) {
     alertsError = (err && (err.detail || err.message)) || 'Could not load safety alerts.';
   }
 
+  let account = null;
+  try {
+    account = await apiRequest('GET', '/api/auth/account');
+  } catch (_) { /* the notice is only shown when the server says email is off */ }
+
   if (profiles.length > 0 && !alertsError) {
     const incidentResults = await Promise.allSettled(
       profiles.map((p) =>
@@ -98,6 +104,8 @@ export async function render(container) {
     const safetyState = deriveSafetyState(allAlerts, allIncidents);
     container.appendChild(renderBanner(safetyState));
   }
+
+  if (emailAlertsOff(account)) container.appendChild(emailAlertsNotice());
 
   if (profilesError) {
     container.appendChild(

@@ -576,3 +576,84 @@ class TestBackgroundTasksOff:
         assert owui_connect.main() == 0  # re-applies, does not report "already ok"
         assert _kv(db_path)["task.title.enable"] is False
         assert owui_connect.main() == 2  # now genuinely already ok
+
+
+class TestProxyIsTheOnlyModelProvider:
+    """The safety pipeline runs in the snflwr-api proxy. Open WebUI's own OpenAI
+    connection (on by default) and per-user direct connections go around it, and
+    Open WebUI ignores their environment variables once its database exists."""
+
+    @pytest.fixture(autouse=True)
+    def _env(self, monkeypatch):
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+        monkeypatch.delenv("SNFLWR_PROXY_URL", raising=False)
+        monkeypatch.setenv("INTERNAL_API_KEY", "k")
+
+    def test_existing_install_with_a_saved_key_is_cut_off_and_told(
+        self, owui_connect, tmp_path, monkeypatch, capsys
+    ):
+        db_path = _make_kv_db(
+            tmp_path,
+            {
+                "openai.enable": True,
+                "openai.api_keys": ["sk-family"],
+                "direct.enable": True,
+            },
+        )
+        monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
+
+        assert owui_connect.main() == 0
+        kv = _kv(db_path)
+        assert kv["openai.enable"] is False
+        assert kv["direct.enable"] is False
+        assert kv["openai.api_keys"] == ["sk-family"]  # the family's, not ours
+        out = capsys.readouterr().out
+        assert "Turned off Open WebUI's OpenAI connection" in out
+        assert "sk-family" not in out
+
+    def test_unused_default_connection_is_turned_off_quietly(
+        self, owui_connect, tmp_path, monkeypatch, capsys
+    ):
+        """What every install before this change holds: enabled, empty key."""
+        db_path = _make_kv_db(
+            tmp_path, {"openai.enable": True, "openai.api_keys": [""]}
+        )
+        monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
+
+        assert owui_connect.main() == 0
+        assert _kv(db_path)["openai.enable"] is False
+        assert "Turned off" not in capsys.readouterr().out
+
+    @pytest.mark.parametrize("setting", ["openai.enable", "direct.enable"])
+    def test_turned_back_on_is_corrected_by_the_next_run(
+        self, owui_connect, tmp_path, monkeypatch, setting
+    ):
+        db_path = _make_kv_db(tmp_path)
+        monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
+        assert owui_connect.main() == 0
+        con = sqlite3.connect(str(db_path))
+        con.execute("UPDATE config SET value = 'true' WHERE key = ?", (setting,))
+        con.commit()
+        con.close()
+
+        assert owui_connect.main() == 0
+        assert _kv(db_path)[setting] is False
+        assert owui_connect.main() == 2
+
+    def test_blob_schema_is_covered_too(self, owui_connect, tmp_path, monkeypatch):
+        db_path = _make_sqlite_db(
+            tmp_path,
+            initial_data={
+                "version": 0,
+                "ui": {},
+                "openai": {"enable": True, "api_keys": ["sk-family"]},
+            },
+        )
+        monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
+
+        assert owui_connect.main() == 0
+        con = sqlite3.connect(str(db_path))
+        config = json.loads(con.execute("SELECT data FROM config").fetchone()[0])
+        con.close()
+        assert config["openai"] == {"enable": False, "api_keys": ["sk-family"]}
+        assert config["direct"]["enable"] is False
