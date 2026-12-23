@@ -1,14 +1,13 @@
-"""Tests for the 3-hour break reminder on the Open WebUI proxy path.
+"""Tests for the hourly "take a break, this is an AI" reminder.
 
-California SB 243 (Bus. & Prof. Code §22602(c)(2)) requires an operator, for a
-user it knows is a minor, to "provide by default a clear and conspicuous
-notification to the user at least every three hours for continuing companion
-chatbot interactions that reminds the user to take a break and that the
-companion chatbot is artificially generated and not human."
+Washington HB 2225 and Connecticut Public Act 26-15 (both in force 2027-01-01)
+require a minor to be told at least once an hour that the chatbot is not human.
+California SB 243 (Bus. & Prof. Code §22602(c)(2)) requires the same notice plus a
+prompt to take a break at least every three hours. One hourly notice carrying both
+meets all three.
 
-The persistent disclosure banner covers the "not human" half but never tells a
-child to take a break, and the proxy path has no session cap (the native route
-stops at 4 hours; the proxy does not). So the reminder is enforced per child.
+The interval is shorter than an hour because the notice rides on a reply: it goes
+out with the first reply after the interval, and that reply has to land in time.
 """
 
 import pytest
@@ -93,13 +92,35 @@ def test_children_are_tracked_independently(rem, clock):
     assert len(fired["p2"]) == 1 and 4 * 3600 <= fired["p2"][0] < 4 * 3600 + 600
 
 
-def test_interval_env_is_clamped_to_three_hours(monkeypatch):
-    monkeypatch.setenv("BREAK_REMINDER_INTERVAL_S", str(5 * 3600))
-    assert br._interval_from_env() == 3 * 3600
-    monkeypatch.setenv("BREAK_REMINDER_INTERVAL_S", "garbage")
-    assert br._interval_from_env() == 3 * 3600
-    monkeypatch.setenv("BREAK_REMINDER_INTERVAL_S", "7200")
-    assert br._interval_from_env() == 7200
+@pytest.mark.parametrize(
+    "configured, effective",
+    [
+        (None, 50 * 60),
+        ("garbage", 50 * 60),
+        ("0", 50 * 60),
+        ("1800", 1800),
+        ("3600", 3600),
+        ("10800", 3600),  # the old three-hour value can no longer be configured
+    ],
+)
+def test_interval_is_never_longer_than_an_hour(monkeypatch, configured, effective):
+    if configured is None:
+        monkeypatch.delenv("BREAK_REMINDER_INTERVAL_S", raising=False)
+    else:
+        monkeypatch.setenv("BREAK_REMINDER_INTERVAL_S", configured)
+    assert br._interval_from_env() == effective
+
+
+def test_default_interval_puts_a_reminder_in_every_hour(clock, monkeypatch):
+    """A child who writes every ten minutes sees one at least once an hour."""
+    monkeypatch.delenv("BREAK_REMINDER_INTERVAL_S", raising=False)
+    r = br.BreakReminder(cache=None, use_shared=False)
+    r._now = clock
+    start = clock.t
+    fired = _chat_for(r, clock, 4 * 3600)
+    gaps = [b - a for a, b in zip([start] + fired, fired)]
+    assert len(fired) >= 4
+    assert max(gaps) <= 3600
 
 
 def test_cache_failure_falls_back_to_local_state(clock):
@@ -148,10 +169,15 @@ def test_uses_shared_cache_when_available(clock):
     assert fired == [3 * 3600]  # one reminder, on time, despite switching workers
 
 
-def test_reminder_text_has_both_statutory_elements():
+def test_reminder_text_has_every_statutory_element():
+    from safety.compliance_screen import scan
+
     text = br.REMINDER_TEXT.lower()
-    assert "break" in text
-    assert "ai" in text and "not a human" in text
+    assert "break" in text  # California
+    # "artificially generated and not human" (California, Washington, Colorado)
+    assert "artificially generated" in text and "not a human" in text
+    assert "ai" in text and "computer program" in text  # in words a child knows
+    assert not scan(br.REMINDER_TEXT)
 
 
 def test_with_reminder_prefixes_text():

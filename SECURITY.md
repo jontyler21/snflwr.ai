@@ -66,7 +66,7 @@ snflwr.ai is designed for K-12 educational environments and follows these compli
 - CSRF double-submit cookie on all state-changing operations
 
 ### Data Protection
-- SQLCipher AES-256 database encryption at rest
+- SQLCipher AES-256 database encryption at rest (home, SQLite). PostgreSQL deployments rely on field-level encryption plus the operator's disk encryption
 - Email addresses stored encrypted with separate hash for lookups
 - Student conversations encrypted at rest
 - All secrets generated at install time via `secrets.token_hex()`
@@ -79,7 +79,7 @@ snflwr.ai is designed for K-12 educational environments and follows these compli
 - Parental alert system for safety events
 
 ### Data Retention
-- COPPA-compliant automated data cleanup on configurable schedules
+- Automated data cleanup on configurable schedules
 - Conversation retention: 180 days (configurable)
 - Safety incident logs: 90 days after resolution
 - Audit logs: 365 days
@@ -89,7 +89,7 @@ snflwr.ai is designed for K-12 educational environments and follows these compli
 - CORS restricted to configured origins
 - Rate limiting via Redis (fails closed in production)
 - Correlation ID tracking on all API requests
-- All inference runs locally via Ollama - no data sent to external APIs
+- All inference runs locally via Ollama - email, web search, off-site backup, error reporting and remote inference send data out only when the operator enables them
 
 ## Scope
 
@@ -98,7 +98,7 @@ snflwr.ai is designed for K-12 educational environments and follows these compli
 - Authentication and authorization
 - Content safety pipeline
 - Data encryption and key management
-- COPPA/FERPA compliance logic
+- Parental consent, retention and deletion logic
 - Docker configuration
 
 ### Out of Scope
@@ -113,8 +113,8 @@ snflwr.ai is designed for K-12 educational environments and follows these compli
 For contributors and auditors, these are the security invariants the codebase maintains:
 
 1. **Safety pipeline fails closed** - If any filtering stage errors, content is blocked, not allowed through
-2. **No plaintext PII storage** - Emails stored as `encrypted_email` with `email_hash` for lookups
-3. **Student conversations encrypted at rest** - SQLCipher (SQLite) or SSL (PostgreSQL)
+2. **Direct identifiers encrypted at the field level** - Child names, birthdates and account emails are stored encrypted, with a hash for lookups. Study Vault notes are plain Markdown files on the server's disk
+3. **Student conversations encrypted at rest** - Field-level encryption on both databases, plus SQLCipher on SQLite
 4. **Parental consent required before data collection** - COPPA age gate enforced server-side
 5. **Audit trail on all data access** - Encrypted incident logs with parent notification
 6. **Rate limiting on all auth endpoints** - Brute-force protection via Redis (fails closed in production)

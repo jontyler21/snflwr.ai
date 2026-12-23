@@ -1882,6 +1882,88 @@ class TestHoldbackStreaming:
         assert text.endswith("It uses sunlight.")
         assert recorded.args[2] == text
 
+    @staticmethod
+    def _chunks(*parts):
+        import json as _j
+
+        last = len(parts) - 1
+        return [
+            _j.dumps(
+                {
+                    "message": {"role": "assistant", "content": part},
+                    "done": i == last,
+                    **({"prompt_eval_count": 7, "eval_count": 9} if i == last else {}),
+                }
+            ).encode()
+            + b"\n"
+            for i, part in enumerate(parts)
+        ]
+
+    def _stream(self, parts, **kwargs):
+        """(visible text, parsed chunks, text recorded in the ledger)."""
+        import json as _j
+
+        from api.routes.ollama_proxy import history_ledger as hl
+
+        original = hl.history_ledger
+        hl.history_ledger = MagicMock(filter_history=lambda pid, m: m)
+        try:
+            resp, _ = self._run(_safe_result(), self._chunks(*parts), **kwargs)
+            recorded = hl.history_ledger.record_turn.call_args.args[2]
+        finally:
+            hl.history_ledger = original
+        lines = [_j.loads(x) for x in resp.content.splitlines() if x.strip()]
+        return "".join(x["message"]["content"] for x in lines), lines, recorded
+
+    @pytest.mark.parametrize(
+        "parts, expected",
+        [
+            # Flattery opens the reply: nothing goes out until real content does.
+            (
+                ["Great question! ", "Gravity pulls ", "the ball down. ", "Why?"],
+                "Gravity pulls the ball down. Why?",
+            ),
+            # Flattery split across chunks, on both sides of the first flush.
+            (
+                ["Gravity pulls it down. Gre", "at job", "! What is next?"],
+                "Gravity pulls it down. What is next?",
+            ),
+            # Flattery in the final chunk, the one that also ends the stream.
+            (
+                ["Gravity pulls it down.", " I'm so proud of you!"],
+                "Gravity pulls it down.",
+            ),
+            # A decimal split across chunks is not a sentence end.
+            (["Pi is about 3.", "14 or so.", " Try it."], "Pi is about 3.14 or so. Try it."),
+        ],
+    )
+    def test_flagged_phrases_never_reach_the_stream(self, parts, expected):
+        text, lines, recorded = self._stream(parts)
+        assert text == expected
+        assert recorded == text
+        assert [x["done"] for x in lines] == [False] * (len(lines) - 1) + [True]
+        assert lines[-1]["eval_count"] == 9
+
+    def test_all_flattery_stream_ends_with_a_neutral_reply(self):
+        from core.pedagogy.sycophancy_check import NEUTRAL_REPLY
+
+        text, _, recorded = self._stream(["Great job! ", "Well done!"])
+        assert text == recorded == NEUTRAL_REPLY
+
+    def test_stream_is_unchanged_when_the_screen_is_off(self, monkeypatch):
+        from core.pedagogy import sycophancy_check as sc
+
+        monkeypatch.setattr(sc.settings, "SYCOPHANCY_CHECK_ENABLED", False)
+        parts = ["Great question! ", "Gravity pulls ", "the ball down."]
+        text, _, _ = self._stream(parts)
+        assert text == "".join(parts)
+
+    def test_buffered_stream_is_screened_too(self):
+        text, _, recorded = self._stream(
+            ["Great question! ", "Gravity pulls ", "the ball down."], enabled=False
+        )
+        assert text == recorded == "Gravity pulls the ball down."
+
     def test_flag_off_uses_buffered_path(self):
         resp, mp = self._run(_safe_result(), [self.SENT1, self.SENT2], enabled=False)
         assert resp.status_code == 200
@@ -2874,8 +2956,8 @@ class TestTutorTimeoutIsVisibleToTheStudent:
 
 
 class TestBreakReminderOnProxy:
-    """SB 243 §22602(c)(2): at least every three hours of continuing chat the
-    child is told to take a break and that the tutor is an AI, not a human.
+    """In every hour of continuing chat the child is told to take a break and that
+    the tutor is an AI, not a human.
     The reply that carries it must also be what the history ledger records, or
     the next turn would drop it as foreign history."""
 

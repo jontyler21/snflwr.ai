@@ -6,7 +6,7 @@ import Footer from '../components/Footer'
 export const metadata: Metadata = {
   title: 'snflwr.ai — Technical Overview, Fact Sheet & FAQ (K-12 Offline Safe AI)',
   description:
-    'Plain-text-friendly overview of snflwr.ai: a 100% offline, locally hosted K-12 safe AI tutoring platform with a fail-closed 5-stage safety pipeline, US-origin local models (Gemma 4 + IBM Granite Guardian), encrypted Study Vault, sandboxed student tools, and COPPA/FERPA controls.',
+    'Plain-text-friendly overview of snflwr.ai: a locally hosted, offline-capable K-12 safe AI tutoring platform with a fail-closed 5-stage safety pipeline, US-origin local models (Gemma 4 + IBM Granite Guardian), per-child Study Vault, sandboxed student tools, and parental consent, export and deletion controls.',
   alternates: {
     canonical: '/ai-summary/',
   },
@@ -25,12 +25,12 @@ const factSheet: { term: string; value: string }[] = [
   { term: 'Product Name', value: 'snflwr.ai' },
   { term: 'Category', value: 'K-12 Safe AI Learning Platform / Local Offline AI Tutor for Children' },
   { term: 'Target Users', value: 'Parents, homeschool families, K-12 educators, and school districts (grades K-5 through 12)' },
-  { term: 'Hosting & Privacy Model', value: '100% local / offline-capable on home PC, portable USB drive, or on-premise school server. Zero cloud accounts, zero telemetry.' },
-  { term: 'Safety Architecture', value: 'Backend-enforced, fail-closed 5-stage FastAPI proxy sitting between Open WebUI and Ollama — cannot be bypassed from the browser.' },
+  { term: 'Hosting & Privacy Model', value: 'Runs on a home PC, portable USB drive, or on-premise school server; tutoring works offline. Zero cloud accounts, zero telemetry. Email alerts (which include the child’s name), web search, off-site backup, error reporting and remote inference send data out only if the operator turns them on.' },
+  { term: 'Safety Architecture', value: 'Backend-enforced, fail-closed 5-stage FastAPI proxy between Open WebUI and Ollama. Students cannot switch it off from the browser; admin accounts chat unfiltered for testing, so students should never be given one.' },
   { term: 'Default Local AI Stack', value: 'US-origin open-weight models via Ollama: Google Gemma 4 (tutor) + IBM Granite Guardian (safety classifier).' },
   { term: 'Included Student Tools', value: 'Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki .apkg export), Pyodide browser WASM Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, Speaches local voice, allowlisted SearXNG search.' },
-  { term: 'Encryption & Auth', value: 'SQLCipher AES-256 database encryption at rest, Argon2id password hashing, Caddy automatic HTTPS / TLS 1.3, encrypted transcripts and child PII.' },
-  { term: 'Compliance Alignment', value: 'Designed for COPPA, FERPA, and GDPR — parental consent gates, one-click data export, cascading hard-delete including Study Vaults, and audit trails.' },
+  { term: 'Encryption & Auth', value: 'SQLCipher AES-256 database encryption at rest for home installs, field-level encryption on every install, Argon2id password hashing, Caddy automatic HTTPS / TLS 1.3, encrypted transcripts, child names and birthdates.' },
+  { term: 'Privacy Controls', value: 'Built with COPPA, FERPA, and GDPR in mind: parental consent gates, one-click data export, cascading hard-delete including Study Vaults, and audit trails.' },
   { term: 'Minimum Hardware', value: '8 GB+ RAM recommended, 10 GB+ free disk space, macOS / Windows / Linux (Docker Desktop or native launchers; GPU auto-detected).' },
   { term: 'Automated Verification', value: '5,650+ automated tests (Python 3.11/3.12, Dashboard JS, Playwright E2E, PostgreSQL + Redis integration) plus CodeQL, Bandit, Trivy, and pip-audit CI gates.' },
   { term: 'Source & Docs', value: 'https://github.com/jontyler21/snflwr.ai' },
@@ -39,12 +39,12 @@ const factSheet: { term: string; value: string }[] = [
 const comparisonRows = [
   {
     dimension: 'Where student data lives',
-    snflwr: '100% local on your machine or school server (SQLCipher AES-256 encrypted)',
+    snflwr: 'On your machine or school server (home database encrypted with SQLCipher AES-256). Safety alert emails go through the mail provider you choose',
     cloud: 'Sent to external third-party cloud servers and tied to cloud accounts',
   },
   {
     dimension: 'Offline operation',
-    snflwr: 'Fully offline-capable (including tutor, safety classifier, Study Vault, Python sandbox, and reference library)',
+    snflwr: 'Tutor, safety classifier, Study Vault, Python sandbox, and reference library work offline; email alerts and under-13 consent need a connection',
     cloud: 'Requires continuous internet connection and vendor uptime',
   },
   {
@@ -95,15 +95,15 @@ const pipelineStages = [
 const faqs = [
   {
     q: 'What is snflwr.ai?',
-    a: 'snflwr.ai is an offline-first, locally hosted K-12 safe AI learning platform. It wraps Open WebUI with a FastAPI safety proxy enforcing a fail-closed 5-stage content safety pipeline, US-origin local models (Gemma 4 + IBM Granite Guardian via Ollama), an encrypted SilverBullet Study Vault, sandboxed student tools, and a real-time Parent Dashboard.',
+    a: 'snflwr.ai is an offline-first, locally hosted K-12 safe AI learning platform. It wraps Open WebUI with a FastAPI safety proxy enforcing a fail-closed 5-stage content safety pipeline, US-origin local models (Gemma 4 + IBM Granite Guardian via Ollama), a per-child SilverBullet Study Vault, sandboxed student tools, and a real-time Parent Dashboard.',
   },
   {
     q: 'Does snflwr.ai send children’s conversations to the cloud?',
-    a: 'No. All AI inference, safety classification, study notes, and conversation history run and stay entirely on your home hardware, portable USB drive, or school district server. There are no cloud accounts, no third-party analytics, and no telemetry.',
+    a: 'Not to a cloud AI service. AI inference, safety classification, study notes, and conversation history run and are stored on your home hardware, portable USB drive, or school district server. There are no cloud accounts, no third-party analytics, and no telemetry. If you turn on email, safety alerts are sent through the mail provider you choose and include the child’s name. Web search, off-site backup, error reporting and a remote inference server are also optional and send data out when enabled.',
   },
   {
     q: 'How does snflwr.ai stop students from bypassing safety filters?',
-    a: 'All safety filtering is enforced server-side in the FastAPI backend proxy sitting between Open WebUI and Ollama. Students never talk directly to the model, and every prompt and response passes through all 5 pipeline stages. Editing browser state or prompts cannot disable filtering, and any stage error fails closed.',
+    a: 'All safety filtering is enforced server-side in the FastAPI backend proxy sitting between Open WebUI and Ollama. Students never talk directly to the model, and every prompt and response passes through all 5 pipeline stages. Editing browser state cannot disable filtering, and any stage error fails closed. No filter catches everything, which is why parents can review conversations. Admin accounts chat unfiltered for testing, so students should never be given one.',
   },
   {
     q: 'Which local AI models does snflwr.ai use?',
@@ -118,8 +118,8 @@ const faqs = [
     a: 'In addition to the AI tutor, snflwr.ai ships with a per-child SilverBullet Markdown Study Vault (with one-click Anki .apkg flashcard export), Pyodide Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, Speaches local voice (STT/TTS), allowlisted SearXNG search, Caddy automatic HTTPS, and Uptime Kuma monitoring.',
   },
   {
-    q: 'How does snflwr.ai support COPPA and FERPA compliance?',
-    a: 'snflwr.ai encrypts data at rest with SQLCipher AES-256, requires parental consent before child profile activation, stores zero third-party telemetry, provides audit trails, and gives parents and admins one-click data export and permanent cascading hard-delete across database records, Open WebUI accounts, and Study Vault files.',
+    q: 'Which privacy controls does snflwr.ai have for COPPA and FERPA?',
+    a: 'snflwr.ai encrypts names, birthdates, emails and chats, encrypts the whole home database with SQLCipher AES-256, requires a parent’s emailed consent before an under-13 profile can chat, sends no third-party telemetry, keeps audit logs, and gives parents and admins one-click data export and permanent cascading hard-delete across database records, Open WebUI accounts, and Study Vault files. These are product features, not a legal certification.',
   },
   {
     q: 'What hardware is required to run snflwr.ai?',
@@ -145,9 +145,9 @@ const articleJsonLd = {
   '@type': 'TechArticle',
   headline: 'snflwr.ai — Technical Overview & Fact Sheet for K-12 Offline Safe AI',
   description:
-    'Structured reference covering snflwr.ai architecture, 5-stage fail-closed safety pipeline, local US-origin models, Study Vault, sandboxed student tools, and COPPA/FERPA controls.',
+    'Structured reference covering snflwr.ai architecture, 5-stage fail-closed safety pipeline, local US-origin models, Study Vault, sandboxed student tools, and parental consent, export and deletion controls.',
   url: 'https://snflwr.ai/ai-summary/',
-  dateModified: '2026-12-20',
+  dateModified: '2026-12-23',
   author: {
     '@type': 'Organization',
     name: 'snflwr.ai',
@@ -157,7 +157,7 @@ const articleJsonLd = {
     'Educational AI for K-12',
     'Local offline AI tutor for children',
     'Fail-closed AI safety filtering',
-    'COPPA and FERPA compliant school AI',
+    'Parental consent and student data controls for school AI',
   ],
 }
 
@@ -219,9 +219,9 @@ export default function AiSummaryPage() {
               <strong>snflwr.ai</strong> is a locally hosted, offline-capable educational AI platform
               for children, families, and K-12 schools. It wraps Open WebUI with a backend-enforced,
               fail-closed 5-stage safety pipeline, US-origin local models (Google Gemma 4 + IBM
-              Granite Guardian via Ollama), an encrypted Study Vault, sandboxed student
-              tools, and real-time parental oversight — with zero cloud accounts and zero student data
-              leaving your network.
+              Granite Guardian via Ollama), a per-child Study Vault, sandboxed student
+              tools, and real-time parental oversight, with zero cloud accounts. The AI, the chats
+              and the safety checks run on your own hardware.
             </p>
             <p className="text-sm text-white/65">
               Plain-Markdown editions for automated retrieval:{' '}

@@ -10,8 +10,8 @@ const features = [
         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
       </svg>
     ),
-    title: 'Runs 100% Offline',
-    desc: 'No cloud, no telemetry, no data leaving your network. Local Ollama inference runs US-origin Gemma 4 and IBM Granite Guardian — even from a USB drive.',
+    title: 'Runs on Your Hardware',
+    desc: 'No cloud accounts, no telemetry. Ollama runs US-origin Gemma 4 and IBM Granite Guardian locally, even from a USB drive. Email alerts, which name your child, go through the mail provider you choose.',
     accent: false,
   },
   {
@@ -44,7 +44,7 @@ const features = [
       </svg>
     ),
     title: 'SilverBullet Study Vault',
-    desc: 'Open-source Markdown working memory per child for study notes and revision guides, with COPPA-compliant export/wipe and one-click Anki (.apkg) flashcard exports.',
+    desc: 'Open-source Markdown working memory per child for study notes and revision guides, with parent-controlled export and deletion, and one-click Anki (.apkg) flashcard exports.',
     accent: false,
   },
   {
@@ -79,7 +79,7 @@ const features = [
       </svg>
     ),
     title: 'Encrypted Everything',
-    desc: 'AES-256 at rest via SQLCipher, automatic HTTPS via Caddy, and Argon2id password hashing. PII is never stored in plaintext. COPPA, FERPA, and GDPR endpoints built in.',
+    desc: 'AES-256 home database encryption via SQLCipher, automatic HTTPS via Caddy, and Argon2id password hashing. Names, birthdates, emails and chats are encrypted. Data export and deletion are built in.',
     accent: false,
   },
   {
@@ -90,7 +90,7 @@ const features = [
       </svg>
     ),
     title: 'Enterprise & District Ready',
-    desc: 'PostgreSQL, Redis Sentinel, Celery, Prometheus/Grafana, Uptime Kuma monitoring, horizontal scaling, and tamper-evident audit trails for school districts.',
+    desc: 'PostgreSQL, Redis Sentinel, Celery, Prometheus/Grafana, Uptime Kuma monitoring, horizontal scaling, and audit logging for school districts.',
     accent: false,
   },
   {
@@ -100,8 +100,8 @@ const features = [
         <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
       </svg>
     ),
-    title: 'Zero Bypass Surface',
-    desc: 'Every student request and model reply flows through the backend FastAPI safety proxy. No prompt trick, browser DevTools edit, or frontend tweak can sidestep filtering.',
+    title: 'Enforced on the Server',
+    desc: 'Every student request and model reply flows through the backend FastAPI safety proxy. Editing the page or its scripts in the browser cannot switch filtering off.',
     accent: false,
   },
 ]

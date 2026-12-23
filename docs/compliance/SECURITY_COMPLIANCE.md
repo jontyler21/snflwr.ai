@@ -2,17 +2,17 @@
 ---
 
 # Security & Compliance Documentation
-## Production-Ready Security for K-12 Deployment
+## Security Controls for K-12 Deployment
 
 **Last Updated:** 2025-12-21
-**Status:** ✅ Production Ready
-**Compliance:** COPPA/FERPA Compliant
+**Status:** Implemented
+**Compliance:** Supporting engineering only, not a legal certification. See [`../CURRENT_STATUS.md`](../CURRENT_STATUS.md)
 
 ---
 
 ## Overview
 
-snflwr.ai implements comprehensive security measures to protect student data and ensure compliance with federal regulations including COPPA (Children's Online Privacy Protection Act) and FERPA (Family Educational Rights and Privacy Act).
+snflwr.ai implements comprehensive security measures to protect student data and support the requirements of COPPA (Children's Online Privacy Protection Act) and FERPA (Family Educational Rights and Privacy Act).
 
 ---
 
@@ -118,7 +118,7 @@ results = data_retention_manager.run_all_cleanup_tasks()
 
 ```python
 class SafetyConfig:
-    # COPPA-compliant retention periods
+    # Retention periods
     SAFETY_LOG_RETENTION_DAYS = 90
     AUDIT_LOG_RETENTION_DAYS = 365
     SESSION_RETENTION_DAYS = 180
@@ -457,11 +457,11 @@ LIMIT 100;
 ## Summary
 
 ✅ **Encryption:** All safety incident data encrypted at rest (AES-256 equivalent)
-✅ **Data Retention:** COPPA-compliant automated cleanup (90-730 day retention)
+✅ **Data Retention:** Automated cleanup (90-730 day retention)
 ✅ **Access Controls:** Session timeouts, failed login protection, parental controls
 ✅ **Audit Logging:** Comprehensive logging of all security-relevant events
-✅ **Compliance:** COPPA/FERPA compliant by design
-✅ **Privacy:** No third-party data sharing, parent access rights
+✅ **Parental Controls:** Consent, export and deletion
+✅ **Privacy:** Parent access rights; data goes to outside services (mail provider, web search, off-site backup, error reporting) only when the operator enables them
 ✅ **Content Filtering:** Multi-category, grade-based filtering
 ✅ **Monitoring:** Automated safety incident detection and parent alerts
 
