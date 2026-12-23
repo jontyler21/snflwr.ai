@@ -69,8 +69,9 @@ case "${1:-}" in
         # The autoscaler leaves a Deployment alone while it is scaled to zero.
         kubectl -n "$NS" scale deployment \
             snflwr-api celery-worker celery-beat open-webui --replicas=0
-        kubectl -n "$NS" wait --for=delete pod \
-            -l 'app in (snflwr-api,celery-worker,celery-beat,open-webui)' --timeout=300s
+        # The finished config-seed Job shares the student chat's label, but stays.
+        kubectl -n "$NS" wait --for=delete pod --timeout=400s \
+            -l 'app in (snflwr-api,celery-worker,celery-beat,open-webui),component!=config-seed'
 
         for name in "$@"; do
             echo "==> Restoring $name"
