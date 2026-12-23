@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from core.inference.modelfile import DEFAULT_MODELFILE
 from core.serving_plan import CERTIFIED_BACKBONES, GPU_RESERVE_GB, _detect_vram_gb
@@ -55,7 +55,7 @@ def _tutor(model: str, vram_gb: float) -> Tuple[str, str]:
     text = DEFAULT_MODELFILE.read_text(encoding="utf-8")
     for directive, value in (
         ("FROM", entry.base),
-        ("PARAMETER num_ctx", entry.validated_ceiling),
+        ("PARAMETER num_ctx", entry.num_ctx),
     ):
         text, count = re.subn(
             rf"^{directive} .*$", f"{directive} {value}", text, flags=re.MULTILINE
@@ -78,8 +78,14 @@ def _classifier(model: str) -> Tuple[str, Optional[str]]:
     return base, f"FROM {base}\nPARAMETER num_gpu 0\nPARAMETER temperature 0\n"
 
 
-def write_plan(out: Path, tutor: str, safety: str, vram_gb: float) -> None:
-    """Write the plan, or raise InstallError before writing anything."""
+def write_plan(
+    out: Path, tutor: str, safety: str, vram_gb: float, checkers: Sequence[str] = ()
+) -> None:
+    """Write the plan, or raise InstallError before writing anything.
+
+    ``checkers`` are the published models that the other checks call. Empty names
+    are settings that are turned off.
+    """
     tutor_base, tutor_modelfile = _tutor(tutor, vram_gb)
     safety_base, safety_modelfile = _classifier(safety)
 
@@ -89,16 +95,27 @@ def write_plan(out: Path, tutor: str, safety: str, vram_gb: float) -> None:
 
     create = out / "create"
     create.mkdir(parents=True, exist_ok=True)
-    (out / "pull.txt").write_text(f"{tutor_base}\n{safety_base}\n", encoding="utf-8")
+    pulls = dict.fromkeys([tutor_base, safety_base, *filter(None, checkers)])
+    (out / "pull.txt").write_text("\n".join(pulls) + "\n", encoding="utf-8")
     for index, (name, modelfile) in enumerate(builds):
         (create / f"{index}.modelfile").write_text(modelfile, encoding="utf-8")
         (create / f"{index}.name").write_text(f"{name}\n", encoding="utf-8")
 
 
-def _settings() -> Tuple[str, str]:
+def _settings() -> Tuple[str, str, List[str]]:
+    """(tutor, safety classifier, models of the other checks)."""
     from config import safety_config, system_config  # noqa: PLC0415
+    from safety.disclosure_semantic import DISCLOSURE_MODEL  # noqa: PLC0415
+    from safety.speech_act_adjudicator import ADJUDICATOR_MODEL  # noqa: PLC0415
 
-    return system_config.OLLAMA_DEFAULT_MODEL, safety_config.SAFETY_MODEL
+    checkers = [
+        DISCLOSURE_MODEL,
+        ADJUDICATOR_MODEL,
+        system_config.GUIDANCE_GATE_MODEL,
+        system_config.GUIDANCE_ENFORCER_CONFIRM_MODEL,
+        system_config.TOPIC_GATE_MODEL,
+    ]
+    return system_config.OLLAMA_DEFAULT_MODEL, safety_config.SAFETY_MODEL, checkers
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -106,13 +123,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     if len(args) != 1:
         print(__doc__, file=sys.stderr)
         return 2
-    tutor, safety = _settings()
+    tutor, safety, checkers = _settings()
     try:
-        write_plan(Path(args[0]), tutor, safety, _detect_vram_gb())
+        write_plan(Path(args[0]), tutor, safety, _detect_vram_gb(), checkers)
     except InstallError as exc:
         print(f"Cannot install the models: {exc}", file=sys.stderr)
         return 1
-    print(f"Plan written: tutor {tutor}, safety classifier {safety}")
+    others = ", ".join(dict.fromkeys(filter(None, checkers))) or "none"
+    print(
+        f"Plan written: tutor {tutor}, safety classifier {safety}, other checks {others}"
+    )
     return 0
 
 

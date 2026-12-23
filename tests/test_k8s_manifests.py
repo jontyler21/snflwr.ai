@@ -496,3 +496,35 @@ def test_ingress_middlewares_exist():
     key = "traefik.ingress.kubernetes.io/router.middlewares"
     for ingress in (doc for doc in _applied() if doc["kind"] == "Ingress"):
         assert set(ingress["metadata"]["annotations"][key].split(",")) <= defined
+
+
+def test_ollama_keeps_every_model_loaded_that_a_turn_calls():
+    """One more model than fits evicts the tutor, and the next child waits minutes."""
+    from core.inference.model_install import _settings
+
+    ollama = next(
+        doc
+        for doc in yaml.safe_load_all((K8S / "ollama-deployment.yaml").read_text())
+        if doc["kind"] == "Deployment"
+    )
+    env = ollama["spec"]["template"]["spec"]["containers"][0]["env"]
+    limit = next(e["value"] for e in env if e["name"] == "OLLAMA_MAX_LOADED_MODELS")
+    tutor, safety, checkers = _settings()
+    assert int(limit) >= len({tutor, safety, *filter(None, checkers)})
+
+
+def test_the_install_job_sees_every_setting_that_names_a_model():
+    """A checker chosen in the ConfigMap but unknown to the job is never downloaded,
+    and the app then skips that check."""
+    source = (ROOT / "config.py").read_text() + "".join(
+        path.read_text() for path in (ROOT / "safety").glob("*.py")
+    )
+    named = {
+        name
+        for name in re.findall(r'os\.getenv\(\s*"([A-Z_]+_MODEL)"', source)
+        if not name.startswith("VOICE_")  # speech models, which Ollama does not serve
+    }
+    job = next(yaml.safe_load_all((K8S / "jobs/install-models.yaml").read_text()))
+    env = job["spec"]["template"]["spec"]["initContainers"][0]["env"]
+    assert "DISCLOSURE_MODEL" in named
+    assert named <= {entry["name"] for entry in env}

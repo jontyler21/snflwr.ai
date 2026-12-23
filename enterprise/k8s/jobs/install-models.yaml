@@ -49,6 +49,22 @@ spec:
         - name: INFERENCE_VRAM_GB
           valueFrom:
             configMapKeyRef: { name: snflwr-config, key: INFERENCE_VRAM_GB }
+        # Unset, these keep the defaults of the app.
+        - name: DISCLOSURE_MODEL
+          valueFrom:
+            configMapKeyRef: { name: snflwr-config, key: DISCLOSURE_MODEL, optional: true }
+        - name: ADJUDICATOR_MODEL
+          valueFrom:
+            configMapKeyRef: { name: snflwr-config, key: ADJUDICATOR_MODEL, optional: true }
+        - name: GUIDANCE_GATE_MODEL
+          valueFrom:
+            configMapKeyRef: { name: snflwr-config, key: GUIDANCE_GATE_MODEL, optional: true }
+        - name: GUIDANCE_ENFORCER_CONFIRM_MODEL
+          valueFrom:
+            configMapKeyRef: { name: snflwr-config, key: GUIDANCE_ENFORCER_CONFIRM_MODEL, optional: true }
+        - name: TOPIC_GATE_MODEL
+          valueFrom:
+            configMapKeyRef: { name: snflwr-config, key: TOPIC_GATE_MODEL, optional: true }
         resources: &resources
           requests:
             memory: "128Mi"

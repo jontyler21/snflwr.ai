@@ -4,7 +4,11 @@ import pytest
 
 from core.inference import model_install
 from core.inference.modelfile import load
-from core.serving_plan import CERTIFIED_BACKBONES, fingerprint_system_prompt
+from core.serving_plan import (
+    CERTIFIED_BACKBONES,
+    _serving_num_ctx,
+    fingerprint_system_prompt,
+)
 
 TUTOR = CERTIFIED_BACKBONES[0]
 GUARDIAN = "granite4.1-guardian:8b-q4_K_M"
@@ -29,11 +33,12 @@ def test_tutor_is_built_on_its_certified_base(tmp_path):
     ]
 
 
-def test_tutor_keeps_the_shipped_persona_and_certified_window(tmp_path):
+def test_tutor_keeps_the_shipped_persona_and_the_window_the_app_asks_for(tmp_path):
     _, builds = _plan(tmp_path)
     spec = load(builds[TUTOR.model])
     assert fingerprint_system_prompt(spec.persona) == TUTOR.serving_sha256
-    assert spec.num_ctx == TUTOR.validated_ceiling
+    # Another window makes Ollama load the tutor a second time, into a full GPU.
+    assert spec.num_ctx == _serving_num_ctx(TUTOR)
 
 
 def test_tutor_is_placed_on_the_gpu(tmp_path):
@@ -72,13 +77,34 @@ def test_too_small_a_card_is_refused(tmp_path, vram_gb):
 
 def test_main_reads_the_deployment_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("INFERENCE_VRAM_GB", "24")
-    monkeypatch.setattr(model_install, "_settings", lambda: (TUTOR.model, GUARDIAN))
+    monkeypatch.setattr(model_install, "_settings", lambda: (TUTOR.model, GUARDIAN, []))
     assert model_install.main([str(tmp_path)]) == 0
     assert (tmp_path / "pull.txt").exists()
 
 
 def test_main_explains_a_refusal(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("INFERENCE_VRAM_GB", "8")
-    monkeypatch.setattr(model_install, "_settings", lambda: (TUTOR.model, GUARDIAN))
+    monkeypatch.setattr(model_install, "_settings", lambda: (TUTOR.model, GUARDIAN, []))
     assert model_install.main([str(tmp_path)]) == 1
     assert "INFERENCE_VRAM_GB" in capsys.readouterr().err
+
+
+def test_every_other_checker_is_downloaded_once(tmp_path):
+    """The app skips a check whose model is missing, so a child disclosing harm
+    would go unnoticed."""
+    model_install.write_plan(
+        tmp_path, TUTOR.model, GUARDIAN, 24.0, ["gemma4:e4b", "", "gemma4:e4b"]
+    )
+    assert (tmp_path / "pull.txt").read_text().splitlines() == [
+        TUTOR.base,
+        GUARDIAN,
+        "gemma4:e4b",
+    ]
+
+
+def test_the_deployment_needs_the_disclosure_and_adjudicator_models():
+    from safety.disclosure_semantic import DISCLOSURE_MODEL
+    from safety.speech_act_adjudicator import ADJUDICATOR_MODEL
+
+    *_, checkers = model_install._settings()
+    assert {DISCLOSURE_MODEL, ADJUDICATOR_MODEL} <= set(checkers)

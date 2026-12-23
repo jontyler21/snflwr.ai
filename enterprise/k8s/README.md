@@ -112,7 +112,7 @@ scripts/k8s_deploy.sh
 ```
 
 It checks the steps above, starts everything in order and downloads the models
-(about 25 GB, the first time only). It stops at the first problem and says what to
+(about 32 GB, the first time only). It stops at the first problem and says what to
 do. You can run it again at any time.
 
 ### 6. Check it works

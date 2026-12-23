@@ -49,20 +49,25 @@ spec:
         # Each extra parallel slot reserves GPU memory that a 24 GB card lacks.
         - name: OLLAMA_NUM_PARALLEL
           value: "1"
-        # The tutor and the safety classifier, both kept loaded. Loading either
-        # again takes minutes, which a child would spend waiting.
+        # The tutor, the safety classifier and gemma4:e4b, which notices a child
+        # disclosing harm. All stay loaded: loading one again takes minutes, which a
+        # child would spend waiting.
         - name: OLLAMA_MAX_LOADED_MODELS
-          value: "2"
+          value: "3"
+        # Keeps the tutor's 1 GB image reader off the GPU. With it, loading the
+        # tutor can run a 24 GB card out of memory.
+        - name: LLAMA_ARG_MMPROJ_OFFLOAD
+          value: "false"
         - name: OLLAMA_KEEP_ALIVE
           value: "-1"
         resources:
           requests:
-            memory: "8Gi"
-            cpu: "2000m"
+            memory: "16Gi"  # the classifier (~5 GB) and gemma4:e4b (~7 GB) run here
+            cpu: "6000m"  # with 4 slow cores, one safety check takes half a minute
             nvidia.com/gpu: 1  # Request 1 GPU per pod
           limits:
-            memory: "24Gi"
-            cpu: "8000m"   # the classifier runs on the CPU by default
+            memory: "32Gi"
+            cpu: "16000m"   # the two checking models run on the CPU
             nvidia.com/gpu: 1
         volumeMounts:
         - name: ollama-data
@@ -99,7 +104,7 @@ spec:
   - ReadWriteOnce
   resources:
     requests:
-      storage: 50Gi   # gemma4:31b (~20 GB), the safety classifier (~5 GB), headroom
+      storage: 50Gi   # gemma4:31b (~20 GB), the safety classifier (~5 GB), gemma4:e4b (~7 GB), headroom
 ---
 apiVersion: v1
 kind: Service
