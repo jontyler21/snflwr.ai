@@ -216,9 +216,10 @@ def test_app_pods_can_write_where_the_app_writes(name):
     assert {"/app/data", "/tmp", _config()["LOG_PATH"]} <= writable
 
 
-@pytest.mark.parametrize("name", ["snflwr-api", "celery-worker", "celery-beat"])
+@pytest.mark.parametrize("name", APP_PODS)
 def test_app_pods_wait_for_the_database_and_redis(name):
-    # Started before Redis, the app keeps sessions to itself until it restarts.
+    # Started before Redis, the app keeps sessions to itself until it restarts. The
+    # network rules also need a few seconds to let a new pod in.
     (wait,) = _app_pods()[name]["spec"]["initContainers"]
     assert wait["command"] == ["python", "-m", "utils.wait_for_services"]
 

@@ -174,7 +174,7 @@ Monitoring configs are in `enterprise/monitoring/`:
 
 ### Kubernetes
 
-For large-scale deployments, see [enterprise/k8s/README.md](k8s/README.md).
+For a cluster of several servers, follow [enterprise/k8s/README.md](k8s/README.md). It keeps the service up when one server fails, and needs more hardware and more upkeep than the single-server stack above.
 
 ---
 
