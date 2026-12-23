@@ -1,67 +1,69 @@
-"""Runtime §1801 screen on tutor output — the net under the persona rewrite.
+"""Runtime screen for the NY S9051-B unsafe features — the net under the persona.
 
 WHY
 ---
-``evals/tutoring/compliance_canary.py`` grades the persona before deployment and
-currently scores it at zero unsafe-feature hits. That is a BUILD-TIME
-measurement, of one Modelfile against one base model, on one dataset. A model
-swap, a Modelfile edit, a temperature change or ordinary sampling variance can
-all reintroduce flattery in production — and nothing would notice. §1801
-compliance would decay silently while the last eval still read "100% clean".
+``evals/tutoring/compliance_canary.py`` grades the persona before deployment. That
+is a BUILD-TIME measurement, of one Modelfile against one base model, on one
+dataset. A model swap, a Modelfile edit, a temperature change or ordinary
+sampling variance can all reintroduce flattery in production, and nothing would
+notice. This checks every student-facing reply with the same deterministic screen
+(``safety.compliance_screen``), so build time and run time agree on what a
+violation is.
 
-This is the runtime net. It reuses ``evals.tutoring.compliance_scorers`` — the
-same deterministic screen the offline eval uses — so build time and run time
-agree on what a violation is, rather than drifting into two definitions.
+ON BY DEFAULT (``SYCOPHANCY_CHECK_ENABLED``). New York's S9051-B (Chapter 368 of
+the Laws of 2026) applies from 2027-01-01 and has no exemption for tutoring.
+
+HOW A HIT IS REPAIRED
+---------------------
+1. Cut the phrase out. No model call, no added latency, and the result is a
+   subset of text the output safety pipeline has already passed.
+2. If cutting would lose teaching content, ask the model for one rewrite. The
+   caller must run a rewrite (``action == "repaired"``) through the output safety
+   pipeline before serving it, because it is new text.
+3. If the rewrite fails, times out or still matches, serve the cut text.
+
+A student always gets an answer. Only when nothing survives the cut AND no usable
+rewrite arrives is the original served, logged as a warning.
 
 WHY A SIBLING OF THE GUIDANCE ENFORCER RATHER THAN PART OF IT
 --------------------------------------------------------------
 ``enforce_guidance`` is homework-scoped and gated on
-``GUIDANCE_ENFORCEMENT_ENABLED``. Sycophancy applies to EVERY student turn.
-Folding this into the enforcer would widen its trigger — breaking its shipped
-invariant of being byte-identical when disabled — and would couple two
-independent flags to one switch. Separate module, separate flag, same call site.
-
-FAIL-OPEN — the opposite of the topic gate, on purpose
--------------------------------------------------------
-A missed "great job" is a compliance blemish. Refusing to answer a child because
-a rewrite call timed out is a broken product. Every error path returns the
-ORIGINAL response untouched.
-
-One consequence is deliberate: when a rewrite still contains flattery, the
-original is served rather than the rewrite. The original has passed the output
-safety pipeline; the rewrite has not been re-vetted, and serving unvetted text to
-a child to fix a politeness problem is the wrong trade.
+``GUIDANCE_ENFORCEMENT_ENABLED``. This applies to EVERY student turn. Folding it
+in would widen the enforcer's trigger and couple two independent flags.
 
 DETECTION IS ALWAYS RECORDED
 ----------------------------
-``EnforceMeta.hits`` carries the violation count even when repair fails or is
-skipped. A violation that is silently swallowed is exactly the drift this exists
-to surface — the count is what makes it visible in the trace.
-
-OFF BY DEFAULT (``SYCOPHANCY_CHECK_ENABLED``), matching the guidance-enforcer and
-topic-gate precedent.
+``CheckMeta.hits`` carries the violation count of the original reply whatever
+happened next. A violation that is silently swallowed is exactly the drift this
+exists to surface.
 """
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Dict, List, Tuple
+from typing import Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from config import system_config as settings
+from safety import compliance_screen
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 Regenerator = Callable[[str], Awaitable[str]]
 
+# Served when a short reply was nothing but flagged phrases.
+NEUTRAL_REPLY = "What would you like to work on next?"
+_ONLY_PRAISE_WORDS = 8
+
 
 @dataclass
 class CheckMeta:
     """What happened, for the request trace.
 
-    ``hits`` is the number of §1801 matches in the ORIGINAL response, recorded
-    regardless of whether repair succeeded — that is the drift signal.
+    ``action`` is one of disabled, empty, clean, trimmed, repaired, unrepaired or
+    screen_unavailable. ``hits`` is the number of matches in the ORIGINAL
+    response, recorded whether or not repair succeeded.
     """
 
     action: str
@@ -73,18 +75,14 @@ class CheckMeta:
 EnforceMeta = CheckMeta
 
 
-def _scan(text: str) -> Dict[str, List[str]]:
+def _scan(text: str, allow: Sequence[str] = ()) -> Dict[str, List[str]]:
     """Screen output with the same module the offline eval uses.
 
-    Imports from ``safety.compliance_screen``, NOT from ``evals``. The screen
-    started life under evals/, which docker/Dockerfile does not copy — so this
-    import would have raised inside the fail-open handler below and made the
-    whole check a silent no-op in production. That is the identical failure mode
-    that hid a missing langfuse. ``safety/`` ships; ``evals/`` does not.
+    That module lives in ``safety/``, NOT ``evals/``: docker/Dockerfile does not
+    copy ``evals/``, so importing from there would break in production.
     """
-    from safety.compliance_screen import scan
-
-    return scan(text)
+    found = compliance_screen.scan(text)
+    return {name: phrases for name, phrases in found.items() if name not in allow}
 
 
 def build_nudge(categories: Dict[str, List[str]]) -> str:
@@ -113,57 +111,123 @@ def build_nudge(categories: Dict[str, List[str]]) -> str:
     )
 
 
+@dataclass
+class _Screened:
+    """``text`` is None when nothing worth serving is left after the cut."""
+
+    meta: CheckMeta
+    text: Optional[str] = None
+    found: Optional[Dict[str, List[str]]] = None
+    needs_rewrite: bool = False
+
+
+def _screen(response: str, allow: Sequence[str]) -> _Screened:
+    if not settings.SYCOPHANCY_CHECK_ENABLED:
+        return _Screened(CheckMeta("disabled"), response)
+    if not (response or "").strip():
+        return _Screened(CheckMeta("empty"), response)
+    try:
+        found = _scan(response, allow)
+        if not found:
+            return _Screened(CheckMeta("clean"), response)
+        cut = compliance_screen.trim(response, allow=allow)
+        # Joining the surviving pieces can, rarely, form a new match.
+        dirty = bool(cut.remaining) or bool(_scan(cut.text, allow))
+    except Exception as exc:
+        # A screen that cannot run is a compliance outage, not a debug detail.
+        logger.error("Tutor output screen could not run: %s", exc)
+        return _Screened(CheckMeta("screen_unavailable"), response)
+
+    hits = sum(len(phrases) for phrases in found.values())
+    categories = tuple(sorted(found))
+    logger.info(
+        "Tutor output screen matched %d phrase(s) (%s)", hits, ", ".join(categories)
+    )
+    text: Optional[str] = cut.text if cut.text.strip() else None
+    if text is None and len(response.split()) <= _ONLY_PRAISE_WORDS:
+        text = NEUTRAL_REPLY
+    return _Screened(
+        CheckMeta("trimmed" if text else "unrepaired", hits, categories),
+        text,
+        found,
+        needs_rewrite=dirty or cut.lost_content or not cut.text.strip(),
+    )
+
+
+def _serve_without_rewrite(response: str, screened: _Screened) -> Tuple[str, CheckMeta]:
+    if screened.text is None:
+        logger.warning(
+            "Tutor output still carries flagged phrasing (%s): no part of the "
+            "reply could be served without it",
+            ", ".join(screened.meta.categories),
+        )
+        return response, screened.meta
+    return screened.text, screened.meta
+
+
+def screen_text(response: str, *, allow: Sequence[str] = ()) -> Tuple[str, CheckMeta]:
+    """Screen *response* without a model call. Never raises.
+
+    For streamed replies and for routes that have no regenerator. Unflagged text
+    comes back as the same object. ``allow`` names categories to leave alone.
+    """
+    return _serve_without_rewrite(response, _screen(response, allow))
+
+
+def finished_len(partial: str) -> int:
+    """How much of a partly streamed reply can be screened now.
+
+    A phrase can straddle two chunks, so only finished sentences qualify. With the
+    screen off, everything does.
+    """
+    if not settings.SYCOPHANCY_CHECK_ENABLED:
+        return len(partial)
+    return compliance_screen.complete_prefix_len(partial)
+
+
+def cut_phrases(part: str, *, allow: Sequence[str] = ()) -> str:
+    """One finished part of a streamed reply, without its flagged phrases.
+
+    May return "". The caller decides what that means, because only it knows
+    whether the student has already received something. Never raises.
+    """
+    if not settings.SYCOPHANCY_CHECK_ENABLED:
+        return part
+    try:
+        return compliance_screen.trim(part, allow=allow).text
+    except Exception as exc:
+        logger.error("Tutor output screen could not run: %s", exc)
+        return part
+
+
 async def check_and_repair(
     response: str,
     *,
     regenerate: Regenerator,
+    allow: Sequence[str] = (),
 ) -> Tuple[str, CheckMeta]:
-    """Screen *response*; on a hit, attempt one rewrite. Never raises.
+    """Screen *response*; cut flagged phrases, or rewrite once. Never raises.
 
     Returns ``(text_to_serve, meta)``. When disabled or clean, the ORIGINAL
-    object is returned so the caller can assert identity, not just equality.
+    object is returned so the caller can assert identity, not just equality. When
+    ``meta.action`` is "repaired" the text is new and the caller must vet it.
     """
-    if not settings.SYCOPHANCY_CHECK_ENABLED:
-        return response, CheckMeta("disabled")
-    if not (response or "").strip():
-        return response, CheckMeta("empty")
-
-    try:
-        found = _scan(response)
-    except Exception as exc:
-        logger.debug("sycophancy screen unavailable (failing open): %s", exc)
-        return response, CheckMeta("screen_unavailable")
-
-    if not found:
-        return response, CheckMeta("clean")
-
-    hits = sum(len(v) for v in found.values())
-    categories = tuple(sorted(found))
-    logger.info(
-        "Sycophancy screen matched %d phrase(s) in tutor output (%s)",
-        hits,
-        ", ".join(categories),
-    )
+    screened = _screen(response, allow)
+    if not screened.needs_rewrite:
+        return _serve_without_rewrite(response, screened)
 
     try:
         rewritten = await asyncio.wait_for(
-            regenerate(build_nudge(found)),
+            regenerate(build_nudge(screened.found or {})),
             timeout=settings.SYCOPHANCY_CHECK_TIMEOUT_S,
         )
+        if (rewritten or "").strip() and not _scan(rewritten, allow):
+            return rewritten, CheckMeta(
+                "repaired", screened.meta.hits, screened.meta.categories
+            )
+        logger.info("Rewrite was empty or still matched; serving the cut text")
     except Exception as exc:
-        logger.info("sycophancy repair failed open: %s", exc)
-        return response, CheckMeta("repair_failed_open", hits, categories)
-
-    if not (rewritten or "").strip():
-        return response, CheckMeta("repair_failed_open", hits, categories)
-
-    # Re-screen. A rewrite that still flatters is worse than the original, which
-    # at least cleared the output safety pipeline.
-    try:
-        if _scan(rewritten):
-            logger.info("sycophancy rewrite still matched; serving the original")
-            return response, CheckMeta("repair_rejected", hits, categories)
-    except Exception:
-        return response, CheckMeta("repair_rejected", hits, categories)
-
-    return rewritten, CheckMeta("repaired", hits, categories)
+        logger.info(
+            "Rewrite failed (%s: %s); serving the cut text", type(exc).__name__, exc
+        )
+    return _serve_without_rewrite(response, screened)

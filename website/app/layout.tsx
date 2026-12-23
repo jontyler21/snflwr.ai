@@ -11,7 +11,7 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: 'snflwr.ai — K-12 Safe AI Learning Platform',
   description:
-    'Your child talks to AI. You control what it says back. snflwr.ai wraps Open WebUI with a fail-closed 5-stage safety pipeline, encrypted Study Vault, sandboxed student tools, and parental oversight — 100% offline on your hardware.',
+    'Your child talks to AI. You control what it says back. snflwr.ai wraps Open WebUI with a fail-closed 5-stage safety pipeline, a per-child Study Vault, sandboxed student tools, and parental oversight, running on your own hardware.',
   keywords: [
     'K-12 AI',
     'safe AI for kids',
@@ -29,7 +29,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'snflwr.ai — Safe AI for K-12',
     description:
-      'Your child talks to AI. You control what it says back. Local Gemma 4 + IBM Granite Guardian safety pipeline, encrypted Study Vault, and sandboxed student tools — zero cloud accounts.',
+      'Your child talks to AI. You control what it says back. Local Gemma 4 + IBM Granite Guardian safety pipeline, per-child Study Vault, and sandboxed student tools — zero cloud accounts.',
     url: 'https://snflwr.ai',
     siteName: 'snflwr.ai',
     images: [
@@ -99,7 +99,7 @@ export default function RootLayout({
               name: 'snflwr.ai',
               url: 'https://snflwr.ai',
               description:
-                'K-12 Safe AI Learning Platform — wraps Open WebUI with a fail-closed 5-stage safety pipeline, US-origin local models, encrypted Study Vault, sandboxed student tools, and parental oversight.',
+                'K-12 Safe AI Learning Platform — wraps Open WebUI with a fail-closed 5-stage safety pipeline, US-origin local models, a per-child Study Vault, sandboxed student tools, and parental oversight.',
               applicationCategory: 'EducationalApplication',
               license: 'https://github.com/jontyler21/snflwr.ai/blob/main/LICENSE',
               operatingSystem: 'macOS, Windows, Linux',

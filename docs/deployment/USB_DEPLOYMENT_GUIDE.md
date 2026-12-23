@@ -5,7 +5,7 @@
 
 ## Overview
 
-The USB deployment option allows you to run snflwr.ai completely offline from a USB drive, providing maximum privacy and portability. This is perfect for:
+The USB deployment option allows you to run the snflwr.ai tutor offline from a USB drive, providing maximum privacy and portability. This is perfect for:
 
 - **Families** who want complete data control
 - **Homeschools** needing portable, offline operation
@@ -452,21 +452,21 @@ done
 - Usage statistics
 - All encrypted data keys
 
-### COPPA Compliance
+### Privacy Controls
 
-The USB deployment is **COPPA-compliant** because:
+These are product features, not a legal certification:
 - ✅ Data stored locally (not cloud)
 - ✅ Parent controls access (dashboard password)
 - ✅ Email addresses encrypted at rest
-- ✅ No third-party data sharing
+- ⚠️ Email alerts include the child's name and go through your mail provider
 - ✅ Easy data deletion (delete USB)
 
-### FERPA Compliance (Schools)
+### For Schools
 
 For educational institutions:
 - ✅ Educational records on USB (not vendor servers)
 - ✅ Physical possession = access control
-- ✅ No external disclosure
+- ⚠️ Alert emails and any optional service you enable leave the USB
 - ✅ Parent inspection rights (dashboard access)
 
 ### Data Deletion
@@ -511,7 +511,7 @@ For educational institutions:
 ## FAQ
 
 **Q: Can I run snflwr.ai without internet?**
-A: You can run the server, but AI responses require internet for model access. Data storage works 100% offline.
+A: You can run the server, but AI responses require internet for model access. Data storage works offline.
 
 **Q: What happens if I lose the USB?**
 A: All your data is on that USB. Keep regular backups to another location.

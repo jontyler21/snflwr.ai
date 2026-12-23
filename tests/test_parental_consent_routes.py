@@ -62,6 +62,10 @@ def mock_db():
 def mock_auth_manager(mock_db):
     with patch("api.routes.parental_consent.auth_manager") as m:
         m.db = mock_db
+        m.get_user_info.return_value = {
+            "username": "parent@test.com",
+            "email": "parent@test.com",
+        }
         yield m
 
 
@@ -69,6 +73,7 @@ def mock_auth_manager(mock_db):
 def mock_email():
     with patch("api.routes.parental_consent.email_service") as m:
         m.send_parental_consent_request = AsyncMock(return_value=True)
+        m.send_parental_consent_confirmation = AsyncMock(return_value=True)
         yield m
 
 
@@ -202,14 +207,167 @@ class TestRequestParentalConsent:
         assert exc.value.status_code == 500
 
 
+class TestConsentGoesToTheAccountAddress:
+    """The email step is what ties consent to the parent, so the address has to be
+    the account's own and never one supplied with the request."""
+
+    @staticmethod
+    async def _request(mock_db, session, address):
+        from api.routes.parental_consent import request_parental_consent, ConsentRequest
+
+        mock_db.execute_query.side_effect = [
+            [{'parent_id': 'parent123', 'age': 8}],
+            [{'username': 'ParentName'}],
+        ]
+        return await request_parental_consent(
+            MagicMock(),
+            ConsentRequest(
+                profile_id="prof1",
+                parent_email=address,
+                child_name="Tommy",
+                child_age=8,
+            ),
+            session,
+        )
+
+    @pytest.mark.asyncio
+    async def test_other_address_is_refused(
+        self, parent_session, mock_auth_manager, mock_email, mock_audit, mock_db
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await self._request(mock_db, parent_session, "tommy@test.com")
+        assert exc.value.status_code == 400
+        assert "Settings" in exc.value.detail
+        mock_email.send_parental_consent_request.assert_not_called()
+        mock_db.execute_write.assert_not_called()  # no token was issued either
+
+    @pytest.mark.asyncio
+    async def test_letter_case_does_not_matter(
+        self, parent_session, mock_auth_manager, mock_email, mock_audit, mock_db
+    ):
+        await self._request(mock_db, parent_session, "Parent@Test.com")
+        sent = mock_email.send_parental_consent_request.call_args.kwargs
+        assert sent["to_email"] == "parent@test.com"
+
+    @pytest.mark.asyncio
+    async def test_sign_in_email_is_used_when_no_other_is_stored(
+        self, parent_session, mock_auth_manager, mock_email, mock_audit, mock_db
+    ):
+        mock_auth_manager.get_user_info.return_value = {
+            "username": "signin@test.com",
+            "email": None,
+        }
+        await self._request(mock_db, parent_session, "signin@test.com")
+        sent = mock_email.send_parental_consent_request.call_args.kwargs
+        assert sent["to_email"] == "signin@test.com"
+
+    @pytest.mark.asyncio
+    async def test_account_without_an_address_is_told_what_to_do(
+        self, parent_session, mock_auth_manager, mock_email, mock_audit, mock_db
+    ):
+        mock_auth_manager.get_user_info.return_value = {
+            "username": "homeadmin",
+            "email": None,
+        }
+        with pytest.raises(HTTPException) as exc:
+            await self._request(mock_db, parent_session, "parent@test.com")
+        assert exc.value.status_code == 400
+        assert "Settings" in exc.value.detail
+
+
 # --------------------------------------------------------------------------
 # verify_parental_consent
 # --------------------------------------------------------------------------
 
+
+class TestConsentConfirmation:
+    """16 CFR 312.5(b)(2)(viii), "email plus": after consent arrives, a second
+    message must reach the parent and say it can be withdrawn. Without it the
+    consent is not verifiable, so the profile must not open."""
+
+    @staticmethod
+    async def _verify(mock_db):
+        from api.routes.parental_consent import (
+            ConsentVerification,
+            verify_parental_consent,
+        )
+
+        future = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
+        mock_db.execute_query.side_effect = [
+            [{'user_id': 'parent123', 'expires_at': future, 'is_valid': 1}],
+            [{
+                'parent_id': 'parent123',
+                'age': 8,
+                'name': 'Tommy',
+                'encrypted_name': None,
+            }],
+        ]
+        request = MagicMock()
+        request.client.host = "127.0.0.1"
+        request.headers = {"user-agent": "test-browser"}
+        return await verify_parental_consent(
+            ConsentVerification(
+                token="tok", electronic_signature="Jane Doe", accept_terms=True
+            ),
+            "prof1",
+            request,
+        )
+
+    @pytest.mark.asyncio
+    async def test_confirmation_goes_to_the_account_address(
+        self, mock_auth_manager, mock_email, mock_db
+    ):
+        result = await self._verify(mock_db)
+        assert result["status"] == "success"
+        sent = mock_email.send_parental_consent_confirmation.call_args.kwargs
+        assert sent["to_email"] == "parent@test.com"
+        assert sent["child_name"] == "Tommy"
+        assert sent["signature"] == "Jane Doe"
+
+    @pytest.mark.asyncio
+    async def test_profile_stays_closed_when_the_confirmation_cannot_be_sent(
+        self, mock_auth_manager, mock_email, mock_db
+    ):
+        mock_email.send_parental_consent_confirmation.return_value = False
+        with pytest.raises(HTTPException) as exc:
+            await self._verify(mock_db)
+        assert exc.value.status_code == 503
+        # Nothing recorded and the link still works, so the parent can try again.
+        mock_db.execute_write.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_profile_stays_closed_when_the_account_has_no_address(
+        self, mock_auth_manager, mock_email, mock_db
+    ):
+        mock_auth_manager.get_user_info.return_value = {
+            "username": "homeadmin",
+            "email": None,
+        }
+        with pytest.raises(HTTPException) as exc:
+            await self._verify(mock_db)
+        assert exc.value.status_code == 400
+        mock_db.execute_write.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_failure_to_open_the_profile_is_not_reported_as_success(
+        self, mock_auth_manager, mock_email, mock_db
+    ):
+        with patch(
+            "api.routes.parental_consent.AgeVerificationManager"
+            ".update_profile_consent_status",
+            return_value=False,
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await self._verify(mock_db)
+        assert exc.value.status_code == 503
+
+
 class TestVerifyParentalConsent:
 
     @pytest.mark.asyncio
-    async def test_valid_token_grants_consent(self, mock_auth_manager, mock_db):
+    async def test_valid_token_grants_consent(
+        self, mock_auth_manager, mock_email, mock_db
+    ):
         from api.routes.parental_consent import verify_parental_consent, ConsentVerification
 
         token = "valid-token-abc"
@@ -495,6 +653,73 @@ class TestRevokeRemovesOpenWebUIAccount:
         email.send_operator_alert.assert_not_called()
 
 
+class TestEmailNotSetUp:
+    """A home install starts with email off. Consent stays closed, but the parent
+    must be told what to do, not to "try again"."""
+
+    @pytest.mark.asyncio
+    async def test_request_says_email_is_not_set_up_and_issues_no_link(
+        self, parent_session, mock_auth_manager, mock_email, mock_db
+    ):
+        from api.routes.parental_consent import request_parental_consent, ConsentRequest
+
+        mock_email.enabled = False
+        mock_db.execute_query.return_value = [{"parent_id": "parent123", "age": 8}]
+
+        with pytest.raises(HTTPException) as exc:
+            await request_parental_consent(
+                MagicMock(),
+                ConsentRequest(
+                    profile_id="prof1",
+                    parent_email="parent@test.com",
+                    child_name="Tommy",
+                    child_age=8,
+                ),
+                parent_session,
+            )
+
+        assert exc.value.status_code == 503
+        assert "email is not set up" in exc.value.detail.lower()
+        mock_db.execute_write.assert_not_called()
+        mock_email.send_parental_consent_request.assert_not_called()
+
+
+class TestExistingConsentSurvivesUpgrade:
+    """Consent given before the confirmation email existed was recorded as
+    "email_verification". Those children must keep working, with email on or off."""
+
+    @pytest.mark.parametrize("smtp_enabled", [True, False])
+    def test_earlier_consent_still_opens_the_tutor(self, tmp_path, monkeypatch, smtp_enabled):
+        from config import system_config
+        from core.authentication import auth_manager
+        from core.coppa_gate import coppa_consent_block_reason
+        from storage.database import DatabaseManager
+
+        db = DatabaseManager(tmp_path / "upgrade.db")
+        db.initialize_database()
+        db.execute_write(
+            "INSERT INTO accounts (parent_id, username, password_hash, device_id, created_at) "
+            "VALUES ('par', 'par', 'x', 'dev', '2026-01-01')"
+        )
+        for profile_id, verified, method in (
+            ("consented", 1, "email_verification"),
+            ("waiting", 0, None),
+        ):
+            db.execute_write(
+                "INSERT INTO child_profiles (profile_id, parent_id, name, age, grade, "
+                "created_at, coppa_verified, parental_consent_method) "
+                "VALUES (?, 'par', 'kid', 9, '4', '2026-01-01', ?, ?)",
+                (profile_id, verified, method),
+            )
+        db.initialize_database()  # what a restart on the new version runs
+
+        monkeypatch.setattr(auth_manager, "db", db)
+        monkeypatch.setattr(system_config, "SMTP_ENABLED", smtp_enabled)
+
+        assert coppa_consent_block_reason("consented") is None
+        assert coppa_consent_block_reason("waiting") is not None
+
+
 # --------------------------------------------------------------------------
 # get_consent_status
 # --------------------------------------------------------------------------
@@ -609,7 +834,7 @@ class TestRequestConsentErrorHandlers:
 
     @pytest.mark.asyncio
     async def test_age_verification_error(
-        self, parent_session, mock_auth_manager, mock_db
+        self, parent_session, mock_auth_manager, mock_email, mock_db
     ):
         from api.routes.parental_consent import request_parental_consent, ConsentRequest
         from core.age_verification import AgeVerificationError
@@ -951,7 +1176,7 @@ class TestVerifyConsentErrorHandlers:
         assert exc.value.status_code == 500
 
     @pytest.mark.asyncio
-    async def test_verify_age_verification_error(self, mock_auth_manager, mock_db):
+    async def test_verify_age_verification_error(self, mock_auth_manager, mock_db, mock_email):
         """AgeVerificationError during verify raises 400 (lines 331-333)."""
         from api.routes.parental_consent import verify_parental_consent, ConsentVerification
         from core.age_verification import AgeVerificationError

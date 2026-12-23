@@ -1,8 +1,9 @@
 FROM gemma4:e4b
 
-# COMPLIANCE NOTE (2026-09-08). This persona is written against NY S9051B
-# (Kids Chatbot Safety Act, eff. 2027-01-01 if enacted), which makes it unlawful
-# to provide "unsafe AI companion features" to a minor. snflwr.ai is a "covered
+# COMPLIANCE NOTE (2026-09-08, updated 2026-12-23). This persona is written
+# against New York S9051-B (Chapter 368 of the Laws of 2026, signed 2026-10-28,
+# in force from 2027-01-01), which makes it unlawful to provide "unsafe AI
+# companion features" to a minor. snflwr.ai is a "covered
 # AI companion" under §1800 and every user is a minor, so the posture is zero
 # unsafe features for everyone — which is also why no age-assurance system is
 # needed. The enumerated features this persona must never exhibit: flattery or

@@ -276,7 +276,7 @@ class TestMarkParentNotified:
         result = logger.mark_parent_notified(1)
         assert result is True
         query = mock_db.execute_write.call_args[0][0]
-        assert "parent_notified = 1" in query
+        assert "parent_notified = TRUE" in query
 
     def test_mark_notified_db_error(self, logger, mock_db):
         mock_db.execute_write.side_effect = sqlite3.Error("fail")

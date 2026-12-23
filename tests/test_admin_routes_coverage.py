@@ -1640,6 +1640,40 @@ class TestBulkImportStudents:
         assert response.status_code in (200, 403)
 
     @pytest.mark.asyncio
+    async def test_bulk_import_does_not_log_student_emails(self, app, admin_session):
+        """A student's address must never reach a log line in clear text."""
+        with patch("api.middleware.auth.auth_manager") as mock_am, \
+             patch("api.routes.admin.DatabaseManager") as MockDB, \
+             patch("api.routes.admin._get_owui_token", return_value="jwt"), \
+             patch("api.routes.admin._owui_create_user", return_value=("owui-uid", None)), \
+             patch("api.routes.admin.AgeVerificationManager"), \
+             patch("api.routes.admin.audit_log"), \
+             patch("api.routes.admin.profiles.logger") as mock_logger, \
+             _bypass_csrf():
+            mock_am.validate_session.return_value = (True, admin_session)
+            MockDB.return_value.execute_write.return_value = None
+
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                response = await client.post(
+                    "/api/admin/students/import",
+                    json={
+                        "students": [
+                            {"name": "Bob", "email": "bob@test.com", "age": 15, "grade_level": "9"}
+                        ],
+                        "password": "SecurePass123!",
+                        "accept_institutional_coppa": False
+                    },
+                    headers=_auth_header()
+                )
+        assert response.status_code == 200
+        lines = [
+            str(c.args[0]) % c.args[1:] if len(c.args) > 1 else str(c.args[0])
+            for c in mock_logger.method_calls
+        ]
+        assert any("Imported student" in line for line in lines)
+        assert not any("bob@test.com" in line for line in lines)
+
+    @pytest.mark.asyncio
     async def test_bulk_import_owui_error(self, app, admin_session):
         """OWUI creation error -> student goes to failed list."""
         with patch("api.middleware.auth.auth_manager") as mock_am, \

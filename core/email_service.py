@@ -9,6 +9,7 @@ Handles SMTP email delivery for safety notifications
 - Logs all email sends for audit trail
 """
 
+import asyncio
 import smtplib
 import ssl
 from datetime import datetime, timezone
@@ -25,6 +26,11 @@ from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, mask_email, sanitize_log_value
 
 logger = get_logger(__name__)
+
+
+def _one_line(value: str) -> str:
+    """Strip CR/LF, so a name cannot inject email headers through the subject."""
+    return (value or "").replace("\r", " ").replace("\n", " ")
 
 
 def _safe_url(url: str) -> str:
@@ -691,14 +697,19 @@ class EmailService:
 
         <h2 style="font-size: 18px; margin: 25px 0 10px 0;">What we collect from {safe_child_name}, and why</h2>
         <ul style="font-size: 14px;">
-            <li><strong>First name, age and grade</strong> (entered by you) &mdash; to match the tutor's explanations to {safe_child_name}'s level.</li>
+            <li><strong>First name, date of birth, age and grade</strong> (entered by you) &mdash; to match the tutor's explanations to {safe_child_name}'s level and to know whether your consent is needed.</li>
             <li><strong>The questions {safe_child_name} asks and the tutor's replies</strong> &mdash; to answer them, to let you review them in your parent dashboard, and to run safety checks on every message.</li>
             <li><strong>Safety alerts</strong> &mdash; if a message raises a safety concern (for example, self-harm), we keep a record and notify you.</li>
+            <li><strong>Learning activity</strong> (time spent, number of questions and subjects) and <strong>study notes</strong> the tutor saves about schoolwork &mdash; to show you progress and to help {safe_child_name} pick up where they left off.</li>
         </ul>
         <p style="font-size: 14px;">
             Conversations are deleted automatically 180 days after they are written. You can review
             or delete {safe_child_name}'s information, or withdraw consent, at any time from your
             parent dashboard; withdrawing consent deletes {safe_child_name}'s data.
+        </p>
+        <p style="font-size: 14px;">
+            If you give consent, we also keep a record of it: the name you type, the date and
+            time, and the IP address and browser you used.
         </p>
 
         <h2 style="font-size: 18px; margin: 25px 0 10px 0;">Who else receives it</h2>
@@ -732,9 +743,9 @@ class EmailService:
         </p>
         <ol style="font-size: 14px; color: #666;">
             <li>Click the verification button above</li>
-            <li>Review the consent form and terms of service</li>
+            <li>Review the consent form</li>
             <li>Provide your electronic signature (type your full name)</li>
-            <li>{safe_child_name}'s profile will be activated</li>
+            <li>We email you a confirmation, and {safe_child_name}'s profile is activated</li>
         </ol>
 
         <p style="font-size: 13px; color: #666; margin-top: 30px;">
@@ -756,9 +767,12 @@ class EmailService:
 </html>
 """
 
-            # Send email
-            success, error = self._send_email(
-                to_email=to_email, subject=subject, html_body=html_body
+            # Send email (off the event loop: SMTP blocks)
+            success, error = await asyncio.to_thread(
+                self._send_email,
+                to_email=to_email,
+                subject=subject,
+                html_body=html_body,
             )
 
             if not success:
@@ -773,6 +787,91 @@ class EmailService:
         except smtplib.SMTPException as e:
             logger.exception(f"Failed to send parental consent request: {e}")
             return False
+
+    async def send_parental_consent_confirmation(
+        self,
+        to_email: str,
+        child_name: str,
+        signature: str,
+        consented_at: datetime,
+    ) -> bool:
+        """
+        Tell the parent their consent was received and how to withdraw it.
+
+        This is the "plus" in COPPA's email-plus method (16 CFR
+        312.5(b)(2)(viii)): emailed consent only counts once a confirmatory message
+        has gone to the parent with notice that consent can be revoked.
+
+        Args:
+            to_email: The parent account's own email address
+            child_name: Child's name
+            signature: The name the parent typed as their signature
+            consented_at: When consent was given (timezone-aware)
+
+        Returns:
+            True only if the message was handed to the mail server. The caller
+            must not activate the profile otherwise.
+        """
+        if not self.enabled:
+            logger.error(
+                "Consent confirmation to %s NOT sent: email (SMTP) is disabled. "
+                "Consent cannot be completed; set SMTP_ENABLED=true.",
+                mask_email(to_email),
+            )
+            return False
+
+        child = html_escape(_one_line(child_name))
+        signed = html_escape(_one_line(signature))
+        when = consented_at.strftime("%B %d, %Y at %H:%M %Z")
+        dashboard = _safe_url(
+            f"{system_config.BASE_URL.rstrip('/')}/dashboard#/children"
+        )
+        html_body = f"""
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Your consent was received</title>
+</head>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+    <h1 style="font-size: 24px;">We received your consent for {child}</h1>
+
+    <p style="font-size: 16px;">
+        On {when}, consent was given for {child} to use snflwr.ai, signed
+        <strong>{signed}</strong>. {child}'s profile can now chat with the tutor.
+    </p>
+
+    <h2 style="font-size: 18px;">You can change your mind</h2>
+    <p style="font-size: 16px;">
+        You can withdraw your consent at any time. Open
+        <a href="{dashboard}">Children in your parent dashboard</a> and choose
+        <strong>Delete All Data</strong> on {child}'s profile. That withdraws consent and
+        permanently deletes {child}'s information.
+    </p>
+
+    <h2 style="font-size: 18px;">If this was not you</h2>
+    <p style="font-size: 16px;">
+        If you did not give this consent, withdraw it the same way and then change your
+        password in Settings, because someone else may have access to your account.
+    </p>
+
+    <p style="font-size: 12px; color: #666; margin-top: 30px;">
+        snflwr.ai - K-12 AI tutor. You are receiving this because it is the email address
+        on your parent account.
+    </p>
+</body>
+</html>
+"""
+        success, error = await asyncio.to_thread(
+            self._send_email,
+            to_email=to_email,
+            subject=f"Consent received for {_one_line(child_name)}'s profile",
+            html_body=html_body,
+        )
+        if not success:
+            logger.error("Failed to send consent confirmation: %s", error)
+        return success
 
     def _get_parent_email(self, parent_id: str) -> Optional[tuple[str, str, bool]]:
         """
@@ -818,8 +917,43 @@ class EmailService:
             logger.exception(f"Failed to get parent email: {e}")
             return None
 
+    def send_email(
+        self,
+        to_email: str,
+        subject: str,
+        html_content: str,
+        text_content: Optional[str] = None,
+    ) -> tuple[bool, Optional[str]]:
+        """
+        Send an already-rendered email (background jobs, digests, batches)
+
+        Args:
+            to_email: Recipient email address
+            subject: Email subject
+            html_content: HTML email body
+            text_content: Optional plain-text alternative
+
+        Returns:
+            tuple: (success, error_message or None)
+        """
+        if not self.enabled:
+            logger.warning("SMTP not configured - email not sent (logged only)")
+            return False, "SMTP not enabled"
+
+        return self._send_email(
+            to_email=to_email,
+            # Subjects can carry a child's name: no line breaks into headers.
+            subject=subject.replace("\r", " ").replace("\n", " "),
+            html_body=html_content,
+            text_body=text_content,
+        )
+
     def _send_email(
-        self, to_email: str, subject: str, html_body: str
+        self,
+        to_email: str,
+        subject: str,
+        html_body: str,
+        text_body: Optional[str] = None,
     ) -> tuple[bool, Optional[str]]:
         """
         Send email via SMTP
@@ -828,6 +962,7 @@ class EmailService:
             to_email: Recipient email address
             subject: Email subject
             html_body: HTML email body
+            text_body: Optional plain-text alternative
 
         Returns:
             tuple: (success, error_message or None)
@@ -841,6 +976,10 @@ class EmailService:
             )
             message["To"] = to_email
 
+            # multipart/alternative lists the preferred part last
+            if text_body:
+                message.attach(MIMEText(text_body, "plain"))
+
             # Attach HTML body
             html_part = MIMEText(html_body, "html")
             message.attach(html_part)
@@ -850,7 +989,7 @@ class EmailService:
 
             # Send email
             with smtplib.SMTP(
-                system_config.SMTP_HOST, system_config.SMTP_PORT
+                system_config.SMTP_HOST, system_config.SMTP_PORT, timeout=30
             ) as server:
                 if system_config.SMTP_USE_TLS:
                     server.starttls(context=context)
@@ -868,7 +1007,8 @@ class EmailService:
 
             return True, None
 
-        except smtplib.SMTPException as e:
+        except (smtplib.SMTPException, OSError) as e:
+            # OSError: server unreachable, connection refused, timeout, TLS
             return False, str(e)
 
     def _log_email_attempt(

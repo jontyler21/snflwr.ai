@@ -45,10 +45,10 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7
       with:
         python-version: '3.12'
 
@@ -96,7 +96,7 @@ jobs:
         exit "$status"
 
     - name: Upload vulnerability report
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       if: always()
       with:
         name: safety-vulnerability-report
@@ -109,10 +109,10 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7
       with:
         python-version: '3.12'
 
@@ -132,7 +132,7 @@ jobs:
           --confidence-level medium
 
     - name: Upload Bandit report
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       if: always()
       with:
         name: bandit-report
@@ -145,12 +145,12 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         fetch-depth: 0 # Full history for secret scanning
 
     - name: TruffleHog Secret Scan
-      uses: trufflesecurity/trufflehog@v3.88.0
+      uses: trufflesecurity/trufflehog@v3.100.2
       with:
         extra_args: --only-verified
 
@@ -171,10 +171,10 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: Set up Docker Buildx
-      uses: docker/setup-buildx-action@v3
+      uses: docker/setup-buildx-action@v4
 
     - name: Build Docker image for scanning
       id: docker-build
@@ -183,7 +183,7 @@ jobs:
 
     - name: Run Trivy vulnerability scanner
       if: steps.docker-build.outcome == 'success'
-      uses: aquasecurity/trivy-action@v0.35.0
+      uses: aquasecurity/trivy-action@v0.36.0
       with:
         image-ref: 'snflwr-api:scan'
         format: 'sarif'
@@ -197,7 +197,7 @@ jobs:
     # (anyio CVE-2026-63374) in the production image. Reuses Trivy's cached DB.
     - name: Show Trivy findings in the job summary
       if: steps.docker-build.outcome == 'success'
-      uses: aquasecurity/trivy-action@v0.35.0
+      uses: aquasecurity/trivy-action@v0.36.0
       with:
         image-ref: 'snflwr-api:scan'
         format: 'table'
@@ -246,10 +246,10 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7
       with:
         python-version: '3.12'
 
@@ -296,7 +296,7 @@ jobs:
           --scope "$GATE_SCOPE"
 
     - name: Upload CodeQL SARIF
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       if: always()
       with:
         name: codeql-sarif

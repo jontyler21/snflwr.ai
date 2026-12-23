@@ -3,7 +3,7 @@
 
 # snflwr.ai Documentation
 
-Welcome to the snflwr.ai documentation. This K-12 education platform provides safe AI tutoring with COPPA/FERPA compliance.
+Welcome to the snflwr.ai documentation. This K-12 education platform provides AI tutoring with safety filtering, parental consent and student data controls. For what is and is not legally settled, see [Current Status](./CURRENT_STATUS.md).
 
 ## Documentation Structure
 
