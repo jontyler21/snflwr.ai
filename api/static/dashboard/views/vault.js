@@ -4,7 +4,7 @@
 
 import { apiRequest } from '../core/api.js';
 import { getParentId, getToken } from '../core/session.js';
-import { el } from '../core/dom.js';
+import { el, freshPane } from '../core/dom.js';
 import { card } from '../components/card.js';
 import { showToast } from '../components/toast.js';
 
@@ -175,15 +175,17 @@ export async function render(container, params = {}) {
   const searchResultsContainer = el('div', { class: 'vault-search-results' });
 
   async function refreshNotes() {
-    notesListContainer.textContent = '';
-    notesListContainer.appendChild(el('p', { class: 'settings-hint', text: 'Loading notes...' }));
+    // Fixed for this load: the parent may pick another child before it ends.
+    const profileId = activeProfileId;
+    const pane = freshPane(notesListContainer);
+    pane.appendChild(el('p', { class: 'settings-hint', text: 'Loading notes...' }));
     try {
-      const data = await apiRequest('GET', `/api/vault/${encodeURIComponent(activeProfileId)}/notes`);
+      const data = await apiRequest('GET', `/api/vault/${encodeURIComponent(profileId)}/notes`);
       const notes = data?.notes || [];
-      notesListContainer.textContent = '';
+      pane.textContent = '';
 
       if (!notes.length) {
-        notesListContainer.appendChild(
+        pane.appendChild(
           el('p', {
             class: 'settings-hint',
             text: 'No study notes yet for this child. Add a note below or create a .md file in SilverBullet.',
@@ -210,7 +212,7 @@ export async function render(container, params = {}) {
           try {
             await apiRequest(
               'DELETE',
-              `/api/vault/${encodeURIComponent(activeProfileId)}/notes/${encodeURIComponent(note.note_id)}`
+              `/api/vault/${encodeURIComponent(profileId)}/notes/${encodeURIComponent(note.note_id)}`
             );
             showToast('Study note deleted', 'success');
             await refreshNotes();
@@ -240,7 +242,7 @@ export async function render(container, params = {}) {
         itemEl.style.borderBottom = '1px solid var(--border-color, #e2e8f0)';
         itemEl.style.paddingBottom = '0.75rem';
         itemEl.style.marginBottom = '0.75rem';
-        notesListContainer.appendChild(itemEl);
+        pane.appendChild(itemEl);
       }
 
       async function downloadFlashcards(format, ext, btnEl) {
@@ -249,7 +251,7 @@ export async function render(container, params = {}) {
         btnEl.textContent = 'Exporting…';
         try {
           const resp = await fetch(
-            `/api/vault/${encodeURIComponent(activeProfileId)}/flashcards/export?format=${encodeURIComponent(format)}`,
+            `/api/vault/${encodeURIComponent(profileId)}/flashcards/export?format=${encodeURIComponent(format)}`,
             { headers: { Authorization: 'Bearer ' + (getToken() || '') } }
           );
           if (!resp.ok) {
@@ -260,7 +262,7 @@ export async function render(container, params = {}) {
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `study_flashcards_${activeProfileId.slice(0, 8)}.${ext}`;
+          a.download = `study_flashcards_${profileId.slice(0, 8)}.${ext}`;
           document.body.appendChild(a);
           a.click();
           document.body.removeChild(a);
@@ -295,7 +297,7 @@ export async function render(container, params = {}) {
       wipeBtn.addEventListener('click', async () => {
         if (!window.confirm('Permanently delete every Study Vault note for this child?')) return;
         try {
-          await apiRequest('DELETE', `/api/vault/${encodeURIComponent(activeProfileId)}`);
+          await apiRequest('DELETE', `/api/vault/${encodeURIComponent(profileId)}`);
           showToast('Child Study Vault cleared', 'success');
           await refreshNotes();
         } catch (err) {
@@ -309,10 +311,10 @@ export async function render(container, params = {}) {
       ]);
       footerActions.style.flexWrap = 'wrap';
       footerActions.style.gap = '0.5rem';
-      notesListContainer.appendChild(footerActions);
+      pane.appendChild(footerActions);
     } catch (err) {
-      notesListContainer.textContent = '';
-      notesListContainer.appendChild(
+      pane.textContent = '';
+      pane.appendChild(
         el('div', {
           class: 'msg-error',
           text: 'Failed to load notes: ' + (err.message || String(err)),
@@ -434,23 +436,23 @@ export async function render(container, params = {}) {
     ev.preventDefault();
     const q = searchInput.value.trim();
     if (!q) return;
-    searchResultsContainer.textContent = '';
-    searchResultsContainer.appendChild(el('p', { class: 'settings-hint', text: 'Searching...' }));
+    const pane = freshPane(searchResultsContainer);
+    pane.appendChild(el('p', { class: 'settings-hint', text: 'Searching...' }));
     try {
       const res = await apiRequest(
         'GET',
         `/api/vault/${encodeURIComponent(activeProfileId)}/search?q=${encodeURIComponent(q)}`
       );
-      searchResultsContainer.textContent = '';
+      pane.textContent = '';
       const hits = res?.hits || [];
       if (!hits.length) {
-        searchResultsContainer.appendChild(
+        pane.appendChild(
           el('p', { class: 'settings-hint', text: 'No matching academic notes for that question.' })
         );
         return;
       }
       for (const h of hits) {
-        searchResultsContainer.appendChild(
+        pane.appendChild(
           el('p', {
             class: 'settings-hint is-success',
             text: `Matched "${h.title}" (${h.subject}, score ${h.score}): ${h.excerpt}`,
@@ -458,8 +460,8 @@ export async function render(container, params = {}) {
         );
       }
     } catch (err) {
-      searchResultsContainer.textContent = '';
-      searchResultsContainer.appendChild(
+      pane.textContent = '';
+      pane.appendChild(
         el('p', { class: 'settings-hint is-error', text: err.message || 'Search failed' })
       );
     }
