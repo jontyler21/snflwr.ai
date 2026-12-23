@@ -100,6 +100,13 @@ COPY --chown=snflwr:snflwr scripts/postdeploy_smoke.py ./scripts/postdeploy_smok
 # is the check behaving correctly, and still a broken image.
 COPY --chown=snflwr:snflwr scripts/latency_bar.py ./scripts/latency_bar.py
 
+# Setup steps of the school stack (enterprise/README.md). They need the app's
+# dependencies and its private database, so they run inside this container.
+COPY --chown=snflwr:snflwr scripts/bootstrap_admin.py ./scripts/bootstrap_admin.py
+COPY --chown=snflwr:snflwr scripts/validate_env.py ./scripts/validate_env.py
+# Asked by enterprise/build.sh which tutor to build.
+COPY --chown=snflwr:snflwr scripts/certified_tutor.py ./scripts/certified_tutor.py
+
 # Entrypoint (runs as root, fixes volume ownership, then drops to snflwr)
 COPY docker/entrypoint.sh /usr/local/bin/snflwr-entrypoint.sh
 RUN chmod +x /usr/local/bin/snflwr-entrypoint.sh

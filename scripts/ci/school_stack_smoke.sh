@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Starts the school stack from its documented steps (enterprise/README.md) and
+# checks that it works. Run from a clean checkout; it writes .env.production and
+# a self-signed certificate there, and it needs ports 80 and 443.
+#
+# Asserts:
+#   1. START: the setup wizard, the build script and the start command in the
+#      guide are enough. Nothing is edited by hand in between.
+#   2. HEALTH: every service reports healthy, and one-shot services exited 0.
+#   3. DATABASE TLS: each application's connection to Postgres is encrypted.
+#   4. HTTPS: the API and the web app answer through nginx, and the CSRF cookie
+#      is marked Secure.
+#   5. SETUP STEPS: an admin account can be created, and the
+#      configuration checker passes.
+#   6. SETTINGS: a password with shell characters reaches the API unchanged.
+#
+# The real tutor is a 19 GB download that needs a 22 GB GPU, so this builds the
+# image on a tiny model. build.sh gives that an uncertified name and the app
+# keeps tutoring off, so answers are NOT covered here.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+
+TINY_MODEL="${TINY_MODEL:-smollm:135m}"
+HEALTH_TIMEOUT_S="${HEALTH_TIMEOUT_S:-420}"
+COMPOSE=(docker compose --env-file .env.production -f docker/compose/docker-compose.yml)
+SMTP_TEST_PASSWORD='p$HOME a#b"${x}&'
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+step() { echo; echo "=== $*"; }
+
+on_exit() {
+    local rc=$?
+    if [ "$rc" -ne 0 ] && [ -f .env.production ]; then
+        echo; echo "=== Diagnostics"
+        "${COMPOSE[@]}" ps -a || true
+        "${COMPOSE[@]}" logs --no-color --tail 60 || true
+    fi
+    exit "$rc"
+}
+trap on_exit EXIT
+
+[ ! -e .env.production ] || fail ".env.production already exists; run this from a clean checkout"
+
+step "Setup wizard"
+# One line per question: school, ready, domain, admin email, PostgreSQL, included
+# PostgreSQL, email alerts, custom SMTP server, its host, port, user name,
+# password and sender, included Redis.
+printf '%s\n' 2 y school.example.org admin@example.org 1 y \
+    y 3 smtp.example.org 587 mailer "$SMTP_TEST_PASSWORD" alerts@example.org y \
+    | python3 scripts/setup_production.py >/dev/null
+[ "$(stat -c %a .env.production)" = 600 ] || fail ".env.production is readable by others"
+
+step "Build"
+enterprise/build.sh --model "$TINY_MODEL" --safety "$TINY_MODEL" </dev/null
+
+step "Certificate"
+enterprise/nginx/ssl/generate-self-signed.sh >/dev/null
+
+step "Start"
+"${COMPOSE[@]}" up -d
+
+step "Every service is healthy"
+# One line per container: name, state, health, exit code.
+containers() {
+    "${COMPOSE[@]}" ps -a --format '{{.Name}} {{.State}} {{if .Health}}{{.Health}}{{else}}none{{end}} {{.ExitCode}}'
+}
+expected=$("${COMPOSE[@]}" config --services | wc -l)
+deadline=$((SECONDS + HEALTH_TIMEOUT_S))
+while :; do
+    state=$(containers)
+    waiting=$(awk '!($2 == "running" && $3 == "healthy") && !($1 == "snflwr-db-tls" && $2 == "exited" && $4 == 0)' <<<"$state")
+    if [ -z "$waiting" ] && [ "$(wc -l <<<"$state")" -eq "$expected" ]; then
+        break
+    fi
+    [ "$SECONDS" -lt "$deadline" ] || fail "not healthy after ${HEALTH_TIMEOUT_S}s: ${waiting:-a container is missing}"
+    sleep 5
+done
+echo "$state"
+
+step "Database connections are encrypted"
+connections=$(docker exec snflwr-db psql -U snflwr -d snflwr_db -Atc "
+    SELECT DISTINCT a.datname, s.ssl
+    FROM pg_stat_activity a JOIN pg_stat_ssl s USING (pid)
+    WHERE a.client_addr IS NOT NULL AND a.client_addr <> '127.0.0.1'")
+echo "$connections"
+for database in snflwr_db openwebui; do
+    grep -qx "$database|t" <<<"$connections" || fail "no encrypted connection to $database"
+done
+! grep -q '|f$' <<<"$connections" || fail "an application connects to Postgres without TLS"
+
+step "HTTPS through nginx"
+curl -fsSk -o /dev/null https://localhost/health || fail "the API does not answer through nginx"
+curl -fsSk -o /dev/null https://localhost/ || fail "the web app does not answer through nginx"
+# First-run setup is the one route that sets the cookie without a prior sign-in.
+cookie=$(curl -fsSk -D - -o /dev/null -X POST https://localhost/api/system/setup \
+    -H 'Content-Type: application/json' \
+    -d '{"email":"parent@example.org","password":"Smoke-Test-1!","verify_password":"Smoke-Test-1!"}' \
+    | grep -i '^set-cookie: *csrf_token=') || fail "first-run setup set no CSRF cookie"
+grep -qi '; *secure' <<<"$cookie" || fail "the CSRF cookie is not marked Secure"
+
+step "Setup steps from the guide"
+admin_count() {
+    docker exec snflwr-db psql -U snflwr -d snflwr_db -Atc "SELECT count(*) FROM accounts WHERE role = 'admin'"
+}
+admins_before=$(admin_count)
+docker exec -u snflwr snflwr-api python scripts/bootstrap_admin.py \
+    --non-interactive --email admin@example.org --password "Smoke-Test-1!" >/dev/null \
+    || fail "the admin account could not be created"
+[ "$(admin_count)" -eq $((admins_before + 1)) ] \
+    || fail "the admin account is not in the database"
+docker exec -u snflwr snflwr-api python scripts/validate_env.py --env production \
+    || fail "the configuration checker reports a problem"
+
+step "Settings arrive unchanged"
+[ "$(docker exec snflwr-api printenv SMTP_PASSWORD)" = "$SMTP_TEST_PASSWORD" ] \
+    || fail "the SMTP password was altered on its way to the API"
+
+echo; echo "PASS: the school stack starts from its documented steps and every service is healthy."

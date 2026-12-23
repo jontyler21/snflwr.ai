@@ -106,12 +106,13 @@ echo ""
 echo -e "${YELLOW}Setting up automatic renewal...${NC}"
 
 # Create renewal script
-COMPOSE_FILE="$SCRIPT_DIR/../docker/compose/docker-compose.yml"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+COMPOSE_CMD="docker compose --env-file $REPO_ROOT/.env.production -f $REPO_ROOT/docker/compose/docker-compose.yml"
 cat > /etc/cron.daily/certbot-renew << EOF
 #!/bin/bash
 # Renew Let's Encrypt certificates
 
-certbot renew --quiet --pre-hook "docker compose -f $COMPOSE_FILE stop nginx" --post-hook "docker compose -f $COMPOSE_FILE start nginx"
+certbot renew --quiet --pre-hook "$COMPOSE_CMD stop nginx" --post-hook "$COMPOSE_CMD start nginx"
 EOF
 
 chmod +x /etc/cron.daily/certbot-renew
@@ -128,8 +129,10 @@ echo "  Valid for: 90 days"
 echo "  Auto-renewal: Enabled (daily check)"
 echo ""
 echo "Next Steps:"
-echo "  1. Update nginx/conf.d/snflwr.conf with your domain"
-echo "  2. Restart nginx: docker-compose restart nginx"
+echo "  1. Replace snflwr.example.com with $DOMAIN in enterprise/nginx/nginx.conf"
+echo "  2. Start the stack, or restart nginx if it is already running:"
+echo "       $COMPOSE_CMD up -d"
+echo "       $COMPOSE_CMD restart nginx"
 echo "  3. Test your site: https://$DOMAIN"
 echo ""
 echo "Certificate Locations:"
