@@ -5,6 +5,29 @@ All notable changes to snflwr.ai will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- **nginx no longer serves one person's data to another** — the production gateway
+  cached `/api/` and `/parent/` replies without checking who was asking, so a
+  signed-out visitor could receive the account details of a parent who had just
+  loaded the same URL. Response caching is removed, and snflwr-api now sends
+  `Cache-Control: no-store` on every `/api/` reply. **Upgrading:** delete the old
+  cache, which can still hold personal data. After recreating the nginx container,
+  find the volume with `docker volume ls -q | grep nginx-cache` and remove it with
+  `docker volume rm <name>`.
+- **The safety service is Open WebUI's only model provider** — the production
+  compose file and the Kubernetes manifest now switch off Open WebUI's built-in
+  OpenAI connection, which is on by default. Installs whose Open WebUI database
+  already exists keep their stored setting; check Admin Panel > Settings >
+  Connections.
+
+### Fixed
+- **nginx routing** — Open WebUI's own `/api/` calls reach Open WebUI instead of
+  returning 404 from snflwr-api, and `/dashboard`, `/admin` and the pages linked
+  from emails reach snflwr-api. Pages are no longer refused with 503 when a browser
+  opens more than 10 requests at once, and the safety-monitoring WebSocket connects.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added
