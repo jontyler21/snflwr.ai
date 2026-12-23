@@ -415,8 +415,8 @@ docker compose --env-file .env.production -f docker/compose/docker-compose.yml l
 ### Container Maintenance
 
 **Backups:** both databases are backed up daily by `celery-worker`. Two steps are
-yours: set up the off-host copy, and save the encryption key, without which a
-restored backup cannot be read. Both are in
+yours: set up the off-host copy, and save `MASTER_KEY_PASSPHRASE` away from this
+server, without which a restored backup cannot be read. Both are in
 [DR_RUNBOOK.md](../guides/DR_RUNBOOK.md), with the restore steps.
 
 **Updates:**

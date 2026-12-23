@@ -22,6 +22,12 @@ import pytest
 # --------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _without_key_backup(monkeypatch):
+    """The locked key copy has its own tests, in test_key_backup.py."""
+    monkeypatch.setenv("KEY_BACKUP_ENABLED", "false")
+
+
 @pytest.fixture
 def offhost_env(tmp_path, monkeypatch):
     """Isolated env with a temp DB + backup dir and off-host ENABLED,

@@ -259,8 +259,8 @@ See [docs/deployment/SCALING_GUIDE.md](../docs/deployment/SCALING_GUIDE.md) for 
 
 The Compose `celery-worker` backs up both databases every day. See
 [docs/guides/DR_RUNBOOK.md](../docs/guides/DR_RUNBOOK.md) for running one by hand,
-restoring, the off-host copy, and saving the encryption key that backups do not
-contain.
+restoring, the off-host copy, and saving `MASTER_KEY_PASSPHRASE`, which unlocks the
+encryption key inside each backup.
 
 ## Further Reading
 
