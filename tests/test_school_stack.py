@@ -94,6 +94,18 @@ def test_worker_reads_the_encryption_key_the_api_writes():
     assert data_volume("celery-worker") == data_volume("snflwr-api")
 
 
+def test_worker_reads_every_queue_tasks_are_sent_to():
+    """A task on any other queue is never run, and waits in Redis for good."""
+    from utils.celery_config import celery_app
+
+    command = SERVICES["celery-worker"]["command"]
+    read = set(re.search(r"-Q (\S+)", command).group(1).split(","))
+    declared = {queue.name for queue in celery_app.conf.task_queues}
+    routed = {route["queue"] for route in celery_app.conf.task_routes.values()}
+    assert read == declared
+    assert routed | {celery_app.conf.task_default_queue} <= read
+
+
 def test_every_long_running_service_reports_its_health():
     """``up --wait`` and the smoke test trust these. Only the one-shot
     certificate service and the opt-in Langfuse service may go without. The

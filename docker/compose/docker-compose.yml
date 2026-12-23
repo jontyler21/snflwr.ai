@@ -423,7 +423,7 @@ services:
       context: ../..
       dockerfile: docker/Dockerfile
     container_name: snflwr-celery-worker
-    command: celery -A utils.celery_config worker --loglevel=info --concurrency=4 -Q default,email,ai,data,maintenance
+    command: celery -A utils.celery_config worker --loglevel=info --concurrency=4 -Q default,email,ai,data,maintenance,dead_letter
     environment:
       - ENVIRONMENT=production
       - CSRF_COOKIE_SECURE=true
