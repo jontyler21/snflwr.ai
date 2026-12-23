@@ -200,11 +200,19 @@ def test_new_installs_start_closed():
     assert "\nENABLE_SIGNUP=false\n" in template
 
 
-def test_network_is_let_in_only_after_the_owner_exists():
-    start = DEPLOY.index("--scale snflwr-gateway=0")
-    owner = DEPLOY.index("home_setup.py\" owner")
-    gateway = DEPLOY.index("up -d snflwr-gateway")
-    assert start < owner < gateway
+def test_network_is_let_in_last():
+    """After the owner exists, the safety check and the provider lock-down."""
+    steps = [
+        "--scale snflwr-gateway=0",
+        'home_setup.py" owner',
+        "|| SMOKE_RC=$?",
+        "|| SEED_RC=$?",
+        "up -d snflwr-gateway",
+    ]
+    assert all(DEPLOY.count(step) == 1 for step in steps)
+    gateway = DEPLOY.index(steps[-1])
+    assert DEPLOY.index(steps[0]) < DEPLOY.index(steps[1]) < gateway
+    assert max(DEPLOY.index(steps[2]), DEPLOY.index(steps[3])) < gateway
 
 
 def test_ca_script_is_in_the_image():

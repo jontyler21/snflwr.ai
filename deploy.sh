@@ -726,7 +726,8 @@ wait_for_webui() {
 }
 wait_for_webui
 
-# --- Owner account, then let the network in ----------------------------------
+# --- Owner account -----------------------------------------------------------
+# Asked for here, while someone is at the keyboard, not after the long download.
 section "Owner account"
 
 # An older install that nobody has claimed yet: whoever opens the plain-HTTP
@@ -741,19 +742,12 @@ if [[ "$LEGACY_HTTP" == "true" && "$WEBUI_CONFIG" == *'"onboarding":true'* ]]; t
     wait_for_webui
 fi
 
-LAN_READY=false
 OWNER_RC=0
 python3 "$SCRIPT_DIR/scripts/home_setup.py" owner \
     --webui-url "http://localhost:${WEBUI_PORT}" \
     --api-url "http://localhost:${API_HOST_PORT:-39150}" || OWNER_RC=$?
 if [[ $OWNER_RC -eq 0 ]]; then
     info "Owner account exists."
-    if $CMD up -d snflwr-gateway; then
-        LAN_READY=true
-        info "HTTPS is on for other devices."
-    else
-        warn "The HTTPS gateway did not start. Check: docker logs snflwr-gateway-ca"
-    fi
 elif [[ $OWNER_RC -eq 3 ]]; then
     warn "No owner account yet, so other devices cannot connect."
 else
@@ -1042,6 +1036,20 @@ else
     else
         warn "Could not seed proxy credential into Open WebUI (rc=${SEED_RC})."
         warn "The model dropdown may be empty; see ./deploy.sh --logs."
+    fi
+fi
+
+# --- Let other devices in ----------------------------------------------------
+# Last on purpose: only once the owner exists, the safety check above has not
+# failed, and Open WebUI has no way to a model except through the proxy.
+LAN_READY=false
+if [[ $OWNER_RC -eq 0 ]]; then
+    section "Other devices"
+    if $CMD up -d snflwr-gateway; then
+        LAN_READY=true
+        info "HTTPS is on for other devices."
+    else
+        warn "The HTTPS gateway did not start. Check: docker logs snflwr-gateway-ca"
     fi
 fi
 
