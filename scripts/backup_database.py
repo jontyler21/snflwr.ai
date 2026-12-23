@@ -12,9 +12,10 @@ import shutil
 import subprocess
 import sys
 import urllib.request
+import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 # A valid rclone remote target looks like `remote:path/segment`, e.g.
 # `b2:snflwr-backups-prod`. We pass it as an argv element (never through a
@@ -29,6 +30,43 @@ from config import system_config
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+def _libpq_env(password: Optional[str] = None) -> dict:
+    """Environment for pg_dump/pg_restore: the app's own password and TLS mode.
+
+    Without PGSSLMODE libpq falls back to "prefer", which silently sends the whole
+    database in clear text when the server offers no TLS, even where the app
+    itself is configured to refuse such a connection.
+    """
+    env = os.environ.copy()
+    env["PGPASSWORD"] = (
+        password if password is not None else system_config.POSTGRES_PASSWORD
+    )
+    env["PGSSLMODE"] = system_config.POSTGRES_SSLMODE
+    return env
+
+
+def _check_postgres_archive(archive: Path) -> Tuple[bool, str]:
+    """Read a pg_dump custom-format archive end to end without a server.
+
+    `pg_restore --file=/dev/null` decompresses every data block, so it catches a
+    truncated or corrupt dump that a table-of-contents listing would accept.
+    """
+    try:
+        result = subprocess.run(
+            ["pg_restore", "--file=/dev/null", str(archive)],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    except FileNotFoundError:
+        return False, "pg_restore not found"
+    except subprocess.TimeoutExpired:
+        return False, "reading the dump back timed out after 5 minutes"
+    if result.returncode != 0:
+        return False, f"dump cannot be read back: {result.stderr.strip()}"
+    return True, "OK — every block of the dump is readable"
 
 
 class DatabaseBackup:
@@ -93,8 +131,17 @@ class DatabaseBackup:
         # monitor (e.g. healthchecks.io) alarms if no success arrives in time.
         self.heartbeat_url = os.getenv("BACKUP_HEARTBEAT_URL", "").strip()
 
-        # Create backup directory
-        self.backup_path.mkdir(parents=True, exist_ok=True)
+        # Create backup directory. A failure here (read-only root, a volume owned
+        # by another user) must not raise: an exception from the constructor would
+        # skip the alert and heartbeat in run_backup(), which reports it instead.
+        self._backup_path_error: Optional[str] = None
+        try:
+            self.backup_path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self._backup_path_error = (
+                f"backup directory {self.backup_path} cannot be created: {exc}"
+            )
+            logger.error(self._backup_path_error)
 
         logger.info("Backup configuration:")
         logger.info(f"  Enabled: {self.backup_enabled}")
@@ -220,10 +267,17 @@ class DatabaseBackup:
         Defaults to the primary snflwr database; pass db_name/user/password/label
         to back up another database in the same cluster (e.g. Open WebUI's
         'openwebui'). `label` sets the artifact prefix: snflwr_<label>_<ts>.sql.
+
+        The dump is written under a ".partial" name, read back in full, and only
+        then renamed, so a file named snflwr_* is always a complete dump. pg_dump
+        leaves its half-written output behind when it fails, and that file would
+        otherwise be listed, retained and restored as if it were a backup.
         """
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        backup_file = self.backup_path / f"snflwr_{label}_{timestamp}.sql"
+        dump_file = self.backup_path / f".snflwr_{label}_{timestamp}.sql.partial"
+        gzip_file = Path(f"{dump_file}.gz")
         try:
-            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-            backup_file = self.backup_path / f"snflwr_{label}_{timestamp}.sql"
 
             # Validate all PostgreSQL parameters to prevent command injection
             host = self._validate_postgres_param(
@@ -252,19 +306,13 @@ class DatabaseBackup:
                 "-F",
                 "c",  # Custom format (compressed)
                 "-f",
-                str(backup_file),
+                str(dump_file),
             ]
-
-            # Set password environment variable
-            env = os.environ.copy()
-            env["PGPASSWORD"] = (
-                password if password is not None else system_config.POSTGRES_PASSWORD
-            )
 
             # Run pg_dump
             result = subprocess.run(
                 cmd,
-                env=env,
+                env=_libpq_env(password),
                 capture_output=True,
                 text=True,
                 timeout=300,  # 5 minute timeout
@@ -272,18 +320,25 @@ class DatabaseBackup:
 
             if result.returncode != 0:
                 logger.error(f"pg_dump failed: {result.stderr}")
-                return False, result.stderr
+                return False, result.stderr.strip() or (
+                    f"pg_dump exited with status {result.returncode}"
+                )
+
+            readable, detail = _check_postgres_archive(dump_file)
+            if not readable:
+                logger.error(f"PostgreSQL backup is not restorable: {detail}")
+                return False, detail
 
             # Additional gzip compression if enabled
             if self.compress_backups:
-                compressed_file = Path(str(backup_file) + ".gz")
-                with open(backup_file, "rb") as f_in:
-                    with gzip.open(compressed_file, "wb") as f_out:
+                backup_file = Path(f"{backup_file}.gz")
+                with open(dump_file, "rb") as f_in:
+                    with gzip.open(gzip_file, "wb") as f_out:
                         shutil.copyfileobj(f_in, f_out)
-
-                backup_file.unlink()
-                backup_file = compressed_file
-                logger.info(f"Additional compression applied: {compressed_file}")
+                gzip_file.replace(backup_file)
+                logger.info(f"Additional compression applied: {backup_file}")
+            else:
+                dump_file.replace(backup_file)
 
             # Get backup size
             size_mb = backup_file.stat().st_size / (1024 * 1024)
@@ -302,6 +357,9 @@ class DatabaseBackup:
         except Exception as e:
             logger.exception(f"PostgreSQL backup failed: {e}")
             return False, str(e)
+        finally:
+            dump_file.unlink(missing_ok=True)
+            gzip_file.unlink(missing_ok=True)
 
     def backup_open_webui(self) -> tuple[bool, str]:
         """Back up the Open WebUI data volume from the running container.
@@ -527,6 +585,14 @@ class DatabaseBackup:
         removed_count = 0
         removed_size = 0
 
+        # Unfinished dumps left by a run that was killed outright. Same-day ones
+        # are kept because another run may still be writing them.
+        stale_before = datetime.now(timezone.utc).timestamp() - 86400
+        for partial in self.backup_path.glob(".snflwr_*.partial*"):
+            if partial.stat().st_mtime < stale_before:
+                logger.warning(f"Removing unfinished backup: {partial.name}")
+                partial.unlink(missing_ok=True)
+
         for backup_file in self.backup_path.glob("snflwr_*"):
             if backup_file.is_file():
                 file_time = datetime.fromtimestamp(
@@ -589,7 +655,7 @@ class DatabaseBackup:
         try:
             from core.email_service import email_service
 
-            email_service.send_operator_alert(
+            outcome = email_service.send_operator_alert(
                 subject="snflwr.ai database backup FAILED",
                 description=(
                     f"A scheduled database backup failed: {detail}. The last "
@@ -597,12 +663,64 @@ class DatabaseBackup:
                     "immediately, child data may be unprotected against loss."
                 ),
             )
+            if outcome and not outcome[0]:
+                logger.error(f"Backup failure alert was not sent: {outcome[1]}")
         except Exception as exc:  # never let alerting raise from a backup run
             logger.error(
                 "Operator alert for backup failure failed (non-fatal): %s", exc
             )
 
     def verify_backup(self, backup_file=None) -> tuple[bool, str]:
+        """Check that a backup can be read back. Returns (ok, detail).
+
+        A PostgreSQL dump is read end to end with pg_restore; an SQLite backup
+        is opened as described below. With no file given, the newest backup of
+        the configured database type is checked.
+        """
+        if backup_file is None:
+            is_postgres = system_config.DATABASE_TYPE.lower() == "postgresql"
+            if is_postgres:
+                dumps = self._newest_first("snflwr_postgres_*.sql*")
+                if not dumps:
+                    return False, "no PostgreSQL backups found to verify"
+                backup_file = dumps[0]
+        else:
+            is_postgres = ".sql" in Path(backup_file).suffixes
+        if is_postgres:
+            return self._verify_postgres_backup(Path(backup_file))
+        return self._verify_sqlite_backup(backup_file)
+
+    def _newest_first(self, pattern: str) -> List[Path]:
+        """Backups matching `pattern`, newest first, without their .json metadata.
+
+        The metadata shares the backup's name and sorts after ".gz", so leaving it
+        in made `verify` open the newest metadata file instead of the backup.
+        """
+        return sorted(
+            (p for p in self.backup_path.glob(pattern) if p.suffix != ".json"),
+            reverse=True,
+        )
+
+    @staticmethod
+    def _verify_postgres_backup(backup_file: Path) -> tuple[bool, str]:
+        import tempfile
+
+        if not backup_file.exists():
+            return False, f"backup not found: {backup_file}"
+        with tempfile.TemporaryDirectory(prefix="snflwr_verify_") as tmp_dir:
+            source = backup_file
+            if backup_file.suffix == ".gz":
+                source = Path(tmp_dir) / "verify.sql"
+                try:
+                    with gzip.open(backup_file, "rb") as f_in:
+                        with open(source, "wb") as f_out:
+                            shutil.copyfileobj(f_in, f_out)
+                except (OSError, EOFError, zlib.error) as exc:
+                    return False, f"could not decompress backup: {exc}"
+            ok, detail = _check_postgres_archive(source)
+        return ok, f"{detail} ({backup_file.name})"
+
+    def _verify_sqlite_backup(self, backup_file=None) -> tuple[bool, str]:
         """Integrity-check a backup by opening it and running PRAGMA
         integrity_check + confirming it has tables. Closes the "nobody ever
         test-restores the backups" gap: catches a corrupt/empty/half-written
@@ -612,7 +730,7 @@ class DatabaseBackup:
         import tempfile
 
         if backup_file is None:
-            cands = sorted(self.backup_path.glob("snflwr_sqlite_*.db*"), reverse=True)
+            cands = self._newest_first("snflwr_sqlite_*.db*")
             if not cands:
                 return False, "no SQLite backups found to verify"
             backup_file = cands[0]
@@ -663,7 +781,13 @@ class DatabaseBackup:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def run_backup(self) -> bool:
-        """Execute backup based on database type"""
+        """Run a full backup and report the outcome.
+
+        Every way a run can fail, an unexpected exception included, ends in the
+        same place: logged, operator alerted, heartbeat pinged as failed, and
+        False returned. Only a run in which every enabled part succeeded, the
+        off-host copy included, counts as a success.
+        """
         if not self.backup_enabled:
             logger.warning("Backups are disabled")
             return False
@@ -672,40 +796,65 @@ class DatabaseBackup:
         logger.info("Starting Database Backup")
         logger.info("=" * 60)
 
-        # Determine database type
-        db_type = system_config.DATABASE_TYPE.lower()
+        try:
+            failures = self._run_backup_steps()
+        except Exception as exc:
+            logger.exception(f"Backup aborted: {exc}")
+            failures = [f"backup aborted: {exc}"]
 
-        if db_type == "sqlite":
-            success, result = self.backup_sqlite()
-        elif db_type == "postgresql":
-            success, result = self.backup_postgresql()
-        else:
-            logger.error(f"Unsupported database type: {db_type}")
-            return False
-
-        # Create metadata
+        success = not failures
+        logger.info("=" * 60)
         if success:
-            self.create_backup_metadata(result, success)
+            logger.info("[OK] Backup completed successfully")
+        else:
+            logger.error(f"[FAIL] Backup failed: {'; '.join(failures)}")
+        logger.info("=" * 60)
 
-        # Open WebUI data backup (additive — snflwr's DB backup does not cover
-        # the OWUI volume). Run after the primary DB backup; an OWUI failure
-        # marks the overall run unsuccessful (so monitoring alarms) but must not
-        # prevent the DB backup itself from going off-host.
-        owui_artifact = None
-        owui_failed = False
-        if success and self.owui_backup_enabled:
+        # On failure, alert the operator directly — not only via the optional
+        # heartbeat — so a broken backup is never silent.
+        if not success:
+            self._alert_operator_failure("; ".join(failures))
+
+        # Heartbeat reflects the FINAL result (after off-host), so a monitor
+        # only sees success when the backup is truly off-box.
+        self._ping_heartbeat(success)
+
+        return success
+
+    def _run_backup_steps(self) -> List[str]:
+        """Run every enabled backup step. Returns the reasons for any failures."""
+        if self._backup_path_error:
+            return [self._backup_path_error]
+
+        db_type = system_config.DATABASE_TYPE.lower()
+        if db_type == "sqlite":
+            db_ok, result = self.backup_sqlite()
+        elif db_type == "postgresql":
+            db_ok, result = self.backup_postgresql()
+        else:
+            return [f"unsupported database type: {db_type}"]
+
+        failures: List[str] = []
+        artifacts: List[str] = []
+        if db_ok:
+            self.create_backup_metadata(result, db_ok)
+            artifacts += [result, str(Path(result).with_suffix(".json"))]
+        else:
+            failures.append(f"{db_type} database: {result}")
+
+        # Open WebUI data (additive — snflwr's DB backup covers neither the OWUI
+        # volume nor its database). A failure here fails the run but must not
+        # keep the DB backup itself from going off-host.
+        if self.owui_backup_enabled:
             owui_ok, owui_result = self.backup_open_webui()
             if owui_ok:
-                owui_artifact = owui_result
+                artifacts.append(owui_result)
             else:
                 logger.error(f"[FAIL] Open WebUI backup failed: {owui_result}")
-                owui_failed = True
+                failures.append(f"Open WebUI files: {owui_result}")
 
-        # Open WebUI relational data on Postgres (additive — the snflwr DB dump
-        # covers snflwr_db only; the OWUI volume backup covers vector_db/uploads
-        # but not the relational data once OWUI is on Postgres).
-        owui_pg_artifact = None
-        if success and self.owui_pg_backup_enabled:
+        # Open WebUI relational data on Postgres (accounts, chat history).
+        if self.owui_pg_backup_enabled:
             pg_ok, pg_result = self.backup_postgresql(
                 db_name=self.owui_db_name,
                 user=self.owui_db_user,
@@ -713,55 +862,30 @@ class DatabaseBackup:
                 label="owui_postgres",
             )
             if pg_ok:
-                owui_pg_artifact = pg_result
+                artifacts.append(pg_result)
             else:
                 logger.error(f"[FAIL] Open WebUI Postgres backup failed: {pg_result}")
-                owui_failed = True
+                failures.append(f"Open WebUI database: {pg_result}")
 
         # Push off-host. Fail-closed: a local-only backup is not a success
         # when off-host is enabled.
-        if success and self.offhost_enabled:
-            metadata_file = str(Path(result).with_suffix(".json"))
-            artifacts = [result, metadata_file]
-            if owui_artifact:
-                artifacts.append(owui_artifact)
-            if owui_pg_artifact:
-                artifacts.append(owui_pg_artifact)
+        if artifacts and self.offhost_enabled:
             up_ok, up_msg = self.upload_offhost(*artifacts)
-            if not up_ok:
-                logger.error(f"[FAIL] Off-host copy failed: {up_msg}")
-                success = False
-            else:
+            if up_ok:
                 self.prune_offhost()
+            else:
+                logger.error(f"[FAIL] Off-host copy failed: {up_msg}")
+                failures.append(f"off-host copy: {up_msg}")
 
-        # An Open WebUI backup failure marks the run unsuccessful (heartbeat +
-        # exit code) AFTER the DB backup and its off-host push have run.
-        if owui_failed:
-            success = False
-
-        # Cleanup old backups
-        self.cleanup_old_backups()
-
-        # List available backups
-        self.list_backups()
-
-        logger.info("=" * 60)
-        if success:
-            logger.info("[OK] Backup completed successfully")
+        # Expire old backups only once a new database backup exists: while they
+        # keep failing, the old ones are all there is to restore from.
+        if db_ok:
+            self.cleanup_old_backups()
         else:
-            logger.error(f"[FAIL] Backup failed: {result}")
-        logger.info("=" * 60)
+            logger.warning("Keeping expired backups: no new database backup was made")
 
-        # On failure, alert the operator directly — not only via the optional
-        # heartbeat — so a broken backup is never silent.
-        if not success:
-            self._alert_operator_failure(str(result))
-
-        # Heartbeat reflects the FINAL result (after off-host), so a monitor
-        # only sees success when the backup is truly off-box.
-        self._ping_heartbeat(success)
-
-        return success
+        self.list_backups()
+        return failures
 
 
 def _move_sidecars(db_path: Path, dest: Path) -> None:
@@ -831,6 +955,10 @@ def restore_postgresql(
 
     Defaults to the primary snflwr database; pass db_name/user/password to
     restore another database in the same cluster (e.g. Open WebUI's 'openwebui').
+
+    Use pg_restore of the same major version as the server. A newer client emits
+    settings an older server rejects: 17 and later set transaction_timeout, which
+    PostgreSQL 16 does not have.
     """
     logger.info(f"Restoring PostgreSQL database from: {backup_file}")
 
@@ -870,16 +998,10 @@ def restore_postgresql(
             str(restore_source),
         ]
 
-        # Set password environment variable
-        env = os.environ.copy()
-        env["PGPASSWORD"] = (
-            password if password is not None else system_config.POSTGRES_PASSWORD
-        )
-
         # Run pg_restore
         result = subprocess.run(
             cmd,
-            env=env,
+            env=_libpq_env(password),
             capture_output=True,
             text=True,
             timeout=600,  # 10 minute timeout
@@ -964,7 +1086,18 @@ def main():
         if db_type == "sqlite":
             success = restore_sqlite(backup_file)
         elif db_type == "postgresql":
-            success = restore_postgresql(backup_file)
+            # The artifact name says which database it came from. Restoring an
+            # Open WebUI dump into the snflwr database would mix student chat
+            # tables into it, which is what happened before this check.
+            if backup_file.name.startswith("snflwr_owui_postgres_"):
+                success = restore_postgresql(
+                    backup_file,
+                    db_name=backup_manager.owui_db_name,
+                    user=backup_manager.owui_db_user,
+                    password=backup_manager.owui_db_password,
+                )
+            else:
+                success = restore_postgresql(backup_file)
         else:
             logger.error(f"Unsupported database type: {db_type}")
             sys.exit(1)

@@ -24,6 +24,14 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir --prefix=/install \
         --require-hashes -r requirements.lock
 
+# The PostgreSQL project's apt signing key, taken from Debian's own signed
+# postgresql-common package. Fetched here so that package and its dependencies
+# stay out of the production image.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-common \
+    && cp /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc /pgdg.asc \
+    && rm -rf /var/lib/apt/lists/*
+
 # ---------------------------------------------------------------------------
 # Stage 2: Production runtime
 # ---------------------------------------------------------------------------
@@ -43,6 +51,22 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && gosu nobody true \
     && rclone version  # smoke-test gosu + rclone binaries
+
+# pg_dump and pg_restore for scripts/backup_database.py. The major version must be
+# the server's (postgres:16 in docker-compose.yml and enterprise/k8s), which is not
+# the one Debian ships: pg_dump refuses a newer server, and dumps from 17 or later
+# set transaction_timeout, which makes a restore into 16 report failure. Guarded by
+# tests/test_postgres_client_version.py.
+ARG PG_MAJOR=16
+COPY --from=builder /pgdg.asc /usr/share/keyrings/pgdg.asc
+RUN . /etc/os-release \
+    && echo "deb [signed-by=/usr/share/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends "postgresql-client-${PG_MAJOR}" \
+    && rm -rf /var/lib/apt/lists/* \
+    && pg_dump --version | grep -q " ${PG_MAJOR}\." \
+    && pg_restore --version | grep -q " ${PG_MAJOR}\."
 
 # The runtime never installs packages: dependencies arrive hash-verified from the
 # builder stage. The base image's own pip (25.0.1) carried four open CVEs, so it

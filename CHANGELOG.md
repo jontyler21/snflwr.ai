@@ -5,6 +5,14 @@ All notable changes to snflwr.ai will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **School backups now run and restore** — the Celery worker could not start (kombu 5.7 needs redis-py 6.1 or later, now 6.4.0), the API image had no `pg_dump`, and dumps were written inside the container and lost with it. The image now ships PostgreSQL 16 client tools, the version the server runs, and the Compose worker writes both databases to the `snflwr-backups` volume every day at 03:00 UTC.
+- **A failed backup reports failure** — half-written dumps are removed, every dump is read back before it counts, and any error, an unusable backup folder included, reaches the operator alert and heartbeat. Expired backups are kept while new ones fail.
+- **`restore` puts an Open WebUI dump back in its own database** instead of the snflwr database, and `verify` works for PostgreSQL dumps and no longer opens a metadata file by mistake.
+- **CI and the restore drill use PostgreSQL 16**, as production does. A second weekly job backs up and restores with the shipped image.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added
