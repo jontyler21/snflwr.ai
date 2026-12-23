@@ -34,8 +34,15 @@ def mock_db():
 def mock_email():
     """Mock email_service."""
     svc = MagicMock()
-    svc.send_email.return_value = True
+    svc.send_email.return_value = (True, None)
     return svc
+
+
+def _days_ago(iso_timestamp: str) -> int:
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(
+        iso_timestamp if "T" in iso_timestamp else f"{iso_timestamp}T00:00:00+00:00"
+    )
+    return age.days
 
 
 # ---------------------------------------------------------------------------
@@ -54,17 +61,17 @@ class TestCleanupOldMessages:
         assert result == 42
         sql = mock_db.execute_write.call_args[0][0]
         assert "DELETE FROM messages" in sql
-        assert "180" in sql
+        (cutoff,) = mock_db.execute_write.call_args[0][1]
+        assert _days_ago(cutoff) == 180
 
     @patch("tasks.background_tasks.db_manager")
-    def test_returns_zero_on_db_error(self, mock_db):
+    def test_db_error_fails_the_task(self, mock_db):
         import sqlite3
         from tasks.background_tasks import cleanup_old_messages
         mock_db.execute_write.side_effect = sqlite3.OperationalError("disk I/O")
 
-        result = cleanup_old_messages()
-
-        assert result == 0
+        with pytest.raises(sqlite3.OperationalError):
+            cleanup_old_messages()
 
 
 class TestCleanupOldSessions:
@@ -80,17 +87,18 @@ class TestCleanupOldSessions:
         sql = mock_db.execute_write.call_args[0][0]
         assert "DELETE FROM auth_tokens" in sql
         assert "expires_at" in sql
-        assert "is_valid = 0" in sql
+        assert "is_valid = FALSE" in sql
+        (cutoff,) = mock_db.execute_write.call_args[0][1]
+        assert _days_ago(cutoff) == 0
 
     @patch("tasks.background_tasks.db_manager")
-    def test_returns_zero_on_db_error(self, mock_db):
+    def test_db_error_fails_the_task(self, mock_db):
         import sqlite3
         from tasks.background_tasks import cleanup_old_sessions
         mock_db.execute_write.side_effect = sqlite3.OperationalError("locked")
 
-        result = cleanup_old_sessions()
-
-        assert result == 0
+        with pytest.raises(sqlite3.OperationalError):
+            cleanup_old_sessions()
 
 
 class TestCleanupOldIncidents:
@@ -106,23 +114,23 @@ class TestCleanupOldIncidents:
         assert result == 7
         sql = mock_db.execute_write.call_args[0][0]
         assert "DELETE FROM safety_incidents" in sql
-        assert "resolved = 1" in sql
-        assert "90" in sql
+        assert "resolved = TRUE" in sql
+        (cutoff,) = mock_db.execute_write.call_args[0][1]
+        assert _days_ago(cutoff) == 90
 
     @patch("tasks.background_tasks.db_manager")
-    def test_returns_zero_on_db_error(self, mock_db):
+    def test_db_error_fails_the_task(self, mock_db):
         import sqlite3
         from tasks.background_tasks import cleanup_old_incidents
         mock_db.execute_write.side_effect = sqlite3.OperationalError("err")
 
-        result = cleanup_old_incidents()
-
-        assert result == 0
+        with pytest.raises(sqlite3.OperationalError):
+            cleanup_old_incidents()
 
 
 class TestCleanupAuditLogs:
 
-    @patch("storage.database.db_manager")
+    @patch("tasks.background_tasks.db_manager")
     def test_uses_configured_retention_days(self, mock_db):
         from tasks.background_tasks import cleanup_audit_logs
         mock_db.execute_write.return_value = 100
@@ -131,12 +139,13 @@ class TestCleanupAuditLogs:
 
         sql = mock_db.execute_write.call_args[0][0]
         assert "DELETE FROM audit_log" in sql
-        assert "365" in sql  # default retention
+        (cutoff,) = mock_db.execute_write.call_args[0][1]
+        assert _days_ago(cutoff) == 365
 
 
 class TestCleanupEndedSessions:
 
-    @patch("storage.database.db_manager")
+    @patch("tasks.background_tasks.db_manager")
     def test_only_deletes_ended_sessions(self, mock_db):
         from tasks.background_tasks import cleanup_ended_sessions
         mock_db.execute_write.return_value = 20
@@ -146,12 +155,13 @@ class TestCleanupEndedSessions:
         sql = mock_db.execute_write.call_args[0][0]
         assert "DELETE FROM sessions" in sql
         assert "ended_at IS NOT NULL" in sql
-        assert "180" in sql
+        (cutoff,) = mock_db.execute_write.call_args[0][1]
+        assert _days_ago(cutoff) == 180
 
 
 class TestCleanupAnalytics:
 
-    @patch("storage.database.db_manager")
+    @patch("tasks.background_tasks.db_manager")
     def test_uses_730_day_retention(self, mock_db):
         from tasks.background_tasks import cleanup_analytics
         mock_db.execute_write.return_value = 5
@@ -160,14 +170,16 @@ class TestCleanupAnalytics:
 
         sql = mock_db.execute_write.call_args[0][0]
         assert "DELETE FROM learning_analytics" in sql
-        assert "730" in sql
+        (cutoff,) = mock_db.execute_write.call_args[0][1]
+        assert _days_ago(cutoff) == 730
 
 
 class TestVacuumDatabase:
 
-    @patch("storage.database.db_manager")
+    @patch("tasks.background_tasks.db_manager")
     def test_sqlite_runs_vacuum(self, mock_db):
         from tasks.background_tasks import vacuum_database
+        mock_db.db_type = "sqlite"
         mock_db.execute_write.return_value = None
 
         result = vacuum_database()
@@ -178,10 +190,9 @@ class TestVacuumDatabase:
     def test_postgresql_skips_vacuum(self):
         """PostgreSQL uses autovacuum — VACUUM should be skipped."""
         from tasks.background_tasks import vacuum_database
-        with patch("storage.database.db_manager") as mock_db:
-            with patch("config.system_config") as mock_cfg:
-                mock_cfg.DB_TYPE = "postgresql"
-                result = vacuum_database()
+        with patch("tasks.background_tasks.db_manager") as mock_db:
+            mock_db.db_type = "postgresql"
+            result = vacuum_database()
 
         assert result is True
         mock_db.execute_write.assert_not_called()
@@ -261,7 +272,7 @@ class TestSendEmail:
     @patch("tasks.background_tasks.email_service")
     def test_successful_send(self, mock_svc):
         from tasks.background_tasks import send_email
-        mock_svc.send_email.return_value = True
+        mock_svc.send_email.return_value = (True, None)
 
         result = send_email("parent@test.com", "Subject", "<p>Hello</p>")
 
@@ -275,12 +286,30 @@ class TestSendEmail:
 
     @patch("tasks.background_tasks.email_service")
     def test_failure_triggers_retry(self, mock_svc):
-        from tasks.background_tasks import send_email
-        mock_svc.send_email.return_value = False
+        from tasks.background_tasks import EmailDeliveryError, send_email
+        mock_svc.send_email.return_value = (False, "mailbox unavailable")
 
-        # Celery's self.retry raises Retry exception
-        with pytest.raises(Exception):
+        # Outside a worker, self.retry() re-raises the cause
+        with pytest.raises(EmailDeliveryError, match="mailbox unavailable"):
             send_email("parent@test.com", "Subject", "<p>Hi</p>")
+
+    @patch("tasks.background_tasks.email_service")
+    def test_every_attempt_failing_fails_the_task(self, mock_svc):
+        from tasks.background_tasks import send_email
+        mock_svc.send_email.return_value = (False, "mailbox unavailable")
+
+        result = send_email.apply(args=("parent@test.com", "Subject", "<p>Hi</p>"))
+
+        assert result.failed()
+        assert mock_svc.send_email.call_count == 4  # first attempt + 3 retries
+
+    @patch("tasks.background_tasks.email_service")
+    def test_smtp_disabled_is_not_retried(self, mock_svc):
+        from tasks.background_tasks import send_email
+        mock_svc.enabled = False
+
+        assert send_email("parent@test.com", "Subject", "<p>Hi</p>") is False
+        mock_svc.send_email.assert_not_called()
 
 
 class TestSendSafetyAlert:
@@ -320,6 +349,7 @@ class TestSendSafetyAlert:
 
 class TestSendDailyDigests:
 
+    @patch("tasks.background_tasks.email_service", MagicMock(enabled=True))
     @patch("tasks.background_tasks.send_email")
     @patch("tasks.background_tasks.get_email_crypto")
     @patch("tasks.background_tasks.db_manager")
@@ -392,14 +422,13 @@ class TestExportUserData:
         assert data["profiles"][0]["profile"]["name"] == "Child1"
 
     @patch("tasks.background_tasks.db_manager")
-    def test_returns_none_on_db_error(self, mock_db):
+    def test_db_error_fails_the_task(self, mock_db):
         import sqlite3
         from tasks.background_tasks import export_user_data
         mock_db.execute_read.side_effect = sqlite3.OperationalError("err")
 
-        result = export_user_data("u1")
-
-        assert result is None
+        with pytest.raises(sqlite3.OperationalError):
+            export_user_data("u1")
 
 
 class TestDeleteUserData:
@@ -437,50 +466,8 @@ class TestDeleteUserData:
         assert result is False
         mock_db.execute_write.assert_not_called()
 
-    @patch("tasks.background_tasks.db_manager")
-    def test_after_grace_period_deletes_everything(self, mock_db):
-        """After grace period, all user data should be permanently deleted."""
-        from tasks.background_tasks import delete_user_data
-
-        # Requested 31 days ago, grace period is 30 days
-        requested_at = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
-        mock_db.execute_read.side_effect = [
-            # First: deletion request check
-            [{"deletion_requested_at": requested_at}],
-            # Second: child profiles
-            [{"profile_id": "p1"}, {"profile_id": "p2"}],
-        ]
-
-        result = delete_user_data("u1", grace_period_days=30)
-
-        assert result is True
-        # Should delete: messages, sessions, incidents (per profile), profiles, tokens, account
-        write_calls = [c[0][0] for c in mock_db.execute_write.call_args_list]
-        assert any("DELETE FROM messages" in s for s in write_calls)
-        assert any("DELETE FROM sessions" in s for s in write_calls)
-        assert any("DELETE FROM safety_incidents" in s for s in write_calls)
-        assert any("DELETE FROM child_profiles" in s for s in write_calls)
-        assert any("DELETE FROM auth_tokens" in s for s in write_calls)
-        assert any("DELETE FROM accounts" in s for s in write_calls)
-
-    @patch("tasks.background_tasks.db_manager")
-    def test_cascade_deletes_all_profiles(self, mock_db):
-        """Deletion should cascade through ALL child profiles."""
-        from tasks.background_tasks import delete_user_data
-
-        requested_at = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()
-        mock_db.execute_read.side_effect = [
-            [{"deletion_requested_at": requested_at}],
-            [{"profile_id": "p1"}, {"profile_id": "p2"}, {"profile_id": "p3"}],
-        ]
-
-        result = delete_user_data("u1", grace_period_days=30)
-
-        assert result is True
-        # Messages, sessions, incidents deleted once per profile
-        msg_deletes = [c for c in mock_db.execute_write.call_args_list
-                       if "DELETE FROM messages" in c[0][0]]
-        assert len(msg_deletes) == 3  # one per profile
+    # Deletion after the grace period runs in one transaction and is covered on
+    # real databases in tests/test_scheduled_jobs_databases.py.
 
     @patch("tasks.background_tasks.db_manager")
     def test_nonexistent_user_returns_false(self, mock_db):
@@ -492,14 +479,13 @@ class TestDeleteUserData:
         assert result is False
 
     @patch("tasks.background_tasks.db_manager")
-    def test_db_error_returns_false(self, mock_db):
+    def test_db_error_fails_the_task(self, mock_db):
         import sqlite3
         from tasks.background_tasks import delete_user_data
         mock_db.execute_read.side_effect = sqlite3.OperationalError("err")
 
-        result = delete_user_data("u1")
-
-        assert result is False
+        with pytest.raises(sqlite3.OperationalError):
+            delete_user_data("u1")
 
 
 # ---------------------------------------------------------------------------
@@ -523,3 +509,75 @@ class TestSendBatchEmails:
         assert result["success"] == 2
         assert result["failed"] == 0
         assert mock_send.apply_async.call_count == 2
+
+
+# ---------------------------------------------------------------------------
+# BROKER OUTAGE AND FAILURE ALERTS
+# ---------------------------------------------------------------------------
+
+class TestSafeDispatch:
+
+    def test_falls_back_when_the_broker_is_unreachable(self):
+        """Kombu wraps connection errors in its own class, not an OSError."""
+        from kombu.exceptions import OperationalError
+        from tasks.background_tasks import safe_dispatch
+
+        task = MagicMock(return_value="ran here")
+        task.delay.side_effect = OperationalError("no broker")
+
+        assert safe_dispatch(task, "a", fallback_sync=True) == "ran here"
+        assert safe_dispatch(task, "a") is None
+        task.assert_called_once_with("a")
+
+
+class TestFailureAlert:
+
+    SCHEDULED = "tasks.background_tasks.cleanup_old_messages"
+
+    @staticmethod
+    def _fail(task_name, eager=False):
+        from utils import celery_config
+
+        sender = MagicMock()
+        sender.name = task_name
+        sender.request.is_eager = eager
+        with patch.object(celery_config, "store_failed_task") as dead_letter, \
+             patch.object(celery_config.celery_app, "send_task") as send_task, \
+             patch.object(celery_config.system_config, "ADMIN_EMAIL", "op@test.com"), \
+             patch.dict(celery_config._failed_task_counts, clear=True):
+            celery_config.handle_task_failure(
+                sender=sender, task_id="t1",
+                exception=RuntimeError("Key (email)=(secret@test.com)"),
+                args=(), kwargs={},
+            )
+        return dead_letter, send_task
+
+    def test_scheduled_job_alerts_the_operator_on_first_failure(self):
+        import inspect
+        from tasks.background_tasks import send_email
+
+        _, send_task = self._fail(self.SCHEDULED)
+
+        send_task.assert_called_once()
+        assert send_task.call_args.args == (send_email.name,)
+        kwargs = send_task.call_args.kwargs["kwargs"]
+        inspect.signature(send_email.run).bind(**kwargs)  # the task accepts them
+        assert kwargs["to_email"] == "op@test.com"
+        assert self.SCHEDULED in kwargs["html_content"]
+        assert "secret@test.com" not in kwargs["html_content"]
+
+    def test_other_tasks_wait_for_the_threshold(self):
+        _, send_task = self._fail("tasks.background_tasks.generate_ai_batch")
+        send_task.assert_not_called()
+
+    def test_no_alert_email_about_failing_to_send_email(self):
+        from utils import celery_config
+
+        with patch.object(celery_config, "_ALERT_THRESHOLD", 1):
+            _, send_task = self._fail("tasks.background_tasks.send_email")
+        send_task.assert_not_called()
+
+    def test_broker_is_not_used_for_a_brokerless_run(self):
+        dead_letter, send_task = self._fail(self.SCHEDULED, eager=True)
+        dead_letter.delay.assert_not_called()
+        send_task.assert_not_called()

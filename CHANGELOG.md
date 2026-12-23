@@ -7,11 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+- **PostgreSQL installations: the first scheduled cleanup after this upgrade permanently deletes all data already past its retention period.** Earlier versions failed to delete it, so there may be a large backlog. Back up the database first, and check the periods in `SafetyConfig` (`config.py`): 180 days for conversation messages and ended sessions, 90 days for resolved safety incidents, 365 days for the audit log and 730 days for learning analytics.
+- Parents with email notifications enabled start receiving the daily safety digest once SMTP is configured. It never sent in earlier versions.
+
 ### Fixed
 - **School backups now run and restore** — the Celery worker could not start (kombu 5.7 needs redis-py 6.1 or later, now 6.4.0), the API image had no `pg_dump`, and dumps were written inside the container and lost with it. The image now ships PostgreSQL 16 client tools, the version the server runs, and the Compose worker writes both databases to the `snflwr-backups` volume every day at 03:00 UTC.
 - **A failed backup reports failure** — half-written dumps are removed, every dump is read back before it counts, and any error, an unusable backup folder included, reaches the operator alert and heartbeat. Expired backups are kept while new ones fail.
 - **`restore` puts an Open WebUI dump back in its own database** instead of the snflwr database, and `verify` works for PostgreSQL dumps and no longer opens a metadata file by mistake.
 - **CI and the restore drill use PostgreSQL 16**, as production does. A second weekly job backs up and restores with the shipped image.
+- **Scheduled data deletion on PostgreSQL** - the cleanup jobs used SQLite-only SQL, so expired data was kept, in some cases while the job reported success.
+- **Parent digests and queued emails** - both called an email method that did not exist. At home, where there is no Redis, the digest is now sent directly.
+- **Failed jobs are reported as failed** - a scheduled job that fails after its retries is recorded as failed and emails `ADMIN_EMAIL` when SMTP is configured.
+- **Transactions roll back on any error**, including SQLCipher errors, which previously left a transaction open.
+
+### Security
+- A failed background task no longer logs its arguments, which could include parents' email addresses and children's names.
 
 ## [1.1.0] - 2026-12-20
 

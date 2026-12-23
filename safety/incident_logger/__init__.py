@@ -235,7 +235,7 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
             self.db.execute_write(
                 """
                 UPDATE safety_incidents
-                SET parent_notified = 1, parent_notified_at = ?
+                SET parent_notified = TRUE, parent_notified_at = ?
                 WHERE incident_id = ?
                 """,
                 (datetime.now(timezone.utc).isoformat(), incident_id),

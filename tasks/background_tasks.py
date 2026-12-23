@@ -12,6 +12,8 @@ import json
 
 import smtplib
 
+from kombu.exceptions import OperationalError as BrokerOperationalError
+
 from utils.celery_config import celery_app
 from utils.logger import get_logger, mask_email
 from storage.database import db_manager
@@ -19,7 +21,7 @@ from storage.db_adapters import DB_ERRORS
 import core.profile_manager.field_crypto as field_crypto
 from core.email_service import email_service
 from core.email_crypto import get_email_crypto
-from config import system_config
+from config import safety_config, system_config
 
 try:
     from redis.exceptions import RedisError
@@ -27,6 +29,15 @@ except ImportError:
     RedisError = OSError  # type: ignore[misc,assignment]
 
 logger = get_logger(__name__)
+
+# What .delay()/.apply_async() raise when the broker cannot be reached. Kombu
+# wraps the transport's error in its own OperationalError, which is neither an
+# OSError nor a RedisError, so it has to be named explicitly.
+BROKER_ERRORS = (ConnectionError, OSError, RedisError, BrokerOperationalError)
+
+
+class EmailDeliveryError(smtplib.SMTPException):
+    """An email was not accepted by the configured SMTP server."""
 
 
 # ============================================================================
@@ -54,7 +65,7 @@ def safe_dispatch(task, *args, fallback_sync=False, **kwargs):
     """
     try:
         return task.delay(*args, **kwargs)
-    except (ConnectionError, OSError, RedisError) as exc:
+    except BROKER_ERRORS as exc:
         task_name = getattr(task, 'name', str(task))
         if fallback_sync:
             logger.warning(
@@ -104,29 +115,33 @@ def send_email(
         text_content: Plain text content (optional)
 
     Returns:
-        True if sent successfully, False otherwise
+        True if sent successfully, False if email is not configured
+
+    Raises:
+        EmailDeliveryError: once every retry has failed, so the task is recorded
+            as failed instead of as a success that delivered nothing.
     """
-    try:
-        logger.info(f"Sending email to {mask_email(to_email)}: {subject}")
-
-        success = email_service.send_email(
-            to_email=to_email,
-            subject=subject,
-            html_content=html_content,
-            text_content=text_content
+    if not email_service.enabled:
+        # Retrying cannot fix missing configuration.
+        logger.warning(
+            f"Email to {mask_email(to_email)} not sent: SMTP is not enabled"
         )
+        return False
 
-        if success:
-            logger.info(f"Email sent successfully to {mask_email(to_email)}")
-            return True
-        else:
-            logger.warning(f"Email sending failed to {mask_email(to_email)}")
-            # Retry with exponential backoff
-            raise self.retry(countdown=2 ** self.request.retries)
+    success, error = email_service.send_email(
+        to_email=to_email,
+        subject=subject,
+        html_content=html_content,
+        text_content=text_content,
+    )
+    if success:
+        logger.info(f"Email sent successfully to {mask_email(to_email)}")
+        return True
 
-    except (smtplib.SMTPException, ConnectionError, OSError) as exc:
-        logger.exception(f"Error sending email to {mask_email(to_email)}: {exc}")
-        raise self.retry(exc=exc, countdown=2 ** self.request.retries)
+    logger.warning(f"Email sending failed to {mask_email(to_email)}: {error}")
+    raise self.retry(
+        exc=EmailDeliveryError(error), countdown=2 ** self.request.retries
+    )
 
 
 @celery_app.task(
@@ -229,7 +244,7 @@ def send_batch_emails(self, emails: List[Dict[str, str]]) -> Dict[str, int]:
 
     for email_data in emails:
         try:
-            success = send_email.apply_async(
+            send_email.apply_async(
                 args=[
                     email_data['to'],
                     email_data['subject'],
@@ -237,7 +252,7 @@ def send_batch_emails(self, emails: List[Dict[str, str]]) -> Dict[str, int]:
                 ]
             )
             success_count += 1
-        except (smtplib.SMTPException, ConnectionError, OSError, RedisError) as e:
+        except BROKER_ERRORS as e:
             logger.error(f"Failed to queue email to {mask_email(email_data['to'])}: {e}")
             failure_count += 1
 
@@ -245,131 +260,200 @@ def send_batch_emails(self, emails: List[Dict[str, str]]) -> Dict[str, int]:
     return {'success': success_count, 'failed': failure_count}
 
 
-@celery_app.task(name='tasks.background_tasks.send_daily_safety_digests')
-def send_daily_safety_digests() -> int:
+def _send_parent_digest(parent: Any, since: str, queue: bool) -> bool:
     """
-    Send daily safety digest emails to parents with pending incidents
-    Runs daily via Celery Beat
+    Email one parent their children's unresolved minor incidents since ``since``.
+
+    Args:
+        parent: Row with ``parent_id`` and ``encrypted_email``
+        since: ISO-8601 UTC lower bound on the incident timestamp
+        queue: True to hand the email to the Celery email queue, False to send
+            it now (the home deploy has no broker or worker)
 
     Returns:
-        Number of digests sent
+        True if a digest was sent or queued, False if there was nothing to send
     """
-    try:
-        logger.info("Starting daily safety digest job")
+    incidents = db_manager.execute_read(
+        """
+        SELECT si.incident_type, si.timestamp,
+               cp.name AS child_name, cp.encrypted_name AS encrypted_name
+        FROM safety_incidents si
+        JOIN child_profiles cp ON si.profile_id = cp.profile_id
+        WHERE cp.parent_id = ?
+          AND si.resolved = FALSE
+          AND si.timestamp >= ?
+          AND si.severity = 'minor'
+        ORDER BY si.timestamp DESC
+        """,
+        (parent['parent_id'], since),
+    )
+    if not incidents:
+        return False
 
-        # Get all parents with unresolved incidents from last 24 hours
-        query = """
-            SELECT DISTINCT u.encrypted_email, u.parent_id
-            FROM accounts u
-            JOIN child_profiles cp ON cp.parent_id = u.parent_id
-            JOIN safety_incidents si ON si.profile_id = cp.profile_id
-            WHERE si.resolved = 0
-              AND si.timestamp >= datetime('now', '-1 day')
-              AND si.severity = 'minor'
+    parent_email = get_email_crypto().decrypt_email(parent['encrypted_email'])
+
+    incidents_html = ""
+    for incident in incidents:
+        # The plaintext name column only holds a placeholder.
+        child_name = field_crypto.decrypt_name(
+            field_crypto.col(incident, 'encrypted_name'), incident['child_name']
+        ) or "Your child"
+        safe_child = html_escape(child_name)
+        safe_type = html_escape(str(incident['incident_type']))
+        safe_time = html_escape(str(incident['timestamp']))
+        incidents_html += f"""
+        <div style="background: #f8f9fa; padding: 10px; margin: 10px 0; border-left: 3px solid #fdcb6e;">
+            <strong>{safe_child}</strong> - {safe_type}<br>
+            <small>{safe_time}</small>
+        </div>
         """
 
-        parents = db_manager.execute_read(query)
-        digest_count = 0
+    subject = f"Daily Safety Digest - {len(incidents)} incidents"
+    html_content = f"""
+    <html>
+    <body style="font-family: Arial, sans-serif;">
+        <h2>Daily Safety Digest</h2>
+        <p>You have {len(incidents)} minor safety incident(s) from the last 24 hours:</p>
+        {incidents_html}
+        <p><a href="{system_config.BASE_URL}/dashboard/safety">Review all incidents</a></p>
+    </body>
+    </html>
+    """
 
-        email_crypto = get_email_crypto()
+    if queue:
+        send_email.delay(parent_email, subject, html_content)
+        return True
 
-        for parent in parents:
-            parent_email = email_crypto.decrypt_email(parent['encrypted_email'])
-            parent_id = parent['parent_id']
+    success, error = email_service.send_email(
+        to_email=parent_email, subject=subject, html_content=html_content
+    )
+    if not success:
+        raise EmailDeliveryError(error)
+    return True
 
-            # Get all incidents for this parent's children
-            incidents_query = """
-                SELECT si.*, cp.name as child_name
-                FROM safety_incidents si
-                JOIN child_profiles cp ON si.profile_id = cp.profile_id
-                WHERE cp.parent_id = ?
-                  AND si.resolved = 0
-                  AND si.timestamp >= datetime('now', '-1 day')
-                  AND si.severity = 'minor'
-                ORDER BY si.timestamp DESC
-            """
 
-            incidents = db_manager.execute_read(incidents_query, (parent_id,))
+@celery_app.task(name='tasks.background_tasks.send_daily_safety_digests', bind=True)
+def send_daily_safety_digests(self) -> int:
+    """
+    Send daily safety digest emails to parents with pending incidents
+    Runs daily via Celery Beat, or via scripts/run_maintenance.py on deployments
+    without a broker, where each email is sent directly instead of being queued.
 
-            if incidents:
-                # Build digest email
-                subject = f"Daily Safety Digest - {len(incidents)} incidents"
+    One parent's failure does not stop the others. The task is deliberately not
+    retried as a whole, because that would email the parents already reached again.
 
-                incidents_html = ""
-                for incident in incidents:
-                    safe_child = html_escape(str(incident['child_name']))
-                    safe_type = html_escape(str(incident['incident_type']))
-                    safe_time = html_escape(str(incident['timestamp']))
-                    incidents_html += f"""
-                    <div style="background: #f8f9fa; padding: 10px; margin: 10px 0; border-left: 3px solid #fdcb6e;">
-                        <strong>{safe_child}</strong> - {safe_type}<br>
-                        <small>{safe_time}</small>
-                    </div>
-                    """
+    Returns:
+        Number of digests sent (or queued)
 
-                html_content = f"""
-                <html>
-                <body style="font-family: Arial, sans-serif;">
-                    <h2>Daily Safety Digest</h2>
-                    <p>You have {len(incidents)} minor safety incident(s) from the last 24 hours:</p>
-                    {incidents_html}
-                    <p><a href="{system_config.BASE_URL}/dashboard/safety">Review all incidents</a></p>
-                </body>
-                </html>
-                """
-
-                send_email.delay(parent_email, subject, html_content)
-                digest_count += 1
-
-        logger.info(f"Sent {digest_count} daily safety digests")
-        return digest_count
-
-    except (DB_ERRORS + (smtplib.SMTPException, ConnectionError, OSError)) as e:
-        logger.exception(f"Error sending daily digests: {e}")
+    Raises:
+        RuntimeError: if any parent's digest could not be sent or queued
+    """
+    if not email_service.enabled:
+        logger.warning("Daily safety digests not sent: SMTP is not enabled")
         return 0
+
+    logger.info("Starting daily safety digest job")
+    since = _utc_cutoff(days=1)
+
+    parents = db_manager.execute_read(
+        """
+        SELECT DISTINCT u.parent_id, u.encrypted_email
+        FROM accounts u
+        JOIN child_profiles cp ON cp.parent_id = u.parent_id
+        JOIN safety_incidents si ON si.profile_id = cp.profile_id
+        WHERE si.resolved = FALSE
+          AND si.timestamp >= ?
+          AND si.severity = 'minor'
+          AND u.encrypted_email IS NOT NULL
+          AND COALESCE(u.email_notifications_enabled, TRUE) = TRUE
+        """,
+        (since,),
+    )
+
+    # Task.apply() runs without a broker, so there is no queue to hand off to.
+    queue = not self.request.is_eager
+    sent = 0
+    failed = 0
+    for parent in parents:
+        try:
+            if _send_parent_digest(parent, since, queue):
+                sent += 1
+        except Exception as e:  # one parent must not cost the others their digest
+            failed += 1
+            logger.error(
+                f"Daily digest failed for parent {parent['parent_id']}: "
+                f"{type(e).__name__}: {e}"
+            )
+
+    logger.info(f"Sent {sent} daily safety digests")
+    if failed:
+        raise RuntimeError(f"{failed} of {len(parents)} daily safety digests failed")
+    return sent
 
 
 # ============================================================================
 # MAINTENANCE TASKS
 # ============================================================================
 
-@celery_app.task(name='tasks.background_tasks.cleanup_old_messages')
-def cleanup_old_messages() -> int:
+def _utc_cutoff(days: int) -> str:
     """
-    Delete conversation messages older than retention period (180 days)
+    ISO-8601 UTC timestamp ``days`` ago.
+
+    Timestamps are stored as ISO-8601 UTC text on both databases, so comparing
+    against a value in the same format, passed as a parameter, is correct on
+    both. SQL date functions are not portable between SQLite and PostgreSQL.
+    """
+    if days < 0:
+        # A negative period would put the cutoff in the future and delete everything.
+        raise ValueError(f"Retention period must not be negative: {days}")
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+
+def _purge(task, description: str, query: str, params: tuple) -> int:
+    """
+    Run one retention DELETE for a bound task.
+
+    A database error retries the task and, once retries are exhausted, fails it.
+    It is never reported as "0 records deleted": data kept past its retention
+    period has to be visible.
+    """
+    try:
+        count = max(db_manager.execute_write(query, params) or 0, 0)
+    except Exception as e:
+        logger.exception(f"Error cleaning up {description}: {e}")
+        raise task.retry(exc=e, countdown=300)
+
+    logger.info(f"Deleted {count} {description}")
+    return count
+
+
+@celery_app.task(
+    name='tasks.background_tasks.cleanup_old_messages',
+    bind=True,
+    max_retries=2
+)
+def cleanup_old_messages(self) -> int:
+    """
+    Delete conversation messages older than retention period (default 180 days)
     Runs every 6 hours via Celery Beat
 
     Returns:
         Number of messages deleted
     """
-    try:
-        retention_days = 180
-        logger.info(f"Cleaning up messages older than {retention_days} days")
-
-        # Use parameterized query - SQLite requires string concatenation for datetime modifiers
-        # Validate retention_days is an integer to prevent injection
-        if not isinstance(retention_days, int) or retention_days < 0:
-            logger.error(f"Invalid retention_days value: {retention_days}")
-            return 0
-
-        delete_query = f"""
-            DELETE FROM messages
-            WHERE timestamp < datetime('now', '-{int(retention_days)} days')
-        """
-
-        result = db_manager.execute_write(delete_query)
-        count = result if result else 0
-
-        logger.info(f"Deleted {count} old messages")
-        return count
-
-    except DB_ERRORS as e:
-        logger.exception(f"Error cleaning up old messages: {e}")
-        return 0
+    return _purge(
+        self,
+        "old messages",
+        "DELETE FROM messages WHERE timestamp < ?",
+        (_utc_cutoff(safety_config.CONVERSATION_RETENTION_DAYS),),
+    )
 
 
-@celery_app.task(name='tasks.background_tasks.cleanup_old_sessions')
-def cleanup_old_sessions() -> int:
+@celery_app.task(
+    name='tasks.background_tasks.cleanup_old_sessions',
+    bind=True,
+    max_retries=2
+)
+def cleanup_old_sessions(self) -> int:
     """
     Delete expired auth sessions
     Runs every 12 hours via Celery Beat
@@ -377,59 +461,33 @@ def cleanup_old_sessions() -> int:
     Returns:
         Number of sessions deleted
     """
-    try:
-        logger.info("Cleaning up expired auth sessions")
-
-        delete_query = """
-            DELETE FROM auth_tokens
-            WHERE expires_at < datetime('now')
-              OR is_valid = 0
-        """
-
-        result = db_manager.execute_write(delete_query)
-        count = result if result else 0
-
-        logger.info(f"Deleted {count} expired sessions")
-        return count
-
-    except DB_ERRORS as e:
-        logger.exception(f"Error cleaning up sessions: {e}")
-        return 0
+    return _purge(
+        self,
+        "expired auth sessions",
+        "DELETE FROM auth_tokens WHERE expires_at < ? OR is_valid = FALSE",
+        (_utc_cutoff(days=0),),
+    )
 
 
-@celery_app.task(name='tasks.background_tasks.cleanup_old_incidents')
-def cleanup_old_incidents() -> int:
+@celery_app.task(
+    name='tasks.background_tasks.cleanup_old_incidents',
+    bind=True,
+    max_retries=2
+)
+def cleanup_old_incidents(self) -> int:
     """
-    Delete resolved safety incidents older than 90 days
+    Delete resolved safety incidents older than retention period (default 90 days)
     Runs daily via Celery Beat
 
     Returns:
         Number of incidents deleted
     """
-    try:
-        retention_days = 90
-        logger.info(f"Cleaning up resolved incidents older than {retention_days} days")
-
-        # Validate retention_days is an integer to prevent injection
-        if not isinstance(retention_days, int) or retention_days < 0:
-            logger.error(f"Invalid retention_days value: {retention_days}")
-            return 0
-
-        delete_query = f"""
-            DELETE FROM safety_incidents
-            WHERE resolved = 1
-              AND timestamp < datetime('now', '-{int(retention_days)} days')
-        """
-
-        result = db_manager.execute_write(delete_query)
-        count = result if result else 0
-
-        logger.info(f"Deleted {count} old incidents")
-        return count
-
-    except DB_ERRORS as e:
-        logger.exception(f"Error cleaning up incidents: {e}")
-        return 0
+    return _purge(
+        self,
+        "old resolved incidents",
+        "DELETE FROM safety_incidents WHERE resolved = TRUE AND timestamp < ?",
+        (_utc_cutoff(safety_config.SAFETY_LOG_RETENTION_DAYS),),
+    )
 
 
 @celery_app.task(
@@ -445,27 +503,12 @@ def cleanup_audit_logs(self) -> int:
     Returns:
         Number of audit log records deleted
     """
-    try:
-        from config import safety_config as _safety_config
-        from storage.database import db_manager as _db
-
-        retention_days = getattr(_safety_config, 'AUDIT_LOG_RETENTION_DAYS', 365)
-        logger.info(f"Cleaning up audit logs older than {retention_days} days")
-
-        delete_query = f"""
-            DELETE FROM audit_log
-            WHERE timestamp < datetime('now', '-{int(retention_days)} days')
-        """
-
-        result = _db.execute_write(delete_query)
-        count = result if result else 0
-
-        logger.info(f"Deleted {count} old audit log records")
-        return count
-
-    except Exception as e:
-        logger.exception(f"Error cleaning up audit logs: {e}")
-        raise self.retry(exc=e, countdown=300)
+    return _purge(
+        self,
+        "old audit log records",
+        "DELETE FROM audit_log WHERE timestamp < ?",
+        (_utc_cutoff(safety_config.AUDIT_LOG_RETENTION_DAYS),),
+    )
 
 
 @celery_app.task(
@@ -482,28 +525,12 @@ def cleanup_ended_sessions(self) -> int:
     Returns:
         Number of ended sessions deleted
     """
-    try:
-        from config import safety_config as _safety_config
-        from storage.database import db_manager as _db
-
-        retention_days = getattr(_safety_config, 'SESSION_RETENTION_DAYS', 180)
-        logger.info(f"Cleaning up ended sessions older than {retention_days} days")
-
-        delete_query = f"""
-            DELETE FROM sessions
-            WHERE ended_at IS NOT NULL
-              AND ended_at < datetime('now', '-{int(retention_days)} days')
-        """
-
-        result = _db.execute_write(delete_query)
-        count = result if result else 0
-
-        logger.info(f"Deleted {count} old ended sessions")
-        return count
-
-    except Exception as e:
-        logger.exception(f"Error cleaning up ended sessions: {e}")
-        raise self.retry(exc=e, countdown=300)
+    return _purge(
+        self,
+        "old ended sessions",
+        "DELETE FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?",
+        (_utc_cutoff(safety_config.SESSION_RETENTION_DAYS),),
+    )
 
 
 @celery_app.task(
@@ -519,55 +546,43 @@ def cleanup_analytics(self) -> int:
     Returns:
         Number of analytics records deleted
     """
-    try:
-        from config import safety_config as _safety_config
-        from storage.database import db_manager as _db
-
-        retention_days = getattr(_safety_config, 'ANALYTICS_RETENTION_DAYS', 730)
-        logger.info(f"Cleaning up analytics older than {retention_days} days")
-
-        delete_query = f"""
-            DELETE FROM learning_analytics
-            WHERE date < date('now', '-{int(retention_days)} days')
-        """
-
-        result = _db.execute_write(delete_query)
-        count = result if result else 0
-
-        logger.info(f"Deleted {count} old analytics records")
-        return count
-
-    except Exception as e:
-        logger.exception(f"Error cleaning up analytics: {e}")
-        raise self.retry(exc=e, countdown=300)
+    # learning_analytics.date is a calendar date (YYYY-MM-DD), not a timestamp.
+    cutoff_date = _utc_cutoff(safety_config.ANALYTICS_RETENTION_DAYS)[:10]
+    return _purge(
+        self,
+        "old analytics records",
+        "DELETE FROM learning_analytics WHERE date < ?",
+        (cutoff_date,),
+    )
 
 
-@celery_app.task(name='tasks.background_tasks.vacuum_database')
-def vacuum_database() -> bool:
+@celery_app.task(
+    name='tasks.background_tasks.vacuum_database',
+    bind=True,
+    max_retries=2
+)
+def vacuum_database(self) -> bool:
     """
     Run VACUUM on SQLite to reclaim disk space after bulk deletions
     PostgreSQL handles autovacuum automatically
     Runs weekly via Celery Beat
 
     Returns:
-        True if vacuum completed successfully
+        True if vacuum completed successfully or is not needed
     """
-    try:
-        from config import system_config as _system_config
-        from storage.database import db_manager as _db
-
-        if getattr(_system_config, 'DB_TYPE', 'sqlite') != 'sqlite':
-            logger.info("Skipping VACUUM - PostgreSQL handles autovacuum automatically")
-            return True
-
-        logger.info("Running VACUUM on SQLite database")
-        _db.execute_write("VACUUM")
-        logger.info("Database VACUUM completed successfully")
+    if db_manager.db_type != 'sqlite':
+        logger.info("Skipping VACUUM - PostgreSQL handles autovacuum automatically")
         return True
 
+    try:
+        logger.info("Running VACUUM on SQLite database")
+        db_manager.execute_write("VACUUM")
     except Exception as e:
         logger.exception(f"Error running database VACUUM: {e}")
-        return False
+        raise self.retry(exc=e, countdown=300)
+
+    logger.info("Database VACUUM completed successfully")
+    return True
 
 
 # The app-wide limits (4 min soft, 5 min hard) are shorter than a school-sized dump
@@ -665,7 +680,7 @@ def generate_ai_batch(self, requests: List[Dict[str, Any]]) -> List[Dict[str, An
     max_retries=1,
     name='tasks.background_tasks.export_user_data'
 )
-def export_user_data(self, user_id: str, export_format: str = 'json') -> Optional[str]:
+def export_user_data(self, user_id: str, export_format: str = 'json') -> str:
     """
     Export all user data (COPPA/GDPR compliance)
 
@@ -674,7 +689,7 @@ def export_user_data(self, user_id: str, export_format: str = 'json') -> Optiona
         export_format: Export format (json, csv)
 
     Returns:
-        Path to exported file, or None if failed
+        Path to exported file
     """
     try:
         logger.info(f"Exporting data for user {user_id}")
@@ -689,7 +704,7 @@ def export_user_data(self, user_id: str, export_format: str = 'json') -> Optiona
 
         # Get all messages for each profile
         all_data: Dict[str, Any] = {
-            'user': user[0] if user else None,
+            'user': dict(user[0]) if user else None,
             'profiles': []
         }
 
@@ -725,8 +740,8 @@ def export_user_data(self, user_id: str, export_format: str = 'json') -> Optiona
 
             all_data['profiles'].append({
                 'profile': profile_out,
-                'messages': messages,
-                'incidents': incidents
+                'messages': [dict(m) for m in messages],
+                'incidents': [dict(i) for i in incidents]
             })
 
         # Export to file
@@ -744,7 +759,7 @@ def export_user_data(self, user_id: str, export_format: str = 'json') -> Optiona
 
     except (DB_ERRORS + (OSError,)) as exc:
         logger.exception(f"Error exporting user data: {exc}")
-        return None
+        raise self.retry(exc=exc)
 
 
 @celery_app.task(
@@ -761,80 +776,70 @@ def delete_user_data(self, user_id: str, grace_period_days: int = 30) -> bool:
         grace_period_days: Grace period before permanent deletion
 
     Returns:
-        True if deleted successfully
+        True once the data is permanently deleted; False while it is not due
+        (the request was only just recorded, the grace period is still running,
+        or the user does not exist)
+
+    Raises:
+        The database error if deletion fails. Everything is deleted in one
+        transaction, so a failure leaves the account intact and retryable.
     """
-    try:
-        logger.warning(f"Deleting data for user {user_id} (grace period: {grace_period_days} days)")
+    logger.warning(f"Deleting data for user {user_id} (grace period: {grace_period_days} days)")
 
-        # Check if grace period has passed
-        deletion_request_query = """
-            SELECT deletion_requested_at FROM accounts WHERE parent_id = ?
-        """
-        result = db_manager.execute_read(deletion_request_query, (user_id,))
-
-        if not result:
-            logger.error(f"User {user_id} not found")
-            return False
-
-        deletion_requested = result[0].get('deletion_requested_at')
-        if not deletion_requested:
-            # Mark for deletion
-            mark_query = """
-                UPDATE accounts
-                SET deletion_requested_at = datetime('now')
-                WHERE parent_id = ?
-            """
-            db_manager.execute_write(mark_query, (user_id,))
-            logger.info(f"User {user_id} marked for deletion (grace period: {grace_period_days} days)")
-            return False
-
-        # Check if grace period passed
-        deletion_date = datetime.fromisoformat(deletion_requested)
-        if deletion_date.tzinfo is None:
-            deletion_date = deletion_date.replace(tzinfo=timezone.utc)
-        grace_end = deletion_date + timedelta(days=grace_period_days)
-
-        if datetime.now(timezone.utc) < grace_end:
-            logger.info(f"User {user_id} still in grace period (ends {grace_end})")
-            return False
-
-        # Grace period passed - permanently delete
-        # Delete in order (foreign key constraints)
-
-        # Get child profiles
-        profiles_query = "SELECT profile_id FROM child_profiles WHERE parent_id = ?"
-        profiles = db_manager.execute_read(profiles_query, (user_id,))
-
-        for profile in profiles:
-            profile_id = profile['profile_id']
-
-            # Delete messages
-            db_manager.execute_write(
-                "DELETE FROM messages WHERE conversation_id IN (SELECT conversation_id FROM conversations WHERE profile_id = ?)",
-                (profile_id,)
-            )
-
-            # Delete sessions
-            db_manager.execute_write("DELETE FROM sessions WHERE profile_id = ?", (profile_id,))
-
-            # Delete incidents
-            db_manager.execute_write("DELETE FROM safety_incidents WHERE profile_id = ?", (profile_id,))
-
-        # Delete profiles
-        db_manager.execute_write("DELETE FROM child_profiles WHERE parent_id = ?", (user_id,))
-
-        # Delete user auth tokens
-        db_manager.execute_write("DELETE FROM auth_tokens WHERE parent_id = ?", (user_id,))
-
-        # Delete user
-        db_manager.execute_write("DELETE FROM accounts WHERE parent_id = ?", (user_id,))
-
-        logger.warning(f"User {user_id} permanently deleted")
-        return True
-
-    except DB_ERRORS as exc:
-        logger.exception(f"Error deleting user data: {exc}")
+    rows = db_manager.execute_read(
+        "SELECT deletion_requested_at FROM accounts WHERE parent_id = ?", (user_id,)
+    )
+    if not rows:
+        logger.error(f"User {user_id} not found")
         return False
+
+    deletion_requested = rows[0]['deletion_requested_at']
+    if not deletion_requested:
+        db_manager.execute_write(
+            "UPDATE accounts SET deletion_requested_at = ? WHERE parent_id = ?",
+            (datetime.now(timezone.utc).isoformat(), user_id),
+        )
+        logger.info(f"User {user_id} marked for deletion (grace period: {grace_period_days} days)")
+        return False
+
+    # Check if grace period passed
+    deletion_date = datetime.fromisoformat(deletion_requested)
+    if deletion_date.tzinfo is None:
+        deletion_date = deletion_date.replace(tzinfo=timezone.utc)
+    grace_end = deletion_date + timedelta(days=grace_period_days)
+
+    if datetime.now(timezone.utc) < grace_end:
+        logger.info(f"User {user_id} still in grace period (ends {grace_end})")
+        return False
+
+    # Grace period passed - permanently delete, children before parents. Rows in
+    # the remaining per-child tables go with their profile (ON DELETE CASCADE).
+    ph = db_manager.adapter.get_placeholder()
+    children = f"(SELECT profile_id FROM child_profiles WHERE parent_id = {ph})"
+    statements = (
+        f"DELETE FROM messages WHERE conversation_id IN "
+        f"(SELECT conversation_id FROM conversations WHERE profile_id IN {children})",
+        f"DELETE FROM conversations WHERE profile_id IN {children}",
+        f"DELETE FROM safety_incidents WHERE profile_id IN {children}",
+        # sessions reference both with ON DELETE SET NULL, which would leave
+        # anonymous rows behind.
+        f"DELETE FROM sessions WHERE profile_id IN {children}",
+        f"DELETE FROM sessions WHERE parent_id = {ph}",
+        f"DELETE FROM child_profiles WHERE parent_id = {ph}",
+        f"DELETE FROM auth_tokens WHERE parent_id = {ph}",
+        f"DELETE FROM accounts WHERE parent_id = {ph}",
+    )
+    try:
+        with db_manager.transaction() as conn:
+            cursor = conn.cursor()
+            for statement in statements:
+                cursor.execute(statement, (user_id,))
+    except Exception as exc:
+        logger.exception(f"Error deleting user data: {exc}")
+        raise
+
+    logger.warning(f"User {user_id} permanently deleted")
+    return True
 
 
 # Export public interface
@@ -851,6 +856,7 @@ __all__ = [
     'cleanup_ended_sessions',
     'cleanup_analytics',
     'vacuum_database',
+    'backup_database',
     'generate_ai_batch',
     'export_user_data',
     'delete_user_data'
