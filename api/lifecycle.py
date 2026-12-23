@@ -17,7 +17,6 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException, Request
 
 from config import system_config
-from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger
 from utils.rate_limiter import RateLimiter
 
