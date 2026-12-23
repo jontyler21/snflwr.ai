@@ -17,7 +17,8 @@ spec:
         app: snflwr-api
     spec:
       automountServiceAccountToken: false
-      # Long enough to finish an answer that a child is waiting for.
+      # Longer than the preStop delay, API_SHUTDOWN_TIMEOUT_SECONDS and 10 seconds of
+      # cleanup together, so that an answer a child is waiting for is finished.
       terminationGracePeriodSeconds: 120
       securityContext:
         runAsNonRoot: true
@@ -33,27 +34,53 @@ spec:
         labelSelector:
           matchLabels:
             app: snflwr-api
-      containers:
-      - name: snflwr-api
+      initContainers:
+      # The app decides once, while it starts, whether sessions and rate limits are
+      # shared through Redis. A pod that started first would keep them to itself.
+      - name: wait-for-services
         image: ghcr.io/jontyler21/snflwr.ai-api
-        securityContext:
+        command: ["python", "-m", "utils.wait_for_services"]
+        securityContext: &container-security
           allowPrivilegeEscalation: false
           capabilities:
             drop: ["ALL"]
           readOnlyRootFilesystem: true
-        ports:
-        - containerPort: 8000
-        envFrom:
+        envFrom: &settings
         - configMapRef:
             name: snflwr-config
         - secretRef:
             name: snflwr-secrets
-        env:
+        env: &database-password
         - name: POSTGRES_PASSWORD
           valueFrom:
             secretKeyRef:
               name: snflwr-pg-app
               key: password
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "50m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        volumeMounts: &volumes
+        - name: master-key
+          mountPath: /etc/snflwr/keys
+          readOnly: true
+        - name: data
+          mountPath: /app/data
+        - name: logs
+          mountPath: /app/logs
+        - name: tmp
+          mountPath: /tmp
+      containers:
+      - name: snflwr-api
+        image: ghcr.io/jontyler21/snflwr.ai-api
+        securityContext: *container-security
+        ports:
+        - containerPort: 8000
+        envFrom: *settings
+        env: *database-password
         resources:
           requests:
             memory: "768Mi"
@@ -89,16 +116,7 @@ spec:
           preStop:
             exec:
               command: ["sleep", "5"]
-        volumeMounts:
-        - name: master-key
-          mountPath: /etc/snflwr/keys
-          readOnly: true
-        - name: data
-          mountPath: /app/data
-        - name: logs
-          mountPath: /app/logs
-        - name: tmp
-          mountPath: /tmp
+        volumeMounts: *volumes
       volumes:
       - name: master-key
         secret:

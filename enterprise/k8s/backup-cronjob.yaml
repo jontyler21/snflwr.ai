@@ -51,6 +51,11 @@ spec:
             env:
             - name: BACKUP_ENABLED   # off for the workers, see configmap.yaml
               value: "true"
+            # Do not look for a passphrase to save a locked copy of the master key
+            # with. The installer keeps the key itself outside the cluster, and a
+            # passphrase would have to be kept there in the same way.
+            - name: KEY_BACKUP_ENABLED
+              value: "false"
             - name: BACKUP_PATH
               value: "/app/data/backups"
             - name: POSTGRES_PASSWORD

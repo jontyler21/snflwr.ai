@@ -23,6 +23,9 @@ data:
   API_HOST: "0.0.0.0"
   API_PORT: "8000"
   API_WORKERS: "2"
+  # How long a stopping pod may take to finish the answers it is giving. The pod's
+  # terminationGracePeriodSeconds has to be longer.
+  API_SHUTDOWN_TIMEOUT_SECONDS: "90"
   CSRF_COOKIE_SECURE: "true"
   # The administrator comes from the Secret open-webui-admin. With the setup wizard
   # on, the first visitor to the public address could become one instead.

@@ -216,6 +216,13 @@ def test_app_pods_can_write_where_the_app_writes(name):
     assert {"/app/data", "/tmp", _config()["LOG_PATH"]} <= writable
 
 
+@pytest.mark.parametrize("name", ["snflwr-api", "celery-worker", "celery-beat"])
+def test_app_pods_wait_for_the_database_and_redis(name):
+    # Started before Redis, the app keeps sessions to itself until it restarts.
+    (wait,) = _app_pods()[name]["spec"]["initContainers"]
+    assert wait["command"] == ["python", "-m", "utils.wait_for_services"]
+
+
 def test_no_pod_gets_credentials_for_the_cluster():
     for name, template in _pods().items():
         assert template["spec"].get("automountServiceAccountToken") is False, name
