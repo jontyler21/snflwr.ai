@@ -892,6 +892,9 @@ class TestEncryptedSearch:
             return original_write.return_value
 
         db.execute_write.side_effect = capture_write
+        db.execute_many.side_effect = lambda sql, rows: [
+            capture_write(sql, row) for row in rows
+        ]
 
         with patch.object(_cs_module, "safety_config") as mock_cfg:
             mock_cfg.ENCRYPT_CONVERSATIONS = True
