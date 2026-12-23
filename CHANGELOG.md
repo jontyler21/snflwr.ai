@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returning 404 from snflwr-api, and `/dashboard`, `/admin` and the pages linked
   from emails reach snflwr-api. Pages are no longer refused with 503 when a browser
   opens more than 10 requests at once, and the safety-monitoring WebSocket connects.
+  nginx also starts on hosts with IPv6 turned off.
 
 ## [1.1.0] - 2026-12-20
 

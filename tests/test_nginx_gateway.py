@@ -229,7 +229,6 @@ def _render_config(workdir, https_port, api_port, owui_port):
 
     substitute(r"server snflwr-api:8000;", f"server 127.0.0.1:{api_port};")
     substitute(r"server open-webui:8080;", f"server 127.0.0.1:{owui_port};")
-    substitute(r"^\s*listen \[::\]:\d+.*;$", "")
     substitute(r"listen 80;", f"listen 127.0.0.1:{_free_port()};")
     substitute(r"listen 443 ssl", f"listen 127.0.0.1:{https_port} ssl")
     substitute(r"/etc/nginx/ssl/", f"{workdir}/")
@@ -240,7 +239,10 @@ def _render_config(workdir, https_port, api_port, owui_port):
         f"    {kind}_temp_path {workdir}/{kind}_temp;\n"
         for kind in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi")
     )
-    substitute(r"^http \{$", "http {\n" + temp_paths)
+    # nginx opens its built-in default access log even though each server sets its
+    # own, and only root may write there.
+    access_log = f"    access_log {workdir}/default_access.log;\n"
+    substitute(r"^http \{$", "http {\n" + temp_paths + access_log)
     if os.geteuid() == 0:
         # Started as root, workers would drop to an account that cannot enter
         # pytest's private temporary directory.
@@ -326,6 +328,10 @@ def test_signed_in_reply_is_never_replayed_to_someone_else(gateway, path, creden
 
     other_parent = gateway.json("GET", url, {credential: PARENT_B})
     assert other_parent["caller"] == PARENT_B, "parent B got someone else's reply"
+
+
+def test_gateway_starts_on_a_host_without_ipv6():
+    assert not re.search(r"^\s*listen\s+\[", NGINX_CONF.read_text(), re.M)
 
 
 def test_no_nginx_config_enables_a_response_cache():
