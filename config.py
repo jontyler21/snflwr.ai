@@ -2,7 +2,7 @@ import os
 import secrets
 import warnings
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -1238,13 +1238,17 @@ def _parse_created_at(raw: Optional[str]) -> Optional[datetime]:
     if not raw:
         return None
     try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        created_at = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         warnings.warn(
             "INTERNAL_API_KEY_CREATED_AT is not valid ISO-8601; ignoring "
             "(key-rotation age warnings disabled)."
         )
         return None
+    # A value without a zone, such as a plain date, is UTC like the rest.
+    if created_at.tzinfo is None:
+        return created_at.replace(tzinfo=timezone.utc)
+    return created_at
 
 
 INTERNAL_API_KEY_CREATED_AT: Optional[datetime] = _parse_created_at(

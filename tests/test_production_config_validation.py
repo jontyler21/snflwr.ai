@@ -597,3 +597,14 @@ class TestPlaceholderSecrets:
             **{**self._VALID, "REDIS_PASSWORD": "CHANGE-THIS-SECURE-PASSWORD"}
         )
         cfg.validate_production_security()
+
+
+def test_key_creation_date_without_a_time_zone_is_read_as_utc():
+    """A plain date has no zone, and comparing it with the current time raised
+    TypeError, which stopped the API from starting."""
+    from datetime import datetime, timezone
+
+    import config
+
+    parsed = config._parse_created_at("2026-01-31")
+    assert parsed == datetime(2026, 1, 31, tzinfo=timezone.utc)
