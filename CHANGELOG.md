@@ -5,6 +5,26 @@ All notable changes to snflwr.ai will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Upgrade notes
+- **Kubernetes: the manifests in `enterprise/k8s/` were rewritten and are now applied with `scripts/k8s_deploy.sh`.** The single PostgreSQL pod is gone: PostgreSQL runs on CloudNativePG with two standbys. Traefik replaces the retired Ingress NGINX controller. Follow `enterprise/k8s/README.md`.
+- In production the API no longer starts while a secret still holds its `change-this` template value.
+
+### Added
+- **One encryption key for several API copies** - `MASTER_KEY_FILE` names a key file that is provided from outside. Earlier, each Kubernetes pod made its own key and could not read what the others had stored.
+- **One GPU queue for several API copies** - `INFERENCE_SLOT_BACKEND=redis`.
+- **Kubernetes scripts** - `scripts/k8s_create_secrets.py`, `scripts/k8s_deploy.sh` and `scripts/k8s_restore.sh`.
+- `WEB_SETUP_ENABLED=false` turns off the web wizard that lets the first visitor create the administrator.
+
+### Fixed
+- **Kubernetes** - the API, the workers and the nightly backup start, and the first visitor to the student chat no longer becomes its administrator.
+- **PostgreSQL** - administrators can sign in with their Open WebUI account and create parent accounts and students.
+- An `INTERNAL_API_KEY_CREATED_AT` without a time zone no longer stops the API from starting.
+
+### Security
+- CloudNativePG operator 1.25.0, which has the critical CVE-2026-44477, replaced by 1.30.3.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added
