@@ -178,7 +178,13 @@ class DataRetentionManager:
         # Log summary to audit trail
         self._log_cleanup_summary(results)
 
-        logger.info("Automated data retention cleanup completed")
+        failed = [
+            name for name, task in results["tasks"].items() if task["status"] == "error"
+        ]
+        if failed:
+            logger.error(f"Data retention cleanup had failures: {', '.join(failed)}")
+        else:
+            logger.info("Automated data retention cleanup completed")
         return results
 
     def cleanup_safety_incidents(self) -> int:
@@ -199,7 +205,7 @@ class DataRetentionManager:
             """
             SELECT COUNT(*) as count
             FROM safety_incidents
-            WHERE resolved = 1 AND resolved_at < ?
+            WHERE resolved = TRUE AND resolved_at < ?
             """,
             (cutoff_date,),
         )
@@ -210,7 +216,7 @@ class DataRetentionManager:
             self.db.execute_write(
                 """
                 DELETE FROM safety_incidents
-                WHERE resolved = 1 AND resolved_at < ?
+                WHERE resolved = TRUE AND resolved_at < ?
                 """,
                 (cutoff_date,),
             )
@@ -418,7 +424,7 @@ class DataRetentionManager:
             """
             SELECT COUNT(*) as count
             FROM auth_tokens
-            WHERE expires_at < ? OR is_valid = 0
+            WHERE expires_at < ? OR is_valid = FALSE
             """,
             (now,),
         )
@@ -429,7 +435,7 @@ class DataRetentionManager:
             self.db.execute_write(
                 """
                 DELETE FROM auth_tokens
-                WHERE expires_at < ? OR is_valid = 0
+                WHERE expires_at < ? OR is_valid = FALSE
                 """,
                 (now,),
             )
@@ -440,7 +446,13 @@ class DataRetentionManager:
         """
         Vacuum the database to reclaim disk space
         Should be run after bulk deletions
+
+        SQLite only: PostgreSQL reclaims space through autovacuum, and rejects
+        an explicit VACUUM inside the transaction execute_write() opens.
         """
+        if self.db.db_type == "postgresql":
+            logger.info("Skipping VACUUM - PostgreSQL handles autovacuum automatically")
+            return
         self.db.execute_write("VACUUM")
         logger.info("Database vacuumed to reclaim disk space")
 
@@ -465,7 +477,7 @@ class DataRetentionManager:
             # Safety incidents
             try:
                 incidents = self.db.execute_query(
-                    "SELECT COUNT(*) as total, SUM(CASE WHEN resolved = 1 THEN 1 ELSE 0 END) as resolved FROM safety_incidents"
+                    "SELECT COUNT(*) as total, SUM(CASE WHEN resolved = TRUE THEN 1 ELSE 0 END) as resolved FROM safety_incidents"
                 )
                 tables_info.append(
                     {
@@ -556,7 +568,7 @@ class DataRetentionManager:
                 """
                 INSERT INTO audit_log (
                     timestamp, event_type, user_id, user_type, action,
-                    ip_address, user_agent, success
+                    details, ip_address, success
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
@@ -565,9 +577,9 @@ class DataRetentionManager:
                     "system",
                     "system",
                     action,
-                    "localhost",
                     "DataRetentionManager",
-                    1 if success else 0,
+                    "localhost",
+                    success,
                 ),
             )
         except DB_ERRORS as e:
@@ -581,10 +593,18 @@ class DataRetentionManager:
             if isinstance(task, dict)
         )
 
+        failed = sorted(
+            name
+            for name, task in results["tasks"].items()
+            if isinstance(task, dict) and task.get("status") == "error"
+        )
+
         summary = (
             f"Data retention cleanup completed: {total_deleted} total records deleted"
         )
-        self._audit_log("data_retention", summary, True)
+        if failed:
+            summary += f"; FAILED: {', '.join(failed)}"
+        self._audit_log("data_retention", summary, not failed)
 
 
 # Singleton instance
