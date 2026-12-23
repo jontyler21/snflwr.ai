@@ -35,6 +35,7 @@ from api.middleware.timeout import RequestTimeoutMiddleware
 from config import system_config
 from storage.encryption import is_encryption_available
 from utils.logger import get_logger
+from utils.sentry_config import init_sentry
 
 logger = get_logger(__name__)
 
@@ -47,6 +48,11 @@ __all__ = [
     "lifespan",
     "_needs_first_run_setup",
 ]
+
+
+# Off unless the operator configured it. Runs in every uvicorn worker, before the
+# checks below so that a blocked startup is reported too.
+init_sentry("api")
 
 
 # ===========================================================================

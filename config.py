@@ -93,7 +93,9 @@ class _SystemConfig:
     POSTGRES_MIN_CONNECTIONS: int = _resources.postgres_min_connections
     POSTGRES_MAX_CONNECTIONS: int = _resources.postgres_max_connections
 
-    LOG_DIR: Path = APP_DATA_DIR / "logs"
+    # Compose mounts a log volume at /app/logs and names it here; without this the
+    # worker's logs were written inside its container and lost with it.
+    LOG_DIR: Path = Path(os.getenv("LOG_PATH") or APP_DATA_DIR / "logs").resolve()
     LOG_FORMAT: str = "%(levelname)s:%(name)s:%(message)s"
     LOG_DATE_FORMAT: str = "%Y-%m-%d %H:%M:%S"
     LOG_LEVEL: str = "INFO"

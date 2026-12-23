@@ -144,6 +144,13 @@ services:
       - snflwr-logs:/app/logs
     environment:
       - ENVIRONMENT=production
+      # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
+      - LOG_PATH=/app/logs
+      - SERVICE_NAME=snflwr-api
+      # Optional error reports to a Sentry server you choose. Off by default.
+      - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
       - VAULT_ENABLED=${VAULT_ENABLED:-true}
       - VAULT_PATH=/app/data/vault
       - VAULT_URL=${VAULT_URL:-http://localhost:3001}
@@ -369,6 +376,13 @@ services:
     command: celery -A utils.celery_config worker --loglevel=info --concurrency=4 -Q default,email,ai,data,maintenance
     environment:
       - ENVIRONMENT=production
+      # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
+      - LOG_PATH=/app/logs
+      - SERVICE_NAME=snflwr-worker
+      # Optional error reports to a Sentry server you choose. Off by default.
+      - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
       - REDIS_ENABLED=true
       - REDIS_HOST=redis
       - REDIS_PORT=6379
@@ -414,6 +428,13 @@ services:
     command: celery -A utils.celery_config beat --loglevel=info --schedule=/tmp/celerybeat-schedule
     environment:
       - ENVIRONMENT=production
+      # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
+      - LOG_PATH=/app/logs
+      - SERVICE_NAME=snflwr-beat
+      # Optional error reports to a Sentry server you choose. Off by default.
+      - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
       - REDIS_ENABLED=true
       - REDIS_HOST=redis
       - REDIS_PORT=6379

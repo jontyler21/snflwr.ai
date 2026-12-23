@@ -5,6 +5,19 @@ All notable changes to snflwr.ai will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Optional error reports** — `SENTRY_ENABLED=true` with `SENTRY_DSN` now reports errors from the API, background worker, scheduler and home maintenance jobs. The setting was documented before but had no effect. Off by default. Reports are built from an allowlist and never hold names, emails, chat text, error messages, request data or credentials.
+- `/health/detailed` shows where errors are logged and whether remote reports are on. A failed request returns the `request_id` that finds its log entry.
+
+### Fixed
+- `LOG_PATH` is honoured, so Compose log volumes hold the logs. The worker's and scheduler's error logs were lost whenever their containers were recreated.
+- `errors.log` includes errors logged by libraries, such as a crashed Celery job, and redacts emails and tokens in tracebacks.
+
+### Removed
+- `SENTRY_TRACES_SAMPLE_RATE` and `SENTRY_PROFILES_SAMPLE_RATE`. Performance traces are never sent.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added

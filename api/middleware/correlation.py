@@ -40,6 +40,9 @@ class CorrelationIDMiddleware(BaseHTTPMiddleware):
 
         # Store in context variable (integrates with logger)
         token = set_correlation_id(request_id)
+        # Survives this middleware, for the handler of unhandled errors, which
+        # runs after the context variable has been reset.
+        request.state.correlation_id = request_id
 
         # Track active connections for graceful shutdown
         await connection_tracker.increment()

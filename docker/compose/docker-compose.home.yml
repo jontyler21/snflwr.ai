@@ -53,6 +53,16 @@ services:
       - snflwr-home-logs:/app/logs
     environment:
       - ENVIRONMENT=${ENVIRONMENT:-development}
+      # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
+      - LOG_PATH=/app/logs
+      - SERVICE_NAME=snflwr-api
+      # Optional error reports to a Sentry server you choose. Off by default.
+      - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-home}
+      # The home install runs with ENVIRONMENT=development, where reports are held
+      # back unless this is true. It has no effect while SENTRY_ENABLED is false.
+      - SENTRY_SEND_IN_DEV=${SENTRY_SEND_IN_DEV:-true}
       # Academic Study Vault (working memory + SilverBullet MIT sidecar)
       - VAULT_ENABLED=${VAULT_ENABLED:-true}
       - VAULT_PATH=/app/data/vault
@@ -127,7 +137,6 @@ services:
       # Database - SQLite, no external dependency
       - DB_TYPE=sqlite
       - SNFLWR_DATA_DIR=/app/data
-      - LOG_PATH=/app/logs
       # Redis disabled for home use (rate limiting falls back to in-memory)
       - REDIS_ENABLED=false
       # Security
@@ -367,9 +376,18 @@ services:
       - snflwr-home-logs:/app/logs
     environment:
       - ENVIRONMENT=${ENVIRONMENT:-development}
+      # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
+      - LOG_PATH=/app/logs
+      - SERVICE_NAME=snflwr-backup
+      # Optional error reports to a Sentry server you choose. Off by default.
+      - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-home}
+      # The home install runs with ENVIRONMENT=development, where reports are held
+      # back unless this is true. It has no effect while SENTRY_ENABLED is false.
+      - SENTRY_SEND_IN_DEV=${SENTRY_SEND_IN_DEV:-true}
       - DB_TYPE=sqlite
       - SNFLWR_DATA_DIR=/app/data
-      - LOG_PATH=/app/logs
       - DB_ENCRYPTION_ENABLED=${DB_ENCRYPTION_ENABLED:-true}
       - DB_ENCRYPTION_KEY=${DB_ENCRYPTION_KEY}
       # Backup behaviour (all optional; sane defaults). Set BACKUP_ENABLED=false
