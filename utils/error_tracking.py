@@ -287,7 +287,7 @@ class ErrorTracker:
                 now,
                 1,
                 severity,
-                False,
+                0,  # error_tracking.resolved is INTEGER on both databases
                 user_id,
                 session_id,
                 str(context) if context else None,

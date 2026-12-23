@@ -222,7 +222,7 @@ class _ConversationQueryMixin:
                 params.append(subject_area)
 
             if flagged_only:
-                query += " AND is_flagged = 1"
+                query += " AND is_flagged = TRUE"
 
             query += " ORDER BY updated_at DESC LIMIT 20"
 
@@ -386,7 +386,7 @@ class _ConversationQueryMixin:
                 SELECT COUNT(*) as flagged_count
                 FROM conversations
                 WHERE profile_id = ? AND created_at >= ?
-                AND is_flagged = 1
+                AND is_flagged = TRUE
                 """,
                 (profile_id, cutoff_date),
             )

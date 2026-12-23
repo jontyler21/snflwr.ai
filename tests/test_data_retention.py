@@ -89,7 +89,7 @@ class TestCleanupSafetyIncidents:
         assert mock_db.execute_write.call_count >= 1
         delete_call = mock_db.execute_write.call_args_list[0]
         assert "DELETE FROM safety_incidents" in delete_call[0][0]
-        assert "resolved = 1" in delete_call[0][0]
+        assert "resolved = TRUE" in delete_call[0][0]
 
     def test_no_delete_when_zero_records(self):
         mock_db = MagicMock()
@@ -246,7 +246,7 @@ class TestCleanupExpiredTokens:
         sql = delete_call[0][0]
         assert "DELETE FROM auth_tokens" in sql
         assert "expires_at" in sql
-        assert "is_valid = 0" in sql
+        assert "is_valid = FALSE" in sql
 
 
 class TestVacuumDatabase:
@@ -392,7 +392,7 @@ class TestAuditLog:
         assert params[1] == 'data_retention'  # event_type
         assert params[2] == 'system'  # user_id
         assert params[4] == 'Deleted 5 records'  # action
-        assert params[7] == 1  # success = True
+        assert params[7] is True  # success (BOOLEAN column)
 
     def test_audit_log_handles_db_error(self):
         """Audit log failure should not raise"""

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+- **PostgreSQL installations: the first scheduled cleanup after this upgrade permanently deletes all data already past its retention period.** Earlier versions failed to delete it, so there may be a large backlog. Back up the database first, and check the periods in `SafetyConfig` (`config.py`): 180 days for conversation messages and ended sessions, 90 days for resolved safety incidents, 365 days for the audit log and 730 days for learning analytics.
+- Parents with email notifications enabled start receiving the daily safety digest once SMTP is configured. It never sent in earlier versions.
+
 ### Security
 - **nginx no longer serves one person's data to another** — the production gateway
   cached `/api/` and `/parent/` replies without checking who was asking, so a
@@ -21,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OpenAI connection, which is on by default. Installs whose Open WebUI database
   already exists keep their stored setting; check Admin Panel > Settings >
   Connections.
+- A failed background task no longer logs its arguments, which could include parents' email addresses and children's names.
 
 ### Fixed
 - **nginx routing** — Open WebUI's own `/api/` calls reach Open WebUI instead of
@@ -28,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from emails reach snflwr-api. Pages are no longer refused with 503 when a browser
   opens more than 10 requests at once, and the safety-monitoring WebSocket connects.
   nginx also starts on hosts with IPv6 turned off.
+- **Scheduled data deletion on PostgreSQL** - the cleanup jobs used SQLite-only SQL, so expired data was kept, in some cases while the job reported success.
+- **Parent digests and queued emails** - both called an email method that did not exist. At home, where there is no Redis, the digest is now sent directly.
+- **Failed jobs are reported as failed** - a scheduled job that fails after its retries is recorded as failed and emails `ADMIN_EMAIL` when SMTP is configured.
+- **Transactions roll back on any error**, including SQLCipher errors, which previously left a transaction open.
 
 ## [1.1.0] - 2026-12-20
 
