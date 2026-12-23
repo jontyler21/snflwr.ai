@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Create kind cluster
       uses: helm/kind-action@v1.10.0
     - name: Install CloudNativePG operator (pinned v1.25.0)
