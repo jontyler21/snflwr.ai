@@ -50,6 +50,15 @@ INSECURE_JWT_DEFAULTS = {
     "",
 }
 
+# Every value the shipped templates tell the operator to replace contains this.
+_PLACEHOLDER_MARKER = "change-this"
+
+
+def _is_placeholder(value: Optional[str]) -> bool:
+    """True for a template value that was never replaced, so is public."""
+    return _PLACEHOLDER_MARKER in (value or "").lower()
+
+
 # Minimum JWT secret length for security
 MIN_JWT_SECRET_LENGTH = 32
 
@@ -662,6 +671,29 @@ class _SystemConfig:
             )
 
         # =================================================================
+        # CRITICAL: Template placeholders left in place
+        # =================================================================
+        # DB_ENCRYPTION_KEY is deliberately not listed: replacing it on a running
+        # install makes the SQLite database unreadable, so blocking startup would
+        # push the operator into losing their data.
+        secrets_in_use = {
+            "JWT_SECRET_KEY": self.JWT_SECRET_KEY,
+            "REDIS_PASSWORD": self.REDIS_PASSWORD if self.REDIS_ENABLED else "",
+            "SMTP_PASSWORD": self.SMTP_PASSWORD if self.SMTP_ENABLED else "",
+            "POSTGRES_PASSWORD": (
+                self.POSTGRES_PASSWORD if self.DB_TYPE == "postgresql" else ""
+            ),
+        }
+        placeholders = [k for k, v in secrets_in_use.items() if _is_placeholder(v)]
+        if placeholders:
+            msg = (
+                f"These secrets still hold the public template value: "
+                f"{', '.join(placeholders)}. Replace each with a random value: "
+                "python -c 'import secrets; print(secrets.token_hex(32))'"
+            )
+            (errors if is_prod else warnings_list).append(msg)
+
+        # =================================================================
         # CRITICAL: Database Encryption for FERPA Compliance
         # =================================================================
         if is_prod or is_prod_like:
@@ -807,11 +839,11 @@ class _SystemConfig:
         # CRITICAL: Internal API Key (server-to-server auth)
         # =================================================================
         internal_key = os.getenv("INTERNAL_API_KEY", "snflwr-internal-dev-key")
-        _KNOWN_INSECURE_KEYS = {
-            "snflwr-internal-dev-key",
-            "CHANGE-THIS-generate-with-secrets-token-hex-32",
-        }
-        if internal_key in _KNOWN_INSECURE_KEYS or len(internal_key) < 32:
+        if (
+            internal_key == "snflwr-internal-dev-key"
+            or _is_placeholder(internal_key)
+            or len(internal_key) < 32
+        ):
             if is_prod or is_prod_like:
                 errors.append(
                     "INTERNAL_API_KEY is insecure (default, placeholder, or too short). "
@@ -877,11 +909,11 @@ class ProductionConfigValidator:
 
         # Internal API Key
         internal_key = os.getenv("INTERNAL_API_KEY", "snflwr-internal-dev-key")
-        _KNOWN_INSECURE_KEYS = {
-            "snflwr-internal-dev-key",
-            "CHANGE-THIS-generate-with-secrets-token-hex-32",
-        }
-        if internal_key in _KNOWN_INSECURE_KEYS or len(internal_key) < 32:
+        if (
+            internal_key == "snflwr-internal-dev-key"
+            or _is_placeholder(internal_key)
+            or len(internal_key) < 32
+        ):
             if is_prod or is_prod_like:
                 errors.append(
                     "INTERNAL_API_KEY is insecure (default, placeholder, or too short). "
@@ -992,9 +1024,7 @@ class _SafetyConfig:
     # 1.000 F1) and automatically falls back to built-in "harm" on Granite 3.0.
     # May also be set to a built-in name ("harm", "jailbreak", "violence") or a
     # custom policy string.
-    GRANITE_GUARDIAN_CRITERIA: str = os.getenv(
-        "GRANITE_GUARDIAN_CRITERIA", "k12_byoc"
-    )
+    GRANITE_GUARDIAN_CRITERIA: str = os.getenv("GRANITE_GUARDIAN_CRITERIA", "k12_byoc")
 
     # Data retention (COPPA compliance)
     SAFETY_LOG_RETENTION_DAYS = 90

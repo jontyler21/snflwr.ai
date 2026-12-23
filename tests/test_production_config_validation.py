@@ -521,3 +521,79 @@ class TestKeyGeneratorsHonorSnflwrEnv:
         monkeypatch.delenv("ENVIRONMENT", raising=False)
         monkeypatch.setenv("SNFLWR_ENV", "production")
         assert _SystemConfig._get_db_encryption_key() is None
+
+
+# =========================================================================
+# Template placeholders left in place
+# =========================================================================
+
+
+class TestPlaceholderSecrets:
+    """The templates ship values like CHANGE-THIS-SECURE-PASSWORD.
+
+    They are public and long enough to pass a length check, so a deployment that
+    kept one would run with a password anyone can read in the repository.
+    """
+
+    _VALID = {
+        "DB_TYPE": "postgresql",
+        "POSTGRES_PASSWORD": "p" * 40,
+        "POSTGRES_SSLMODE": "require",
+        "DB_ENCRYPTION_ENABLED": True,
+        "DB_ENCRYPTION_KEY": "x" * 40,
+        "REDIS_ENABLED": True,
+        "REDIS_PASSWORD": "r" * 40,
+        "SMTP_ENABLED": True,
+        "ADMIN_EMAIL": "ops@example.com",
+        "SMTP_USERNAME": "mailer",
+        "SMTP_PASSWORD": "s" * 40,
+        "SMTP_FROM_EMAIL": "noreply@example.com",
+        "PRIVACY_POLICY_URL": "https://example.com/privacy",
+    }
+
+    @pytest.fixture(autouse=True)
+    def _production(self, monkeypatch):
+        monkeypatch.setenv("ENVIRONMENT", "production")
+        monkeypatch.setenv("CSRF_COOKIE_SECURE", "true")
+        monkeypatch.setenv("INTERNAL_API_KEY", "k" * 64)
+
+    def test_generated_values_pass(self):
+        assert _make_config(**self._VALID).validate_production_security() == []
+
+    @pytest.mark.parametrize(
+        "name, placeholder",
+        [
+            ("JWT_SECRET_KEY", "CHANGE-THIS-TO-SECURE-RANDOM-64-CHAR-VALUE"),
+            ("JWT_SECRET_KEY", "change-this-to-secure-random-value-64-characters-min"),
+            ("POSTGRES_PASSWORD", "CHANGE-THIS-SECURE-PASSWORD"),
+            ("REDIS_PASSWORD", "CHANGE-THIS-SECURE-PASSWORD"),
+            ("SMTP_PASSWORD", "SG.CHANGE-THIS-SENDGRID-API-KEY"),
+        ],
+    )
+    def test_placeholder_blocks_production_by_name(self, name, placeholder):
+        cfg = _make_config(**{**self._VALID, name: placeholder})
+        with pytest.raises(RuntimeError, match=name) as exc:
+            cfg.validate_production_security()
+        assert placeholder not in str(exc.value)
+
+    def test_internal_api_key_placeholder_blocks_production(self, monkeypatch):
+        monkeypatch.setenv("INTERNAL_API_KEY", "CHANGE-THIS-SHARED-PROXY-BEARER-KEY")
+        with pytest.raises(RuntimeError, match="INTERNAL_API_KEY"):
+            _make_config(**self._VALID).validate_production_security()
+
+    def test_unused_postgres_password_is_ignored_on_sqlite(self):
+        cfg = _make_config(
+            **{
+                **self._VALID,
+                "DB_TYPE": "sqlite",
+                "POSTGRES_PASSWORD": "CHANGE-THIS-SECURE-PASSWORD",
+            }
+        )
+        assert cfg.validate_production_security() == []
+
+    def test_development_is_not_blocked(self, monkeypatch):
+        monkeypatch.setenv("ENVIRONMENT", "development")
+        cfg = _make_config(
+            **{**self._VALID, "REDIS_PASSWORD": "CHANGE-THIS-SECURE-PASSWORD"}
+        )
+        cfg.validate_production_security()
