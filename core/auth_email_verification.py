@@ -123,7 +123,8 @@ class EmailVerificationMixin:
 
             # Mark email as verified
             self.db.execute_write(
-                "UPDATE accounts SET email_verified = 1 WHERE parent_id = ?", (user_id,)
+                "UPDATE accounts SET email_verified = TRUE WHERE parent_id = ?",
+                (user_id,),
             )
 
             logger.info(f"Email verified for user: {user_id}")

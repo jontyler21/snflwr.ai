@@ -926,7 +926,7 @@ class TestMarkParentNotified:
         logger.mark_parent_notified(42)
 
         sql, params = mock_db.execute_write.call_args[0]
-        assert "parent_notified = 1" in sql
+        assert "parent_notified = TRUE" in sql
         assert "parent_notified_at = ?" in sql
         assert params[1] == 42  # incident_id is second param
 

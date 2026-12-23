@@ -298,7 +298,7 @@ class ConversationStore(_ConversationQueryMixin):
             self.db.execute_write(
                 """
                 UPDATE conversations
-                SET is_flagged = 1, flag_reason = ?
+                SET is_flagged = TRUE, flag_reason = ?
                 WHERE conversation_id = ?
                 """,
                 (reason, conversation_id),
