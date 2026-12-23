@@ -122,6 +122,23 @@ logger = get_logger(__name__)
 _WRAPPED_KEY_MAGIC = b"snflwr-wrapped-v1:"
 _WRAPPED_KEY_KDF_ITERATIONS = 600_000  # OWASP 2024+ guidance for PBKDF2-SHA256
 
+# Externally managed master key ------------------------------------------------
+# By default the key lives in the data directory and is created on first start.
+# That is only safe while every process shares that directory. Where they do not
+# (one Kubernetes pod per API copy), each process would create a DIFFERENT key
+# and none could read what the others encrypted.
+#
+# MASTER_KEY_FILE names a key file that something else provides, such as a
+# mounted Kubernetes Secret, in either format above (raw or passphrase-wrapped).
+# It is only ever read. A missing or invalid file stops the process, because
+# creating a replacement would make existing data unreadable.
+MASTER_KEY_FILE_ENV = "MASTER_KEY_FILE"
+
+# Permission bits that must be off. Orchestrators give a non-root process access
+# to a mounted secret through its group, so a provided file may be group-readable.
+_LOCAL_KEY_FORBIDDEN_MODE = 0o077
+_PROVIDED_KEY_FORBIDDEN_MODE = 0o037
+
 
 def _derive_kek_from_passphrase(passphrase: str, salt: bytes) -> bytes:
     """Derive a Fernet-shaped key-encryption-key from operator passphrase."""
@@ -147,22 +164,35 @@ class EncryptionManager:
 
         Args:
             key_dir: Optional directory to store the encryption key. If not
-                provided, falls back to `system_config.APP_DATA_DIR`.
+                provided, uses the file named by MASTER_KEY_FILE when that is
+                set, and otherwise `system_config.APP_DATA_DIR`.
         """
         self.backend = default_backend()
         self._master_key: Optional[bytes] = None
         self._fernet: Optional[Fernet] = None
 
         # Allow tests to pass a temporary directory for keys
-        if key_dir is None:
-            key_dir = system_config.APP_DATA_DIR
-        self._key_file = Path(key_dir) / ".encryption_key"
+        provided_file = (
+            os.getenv(MASTER_KEY_FILE_ENV, "").strip() if key_dir is None else ""
+        )
+        self._key_is_provided = bool(provided_file)
+        if self._key_is_provided:
+            self._key_file = Path(provided_file)
+        else:
+            if key_dir is None:
+                key_dir = system_config.APP_DATA_DIR
+            self._key_file = Path(key_dir) / ".encryption_key"
 
         # Optional passphrase wraps the master key on disk (audit C3).
         self._passphrase: Optional[str] = os.getenv("MASTER_KEY_PASSPHRASE") or None
 
         # Initialize or load encryption key
         self._initialize_encryption()
+
+    @property
+    def key_file(self) -> Path:
+        """Where the master key is stored, for backup and recovery tooling."""
+        return self._key_file
 
     def _initialize_encryption(self):
         """Initialize encryption system with master key"""
@@ -180,6 +210,13 @@ class EncryptionManager:
                 # Load existing key
                 self._load_master_key()
                 logger.info("Encryption master key loaded")
+            elif self._key_is_provided:
+                raise RuntimeError(
+                    f"{MASTER_KEY_FILE_ENV} is set to {self._key_file}, but no file "
+                    "can be reached there. Provide the key that this installation's "
+                    "data was encrypted with. A new key is not created, because it "
+                    "could not read existing data."
+                )
             else:
                 # Generate new key
                 self._generate_master_key()
@@ -275,16 +312,24 @@ class EncryptionManager:
         try:
             with open(self._key_file, "rb") as f:
                 payload = f.read()
+            if self._key_is_provided:
+                # Tools that write secret files commonly add a trailing newline.
+                payload = payload.strip()
 
             # Check file permissions (mirror _save_master_key security check)
+            forbidden_mode, suggested_mode = (
+                (_PROVIDED_KEY_FORBIDDEN_MODE, "440")
+                if self._key_is_provided
+                else (_LOCAL_KEY_FORBIDDEN_MODE, "600")
+            )
             actual_mode = os.stat(self._key_file).st_mode & 0o777
-            if actual_mode & 0o077:  # group or other can read/write/execute
+            if actual_mode & forbidden_mode:
                 self._master_key = None
                 raise RuntimeError(
                     f"CRITICAL: Key file {self._key_file} has overly permissive permissions "
                     f"({oct(actual_mode)}, group/other accessible). "
                     f"Refusing to use potentially compromised key. "
-                    f"Fix with: chmod 600 {self._key_file}"
+                    f"Fix with: chmod {suggested_mode} {self._key_file}"
                 )
 
             if payload.startswith(_WRAPPED_KEY_MAGIC):
@@ -314,10 +359,24 @@ class EncryptionManager:
             # Validate key format
             if len(self._master_key) != 44:  # Base64-encoded 32-byte key
                 raise ValueError("Invalid master key format")
+            if self._key_is_provided and not self._is_fernet_key(self._master_key):
+                self._master_key = None
+                raise ValueError("Invalid master key format")
 
         except (OSError, ValueError) as e:
             logger.error(f"Failed to load master key: {e}")
             raise
+
+    @staticmethod
+    def _is_fernet_key(key: bytes) -> bool:
+        """True for 32 bytes in either base64 alphabet, standard or URL-safe."""
+        try:
+            raw = base64.b64decode(
+                key.replace(b"-", b"+").replace(b"_", b"/"), validate=True
+            )
+        except ValueError:  # includes binascii.Error
+            return False
+        return len(raw) == 32
 
     def _get_master_key(self) -> str:
         """Return the master key as a base64-encoded string."""
