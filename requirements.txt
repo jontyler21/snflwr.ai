@@ -54,7 +54,7 @@ prometheus_client==0.27.0     # Prometheus metrics export
 langfuse==2.60.10              # Self-hosted LLM observability (metadata-only tracing)
 
 # Build & Packaging
-setuptools==84.1.0            # Package utilities (GHSA-xmj3-9gf7-h52w)
+setuptools==84.2.1            # Package utilities (GHSA-xmj3-9gf7-h52w)
 wheel==0.48.0                 # Wheel package format (includes fix for CVE-2026-24049)
 jaraco-context==6.1.2         # Transitive dep — pin for CVE-2026-23949
 
