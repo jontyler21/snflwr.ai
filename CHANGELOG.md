@@ -16,8 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Confirmation email after parental consent** — consent for a child under 13 is recorded, and the profile opened, only once a second email has gone to the parent saying what was agreed to and how to withdraw it (16 CFR 312.5(b)(2)(viii), "email plus"). If that email cannot be sent, the profile stays closed. On an install with no email set up, the parent dashboard now says so and names the missing step, instead of asking the parent to try again. Children whose parents already consented are unaffected by the upgrade.
 - **AI disclosure banner in the shipped Compose files**, including the school stack, which had none.
 - **A test that guards public claims** (`tests/test_public_claims.py`) in the README, website, dashboard, installers and docs.
-- **Optional error reports** — `SENTRY_ENABLED=true` with `SENTRY_DSN` now reports errors from the API, background worker, scheduler and home maintenance jobs. The setting was documented before but had no effect. Off by default. Reports are built from an allowlist and never hold names, emails, chat text, error messages, request data or credentials.
-- `/health/detailed` shows where errors are logged and whether remote reports are on. A failed request returns the `request_id` that finds its log entry.
 
 ### Changed
 - **Hourly AI reminder** — students are told at least once an hour that they are talking to an AI, not a person. The default is 50 minutes of chat, and `BREAK_REMINDER_INTERVAL_S` can no longer be set above one hour. It was 3 hours.
@@ -31,13 +29,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Parent digests and queued emails** - both called an email method that did not exist. At home, where there is no Redis, the digest is now sent directly.
 - **Failed jobs are reported as failed** - a scheduled job that fails after its retries is recorded as failed and emails `ADMIN_EMAIL` when SMTP is configured.
 - **Transactions roll back on any error**, including SQLCipher errors, which previously left a transaction open.
-- The API stops when told to. It ignored the stop signal, so Docker killed it after 10 seconds, cutting off answers in progress. Requests now get up to 20 seconds to finish (`API_SHUTDOWN_TIMEOUT_SECONDS`), followed by queued disclosure checks and parent emails. An idle API stops in about a second.
-- Stopping the school stack lets the background worker finish the job it is on, and stopping the home stack lets a running backup finish.
-- `LOG_PATH` is honoured, so Compose log volumes hold the logs. The worker's and scheduler's error logs were lost whenever their containers were recreated.
-- `errors.log` includes errors logged by libraries, such as a crashed Celery job, and redacts emails and tokens in tracebacks.
-
-### Removed
-- `SENTRY_TRACES_SAMPLE_RATE` and `SENTRY_PROFILES_SAMPLE_RATE`. Performance traces are never sent.
 
 ### Security
 - A failed background task no longer logs its arguments, which could include parents' email addresses and children's names.
