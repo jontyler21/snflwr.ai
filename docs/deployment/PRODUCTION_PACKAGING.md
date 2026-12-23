@@ -29,11 +29,10 @@ snflwr.ai packages as a **self-contained Docker stack** with all models, code, a
 │  ┌────────▼─────────▼───┐         ┌───────────▼────────┐  │
 │  │  Ollama + Models      │         │  PostgreSQL        │  │
 │  │  (Custom Build)       │         │  (Official Image)  │  │
-│  │  - gemma4:e4b         │         │  + Redis Cache     │  │
-│  │  - llama-guard3:1b    │         │                    │  │
+│  │  - certified tutor    │         │  + Redis Cache     │  │
+│  │    (snflwr.ai-31b)    │         │                    │  │
 │  │  - safety classifier  │         └────────────────────┘  │
-│  │  - snflwr tutor    │                                 │
-│  │  - educator assistant │                                 │
+│  │    (Granite Guardian) │                                 │
 │  └───────────────────────┘                                 │
 │                                                             │
 │  All containers connected via internal Docker network      │
@@ -44,7 +43,7 @@ snflwr.ai packages as a **self-contained Docker stack** with all models, code, a
 
 ### 1. **Pre-Built Ollama Image with Models**
 
-**Why:** Models are large (1-3GB each). Downloading them on first run causes:
+**Why:** Models are large (about 25GB together). Downloading them on first run causes:
 - Slow initial startup (10+ minutes)
 - Race conditions (API starts before models ready)
 - Network dependency during deployment
@@ -59,17 +58,9 @@ snflwr.ai packages as a **self-contained Docker stack** with all models, code, a
 - ✅ Version control for models
 - ✅ Faster scaling (spin up new instances immediately)
 
-**Dockerfile.ollama:**
-```dockerfile
-FROM ollama/ollama:latest
-# Download models during build
-RUN ollama serve & \
-    ollama pull llama-guard3:1b && \
-    ...
-# Models now baked into image layers
-```
+**How:** `docker/Dockerfile.ollama` pulls the base model and the safety classifier, then creates the tutor from its modelfile. `enterprise/build.sh` passes the certified tutor's name and base.
 
-**Image size:** ~4-6GB (includes all models)
+**Image size:** ~25GB (includes all models)
 
 ### 2. **Pre-Built Snflwr API Image**
 
@@ -108,9 +99,8 @@ RUN ollama serve & \
 ### 4. **Single Docker Compose Stack**
 
 All services defined in one `docker-compose.yml`:
-- Easy to deploy: `docker-compose up -d`
-- Easy to update: `docker-compose pull && docker-compose up -d`
-- Easy to backup: `docker-compose down && backup volumes`
+- Easy to deploy: one start command
+- Easy to update: rebuild the images, then run the start command again
 - Self-documenting: All infrastructure as code
 
 ## Packaging Process
@@ -119,27 +109,25 @@ All services defined in one `docker-compose.yml`:
 
 ```bash
 # 1. Configure environment
-cp .env.production.example .env.production
-nano .env.production  # Set secrets, domains, etc.
+python3 scripts/setup_production.py
 
 # 2. Build images with models baked in
 ./enterprise/build.sh
 
 # This creates:
-# - snflwr-ollama:latest (4-6GB) - Ollama + all models
+# - snflwr-ollama:latest (~25GB) - Ollama + all models
 # - snflwr-api:latest (500MB) - Your safety pipeline
 ```
 
-**Build time:** 15-30 minutes (mostly downloading models)
+**Build time:** mostly the model download, about 25GB
 
 ### Deployment Phase (Quick - just start containers)
 
 ```bash
 # Start entire stack
-docker-compose -f docker/compose/docker-compose.yml up -d
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 
-# First startup: ~30 seconds
-# Subsequent startups: ~5 seconds
+# The first start also copies the models from the image into a volume.
 ```
 
 ## Distribution Methods
@@ -158,8 +146,11 @@ docker push your-registry.com/snflwr-ollama:v1.0
 docker push your-registry.com/snflwr-api:v1.0
 
 # Customers deploy with:
-docker-compose pull
-docker-compose up -d
+docker pull your-registry.com/snflwr-ollama:v1.0
+docker pull your-registry.com/snflwr-api:v1.0
+docker tag your-registry.com/snflwr-ollama:v1.0 snflwr-ollama:latest
+docker tag your-registry.com/snflwr-api:v1.0 snflwr-api:latest
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 ```
 
 **Advantages:**
@@ -169,9 +160,9 @@ docker-compose up -d
 - Metrics on usage
 
 **Image sizes:**
-- Ollama image: 4-6GB
-- API image: 500MB
-- Total download: ~5-6GB (one-time)
+- Ollama image: ~25GB
+- API image: under 1GB
+- Total download: ~26GB (one-time)
 
 ### Method 2: Save Images to File (Self-Hosted/Offline)
 
@@ -183,17 +174,17 @@ docker save snflwr-ollama:latest | gzip > snflwr-ollama-v1.0.tar.gz
 docker save snflwr-api:latest | gzip > snflwr-api-v1.0.tar.gz
 
 # Package includes:
-# - Image tarballs (5-6GB total compressed)
-# - docker-compose.yml
+# - Image tarballs (~25GB; the models do not compress)
+# - docker/compose/
 # - .env.production.example
-# - init-db.sql
+# - enterprise/ (database init scripts)
 # - nginx configs
 # - Documentation
 
 # Customer loads with:
 docker load < snflwr-ollama-v1.0.tar.gz
 docker load < snflwr-api-v1.0.tar.gz
-docker-compose up -d
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 ```
 
 **Advantages:**
@@ -202,7 +193,7 @@ docker-compose up -d
 - No ongoing connection to your servers
 - Full privacy
 
-**Package size:** ~4-5GB compressed
+**Package size:** ~25GB
 
 ### Method 3: Cloud Marketplace (AWS/Azure/GCP)
 
@@ -235,7 +226,7 @@ Package as:
 **Deployment:**
 ```bash
 # One command
-docker-compose -f docker/compose/docker-compose.yml up -d
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 ```
 
 ### Target 2: Cloud Platform (Medium Scale)
@@ -277,19 +268,19 @@ kubectl apply -f kubernetes/
 ### Updating Models or Code
 
 ```bash
-# 1. Rebuild images with updates
-docker build -f docker/Dockerfile.ollama \
-  --build-arg CHAT_MODEL=gemma4:e4b --build-arg SAFETY_MODEL=llama-guard3:8b \
-  -t snflwr-ollama:v1.1 .
-docker build -f docker/Dockerfile -t snflwr-api:v1.1 .
+# 1. Rebuild the images
+enterprise/build.sh
 
-# 2. Update docker-compose to use new versions
-# 3. Rolling update (zero downtime)
-docker-compose up -d --no-deps --build snflwr-api
-docker-compose up -d --no-deps --build ollama
+# 2. Only if the models changed: the ollama-data volume still holds the old
+#    ones, so remove it and let the new image fill it again.
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml rm -sf ollama
+docker volume rm compose_ollama-data
+
+# 3. Recreate the containers whose image changed
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d --wait
 ```
 
-**Downtime:** 0 seconds (rolling update)
+**Downtime:** the API or Ollama is away while its container is replaced.
 
 ## Backup Strategy
 
@@ -349,13 +340,13 @@ volumes:
 
 ```bash
 # View all logs
-docker-compose logs -f
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml logs -f
 
 # View specific service
-docker-compose logs -f snflwr-api
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml logs -f snflwr-api
 
 # Export logs to file
-docker-compose logs --no-color > logs-$(date +%Y%m%d).txt
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml logs --no-color > logs-$(date +%Y%m%d).txt
 ```
 
 ### Metrics
@@ -402,7 +393,7 @@ grafana:
 |--------|------------------|--------------------------|
 | Setup time | 5 minutes | 1-2 hours |
 | Consistency | Perfect (containers) | Variable (dependencies) |
-| Update process | `docker-compose pull && up -d` | Complex migration scripts |
+| Update process | `enterprise/build.sh`, then the start command | Complex migration scripts |
 | Portability | Run anywhere (Docker) | OS-specific issues |
 | Scaling | Add replicas easily | Complex load balancing |
 | Rollback | Change image tag | Restore backups |

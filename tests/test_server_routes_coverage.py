@@ -652,6 +652,24 @@ class TestNeedsFirstRunSetup:
             result = _needs_first_run_setup()
             assert result is False
 
+    @pytest.mark.parametrize(
+        "jwt, expected",
+        [
+            ("a-real-secret-from-the-environment", False),
+            ("change-this-secret-key-in-production", True),
+            ("", True),
+        ],
+    )
+    def test_production_without_the_env_file(self, jwt, expected):
+        """A container gets its settings from the environment, never the file.
+
+        Only a missing or placeholder secret means that setup was not done."""
+        from api.server import _needs_first_run_setup
+
+        env = {"ENVIRONMENT": "production", "JWT_SECRET_KEY": jwt}
+        with patch.dict("os.environ", env), patch("pathlib.Path.exists", return_value=False):
+            assert _needs_first_run_setup() is expected
+
 
 class TestFaviconEndpoint:
     """Test favicon endpoint."""

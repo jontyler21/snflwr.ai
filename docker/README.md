@@ -27,14 +27,12 @@ See [compose/README.md](compose/README.md) for usage.
 # Build API image
 docker build -f docker/Dockerfile -t snflwr-api:latest .
 
-# Build Ollama (both build args required — choose based on hardware)
+# Build Ollama. All three build args are required.
 docker build -f docker/Dockerfile.ollama \
-  --build-arg CHAT_MODEL=gemma4:e4b \
-  --build-arg SAFETY_MODEL=llama-guard3:8b \
+  --build-arg CHAT_MODEL=gemma4:31b \
+  --build-arg TUTOR_MODEL=snflwr.ai-31b \
+  --build-arg SAFETY_MODEL=granite4.1-guardian:8b-q4_K_M \
   -t snflwr-ollama:latest .
-
-# Or use the enterprise build script for interactive hardware detection:
-#   enterprise/build.sh
 ```
 
-For enterprise builds with interactive model selection, use `enterprise/build.sh` instead.
+For the school stack, use `enterprise/build.sh` instead. It picks the certified tutor for the server's GPU and writes the matching names to `.env.production`. The build refuses the name `snflwr.ai-31b` on any base other than `gemma4:31b`, because the app trusts that name.

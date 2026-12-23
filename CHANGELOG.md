@@ -5,6 +5,15 @@ All notable changes to snflwr.ai will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **School stack starts from its documented steps** — `docker/compose/docker-compose.yml` now gives the API, Celery worker and beat every setting they require, serves PostgreSQL over TLS with a certificate made on first start, and has a health check for every service. The setup wizard writes the settings the stack needs, the Ollama image builds again, and `enterprise/build.sh` builds the certified tutor or says why it cannot.
+- **First admin account on PostgreSQL** — `scripts/bootstrap_admin.py` no longer fails on the boolean columns.
+
+### Changed
+- Every Compose command for the school stack now needs `--env-file .env.production`. See `enterprise/README.md`.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added

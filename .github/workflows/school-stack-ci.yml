@@ -1,0 +1,67 @@
+name: School Stack Boot
+
+# Starts the whole school stack from the steps in enterprise/README.md and
+# checks that every service is healthy. It builds two images and downloads
+# several more, so it runs only for pull requests that change something the
+# stack is started from. There is no push trigger: it would repeat, on main,
+# the run the pull request already had. Start it by hand when in doubt.
+on:
+  pull_request:
+    branches: [ main, develop ]
+    paths:
+      # The stack and its images
+      - "docker/Dockerfile"
+      - "docker/Dockerfile.ollama"
+      - "docker/compose/docker-compose.yml"
+      - ".dockerignore"
+      - "requirements.lock"
+      - "models/Snflwr_AI_Kids.modelfile"
+      # The documented steps
+      - "enterprise/*.sh"
+      - "enterprise/nginx/**"
+      - "!enterprise/nginx/**/*.md"
+      - "scripts/setup_production.py"
+      - "scripts/certified_tutor.py"
+      - "scripts/bootstrap_admin.py"
+      - "scripts/validate_env.py"
+      # Code that decides whether the services start
+      - "config.py"
+      - "api/server.py"
+      - "core/serving_plan.py"
+      - "utils/celery_config.py"
+      - "storage/db_adapters.py"
+      - "storage/schema.py"
+      - "database/**"
+      # This check
+      - "scripts/ci/school_stack_smoke.sh"
+      - ".github/workflows/school-stack-ci.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: school-stack-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  boot:
+    name: Boot from the documented steps
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Free disk space
+      # The images need about 20 GB, more than the runner has spare.
+      run: |
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+        df -h /
+
+    - name: Install the setup wizard's one dependency
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -yq python3-cryptography
+
+    - name: Boot the stack and check it
+      run: scripts/ci/school_stack_smoke.sh

@@ -23,7 +23,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 TINY_MODEL="${TINY_MODEL:-smollm:135m}"
 HEALTH_TIMEOUT_S="${HEALTH_TIMEOUT_S:-420}"
 COMPOSE=(docker compose --env-file .env.production -f docker/compose/docker-compose.yml)
-SMTP_TEST_PASSWORD='p$HOME a#b"${x}&'
+SMTP_TEST_PASSWORD='p$HOME a #b"$x&'
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 step() { echo; echo "=== $*"; }

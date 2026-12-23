@@ -13,7 +13,7 @@
 
 ### 1. Environment Configuration ✅
 
-- [ ] Copy `.env.example` to `.env.production`
+- [ ] Generate `.env.production` with `python3 scripts/setup_production.py`. It covers the settings below; check them if you edit the file by hand.
 - [ ] Generate secure `JWT_SECRET_KEY`
   ```bash
   python -c 'import secrets; print(secrets.token_hex(32))'
@@ -28,7 +28,7 @@
 - [ ] Set `LOG_LEVEL=INFO` (not DEBUG)
 - [ ] Validate configuration:
   ```bash
-  python scripts/validate_env.py --env production
+  docker exec -u snflwr snflwr-api python scripts/validate_env.py --env production
   ```
 
 ### 2. SMTP Email Configuration ✅
@@ -39,7 +39,7 @@
 - [ ] Configure SMTP settings in .env.production
 - [ ] Test SMTP connection:
   ```bash
-  python scripts/validate_env.py --test-smtp
+  docker exec -u snflwr snflwr-api python scripts/validate_env.py --test-smtp
   ```
 - [ ] Send test safety alert email
 - [ ] Verify email received and not in spam
@@ -48,14 +48,10 @@
 
 ### 3. Database Initialization ✅
 
-- [ ] Run database initialization:
+- [ ] The API created its tables on first start (Docker Compose), or run `python database/init_db.py` without Docker
+- [ ] Create first admin account, before you share the address:
   ```bash
-  python database/init_db.py
-  ```
-- [ ] Verify all 13 tables created
-- [ ] Create first admin account:
-  ```bash
-  python scripts/bootstrap_admin.py
+  docker exec -it -u snflwr snflwr-api python scripts/bootstrap_admin.py
   ```
 - [ ] Test admin login
 - [ ] Configure automated backups
@@ -141,80 +137,16 @@
 
 ## Deployment Steps
 
-### Step 1: Prepare Server
+Follow **[enterprise/README.md](../../enterprise/README.md)**. It covers the server's requirements, `.env.production`, the images, the certificate, the start command and the first admin account.
+
+### Check Status
 
 ```bash
-# Update system
-sudo apt update && sudo apt upgrade -y
-
-# Install dependencies
-sudo apt install python3.11 python3-pip python3-venv nginx certbot
-
-# Create application user
-sudo useradd -m -s /bin/bash snflwr
-sudo su - snflwr
+# Every service reads "healthy", except snflwr-db-tls, which reads "Exited (0)"
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml ps -a
 ```
 
-### Step 2: Deploy Application
-
-```bash
-# Clone repository (or copy files)
-git clone https://github.com/jontyler21/snflwr.ai.git
-cd snflwr-ai
-
-# Create virtual environment
-python3 -m venv venv
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Copy and configure environment
-cp .env.example .env.production
-nano .env.production  # Edit with production values
-
-# Initialize database
-python database/init_db.py
-
-# Create first admin
-python scripts/bootstrap_admin.py
-```
-
-### Step 3: Configure nginx
-
-```bash
-# Copy nginx configuration
-sudo cp enterprise/nginx/nginx.conf /etc/nginx/sites-available/snflwr-ai
-sudo ln -s /etc/nginx/sites-available/snflwr-ai /etc/nginx/sites-enabled/
-
-# Test configuration
-sudo nginx -t
-
-# Reload nginx
-sudo systemctl reload nginx
-```
-
-### Step 4: Configure SSL
-
-```bash
-# Obtain certificate
-sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
-
-# Test auto-renewal
-sudo certbot renew --dry-run
-```
-
-### Step 5: Start Application
-
-```bash
-# Using Docker Compose (recommended)
-docker compose -f docker/compose/docker-compose.yml up -d
-
-# Check status
-docker compose -f docker/compose/docker-compose.yml ps
-```
-
-### Step 6: Verify Deployment
+### Verify Deployment
 
 ```bash
 # Check API health
@@ -226,7 +158,7 @@ curl -X POST https://yourdomain.com/api/auth/login \
   -d '{"email":"admin@example.com","password":"your_password"}'
 
 # View logs
-sudo journalctl -u snflwr-api -f
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml logs -f snflwr-api
 ```
 
 ---

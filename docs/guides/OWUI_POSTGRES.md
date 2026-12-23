@@ -21,7 +21,7 @@ first boot.
 2. `bash scripts/migrate_owui_to_postgres.sh`
 3. Confirm the `user` row counts match — the script prints
    `row-count check — user: sqlite=N postgres=M` to stdout near the end.
-4. `docker compose -f docker/compose/docker-compose.yml up -d open-webui`
+4. `docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d open-webui`
 5. Verify login + chat history, then delete the `./webui_migrate_<ts>.db` safety copy.
 
 The script never mutates the source `webui.db`; to roll back, remove `DATABASE_URL`

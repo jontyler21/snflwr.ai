@@ -269,17 +269,7 @@ SMTP_ENABLED=false
 
 ### Using Docker Compose
 
-```bash
-# Build and start all services
-docker-compose -f docker/compose/docker-compose.yml up -d
-
-# Includes:
-# - Ollama with pre-loaded models
-# - Snflwr API server
-# - Open WebUI frontend
-# - PostgreSQL database
-# - Redis (for caching)
-```
+Follow [enterprise/README.md](../../enterprise/README.md). It sets up nginx with HTTPS, Open WebUI, the Snflwr API, Ollama with its models built in, PostgreSQL, Redis and the Celery services.
 
 ### Manual Production Setup
 

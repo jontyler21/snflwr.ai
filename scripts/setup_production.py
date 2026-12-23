@@ -178,7 +178,7 @@ def env_value(value):
 
     Docker Compose expands ``$NAME`` in an unquoted value, so an SMTP password
     containing a dollar sign would reach the app altered. Single quotes switch
-    that off in Compose and in python-dotenv.
+    that off, in Compose and in every other reader.
     """
     value = str(value)
     if _PLAIN_ENV_VALUE.fullmatch(value):
@@ -188,8 +188,9 @@ def env_value(value):
 
 def validate_env_text(value):
     """Reject the characters that no quoting carries through every reader."""
-    if any(c in value for c in "'\\\n\r"):
-        return "Single quotes and backslashes are not supported here."
+    if any(c in value for c in "'\\\n\r") or "${" in value:
+        # python-dotenv expands ${NAME} even inside single quotes.
+        return "Single quotes, backslashes and ${ are not supported here."
     return None
 
 
@@ -652,6 +653,7 @@ def print_next_steps(env_path, is_local=False):
 
     4. Start the application:
        {_blue("docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d")}
+       (with an NVIDIA GPU, use the longer command that enterprise/build.sh prints)
 
     5. Create the first admin account:
        {_blue("docker exec -it -u snflwr snflwr-api python scripts/bootstrap_admin.py")}

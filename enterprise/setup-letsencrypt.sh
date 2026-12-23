@@ -18,7 +18,7 @@ echo ""
 # Check if running as root
 if [[ $EUID -ne 0 ]]; then
    echo -e "${RED}Error: This script must be run as root${NC}"
-   echo "Usage: sudo ./scripts/setup-letsencrypt.sh"
+   echo "Usage: sudo enterprise/setup-letsencrypt.sh"
    exit 1
 fi
 
@@ -112,7 +112,12 @@ cat > /etc/cron.daily/certbot-renew << EOF
 #!/bin/bash
 # Renew Let's Encrypt certificates
 
-certbot renew --quiet --pre-hook "$COMPOSE_CMD stop nginx" --post-hook "$COMPOSE_CMD start nginx"
+# nginx reads copies in $SSL_DIR, so a renewed certificate is copied there
+# before nginx starts again.
+certbot renew --quiet \\
+    --pre-hook "$COMPOSE_CMD stop nginx" \\
+    --deploy-hook "install -m 644 $CERT_PATH/fullchain.pem $CERT_PATH/chain.pem $SSL_DIR/ && install -m 600 $CERT_PATH/privkey.pem $SSL_DIR/" \\
+    --post-hook "$COMPOSE_CMD start nginx"
 EOF
 
 chmod +x /etc/cron.daily/certbot-renew
@@ -139,5 +144,3 @@ echo "Certificate Locations:"
 echo "  Fullchain: $SSL_DIR/fullchain.pem"
 echo "  Private Key: $SSL_DIR/privkey.pem"
 echo "  Chain: $SSL_DIR/chain.pem"
-echo ""
-echo -e "${YELLOW}[WARN]  Important: Update the cron job path in /etc/cron.daily/certbot-renew${NC}"
