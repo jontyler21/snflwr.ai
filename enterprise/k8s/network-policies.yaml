@@ -1,0 +1,222 @@
+# Who may talk to whom.
+#
+# CHILD SAFETY: every student message must pass through snflwr-api, which checks
+# it. Open WebUI therefore must not reach Ollama. "open-webui-egress" enforces that
+# in the network, whatever Open WebUI's own settings say, and only snflwr-api and
+# the workers are let in to Ollama.
+#
+# Everything coming in is denied unless a policy below allows it. A new component
+# that has to receive traffic needs its own policy here.
+#
+# The cluster's network plugin has to enforce NetworkPolicy. Calico and Cilium do;
+# plain Flannel accepts these objects and ignores them. README.md, "Check it works",
+# has a test.
+#
+# HEALTH CHECKS: the kubelet's checks come from the node's address, which the
+# common plugins always let through. If pods stay NotReady only while these policies
+# are applied, allow your node range with an ipBlock rule.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: snflwr-ai
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+# Visitors arrive through Traefik, in the namespace "traefik". Change the name here
+# if your ingress controller runs somewhere else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-from-ingress-controller
+  namespace: snflwr-ai
+spec:
+  podSelector:
+    matchExpressions:
+    - key: app
+      operator: In
+      values: [snflwr-api, open-webui]
+  policyTypes: ["Ingress"]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: traefik
+    ports:
+    - { protocol: TCP, port: 8000 }
+    - { protocol: TCP, port: 8080 }
+---
+# While a certificate is issued, cert-manager runs a small web server here that
+# Let's Encrypt has to reach.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-certificate-challenge
+  namespace: snflwr-ai
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes: ["Ingress"]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: traefik
+    ports:
+    - { protocol: TCP, port: 8089 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: snflwr-api-ingress
+  namespace: snflwr-ai
+spec:
+  podSelector:
+    matchLabels:
+      app: snflwr-api
+  policyTypes: ["Ingress"]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: open-webui
+    ports:
+    - { protocol: TCP, port: 8000 }
+---
+# Open WebUI also gets calls from the API, for administrator sign-in and for
+# creating family accounts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: open-webui-ingress
+  namespace: snflwr-ai
+spec:
+  podSelector:
+    matchLabels:
+      app: open-webui
+  policyTypes: ["Ingress"]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: snflwr-api
+    ports:
+    - { protocol: TCP, port: 8080 }
+---
+# The child-safety rule: DNS, the API and the database, and nothing else. Not
+# Ollama, and not the internet. Also covers the config-seed Job, which carries the
+# same label and needs the same database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: open-webui-egress
+  namespace: snflwr-ai
+spec:
+  podSelector:
+    matchLabels:
+      app: open-webui
+  policyTypes: ["Egress"]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to:
+    - podSelector:
+        matchLabels:
+          app: snflwr-api
+    ports:
+    - { protocol: TCP, port: 8000 }
+  - to:
+    - podSelector:
+        matchLabels:
+          cnpg.io/cluster: snflwr-pg
+    ports:
+    - { protocol: TCP, port: 5432 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ollama-ingress
+  namespace: snflwr-ai
+spec:
+  podSelector:
+    matchLabels:
+      app: ollama
+  policyTypes: ["Ingress"]
+  ingress:
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app
+          operator: In
+          values: [snflwr-api, celery-worker, install-models]
+    ports:
+    - { protocol: TCP, port: 11434 }
+---
+# Covers redis-deployment.yaml and redis-sentinel.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-ingress
+  namespace: snflwr-ai
+spec:
+  podSelector:
+    matchExpressions:
+    - key: app
+      operator: In
+      values: [redis, redis-sentinel]
+  policyTypes: ["Ingress"]
+  ingress:
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app
+          operator: In
+          values: [snflwr-api, celery-worker, celery-beat, snflwr-backup, redis, redis-sentinel]
+    ports:
+    - { protocol: TCP, port: 6379 }
+    - { protocol: TCP, port: 26379 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-ingress
+  namespace: snflwr-ai
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: snflwr-pg
+  policyTypes: ["Ingress"]
+  ingress:
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app
+          operator: In
+          values: [snflwr-api, celery-worker, celery-beat, snflwr-backup, open-webui]
+    ports:
+    - { protocol: TCP, port: 5432 }
+  # Replication between the three instances, and their status checks.
+  - from:
+    - podSelector:
+        matchLabels:
+          cnpg.io/cluster: snflwr-pg
+    ports:
+    - { protocol: TCP, port: 5432 }
+    - { protocol: TCP, port: 8000 }
+  # The CloudNativePG operator. Without this it cannot see the instances and
+  # treats all of them as failed.
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: cnpg-system
+    ports:
+    - { protocol: TCP, port: 5432 }
+    - { protocol: TCP, port: 8000 }

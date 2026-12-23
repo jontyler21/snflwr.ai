@@ -1,0 +1,23 @@
+# Everything that runs all the time. Apply with scripts/k8s_deploy.sh, which also
+# runs the one-off Jobs in jobs/ at the right moments.
+#
+# Redis with automatic failover: replace redis-deployment.yaml with
+# redis-sentinel.yaml below and follow "Redis failover" in README.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- namespace.yaml
+- configmap.yaml
+- network-policies.yaml
+- postgres-cnpg.yaml
+- redis-deployment.yaml
+- ollama-deployment.yaml
+- api-deployment.yaml
+- celery-deployment.yaml
+- backup-cronjob.yaml
+- open-webui-db.yaml
+- open-webui-pvc.yaml
+- open-webui-deployment.yaml
+- ingress.yaml
+components:
+- image

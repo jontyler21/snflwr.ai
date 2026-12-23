@@ -11,6 +11,9 @@ spec:
   # (replicas: 3 would leave 2 pods Pending forever on one GPU). Scale up as you
   # add GPUs: kubectl scale deployment ollama --replicas=<num_gpu_nodes>.
   replicas: 1
+  # The GPU and the volume both belong to one pod, so the old pod has to go first.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: ollama
@@ -19,9 +22,13 @@ spec:
       labels:
         app: ollama
     spec:
-      # Node selector for GPU nodes
-      nodeSelector:
-        accelerator: nvidia-gpu
+      automountServiceAccountToken: false
+      # Asking for nvidia.com/gpu below is what places the pod on a GPU node. Many
+      # clusters also taint those nodes to keep other work off them.
+      tolerations:
+      - key: nvidia.com/gpu
+        operator: Exists
+        effect: NoSchedule
       containers:
       - name: ollama
         image: ollama/ollama:0.30.9  # pinned (matches deploy.sh); never :latest — non-reproducible deploys
@@ -38,10 +45,16 @@ spec:
         env:
         - name: OLLAMA_HOST
           value: "0.0.0.0:11434"
+        # One turn at a time per GPU (INFERENCE_MAX_CONCURRENT in configmap.yaml).
+        # Each extra parallel slot reserves GPU memory that a 24 GB card lacks.
         - name: OLLAMA_NUM_PARALLEL
-          value: "4"
+          value: "1"
+        # The tutor and the safety classifier, both kept loaded. Loading either
+        # again takes minutes, which a child would spend waiting.
         - name: OLLAMA_MAX_LOADED_MODELS
-          value: "3"
+          value: "2"
+        - name: OLLAMA_KEEP_ALIVE
+          value: "-1"
         resources:
           requests:
             memory: "8Gi"
@@ -49,7 +62,7 @@ spec:
             nvidia.com/gpu: 1  # Request 1 GPU per pod
           limits:
             memory: "24Gi"
-            cpu: "4000m"
+            cpu: "8000m"   # the classifier runs on the CPU by default
             nvidia.com/gpu: 1
         volumeMounts:
         - name: ollama-data
@@ -68,7 +81,7 @@ spec:
           periodSeconds: 5
       volumes:
       - name: ollama-data
-        # Persist the model store so a pod restart does NOT re-pull ~10-20GB of
+        # Persist the model store so a pod restart does NOT re-pull ~25GB of
         # models (and re-warm cold). NOTE: this is a Deployment with replicas: 1,
         # so a single RWO PVC is correct. When you scale to multiple GPU nodes,
         # convert this to a StatefulSet with volumeClaimTemplates so each GPU pod
@@ -86,7 +99,7 @@ spec:
   - ReadWriteOnce
   resources:
     requests:
-      storage: 50Gi   # room for gemma4:e4b (~10GB) + llama-guard + headroom
+      storage: 50Gi   # gemma4:31b (~20 GB), the safety classifier (~5 GB), headroom
 ---
 apiVersion: v1
 kind: Service

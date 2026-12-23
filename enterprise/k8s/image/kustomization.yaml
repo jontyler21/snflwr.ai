@@ -1,0 +1,12 @@
+# The one place that says which snflwr.ai API image the cluster runs. The API, the
+# workers, the nightly backup and the one-off Jobs all use it.
+#
+# Set newName to where you pushed the image and newTag to the version you built.
+# Never use "latest": pods started on different days would run different code, and
+# there would be no version to go back to.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+images:
+- name: ghcr.io/jontyler21/snflwr.ai-api
+  newName: ghcr.io/jontyler21/snflwr.ai-api
+  newTag: "1.1.0"
