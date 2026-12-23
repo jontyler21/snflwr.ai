@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `./deploy.sh --setup-email` sets up alert emails and sends a test first. The
   deploy summary, `--status` and the parent dashboard say when alerts are off.
+- `./deploy.sh` generates `MASTER_KEY_PASSPHRASE`, which locks the key to names,
+  emails and chats, and adds it to an existing `.env.home` that lacks it. Keep a
+  copy of `.env.home` away from that computer.
 - The backup sidecar, which sends the parents' digest, gets the email settings.
 
 ### Fixed

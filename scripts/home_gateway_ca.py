@@ -96,7 +96,7 @@ def covers(cert: x509.Certificate, host: str) -> bool:
     if address is not None:
         return any(
             isinstance(p, x509.IPAddress)
-            and p.value.version == address.version
+            and isinstance(p.value, (ipaddress.IPv4Network, ipaddress.IPv6Network))
             and address in p.value
             for p in permitted
         )

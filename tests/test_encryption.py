@@ -101,6 +101,16 @@ class TestMasterKeyPassphraseWrapping:
         key2 = EncryptionManager(temp_dir)._get_master_key()
         assert key1 == key2 and key1 != ""
 
+    def test_unlocked_key_still_loads_once_a_passphrase_is_set(
+        self, temp_dir, monkeypatch
+    ):
+        """deploy.sh adds a passphrase to home installs that already have a key."""
+        monkeypatch.delenv("MASTER_KEY_PASSPHRASE", raising=False)
+        before = EncryptionManager(temp_dir)._get_master_key()
+
+        monkeypatch.setenv("MASTER_KEY_PASSPHRASE", "added-by-an-upgrade-1234")
+        assert EncryptionManager(temp_dir)._get_master_key() == before != ""
+
     def test_wrong_passphrase_refuses_to_load(self, temp_dir, monkeypatch):
         monkeypatch.setenv("MASTER_KEY_PASSPHRASE", "first-passphrase")
         EncryptionManager(temp_dir)  # writes wrapped key

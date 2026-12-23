@@ -112,6 +112,15 @@ def test_backup_sidecar_gets_every_email_setting_the_api_gets():
     assert {k: sidecar.get(k) for k in keys} == {k: api[k] for k in keys}
 
 
+def test_api_and_backups_share_the_key_passphrase():
+    """A backup carries the master key locked with it, so both must agree."""
+    api, sidecar = _env("snflwr-api"), _env("backup-cron")
+    expected = "${MASTER_KEY_PASSPHRASE:-}"
+    assert api["MASTER_KEY_PASSPHRASE"] == expected
+    assert sidecar["MASTER_KEY_PASSPHRASE"] == expected
+    assert sidecar["KEY_BACKUP_ENABLED"] == "${KEY_BACKUP_ENABLED:-true}"
+
+
 def test_dashboard_registration_is_closed_at_home():
     value = _env("snflwr-api")["PARENT_REGISTRATION_ENABLED"]
     assert value == "${PARENT_REGISTRATION_ENABLED:-false}"

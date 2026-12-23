@@ -153,6 +153,9 @@ services:
       # encrypted data becomes unrecoverable across restarts.
       - DB_ENCRYPTION_ENABLED=${DB_ENCRYPTION_ENABLED:-true}
       - DB_ENCRYPTION_KEY=${DB_ENCRYPTION_KEY}
+      # Locks the file holding the key to names, emails and chats. A file written
+      # before this was set still loads.
+      - MASTER_KEY_PASSPHRASE=${MASTER_KEY_PASSPHRASE:-}
       # API config
       - API_PORT=39150
       - API_HOST=0.0.0.0
@@ -396,6 +399,10 @@ services:
       - LOG_PATH=/app/logs
       - DB_ENCRYPTION_ENABLED=${DB_ENCRYPTION_ENABLED:-true}
       - DB_ENCRYPTION_KEY=${DB_ENCRYPTION_KEY}
+      # Each backup carries the key to names, emails and chats, locked with this
+      # passphrase. Neither it nor DB_ENCRYPTION_KEY is in the backup.
+      - MASTER_KEY_PASSPHRASE=${MASTER_KEY_PASSPHRASE:-}
+      - KEY_BACKUP_ENABLED=${KEY_BACKUP_ENABLED:-true}
       # Backup behaviour (all optional; sane defaults). Set BACKUP_ENABLED=false
       # to keep the sidecar idle without removing it.
       - BACKUP_ENABLED=${BACKUP_ENABLED:-true}

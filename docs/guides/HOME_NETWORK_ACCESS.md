@@ -60,6 +60,14 @@ It sends you a test email and saves the settings only if that works. The mail
 provider needs an app password, not your normal one. Personal Outlook and Hotmail
 accounts no longer accept password sign-in, so they cannot be used.
 
+## Keep a copy of your keys
+
+Copy `.env.home` to somewhere other than the computer that runs snflwr.ai, such
+as a USB stick you keep safe. It holds `DB_ENCRYPTION_KEY` and
+`MASTER_KEY_PASSPHRASE`. Restoring a backup on another computer needs both, and
+backups contain neither. Anyone who has the file and a backup can read
+everything, so do not store the two together.
+
 ## If something changes
 
 **The computer's address changed.** Run `./deploy.sh` again. It finds the new

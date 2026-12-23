@@ -427,7 +427,9 @@ section "Configuration"
 _gen_secret() { python3 -c 'import secrets; print(secrets.token_hex(32))' 2>/dev/null \
                || openssl rand -hex 32; }
 
+KEYS_ADDED=false
 if [[ ! -f "$ENV_FILE" ]]; then
+    KEYS_ADDED=true
     info "Generating $ENV_FILE with secure random secrets..."
     # It holds the database and signing keys: readable by this user only.
     install -m 600 /dev/null "$ENV_FILE"
@@ -476,6 +478,9 @@ PARENT_DASHBOARD_PASSWORD=$(_gen_secret)
 # ⚠️ BACK THIS UP. If you lose it, all encrypted data is unrecoverable.
 DB_ENCRYPTION_ENABLED=true
 DB_ENCRYPTION_KEY=$(_gen_secret)
+# Locks the key to names, emails and chats, on disk and in backups.
+# ⚠️ BACK THIS UP too. Restoring on another computer needs both.
+MASTER_KEY_PASSPHRASE=$(_gen_secret)
 
 # Let anyone who can open the chat page make their own account. Leave this off:
 # the owner account does not need it, and the owner adds everyone else.
@@ -541,6 +546,11 @@ else
         else
             echo "WEBUI_PORT=${RESOLVED_PORT}" >> "$ENV_FILE"
         fi
+    fi
+    # Added once and never replaced: a key file locked with it needs it to open.
+    if ! grep -Eq '^MASTER_KEY_PASSPHRASE=.' "$ENV_FILE"; then
+        printf '\n# Locks the key to names, emails and chats, on disk and in backups.\n# BACK THIS UP together with DB_ENCRYPTION_KEY.\nMASTER_KEY_PASSPHRASE=%s\n' "$(_gen_secret)" >> "$ENV_FILE"
+        KEYS_ADDED=true
     fi
     info "Using existing $ENV_FILE"
 fi
@@ -1093,6 +1103,12 @@ elif [[ $OWNER_RC -eq 3 ]]; then
 fi
 if [[ "${SMTP_ENABLED:-false}" != "true" ]]; then
     email_warning
+    echo ""
+fi
+if [[ "$KEYS_ADDED" == "true" ]]; then
+    echo "  $(_bold "$(_yellow 'KEEP A COPY OF YOUR KEYS')")"
+    echo "  Copy $(basename "$ENV_FILE") to somewhere other than this computer, such as a"
+    echo "  USB stick you keep safe. Without it, nobody can open your backups."
     echo ""
 fi
 echo "  Useful commands:"
