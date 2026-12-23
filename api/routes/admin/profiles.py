@@ -71,7 +71,7 @@ async def create_profile(
             "(profile_id, parent_id, name, encrypted_name, name_hash, age, grade, grade_level, "
             "tier, model_role, created_at, is_active, "
             "daily_time_limit_minutes, owui_user_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'standard', 'student', ?, 1, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'standard', 'student', ?, TRUE, ?, ?)",
             (
                 profile_id,
                 request.parent_id,
@@ -161,7 +161,7 @@ async def bulk_import_students(
                 "INSERT INTO child_profiles "
                 "(profile_id, parent_id, name, encrypted_name, name_hash, age, grade, grade_level, "
                 "tier, model_role, created_at, is_active, owui_user_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'standard', 'student', ?, 1, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'standard', 'student', ?, TRUE, ?)",
                 (
                     profile_id,
                     session.user_id,

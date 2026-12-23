@@ -95,7 +95,7 @@ async def admin_login(
                     "(parent_id, username, device_id, email_hash, encrypted_email, "
                     "password_hash, role, created_at, is_active, "
                     "email_notifications_enabled, name) "
-                    "VALUES (?, ?, ?, ?, ?, 'OPENWEBUI_AUTH', 'admin', ?, 1, 1, ?)",
+                    "VALUES (?, ?, ?, ?, ?, 'OPENWEBUI_AUTH', 'admin', ?, TRUE, TRUE, ?)",
                     (
                         owui_user_id,
                         username,
@@ -119,7 +119,7 @@ async def admin_login(
                     "INSERT INTO auth_tokens "
                     "(token_id, user_id, parent_id, token_type, session_token, "
                     "created_at, expires_at, is_valid) "
-                    "VALUES (?, ?, ?, 'session', ?, ?, ?, 1)",
+                    "VALUES (?, ?, ?, 'session', ?, ?, ?, TRUE)",
                     (
                         token_id,
                         owui_user_id,
@@ -283,7 +283,7 @@ async def sync_admin(
             db.execute_write(
                 """
                 INSERT INTO accounts (parent_id, username, device_id, email_hash, encrypted_email, password_hash, role, created_at, is_active, email_notifications_enabled, name)
-                VALUES (?, ?, ?, ?, ?, 'OPENWEBUI_AUTH', 'admin', CURRENT_TIMESTAMP, 1, 1, ?)
+                VALUES (?, ?, ?, ?, ?, 'OPENWEBUI_AUTH', 'admin', CURRENT_TIMESTAMP, TRUE, TRUE, ?)
                 """,
                 (
                     request.admin_id,
