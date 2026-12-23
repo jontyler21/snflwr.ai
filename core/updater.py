@@ -9,7 +9,7 @@ Safety principles:
 - Offline-safe: network queries have short timeouts and fail gracefully without
   blocking the API or dashboards.
 - Compatibility holds: packages with known breaking major lines (e.g.
-  ``python-json-logger`` 2.x, ``langfuse`` 2.x, ``redis`` 5.x for Celery 5.x)
+  ``python-json-logger`` 2.x, ``langfuse`` 2.x, ``redis`` 6.x for Kombu 5.7)
   stay pinned within their safe major version unless explicitly overridden.
 - Transactional apply: every modified manifest and lockfile is snapshotted in
   memory before writing and automatically restored if lock compilation or
@@ -54,7 +54,7 @@ PYTHON_MAJOR_HOLDS: Dict[str, Tuple[int, str]] = {
     "langfuse": (2, "3.x+ replace the Langfuse 2.x tracing client API"),
     "celery": (5, "Stay on Celery 5.x for Kombu/Redis compatibility"),
     "kombu": (5, "Aligned with Celery 5.x transport line"),
-    "redis": (5, "Celery 5.x requires redis<6"),
+    "redis": (6, "Kombu 5.7 requires redis>=6.4,<9; tested on 6.x"),
     "mypy": (1, "MyPy 2.x changes strictness defaults"),
     "pylint": (3, "Pylint 4.x alters rule defaults and scoring"),
     "pytest-cov": (6, "Aligned with pytest 9 and CI coverage ratchet"),

@@ -40,7 +40,7 @@ aiohttp==3.14.5               # Async HTTP client for async Ollama client (CVE f
 
 # Background Task Queue
 celery==5.7.0                 # Distributed task queue
-redis==5.3.1                  # Redis client for Celery broker
+redis==6.4.0                  # Redis client; kombu 5.7 refuses to start the worker below 6.1
 kombu==5.7.0                  # Messaging library for Celery
 flower==2.2.0                 # Celery monitoring UI
 tornado==6.6.2               # flower's transitive dep; CVE-2026-49853/49855 (fixed 6.5.6), CVE-2026-82397 (fixed 6.5.8)
