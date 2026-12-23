@@ -81,7 +81,17 @@ jobs:
         for manifest in requirements.txt requirements-dev.txt requirements-prod.txt \
                         requirements-usb.txt license-server/requirements.txt; do
           echo "--- pip-audit $manifest ---"
-          pip-audit -r "$manifest" || status=1
+          ignore=()
+          if [ "$manifest" = requirements-dev.txt ]; then
+            # Accepted by the repository owner 2026-12-23: Pillow 13.0.0,
+            # ImageMath integer overflow (process crash). No fixed release
+            # exists, Pillow is a development-only dependency, and nothing in
+            # this repository uses ImageMath. Scoped to this manifest so Pillow
+            # entering a shipped one still fails.
+            # REMOVE when a Pillow release later than 13.0.0 fixes it.
+            ignore=(--ignore-vuln CVE-2026-137940)
+          fi
+          pip-audit -r "$manifest" "${ignore[@]}" || status=1
         done
         exit "$status"
 
