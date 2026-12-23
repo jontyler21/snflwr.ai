@@ -173,7 +173,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // Views update the live pending-alerts count in the sidebar/mobile nav.
-  document.addEventListener('sf:alerts-count', (e) => {
+  // They dispatch it on window, and window events never reach document listeners.
+  window.addEventListener('sf:alerts-count', (e) => {
     if (e && e.detail && typeof e.detail.count === 'number') {
       setNavSafetyBadge(currentNavWrapper, e.detail.count);
     }

@@ -41,7 +41,7 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("playwright")
-from playwright.sync_api import sync_playwright  # noqa: E402
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 pytestmark = pytest.mark.e2e
 
@@ -664,3 +664,23 @@ def test_slow_admin_page_never_replaces_the_next_one(admin_page):
     slow.release({"pending_alerts": 0})
 
     assert page.is_visible('button:has-text("Provision Family")')
+
+
+def test_menu_shows_how_many_safety_alerts_are_waiting(parent_page):
+    page = parent_page
+    alerts = [
+        {"alert_id": i, "severity": "major", "alert_type": "bullying", "message": "x"}
+        for i in (1, 2)
+    ]
+    _answer(page, "**/api/safety/alerts/**", {"alerts": alerts})
+    _answer(page, "**/api/safety/alerts/*/acknowledge", {"success": True})
+    badge = page.locator(".sidebar [data-safety-badge]")
+
+    page.evaluate("location.hash = '#/safety'")
+    page.wait_for_selector(".alert-card", timeout=10000)
+    assert badge.is_visible()
+    assert badge.inner_text() == "2"
+
+    page.locator('.alert-card button:has-text("Acknowledge")').first.click()
+    expect(page.locator(".alert-card")).to_have_count(1, timeout=10000)
+    assert badge.inner_text() == "1"
