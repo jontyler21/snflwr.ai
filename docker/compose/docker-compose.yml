@@ -144,13 +144,6 @@ services:
       - snflwr-logs:/app/logs
     environment:
       - ENVIRONMENT=production
-      # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
-      - LOG_PATH=/app/logs
-      - SERVICE_NAME=snflwr-api
-      # Optional error reports to a Sentry server you choose. Off by default.
-      - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
-      - SENTRY_DSN=${SENTRY_DSN:-}
-      - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
       - VAULT_ENABLED=${VAULT_ENABLED:-true}
       - VAULT_PATH=/app/data/vault
       - VAULT_URL=${VAULT_URL:-http://localhost:3001}
@@ -192,6 +185,13 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD}
+      # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
+      - LOG_PATH=/app/logs
+      - SERVICE_NAME=snflwr-api
+      # Optional error reports to a Sentry server you choose. Off by default.
+      - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
       - ENCRYPT_CONVERSATIONS=true
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
       - DB_ENCRYPTION_KEY=${DB_ENCRYPTION_KEY:-}
@@ -376,6 +376,10 @@ services:
     command: celery -A utils.celery_config worker --loglevel=info --concurrency=4 -Q default,email,ai,data,maintenance
     environment:
       - ENVIRONMENT=production
+      - REDIS_ENABLED=true
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
       # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
       - LOG_PATH=/app/logs
       - SERVICE_NAME=snflwr-worker
@@ -383,10 +387,6 @@ services:
       - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
       - SENTRY_DSN=${SENTRY_DSN:-}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
-      - REDIS_ENABLED=true
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD}
       - DB_TYPE=postgresql
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
@@ -428,6 +428,10 @@ services:
     command: celery -A utils.celery_config beat --loglevel=info --schedule=/tmp/celerybeat-schedule
     environment:
       - ENVIRONMENT=production
+      - REDIS_ENABLED=true
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
       # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
       - LOG_PATH=/app/logs
       - SERVICE_NAME=snflwr-beat
@@ -435,10 +439,6 @@ services:
       - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
       - SENTRY_DSN=${SENTRY_DSN:-}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
-      - REDIS_ENABLED=true
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD}
       - DB_TYPE=postgresql
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
