@@ -570,7 +570,7 @@ class TestPostgreSQLAdapterMocked:
 
         adapter.close()
 
-        pool.putconn.assert_called_once_with(conn)
+        pool.putconn.assert_called_once_with(conn, close=False)
         assert adapter.connection is None
 
     def test_shutdown_pool_closes_all(self, pg_adapter):
@@ -586,13 +586,15 @@ class TestPostgreSQLAdapterMocked:
         adapter.pool = None
         adapter.shutdown_pool()  # should not raise
 
-    def test_close_noop_when_connection_closed(self, pg_adapter):
+    def test_close_gives_back_the_place_of_a_closed_connection(self, pg_adapter):
+        """The pool counts a connection as in use until it is handed back."""
         adapter, conn, pool = pg_adapter
-        conn.closed = True  # already closed
+        conn.closed = True  # ended by the server
 
         adapter.close()
 
-        pool.putconn.assert_not_called()
+        pool.putconn.assert_called_once_with(conn, close=False)
+        assert adapter.connection is None
 
     def test_connect_creates_pool_when_pool_is_none(self, pg_adapter):
         """If pool is None, connect() should create a new pool."""
