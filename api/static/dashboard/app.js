@@ -81,6 +81,12 @@ function mountShell(initialView) {
     href: '#main-content',
     text: 'Skip to main content',
   });
+  // The page address is the router's, so following the link natively would load
+  // Overview. Move focus instead.
+  skipLink.addEventListener('click', (e) => {
+    e.preventDefault();
+    mainEl.focus();
+  });
   appEl.appendChild(skipLink);
 
   const layout = el('div', { class: 'layout' });

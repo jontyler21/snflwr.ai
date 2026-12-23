@@ -684,3 +684,25 @@ def test_menu_shows_how_many_safety_alerts_are_waiting(parent_page):
     page.locator('.alert-card button:has-text("Acknowledge")').first.click()
     expect(page.locator(".alert-card")).to_have_count(1, timeout=10000)
     assert badge.inner_text() == "1"
+
+
+def _use_skip_link(page) -> str:
+    """Follow the skip link by keyboard and return the id of what has focus."""
+    page.focus(".skip-link")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    return page.evaluate("document.activeElement.id")
+
+
+def test_skip_link_keeps_the_current_page(parent_page, admin_page):
+    parent_page.evaluate("location.hash = '#/children'")
+    parent_page.wait_for_selector("text=Ann", timeout=10000)
+    assert _use_skip_link(parent_page) == "main-content"
+    assert parent_page.is_visible("#add-child-btn")
+    assert parent_page.evaluate("location.hash") == "#/children"
+
+    admin_page.click('[data-v="users"]')
+    admin_page.wait_for_selector('button:has-text("Provision Family")', timeout=10000)
+    assert _use_skip_link(admin_page) == "main"
+    assert admin_page.is_visible('button:has-text("Provision Family")')
+    assert admin_page.evaluate("location.hash") == "#/users"

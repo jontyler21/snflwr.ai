@@ -178,6 +178,12 @@ function mountShell() {
   ]);
 
   mainEl = el('main', { class: 'main', id: 'main', tabindex: '-1' });
+  // The page address is the router's, so following the link natively would load
+  // Overview. Move focus instead.
+  skipLink.addEventListener('click', (e) => {
+    e.preventDefault();
+    mainEl.focus();
+  });
   app.appendChild(skipLink);
   app.appendChild(el('div', { class: 'layout' }, [sidebar, mainEl]));
   shellMounted = true;
