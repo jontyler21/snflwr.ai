@@ -43,7 +43,7 @@ snflwr.ai packages as a **self-contained Docker stack** with all models, code, a
 
 ### 1. **Pre-Built Ollama Image with Models**
 
-**Why:** Models are large (about 25GB together). Downloading them on first run causes:
+**Why:** Models are large (about 35GB together). Downloading them on first run causes:
 - Slow initial startup (10+ minutes)
 - Race conditions (API starts before models ready)
 - Network dependency during deployment
@@ -58,9 +58,9 @@ snflwr.ai packages as a **self-contained Docker stack** with all models, code, a
 - ✅ Version control for models
 - ✅ Faster scaling (spin up new instances immediately)
 
-**How:** `docker/Dockerfile.ollama` pulls the base model and the safety classifier, then creates the tutor from its modelfile. `enterprise/build.sh` passes the certified tutor's name and base.
+**How:** `docker/Dockerfile.ollama` pulls the base model, the safety classifier and the disclosure model, then creates the tutor from its modelfile. `enterprise/build.sh` passes the certified tutor's name and base.
 
-**Image size:** ~25GB (includes all models)
+**Image size:** ~35GB (includes all models)
 
 ### 2. **Pre-Built Snflwr API Image**
 
@@ -115,11 +115,11 @@ python3 scripts/setup_production.py
 ./enterprise/build.sh
 
 # This creates:
-# - snflwr-ollama:latest (~25GB) - Ollama + all models
+# - snflwr-ollama:latest (~35GB) - Ollama + all models
 # - snflwr-api:latest (500MB) - Your safety pipeline
 ```
 
-**Build time:** mostly the model download, about 25GB
+**Build time:** mostly the model download, about 35GB
 
 ### Deployment Phase (Quick - just start containers)
 
@@ -160,9 +160,9 @@ docker compose --env-file .env.production -f docker/compose/docker-compose.yml u
 - Metrics on usage
 
 **Image sizes:**
-- Ollama image: ~25GB
+- Ollama image: ~35GB
 - API image: under 1GB
-- Total download: ~26GB (one-time)
+- Total download: ~36GB (one-time)
 
 ### Method 2: Save Images to File (Self-Hosted/Offline)
 
@@ -174,7 +174,7 @@ docker save snflwr-ollama:latest | gzip > snflwr-ollama-v1.0.tar.gz
 docker save snflwr-api:latest | gzip > snflwr-api-v1.0.tar.gz
 
 # Package includes:
-# - Image tarballs (~25GB; the models do not compress)
+# - Image tarballs (~35GB; the models do not compress)
 # - docker/compose/
 # - .env.production.example
 # - enterprise/ (database init scripts)
@@ -193,7 +193,7 @@ docker compose --env-file .env.production -f docker/compose/docker-compose.yml u
 - No ongoing connection to your servers
 - Full privacy
 
-**Package size:** ~25GB
+**Package size:** ~35GB
 
 ### Method 3: Cloud Marketplace (AWS/Azure/GCP)
 
@@ -215,9 +215,9 @@ Package as:
 ### Target 1: Single Server (Small Schools/Families)
 
 **Specs:**
-- 16GB RAM
+- 24GB RAM
 - 4 CPU cores
-- 100GB SSD
+- 120GB SSD
 - (Optional) NVIDIA GPU
 
 **Cost:** $40-80/month
@@ -374,7 +374,7 @@ grafana:
 - Image building: Free (local or CI/CD)
 
 **Ongoing:**
-- VPS (16GB RAM): $40-80/month
+- VPS (24GB RAM): $40-80/month
 - Domain: $10/year
 - SSL: Free (Let's Encrypt)
 - **Total: ~$50-100/month**

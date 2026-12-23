@@ -10,8 +10,8 @@ For family/home use, see the [root README](../README.md#5-minute-setup) instead.
 
 - **Server:** Linux (Ubuntu 22.04+ or similar)
 - **GPU:** NVIDIA with 22 GB+ VRAM and the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). The certified tutor needs it, and the app keeps tutoring switched off for any other tutor.
-- **RAM:** 16 GB+
-- **Disk:** 80 GB+ free (the models alone are about 25 GB, and the build needs room for copies)
+- **RAM:** 24 GB+ (the two safety models stay in memory and use about 15 GB)
+- **Disk:** 110 GB+ free (the models alone are about 35 GB, and the build needs room for copies)
 - **Docker Engine and Docker Compose:** Compose v2.20+
 - **Python 3.10+** with the `cryptography` package, for the setup wizard (`sudo apt install python3-cryptography`)
 - **Domain name** with DNS pointing to your server (for HTTPS)
@@ -76,13 +76,24 @@ enterprise/build.sh
 
 This builds:
 - **snflwr-api** — FastAPI backend with safety pipeline
-- **snflwr-ollama** — Ollama with the tutor and the safety classifier baked in
+- **snflwr-ollama** — Ollama with the tutor, the safety classifier and the disclosure model baked in
 
 It also pulls the nginx, Open WebUI, PostgreSQL, Redis and study vault images.
 
 **Tutor.** You do not choose it. Only a model with a sealed tutoring run may tutor students, and the app refuses to serve any other. The script reads the certified registry (`core/serving_plan.py`), picks the tutor that fits your GPU, and writes `OLLAMA_DEFAULT_MODEL` and `CHAT_MODEL` to `.env.production`. Today that is `snflwr.ai-31b`, built on `gemma4:31b`. If no certified tutor fits, the script stops and says what is needed.
 
 **Safety classifier** (IBM Granite Guardian, Apache 2.0). The script asks which one to use: `granite4.1-guardian:8b-q4_K_M` by default, or `granite3-guardian:2b` for servers with little RAM. It is **mandatory** for enterprise deployments and cannot be disabled. It runs on every message alongside the deterministic pattern-matching pipeline.
+
+**Disclosure model.** `gemma4:e4b` reads messages for signs of abuse, grooming or self-harm that the word lists miss. The script builds it into the image and writes `DISCLOSURE_MODEL` to `.env.production`. The build fails if the model cannot be downloaded, because without it the app skips this check and only logs an error.
+
+**Speed and graphics memory.** The tutor uses the GPU, and both safety models run on the CPU, so that all three stay loaded together. These settings in `.env.production` change that, for a server with more graphics memory:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `SAFETY_MODEL_NUM_GPU` | `0` | Layers of the safety classifier to put on the GPU |
+| `OLLAMA_MAX_LOADED_MODELS` | `3` | Models that Ollama keeps loaded at once |
+| `OLLAMA_KEEP_ALIVE` | `30m` | How long an unused model stays loaded |
+| `LLAMA_ARG_MMPROJ_OFFLOAD` | `false` | Puts the tutor's image reader on the GPU. On a 24 GB card this runs out of memory |
 
 For non-interactive builds:
 

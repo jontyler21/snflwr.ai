@@ -43,6 +43,8 @@ STACK_REDIS = {"redis_host": "redis", "redis_port": "6379"}
 TUTOR_MODEL = "snflwr.ai-31b"
 TUTOR_BASE_MODEL = "gemma4:31b"
 SAFETY_MODEL = "granite4.1-guardian:8b-q4_K_M"
+# Reads messages for signs of abuse, grooming or self-harm.
+DISCLOSURE_MODEL = "gemma4:e4b"
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -506,6 +508,7 @@ def step_review_and_write(basics, database, email, redis):
         lines.append(f"OLLAMA_DEFAULT_MODEL={TUTOR_MODEL}")
         lines.append(f"CHAT_MODEL={TUTOR_BASE_MODEL}")
         lines.append(f"SAFETY_MODEL={SAFETY_MODEL}")
+        lines.append(f"DISCLOSURE_MODEL={DISCLOSURE_MODEL}")
         lines.append("")
 
     # Encryption

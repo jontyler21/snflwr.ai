@@ -243,6 +243,12 @@ services:
       - GUIDANCE_ENFORCER_TOTAL_BUDGET_S=${GUIDANCE_ENFORCER_TOTAL_BUDGET_S:-40}
       - GUIDANCE_ENFORCER_MAX_REGEN_ATTEMPTS=${GUIDANCE_ENFORCER_MAX_REGEN_ATTEMPTS:-3}
       - SAFETY_MODEL=${SAFETY_MODEL:-granite4.1-guardian:8b-q4_K_M}
+      # Layers of the safety classifier to put on the GPU. 0 keeps it on the CPU:
+      # beside the tutor it does not fit a 24 GB card, and Ollama would swap the
+      # two on every message.
+      - SAFETY_MODEL_NUM_GPU=${SAFETY_MODEL_NUM_GPU:-0}
+      # Reads messages for signs of abuse, grooming or self-harm.
+      - DISCLOSURE_MODEL=${DISCLOSURE_MODEL:-gemma4:e4b}
       - SAFETY_MODEL_FALLBACKS=${SAFETY_MODEL_FALLBACKS:-granite4.1-guardian:8b-q4_K_M,granite3-guardian:8b,granite3-guardian:2b}
       - GRANITE_GUARDIAN_CRITERIA=${GRANITE_GUARDIAN_CRITERIA:-k12_byoc}
       # Optional GPU arbiter (host service) for boxes that share the card with
@@ -305,7 +311,16 @@ services:
         CHAT_MODEL: ${CHAT_MODEL:?Not set. Pass --env-file .env.production (see enterprise/README.md)}
         TUTOR_MODEL: ${OLLAMA_DEFAULT_MODEL:?Not set. Pass --env-file .env.production (see enterprise/README.md)}
         SAFETY_MODEL: ${SAFETY_MODEL:-granite4.1-guardian:8b-q4_K_M}
+        DISCLOSURE_MODEL: ${DISCLOSURE_MODEL:-gemma4:e4b}
     container_name: snflwr-ollama
+    environment:
+      # Keep the tutor, the safety classifier and the disclosure model loaded
+      # together, so that no child waits for one of them to load.
+      - OLLAMA_MAX_LOADED_MODELS=${OLLAMA_MAX_LOADED_MODELS:-3}
+      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-30m}
+      # Keep the tutor's image reader in ordinary memory. With it on a 24 GB card,
+      # loading the tutor runs out of graphics memory.
+      - LLAMA_ARG_MMPROJ_OFFLOAD=${LLAMA_ARG_MMPROJ_OFFLOAD:-false}
     volumes:
       - ollama-data:/home/ollama/.ollama
     restart: unless-stopped

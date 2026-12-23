@@ -18,6 +18,11 @@
 #     granite4.1-guardian:8b-q4_K_M (~5.1 GB) - Default (24/24 K-12 benchmark)
 #     granite3-guardian:2b          (~2.7 GB) - Compact lower-RAM tier
 #
+#   DISCLOSURE_MODEL (required) — reads a child's messages for signs of abuse,
+#   grooming or self-harm that the word lists miss (safety/disclosure_semantic.py).
+#   gemma4:e4b (~9.6 GB). It runs on the CPU. When it is missing the app only logs
+#   the failed call, so it is part of the image and not left to be pulled later.
+#
 #   TUTOR_NUM_GPU (optional) — layers to place on the GPU. gemma4 images can
 #   carry `num_gpu 0`, which FROM inherits and which pins the tutor to the CPU.
 #
@@ -26,6 +31,7 @@
 #     --build-arg CHAT_MODEL=gemma4:31b \
 #     --build-arg TUTOR_MODEL=snflwr.ai-31b \
 #     --build-arg SAFETY_MODEL=granite4.1-guardian:8b-q4_K_M \
+#     --build-arg DISCLOSURE_MODEL=gemma4:e4b \
 #     -t snflwr-ollama .
 
 # gemma4 needs Ollama 0.30.9 or later; an older version cannot pull it.
@@ -34,12 +40,14 @@ FROM ollama/ollama:0.30.10
 ARG CHAT_MODEL
 ARG TUTOR_MODEL
 ARG SAFETY_MODEL
+ARG DISCLOSURE_MODEL
 ARG TUTOR_NUM_GPU=""
 
 # Fail fast if build args not provided
 RUN test -n "${CHAT_MODEL}" || { echo "ERROR: --build-arg CHAT_MODEL is required"; exit 1; }
 RUN test -n "${TUTOR_MODEL}" || { echo "ERROR: --build-arg TUTOR_MODEL is required"; exit 1; }
 RUN test -n "${SAFETY_MODEL}" || { echo "ERROR: --build-arg SAFETY_MODEL is required"; exit 1; }
+RUN test -n "${DISCLOSURE_MODEL}" || { echo "ERROR: --build-arg DISCLOSURE_MODEL is required"; exit 1; }
 
 # A certified name on any other base would slip an unmeasured tutor past the
 # app's quality check. Kept equal to the registry by tests/test_school_stack.py.
@@ -70,6 +78,8 @@ RUN set -e; \
     ollama pull "${CHAT_MODEL}"; \
     echo "Pulling ${SAFETY_MODEL} (safety classifier)..."; \
     ollama pull "${SAFETY_MODEL}"; \
+    echo "Pulling ${DISCLOSURE_MODEL} (disclosure check)..."; \
+    ollama pull "${DISCLOSURE_MODEL}"; \
     echo "Creating ${TUTOR_MODEL} (student tutor on ${CHAT_MODEL})..."; \
     sed "s|^FROM .*|FROM ${CHAT_MODEL}|" /tmp/Snflwr_AI_Kids.modelfile > /tmp/student.modelfile; \
     if [ -n "${TUTOR_NUM_GPU}" ]; then \

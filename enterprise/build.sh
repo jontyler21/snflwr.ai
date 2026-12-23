@@ -24,6 +24,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 ENV_FILE=.env.production
 COMPOSE_FILE=docker/compose/docker-compose.yml
 
+# The model the app asks by default (safety/disclosure_semantic.py).
+DEFAULT_DISCLOSURE_MODEL=gemma4:e4b
+
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 GREEN='\033[0;32m'
@@ -55,12 +58,14 @@ set_env() {
 
 CHAT_MODEL=""
 SAFETY_MODEL=""
+DISCLOSURE_MODEL="$DEFAULT_DISCLOSURE_MODEL"
 AUTO_SELECT=false
 
 while [[ $# -gt 0 ]]; do
     case $1 in
         --model)   CHAT_MODEL="$2"; shift 2 ;;
         --safety)  SAFETY_MODEL="$2"; shift 2 ;;
+        --disclosure) DISCLOSURE_MODEL="$2"; shift 2 ;;
         --auto)    AUTO_SELECT=true; shift ;;
         -h|--help)
             echo "Usage: enterprise/build.sh [OPTIONS]"
@@ -68,6 +73,9 @@ while [[ $# -gt 0 ]]; do
             echo "Options:"
             echo "  --model MODEL     Base model to build the tutor on, overriding the certified one"
             echo "  --safety MODEL    Safety classifier (default: granite4.1-guardian:8b-q4_K_M)"
+            echo "  --disclosure MODEL"
+            echo "                    Model that looks for signs of abuse, grooming or self-harm in"
+            echo "                    messages (default: ${DEFAULT_DISCLOSURE_MODEL})"
             echo "  --auto            Do not ask questions"
             echo "  -h, --help        Show this help"
             echo ""
@@ -232,6 +240,14 @@ safety_model_ram() {
     esac
 }
 
+# Runs on the CPU, whatever the GPU (api/routes/ollama_proxy/chat.py).
+disclosure_model_ram() {
+    case $1 in
+        gemma4:e4b)  echo 10 ;;
+        *)           echo 3 ;;
+    esac
+}
+
 detect_ram_gb() {
     local ram_kb
     if [ -f /proc/meminfo ]; then
@@ -250,10 +266,11 @@ detect_ram_gb() {
 
 RAM_GB=$(detect_ram_gb)
 CHAT_RAM=$(chat_model_ram "$CHAT_MODEL")
+DISCLOSURE_RAM=$(disclosure_model_ram "$DISCLOSURE_MODEL")
 
 if [ "$AUTO_SELECT" = true ] && [ -z "$SAFETY_MODEL" ]; then
     SAFETY_MODEL="granite4.1-guardian:8b-q4_K_M"
-    if [ "$RAM_GB" -gt 0 ] && [ $(( RAM_GB - SERVICES_OVERHEAD - CHAT_RAM )) -lt 5 ]; then
+    if [ "$RAM_GB" -gt 0 ] && [ $(( RAM_GB - SERVICES_OVERHEAD - CHAT_RAM - DISCLOSURE_RAM )) -lt 5 ]; then
         SAFETY_MODEL="granite3-guardian:2b"
     fi
     info "Safety model: ${SAFETY_MODEL} (auto-selected for ${RAM_GB} GB RAM)"
@@ -270,10 +287,11 @@ if [ -z "$SAFETY_MODEL" ]; then
     echo ""
 
     if [ "$RAM_GB" -gt 0 ]; then
-        REMAINING=$(( RAM_GB - SERVICES_OVERHEAD - CHAT_RAM ))
+        REMAINING=$(( RAM_GB - SERVICES_OVERHEAD - CHAT_RAM - DISCLOSURE_RAM ))
         echo "   Server RAM:          ${RAM_GB} GB"
         echo "   Services overhead:   ~${SERVICES_OVERHEAD} GB"
         echo "   Chat model (${CHAT_MODEL}): ~${CHAT_RAM} GB"
+        echo "   Disclosure model (${DISCLOSURE_MODEL}): ~${DISCLOSURE_RAM} GB"
         echo "   Remaining for safety: ~${REMAINING} GB"
         echo ""
 
@@ -320,7 +338,7 @@ fi
 # ── Validate combined RAM budget ─────────────────────────────────────────────
 
 SAFETY_RAM=$(safety_model_ram "$SAFETY_MODEL")
-TOTAL_MODEL_RAM=$(( CHAT_RAM + SAFETY_RAM ))
+TOTAL_MODEL_RAM=$(( CHAT_RAM + SAFETY_RAM + DISCLOSURE_RAM ))
 TOTAL_REQUIRED=$(( TOTAL_MODEL_RAM + SERVICES_OVERHEAD ))
 
 echo ""
@@ -331,6 +349,7 @@ else
     echo "   Tutor (${CHAT_MODEL}):         ~${CHAT_RAM} GB"
 fi
 echo "   Safety model (${SAFETY_MODEL}): ~${SAFETY_RAM} GB"
+echo "   Disclosure model (${DISCLOSURE_MODEL}): ~${DISCLOSURE_RAM} GB"
 echo "   Services overhead:           ~${SERVICES_OVERHEAD} GB"
 echo "   ─────────────────────────────────────────"
 echo "   Total estimated:             ~${TOTAL_REQUIRED} GB"
@@ -370,6 +389,7 @@ set_env ENABLE_SAFETY_MODEL true
 set_env OLLAMA_DEFAULT_MODEL "$TUTOR_MODEL"
 set_env CHAT_MODEL "$CHAT_MODEL"
 set_env SAFETY_MODEL "$SAFETY_MODEL"
+set_env DISCLOSURE_MODEL "$DISCLOSURE_MODEL"
 
 if ! $COMPOSE --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config --quiet; then
     error "$ENV_FILE is incomplete (see above). Add the setting, or run: python3 scripts/setup_production.py"
@@ -382,6 +402,7 @@ info "Configuration complete"
 heading "Step 2/3: Building Ollama image with models..."
 echo "   Student tutor: ${TUTOR_MODEL} (persona on ${CHAT_MODEL})"
 echo "   Safety model:  ${SAFETY_MODEL} (~${SAFETY_RAM} GB)"
+echo "   Disclosure:    ${DISCLOSURE_MODEL} (~${DISCLOSURE_RAM} GB)"
 echo "   This may take 10-20 minutes on the first build..."
 echo ""
 
@@ -390,11 +411,12 @@ docker build \
     --build-arg CHAT_MODEL="${CHAT_MODEL}" \
     --build-arg TUTOR_MODEL="${TUTOR_MODEL}" \
     --build-arg SAFETY_MODEL="${SAFETY_MODEL}" \
+    --build-arg DISCLOSURE_MODEL="${DISCLOSURE_MODEL}" \
     --build-arg TUTOR_NUM_GPU="${TUTOR_NUM_GPU}" \
     -t snflwr-ollama:latest \
     .
 
-info "Ollama image built with ${TUTOR_MODEL} + ${SAFETY_MODEL}"
+info "Ollama image built with ${TUTOR_MODEL} + ${SAFETY_MODEL} + ${DISCLOSURE_MODEL}"
 
 # ── Pull supporting images ───────────────────────────────────────────────────
 
@@ -419,6 +441,7 @@ echo "======================================"
 echo ""
 echo "  Tutor:         ${TUTOR_MODEL} (on ${CHAT_MODEL})"
 echo "  Safety model:  ${SAFETY_MODEL} (~${SAFETY_RAM} GB runtime)"
+echo "  Disclosure:    ${DISCLOSURE_MODEL} (~${DISCLOSURE_RAM} GB runtime)"
 echo "  Combined:      ~${TOTAL_REQUIRED} GB (models + services)"
 echo "  Safety filter:  ENABLED (enterprise mandatory)"
 echo ""

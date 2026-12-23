@@ -27,11 +27,12 @@ See [compose/README.md](compose/README.md) for usage.
 # Build API image
 docker build -f docker/Dockerfile -t snflwr-api:latest .
 
-# Build Ollama. All three build args are required.
+# Build Ollama. All four build args are required.
 docker build -f docker/Dockerfile.ollama \
   --build-arg CHAT_MODEL=gemma4:31b \
   --build-arg TUTOR_MODEL=snflwr.ai-31b \
   --build-arg SAFETY_MODEL=granite4.1-guardian:8b-q4_K_M \
+  --build-arg DISCLOSURE_MODEL=gemma4:e4b \
   -t snflwr-ollama:latest .
 ```
 

@@ -71,8 +71,13 @@ def test_postgres_offers_the_encryption_its_clients_demand():
     assert "ssl=on" in command
 
     for service in APP_SERVICES:
-        assert environment(service)["POSTGRES_SSLMODE"] == "${POSTGRES_SSLMODE:-require}"
-    assert "sslmode=${POSTGRES_SSLMODE:-require}" in environment("open-webui")["DATABASE_URL"]
+        assert (
+            environment(service)["POSTGRES_SSLMODE"] == "${POSTGRES_SSLMODE:-require}"
+        )
+    assert (
+        "sslmode=${POSTGRES_SSLMODE:-require}"
+        in environment("open-webui")["DATABASE_URL"]
+    )
 
 
 def test_postgres_waits_for_its_certificate():
@@ -88,7 +93,9 @@ def test_worker_reads_the_encryption_key_the_api_writes():
     its own, and cannot decrypt the parent addresses it sends alerts to."""
 
     def data_volume(service):
-        return [v for v in SERVICES[service]["volumes"] if v.split(":")[1] == "/app/data"]
+        return [
+            v for v in SERVICES[service]["volumes"] if v.split(":")[1] == "/app/data"
+        ]
 
     assert data_volume("snflwr-api")
     assert data_volume("celery-worker") == data_volume("snflwr-api")
@@ -116,7 +123,11 @@ def test_every_long_running_service_reports_its_health():
     }
     missing = []
     for name, service in SERVICES.items():
-        if name in ("postgres-tls", "open-webui") or service.get("profiles") or "healthcheck" in service:
+        if (
+            name in ("postgres-tls", "open-webui")
+            or service.get("profiles")
+            or "healthcheck" in service
+        ):
             continue
         dockerfile = own_image_checks.get(name)
         if dockerfile is None or "\nHEALTHCHECK " not in dockerfile.read_text():
@@ -153,6 +164,36 @@ def test_wizard_and_example_file_name_the_certified_tutor():
     assert (wizard.TUTOR_MODEL, wizard.TUTOR_BASE_MODEL) == expected
     assert (example["OLLAMA_DEFAULT_MODEL"], example["CHAT_MODEL"]) == expected
     assert example["SAFETY_MODEL"] == wizard.SAFETY_MODEL
+    assert example["DISCLOSURE_MODEL"] == wizard.DISCLOSURE_MODEL
+
+
+def test_every_model_the_api_asks_for_is_built_into_the_image():
+    """A missing model gives a 404, which the disclosure check only logs."""
+    image_args = SERVICES["ollama"]["build"]["args"]
+    api = environment("snflwr-api")
+    assert image_args["SAFETY_MODEL"] == api["SAFETY_MODEL"]
+    assert image_args["DISCLOSURE_MODEL"] == api["DISCLOSURE_MODEL"]
+    # Read from the source: importing it would pick up a developer's own setting.
+    source = (ROOT / "safety" / "disclosure_semantic.py").read_text()
+    default = re.search(r'os\.getenv\("DISCLOSURE_MODEL", "([^"]+)"\)', source).group(1)
+    assert api["DISCLOSURE_MODEL"] == f"${{DISCLOSURE_MODEL:-{default}}}"
+    assert load_wizard().DISCLOSURE_MODEL == default
+
+    dockerfile = (ROOT / "docker" / "Dockerfile.ollama").read_text()
+    for name in ("SAFETY_MODEL", "DISCLOSURE_MODEL"):
+        assert f'RUN test -n "${{{name}}}"' in dockerfile
+        assert f'ollama pull "${{{name}}}"' in dockerfile
+
+
+def test_ollama_keeps_the_tutor_and_both_safety_models_loaded():
+    ollama = environment("ollama")
+    assert ollama["OLLAMA_MAX_LOADED_MODELS"] == "${OLLAMA_MAX_LOADED_MODELS:-3}"
+    assert ollama["OLLAMA_KEEP_ALIVE"] == "${OLLAMA_KEEP_ALIVE:-30m}"
+    assert ollama["LLAMA_ARG_MMPROJ_OFFLOAD"] == "${LLAMA_ARG_MMPROJ_OFFLOAD:-false}"
+    assert (
+        environment("snflwr-api")["SAFETY_MODEL_NUM_GPU"]
+        == "${SAFETY_MODEL_NUM_GPU:-0}"
+    )
 
 
 def test_example_file_holds_every_required_setting():
@@ -239,7 +280,9 @@ def test_first_admin_insert_uses_real_booleans(monkeypatch):
         execute_write=lambda sql, params: written.append((sql, params)),
         execute_query=lambda *_: [],
     )
-    crypto = SimpleNamespace(prepare_email_for_storage=lambda email: ("hash", "encrypted"))
+    crypto = SimpleNamespace(
+        prepare_email_for_storage=lambda email: ("hash", "encrypted")
+    )
     monkeypatch.setattr(bootstrap_admin, "db_manager", database)
     monkeypatch.setattr(bootstrap_admin, "get_email_crypto", lambda: crypto)
     monkeypatch.setattr(bootstrap_admin, "check_email_exists", lambda _: False)
@@ -284,6 +327,13 @@ case "$*" in
 esac
 """
 
+# build.sh reads the server's memory with awk. Answer that one question, so that
+# the result does not depend on the machine the tests run on.
+FAKE_AWK = """#!/bin/sh
+case "$*" in *MemTotal*) echo "$SERVER_RAM_KB"; exit 0 ;; esac
+exec {awk} "$@"
+"""
+
 
 @pytest.fixture
 def build(tmp_path):
@@ -304,8 +354,9 @@ def build(tmp_path):
         path.write_text(text)
         path.chmod(0o755)
 
-    def run(*args, gpu):
+    def run(*args, gpu, ram_gb=32):
         add("docker", FAKE_DOCKER)
+        add("awk", FAKE_AWK.format(awk=shutil.which("awk")))
         # Shadow a real nvidia-smi on the developer's machine either way.
         add("nvidia-smi", FAKE_NVIDIA_SMI if gpu else "#!/bin/sh\nexit 1\n")
         result = subprocess.run(
@@ -315,6 +366,7 @@ def build(tmp_path):
                 **os.environ,
                 "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                 "DOCKER_LOG": str(log),
+                "SERVER_RAM_KB": str(ram_gb * 1024 * 1024),
                 "CERTIFIED_MODEL": CERTIFIED.model,
                 "CERTIFIED_BASE": CERTIFIED.base,
                 "CERTIFIED_VRAM_GB": str(int(CERTIFIED.vram_gb + GPU_RESERVE_GB)),
@@ -325,7 +377,9 @@ def build(tmp_path):
             timeout=60,
             check=False,
         )
-        image = [line for line in log.read_text().splitlines() if "Dockerfile.ollama" in line]
+        image = [
+            line for line in log.read_text().splitlines() if "Dockerfile.ollama" in line
+        ]
         return result, dotenv_values(env_file, interpolate=False), image
 
     run.env_file = env_file
@@ -339,6 +393,8 @@ def test_build_picks_the_certified_tutor(build):
     assert settings["CHAT_MODEL"] == CERTIFIED.base
     assert f"TUTOR_MODEL={CERTIFIED.model} " in image[0]
     assert f"CHAT_MODEL={CERTIFIED.base} " in image[0]
+    assert settings["DISCLOSURE_MODEL"] == "gemma4:e4b"
+    assert "DISCLOSURE_MODEL=gemma4:e4b " in image[0]
     assert "TUTOR_NUM_GPU=99" in image[0]
     # The rest of the file, and who may read it, stay as they were.
     assert settings["JWT_SECRET_KEY"] == "keep-me"
@@ -351,6 +407,15 @@ def test_build_stops_when_no_certified_tutor_fits(build):
     assert "no certified tutor fits" in result.stdout
     assert image == []
     assert "OLLAMA_DEFAULT_MODEL" not in settings
+
+
+def test_build_counts_the_disclosure_model_in_the_memory_it_needs(build):
+    # The tutor is on the GPU, so this is 3 + 10 for the safety models and 4 for
+    # the services.
+    result, _, image = build(gpu=True, ram_gb=16)
+    assert result.returncode == 1
+    assert "require ~17 GB but server has 16 GB RAM" in result.stdout
+    assert image == []
 
 
 def test_build_never_gives_another_model_the_certified_name(build):
@@ -375,6 +440,9 @@ def test_docs_pass_the_env_file_to_every_school_stack_command():
     for path in documents:
         text = path.read_text(encoding="utf-8").replace("\\\n", " ")
         for command in re.findall(r"docker[ -]compose\s[^\n`]*", text):
-            if "docker/compose/docker-compose.yml" in command and "--env-file" not in command:
+            if (
+                "docker/compose/docker-compose.yml" in command
+                and "--env-file" not in command
+            ):
                 wrong.append(f"{path.relative_to(ROOT)}: {command.strip()}")
     assert wrong == []

@@ -7,12 +7,13 @@
 #   1. START: the setup wizard, the build script and the start command in the
 #      guide are enough. Nothing is edited by hand in between.
 #   2. HEALTH: every service reports healthy, and one-shot services exited 0.
-#   3. DATABASE TLS: each application's connection to Postgres is encrypted.
-#   4. HTTPS: the API and the web app answer through nginx, and the CSRF cookie
+#   3. MODELS: Ollama has the tutor and both safety models that the API uses.
+#   4. DATABASE TLS: each application's connection to Postgres is encrypted.
+#   5. HTTPS: the API and the web app answer through nginx, and the CSRF cookie
 #      is marked Secure.
-#   5. SETUP STEPS: an admin account can be created, and the
+#   6. SETUP STEPS: an admin account can be created, and the
 #      configuration checker passes.
-#   6. SETTINGS: a password with shell characters reaches the API unchanged.
+#   7. SETTINGS: a password with shell characters reaches the API unchanged.
 #
 # The real tutor is a 19 GB download that needs a 22 GB GPU, so this builds the
 # image on a tiny model. build.sh gives that an uncertified name and the app
@@ -51,7 +52,8 @@ printf '%s\n' 2 y school.example.org admin@example.org 1 y \
 [ "$(stat -c %a .env.production)" = 600 ] || fail ".env.production is readable by others"
 
 step "Build"
-enterprise/build.sh --model "$TINY_MODEL" --safety "$TINY_MODEL" </dev/null
+enterprise/build.sh --model "$TINY_MODEL" --safety "$TINY_MODEL" \
+    --disclosure "$TINY_MODEL" </dev/null
 
 step "Certificate"
 enterprise/nginx/ssl/generate-self-signed.sh >/dev/null
@@ -76,6 +78,16 @@ while :; do
     sleep 5
 done
 echo "$state"
+
+step "Every model the API asks for is installed"
+# Ollama answers 404 for a missing one, which for the disclosure check is only a
+# log line.
+installed=$(docker exec snflwr-ollama ollama list | awk 'NR > 1 { print $1 }')
+for setting in OLLAMA_DEFAULT_MODEL SAFETY_MODEL DISCLOSURE_MODEL; do
+    model=$(docker exec snflwr-api printenv "$setting") || fail "the API has no $setting"
+    [[ "$model" == *:* ]] || model="$model:latest"
+    grep -qxF "$model" <<<"$installed" || fail "$setting is $model, which is not installed"
+done
 
 step "Database connections are encrypted"
 connections=$(docker exec snflwr-db psql -U snflwr -d snflwr_db -Atc "
