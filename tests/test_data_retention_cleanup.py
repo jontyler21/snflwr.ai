@@ -43,11 +43,11 @@ class TestCleanupSafetyIncidents:
         mock_db.execute_query.return_value = [{"count": 5}]
         count = retention.cleanup_safety_incidents()
         assert count == 5
-        # Must use DELETE with resolved = 1
+        # Must use DELETE with resolved = TRUE
         write_calls = [c for c in mock_db.execute_write.call_args_list]
         delete_sql = write_calls[0][0][0]
         assert "DELETE FROM safety_incidents" in delete_sql
-        assert "resolved = 1" in delete_sql
+        assert "resolved = TRUE" in delete_sql
 
     def test_skips_when_no_records(self, retention, mock_db):
         mock_db.execute_query.return_value = [{"count": 0}]
@@ -61,7 +61,7 @@ class TestCleanupSafetyIncidents:
         mock_db.execute_query.return_value = [{"count": 3}]
         retention.cleanup_safety_incidents()
         delete_sql = mock_db.execute_write.call_args_list[0][0][0]
-        assert "resolved = 1" in delete_sql
+        assert "resolved = TRUE" in delete_sql
 
     def test_uses_configured_retention_days(self, retention, mock_db):
         mock_db.execute_query.return_value = [{"count": 1}]
@@ -70,7 +70,7 @@ class TestCleanupSafetyIncidents:
             retention.cleanup_safety_incidents()
         # The cutoff calculation uses SAFETY_LOG_RETENTION_DAYS
         query_sql = mock_db.execute_query.call_args[0][0]
-        assert "resolved = 1" in query_sql
+        assert "resolved = TRUE" in query_sql
 
 
 # ---------------------------------------------------------------------------
@@ -161,7 +161,7 @@ class TestCleanupExpiredTokens:
         retention.cleanup_expired_tokens()
         delete_sql = mock_db.execute_write.call_args[0][0]
         assert "expires_at < ?" in delete_sql
-        assert "is_valid = 0" in delete_sql
+        assert "is_valid = FALSE" in delete_sql
 
 
 # ---------------------------------------------------------------------------
@@ -307,7 +307,7 @@ class TestAuditLog:
         assert params[1] == "data_retention"
         assert params[2] == "system"  # user_id
         assert params[3] == "system"  # user_type
-        assert params[7] == 1  # success
+        assert params[7] is True  # success (BOOLEAN column)
 
     def test_handles_db_error_silently(self, retention, mock_db):
         mock_db.execute_write.side_effect = sqlite3.OperationalError("disk full")

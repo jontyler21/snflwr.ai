@@ -13,12 +13,14 @@ Features:
 import json
 import os
 from datetime import datetime, timedelta, timezone
+from html import escape as html_escape
 from typing import Dict, Optional
 
 import redis
 from celery import Celery, signals
 from celery.exceptions import MaxRetriesExceededError
 from kombu import Exchange, Queue
+from kombu.exceptions import OperationalError as BrokerOperationalError
 
 from config import system_config
 from utils.logger import get_logger, logger_manager
@@ -50,6 +52,7 @@ def get_redis_client():
 # Track failed tasks for alerting
 _failed_task_counts: Dict[str, int] = {}
 _ALERT_THRESHOLD = int(os.getenv("CELERY_FAILURE_ALERT_THRESHOLD", "3"))
+_EMAIL_TASK = "tasks.background_tasks.send_email"
 
 
 # Initialize Celery app
@@ -249,11 +252,27 @@ def handle_task_failure(
             # NOT "args": that is a reserved LogRecord attribute, and the
             # collision raised KeyError here -- so the dead-letter routing and
             # alerting below never ran for any permanently failed task.
-            "task_args": args,
-            "task_kwargs": kwargs,
+            # Shape only: email tasks carry parents' addresses and children's
+            # names, which must not reach the logs.
+            "task_arg_count": len(args or ()),
+            "task_kwarg_names": sorted(kwargs or {}),
             "failure_count": failure_count,
         },
     )
+
+    # Update Prometheus metrics if available
+    try:
+        from utils.metrics import celery_task_failures
+
+        celery_task_failures.labels(task_name=task_name).inc()
+    except ImportError:
+        pass
+
+    # Task.apply() (scripts/run_maintenance.py on the home deploy) runs where
+    # there is no broker: queueing would only stall on connection retries. That
+    # caller sees the failure itself and alerts the operator.
+    if getattr(getattr(sender, "request", None), "is_eager", False) is True:
+        return
 
     # Send to dead letter queue for later inspection/replay
     try:
@@ -275,17 +294,11 @@ def handle_task_failure(
         # is no queue to fall back on.
         logger.exception(f"Failed to send task to dead letter queue: {e}")
 
-    # Alert if failure threshold exceeded
-    if failure_count >= _ALERT_THRESHOLD:
+    # A scheduled job alerts on its first permanent failure: it has already used
+    # its retries, and the per-process count of a daily job would take days (and
+    # the same worker process each time) to reach the threshold.
+    if failure_count >= _ALERT_THRESHOLD or _is_scheduled(task_name):
         _send_failure_alert(task_name, failure_count, exception, task_id)
-
-    # Update Prometheus metrics if available
-    try:
-        from utils.metrics import celery_task_failures
-
-        celery_task_failures.labels(task_name=task_name).inc()
-    except ImportError:
-        pass
 
 
 @signals.task_retry.connect
@@ -359,6 +372,13 @@ def handle_task_revoked(
     )
 
 
+def _is_scheduled(task_name: str) -> bool:
+    """Whether Celery Beat runs this task on a schedule."""
+    return any(
+        entry["task"] == task_name for entry in celery_app.conf.beat_schedule.values()
+    )
+
+
 def _send_failure_alert(
     task_name: str, failure_count: int, exception: Exception, task_id: str
 ):
@@ -378,18 +398,34 @@ def _send_failure_alert(
 
     logger.critical(alert_message)
 
-    # Try to send email alert if email task is available
+    # Emailing about a failure to send email would fail in turn, and alert again.
+    if task_name == _EMAIL_TASK:
+        return
+
+    admin_email = system_config.ADMIN_EMAIL
+    if not admin_email:
+        logger.warning("No ADMIN_EMAIL configured - task failure alert not emailed")
+        return
+
+    # Queue the email for the operator. The error text stays in the logs, since
+    # database errors can quote row values.
     try:
         celery_app.send_task(
-            "tasks.background_tasks.send_email",
+            _EMAIL_TASK,
             kwargs={
-                "to": os.getenv("ADMIN_EMAIL", "admin@snflwr.ai"),
+                "to_email": admin_email,
                 "subject": f"[CRITICAL] Task Failure Alert: {task_name}",
-                "body": alert_message,
+                "html_content": (
+                    f"<p>Task <strong>{html_escape(task_name)}</strong> failed "
+                    f"({html_escape(type(exception).__name__)}). "
+                    f"Consecutive failures: {failure_count}.</p>"
+                    f"<p>Task ID: {html_escape(str(task_id))}. "
+                    "See the worker logs for the full error.</p>"
+                ),
             },
             queue="email",
         )
-    except (ConnectionError, OSError, RedisError) as e:
+    except (ConnectionError, OSError, RedisError, BrokerOperationalError) as e:
         logger.error(f"Failed to send failure alert email: {e}")
 
 

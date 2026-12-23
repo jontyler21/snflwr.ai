@@ -1000,7 +1000,9 @@ class _SafetyConfig:
     # 1.000 F1) and automatically falls back to built-in "harm" on Granite 3.0.
     # May also be set to a built-in name ("harm", "jailbreak", "violence") or a
     # custom policy string.
-    GRANITE_GUARDIAN_CRITERIA: str = os.getenv("GRANITE_GUARDIAN_CRITERIA", "k12_byoc")
+    GRANITE_GUARDIAN_CRITERIA: str = os.getenv(
+        "GRANITE_GUARDIAN_CRITERIA", "k12_byoc"
+    )
 
     # Data retention (COPPA compliance)
     SAFETY_LOG_RETENTION_DAYS = 90

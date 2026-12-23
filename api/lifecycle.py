@@ -353,15 +353,18 @@ async def _shut_down(app: FastAPI, classifier_probe_task: Optional[asyncio.Task]
     if license_task is not None:
         try:
             await asyncio.wait_for(license_task, timeout=remaining())
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            pass
-        logger.info("License refresh task stopped")
+        except (Exception, asyncio.CancelledError) as e:
+            logger.warning(f"License refresh task did not stop cleanly: {e!r}")
+        else:
+            logger.info("License refresh task stopped")
 
     if classifier_probe_task:
         try:
             await classifier_probe_task
         except asyncio.CancelledError:
             pass
+        except Exception as e:
+            logger.warning(f"Classifier health probe had failed: {e}")
         logger.info("Classifier health probe stopped")
 
     try:

@@ -252,6 +252,7 @@ Examples:
             print()
 
             total_deleted = 0
+            failed = 0
             for task_name, task_result in results["tasks"].items():
                 status = task_result.get("status", "unknown")
                 status_icon = "[OK]" if status == "success" else "[FAIL]"
@@ -266,6 +267,7 @@ Examples:
                     else:
                         print("      Status: Completed")
                 else:
+                    failed += 1
                     error = task_result.get("error", "Unknown error")
                     print(f"      Error: {error}")
 
@@ -278,7 +280,7 @@ Examples:
             )
             print()
 
-            return 0
+            return 1 if failed else 0
 
         except Exception as e:
             logger.error(f"Cleanup failed: {e}")
@@ -295,7 +297,7 @@ Examples:
         categories: list[dict[str, Any]] = [
             {
                 "name": "Safety Incidents (resolved)",
-                "query": "SELECT COUNT(*) as count FROM safety_incidents WHERE resolved = 1 AND resolved_at < ?",
+                "query": "SELECT COUNT(*) as count FROM safety_incidents WHERE resolved = TRUE AND resolved_at < ?",
                 "retention_days": safety_config.SAFETY_LOG_RETENTION_DAYS,
             },
             {
@@ -320,7 +322,7 @@ Examples:
             },
             {
                 "name": "Auth Tokens (expired/invalid)",
-                "query": "SELECT COUNT(*) as count FROM auth_tokens WHERE expires_at < ? OR is_valid = 0",
+                "query": "SELECT COUNT(*) as count FROM auth_tokens WHERE expires_at < ? OR is_valid = FALSE",
                 "retention_days": 0,  # uses current time as cutoff
             },
         ]
@@ -329,6 +331,7 @@ Examples:
         print()
 
         total = 0
+        failed = 0
         for cat in categories:
             if int(cat["retention_days"]) > 0:
                 cutoff = (
@@ -341,8 +344,10 @@ Examples:
             try:
                 result = db_manager.execute_query(str(cat["query"]), (cutoff,))
                 count = result[0]["count"] if result else 0
-            except DB_ERRORS:
-                count = 0
+            except DB_ERRORS as e:
+                failed += 1
+                print(f"   [FAIL] {cat['name']}: {e}")
+                continue
 
             total += count
             icon = "[DELETE] " if count > 0 else "   "
@@ -357,7 +362,7 @@ Examples:
         print(f"   Total: {total:,} records would be deleted")
         print()
         print("[INFO]  Run without --dry-run to execute cleanup")
-        return 0
+        return 1 if failed else 0
 
     def cmd_export(self, args) -> int:
         """Export retention summary to JSON"""

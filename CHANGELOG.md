@@ -7,11 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+- **PostgreSQL installations: the first scheduled cleanup after this upgrade permanently deletes all data already past its retention period.** Earlier versions failed to delete it, so there may be a large backlog. Back up the database first, and check the periods in `SafetyConfig` (`config.py`): 180 days for conversation messages and ended sessions, 90 days for resolved safety incidents, 365 days for the audit log and 730 days for learning analytics.
+- Parents with email notifications enabled start receiving the daily safety digest once SMTP is configured. It never sent in earlier versions.
+
 ### Added
 - **Optional error reports** — `SENTRY_ENABLED=true` with `SENTRY_DSN` now reports errors from the API, background worker, scheduler and home maintenance jobs. The setting was documented before but had no effect. Off by default. Reports are built from an allowlist and never hold names, emails, chat text, error messages, request data or credentials.
 - `/health/detailed` shows where errors are logged and whether remote reports are on. A failed request returns the `request_id` that finds its log entry.
 
 ### Fixed
+- **Scheduled data deletion on PostgreSQL** - the cleanup jobs used SQLite-only SQL, so expired data was kept, in some cases while the job reported success.
+- **Parent digests and queued emails** - both called an email method that did not exist. At home, where there is no Redis, the digest is now sent directly.
+- **Failed jobs are reported as failed** - a scheduled job that fails after its retries is recorded as failed and emails `ADMIN_EMAIL` when SMTP is configured.
+- **Transactions roll back on any error**, including SQLCipher errors, which previously left a transaction open.
 - The API stops when told to. It ignored the stop signal, so Docker killed it after 10 seconds, cutting off answers in progress. Requests now get up to 20 seconds to finish (`API_SHUTDOWN_TIMEOUT_SECONDS`), followed by queued disclosure checks and parent emails. An idle API stops in about a second.
 - Stopping the school stack lets the background worker finish the job it is on, and stopping the home stack lets a running backup finish.
 - `LOG_PATH` is honoured, so Compose log volumes hold the logs. The worker's and scheduler's error logs were lost whenever their containers were recreated.
@@ -19,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - `SENTRY_TRACES_SAMPLE_RATE` and `SENTRY_PROFILES_SAMPLE_RATE`. Performance traces are never sent.
+
+### Security
+- A failed background task no longer logs its arguments, which could include parents' email addresses and children's names.
 
 ## [1.1.0] - 2026-12-20
 
