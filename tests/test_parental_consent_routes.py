@@ -653,6 +653,73 @@ class TestRevokeRemovesOpenWebUIAccount:
         email.send_operator_alert.assert_not_called()
 
 
+class TestEmailNotSetUp:
+    """A home install starts with email off. Consent stays closed, but the parent
+    must be told what to do, not to "try again"."""
+
+    @pytest.mark.asyncio
+    async def test_request_says_email_is_not_set_up_and_issues_no_link(
+        self, parent_session, mock_auth_manager, mock_email, mock_db
+    ):
+        from api.routes.parental_consent import request_parental_consent, ConsentRequest
+
+        mock_email.enabled = False
+        mock_db.execute_query.return_value = [{"parent_id": "parent123", "age": 8}]
+
+        with pytest.raises(HTTPException) as exc:
+            await request_parental_consent(
+                MagicMock(),
+                ConsentRequest(
+                    profile_id="prof1",
+                    parent_email="parent@test.com",
+                    child_name="Tommy",
+                    child_age=8,
+                ),
+                parent_session,
+            )
+
+        assert exc.value.status_code == 503
+        assert "email is not set up" in exc.value.detail.lower()
+        mock_db.execute_write.assert_not_called()
+        mock_email.send_parental_consent_request.assert_not_called()
+
+
+class TestExistingConsentSurvivesUpgrade:
+    """Consent given before the confirmation email existed was recorded as
+    "email_verification". Those children must keep working, with email on or off."""
+
+    @pytest.mark.parametrize("smtp_enabled", [True, False])
+    def test_earlier_consent_still_opens_the_tutor(self, tmp_path, monkeypatch, smtp_enabled):
+        from config import system_config
+        from core.authentication import auth_manager
+        from core.coppa_gate import coppa_consent_block_reason
+        from storage.database import DatabaseManager
+
+        db = DatabaseManager(tmp_path / "upgrade.db")
+        db.initialize_database()
+        db.execute_write(
+            "INSERT INTO accounts (parent_id, username, password_hash, device_id, created_at) "
+            "VALUES ('par', 'par', 'x', 'dev', '2026-01-01')"
+        )
+        for profile_id, verified, method in (
+            ("consented", 1, "email_verification"),
+            ("waiting", 0, None),
+        ):
+            db.execute_write(
+                "INSERT INTO child_profiles (profile_id, parent_id, name, age, grade, "
+                "created_at, coppa_verified, parental_consent_method) "
+                "VALUES (?, 'par', 'kid', 9, '4', '2026-01-01', ?, ?)",
+                (profile_id, verified, method),
+            )
+        db.initialize_database()  # what a restart on the new version runs
+
+        monkeypatch.setattr(auth_manager, "db", db)
+        monkeypatch.setattr(system_config, "SMTP_ENABLED", smtp_enabled)
+
+        assert coppa_consent_block_reason("consented") is None
+        assert coppa_consent_block_reason("waiting") is not None
+
+
 # --------------------------------------------------------------------------
 # get_consent_status
 # --------------------------------------------------------------------------
@@ -767,7 +834,7 @@ class TestRequestConsentErrorHandlers:
 
     @pytest.mark.asyncio
     async def test_age_verification_error(
-        self, parent_session, mock_auth_manager, mock_db
+        self, parent_session, mock_auth_manager, mock_email, mock_db
     ):
         from api.routes.parental_consent import request_parental_consent, ConsentRequest
         from core.age_verification import AgeVerificationError

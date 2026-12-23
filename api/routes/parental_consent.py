@@ -41,6 +41,17 @@ router = APIRouter()
 
 CONSENT_METHOD = "email_plus"
 
+EMAIL_NOT_SET_UP = (
+    "Email is not set up on the computer that runs snflwr.ai, so the consent email "
+    "cannot be sent. Set up email there, restart snflwr.ai, then try again."
+)
+
+
+def _require_email_set_up() -> None:
+    """Email off is a setup step the parent has to do, not something to retry."""
+    if not email_service.enabled:
+        raise HTTPException(status_code=503, detail=EMAIL_NOT_SET_UP)
+
 
 def _account_email(user_id: str) -> str:
     """The parent account's own address. Consent email goes nowhere else.
@@ -135,6 +146,8 @@ async def request_parental_consent(
                     "To use a different one, change it in Settings first."
                 ),
             )
+
+        _require_email_set_up()
 
         # Generate verification token
         token, token_hash = generate_consent_verification_token(
@@ -345,6 +358,8 @@ async def verify_parental_consent(
         # Get client IP and user agent for audit trail
         client_ip = request.client.host if request.client else None
         user_agent = request.headers.get("user-agent")
+
+        _require_email_set_up()
 
         # Confirm to the parent BEFORE anything is recorded. If this cannot be
         # delivered, consent is not verifiable: the profile stays closed and the
