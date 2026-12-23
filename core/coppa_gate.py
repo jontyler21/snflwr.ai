@@ -21,7 +21,7 @@ logger = get_logger(__name__)
 
 COPPA_BLOCK_MESSAGE = (
     "A parent needs to confirm permission before this account can chat. "
-    "Please ask a parent to complete the consent step in Settings."
+    "Please ask a parent to complete the consent step in the parent dashboard."
 )
 
 

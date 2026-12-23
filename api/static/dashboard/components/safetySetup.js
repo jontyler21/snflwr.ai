@@ -29,6 +29,30 @@ export function maskEmail(email) {
   return `${head}${'•'.repeat(Math.max(1, user.length - 2))}@${domain}`;
 }
 
+/** Where alerts go, or why they cannot be sent yet. */
+export function emailNote(email, emailReady) {
+  if (!email) return 'No email on file — add one in Settings.';
+  if (!emailReady) {
+    return 'The computer that runs snflwr.ai cannot send email yet (it is not set up). Alerts still appear in this dashboard.';
+  }
+  return maskEmail(email);
+}
+
+/** What the parent of an under-13 child has to do next. */
+export function consentNote({ childName, email, emailReady }) {
+  if (!emailReady) {
+    return (
+      `${childName} is under 13, so we need your consent by email, and email is not set up on the ` +
+      'computer that runs snflwr.ai. Set up email there, restart snflwr.ai, then come back to ' +
+      `this step. ${childName} can chat once you have confirmed.`
+    );
+  }
+  return (
+    `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. ` +
+    `Click below to email a one-tap confirmation link${email ? ' to ' + maskEmail(email) : ''}.`
+  );
+}
+
 function svg(viewBox, className) {
   const node = document.createElementNS(SVG_NS, 'svg');
   node.setAttribute('viewBox', viewBox);
@@ -91,6 +115,7 @@ export function showSafetySetup({ profile, onDone }) {
     (typeof childAge === 'number' && childAge < 13 && !profile.parental_consent_verified);
 
   let activeEmail = getEmail() || '';
+  let emailReady = true; // until the server says otherwise
 
   const overlay = el('div', { class: 'modal-overlay sfx-overlay' });
   const modal = el('div', {
@@ -163,12 +188,13 @@ export function showSafetySetup({ profile, onDone }) {
       ? `Complete consent for ${childName}`
       : `${childName} is protected`,
   }));
-  hero.appendChild(el('p', {
+  const subEl = el('p', {
     class: 'sfx-sub',
     text: underThirteen
       ? `${childName}'s profile is saved, and safety filtering is ready. Send a one-tap consent link to activate chat access.`
       : 'Every message is checked by the safety pipeline. Confirm where we reach you if something needs your attention.',
-  }));
+  });
+  hero.appendChild(subEl);
   modal.appendChild(hero);
 
   const body = el('div', { class: 'sfx-body' });
@@ -179,10 +205,11 @@ export function showSafetySetup({ profile, onDone }) {
   emailIcon.appendChild(mailIcon());
   emailRow.appendChild(emailIcon);
   const emailMain = el('div', { class: 'sfx-row-main' });
-  emailMain.appendChild(el('div', { class: 'sfx-row-title', text: 'Alerts & consent links reach you here' }));
+  const emailTitleEl = el('div', { class: 'sfx-row-title', text: 'Alerts & consent links reach you here' });
+  emailMain.appendChild(emailTitleEl);
   const emailNoteEl = el('div', {
     class: 'sfx-row-note',
-    text: activeEmail ? maskEmail(activeEmail) : 'No email on file — add one in Settings.',
+    text: emailNote(activeEmail, emailReady),
   });
   emailMain.appendChild(emailNoteEl);
   emailRow.appendChild(emailMain);
@@ -204,13 +231,14 @@ export function showSafetySetup({ profile, onDone }) {
 
   // ---- Row 3: COPPA consent (under-13 only) --------------------------------
   let consentNoteEl = null;
+  let sendBtn = null;
   let doneBtn = null;
   if (underThirteen) {
     const consent = el('div', { class: 'sfx-consent', 'data-reveal': '3' });
     consent.appendChild(el('div', { class: 'sfx-consent-head', text: 'One more step — parental consent' }));
     consentNoteEl = el('div', {
       class: 'sfx-consent-note',
-      text: `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. Click below to email a one-tap confirmation link${activeEmail ? ' to ' + maskEmail(activeEmail) : ''}.`,
+      text: consentNote({ childName, email: activeEmail, emailReady }),
     });
     consent.appendChild(consentNoteEl);
     const learn = el('div', { class: 'sfx-legal' });
@@ -223,7 +251,7 @@ export function showSafetySetup({ profile, onDone }) {
     }));
     consent.appendChild(learn);
     const statusEl = el('div', { class: 'sfx-consent-status', role: 'status' });
-    const sendBtn = el('button', { class: 'btn btn-primary sfx-consent-btn', type: 'button', text: 'Send consent email' });
+    sendBtn = el('button', { class: 'btn btn-primary sfx-consent-btn', type: 'button', text: 'Send consent email' });
     sendBtn.addEventListener('click', () => {
       if (!activeEmail) {
         statusEl.className = 'sfx-consent-status is-err';
@@ -272,12 +300,20 @@ export function showSafetySetup({ profile, onDone }) {
   apiRequest('GET', '/api/auth/account')
     .then((acct) => {
       const stored = acct && (acct.notification_email || acct.sign_in_email);
-      if (stored && stored !== activeEmail) {
-        activeEmail = stored;
-        emailNoteEl.textContent = maskEmail(activeEmail);
-        if (consentNoteEl) {
-          consentNoteEl.textContent =
-            `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. Click below to email a one-tap confirmation link to ${maskEmail(activeEmail)}.`;
+      if (stored) activeEmail = stored;
+      emailReady = !(acct && acct.email_ready === false);
+      emailNoteEl.textContent = emailNote(activeEmail, emailReady);
+      if (!emailReady) {
+        emailTitleEl.textContent = 'Email is not set up yet';
+        subEl.textContent = underThirteen
+          ? `${childName}'s profile is saved, but chat stays closed until you consent by email.`
+          : 'Every message is checked by the safety pipeline. Check this dashboard for alerts until email is set up.';
+      }
+      if (consentNoteEl) {
+        consentNoteEl.textContent = consentNote({ childName, email: activeEmail, emailReady });
+        if (!emailReady) {
+          sendBtn.remove(); // it could only fail
+          doneBtn.focus();
         }
       }
     })

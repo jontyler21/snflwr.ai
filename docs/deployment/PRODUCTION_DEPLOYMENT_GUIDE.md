@@ -131,7 +131,7 @@ Complete guide for deploying snflwr.ai in production environments (schools, home
 - Parent has admin access for monitoring
 
 **Pros**:
-- ✅ Completely offline (no internet after setup)
+- ✅ Tutoring works offline after setup (email alerts need internet)
 - ✅ Full data privacy (everything local)
 - ✅ Free (no hosting costs)
 - ✅ Simple setup

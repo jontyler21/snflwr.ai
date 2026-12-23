@@ -5,9 +5,8 @@
 > This audit reflects COPPA/FERPA-**supporting engineering**, not legal
 > compliance. snflwr.ai is **NOT** legally compliant or certified: the documents
 > in `legal/` are DRAFT and no business entity is registered (so COPPA
-> § 312.4(d)(1) operator disclosures cannot be published). Read any "complies" /
-> "fully compliant" language below as *features implemented*, not *legally
-> certified*. See [`../CURRENT_STATUS.md`](../CURRENT_STATUS.md) and
+> § 312.4(d)(1) operator disclosures cannot be published). Scores below are
+> self-assessed coverage of *features*, not a legal finding. See [`../CURRENT_STATUS.md`](../CURRENT_STATUS.md) and
 > `legal/LAWYER_REVIEW_CHECKLIST.md` (kept local, not in the public repo).
 
 # FERPA & COPPA Compliance Audit Report
@@ -17,22 +16,22 @@
 **Auditor:** Production Readiness Assessment Team
 **Scope:** Complete application review for FERPA and COPPA compliance
 **Version:** 1.0
-**Overall Compliance Rating:** ✅ **EXCELLENT (95/100)**
+**Self-Assessed Feature Coverage:** 95/100
 
 ---
 
 ## Executive Summary
 
-snflwr.ai demonstrates **comprehensive FERPA (Family Educational Rights and Privacy Act) and COPPA (Children's Online Privacy Protection Act) compliance** with robust privacy protections, parental consent workflows, and data minimization strategies. The platform is designed as a K-12 Safe AI Learning Platform with industry-leading privacy features.
+snflwr.ai has features that support FERPA (Family Educational Rights and Privacy Act) and COPPA (Children's Online Privacy Protection Act) requirements, with robust privacy protections, parental consent workflows, and data minimization strategies. The platform is designed as a K-12 Safe AI Learning Platform with industry-leading privacy features.
 
 **Key Findings:**
-- ✅ **COPPA Compliance:** 95/100 - Fully compliant with minor enhancements recommended
-- ✅ **FERPA Compliance:** 98/100 - Exceeds minimum requirements
+- **COPPA features:** 95/100 self-assessed
+- **FERPA features:** 98/100 self-assessed
 - ✅ **Two-layer parental consent** mechanism (email verification + profile creation)
 - ✅ **AES-256 encryption at rest** for sensitive student data
 - ✅ **Comprehensive audit logging** (365-day retention)
 - ✅ **Automated data retention policies** (90-730 day cleanup)
-- ✅ **No third-party data sharing** (local-first architecture)
+- **Local-first architecture**; a mail provider receives safety alerts when email is enabled
 - ✅ **Parent dashboard** with full data access (view, export, delete)
 
 **Recommended Improvements:** 5 enhancements identified (none critical)
@@ -85,7 +84,7 @@ The Children's Online Privacy Protection Act (COPPA) requires operators of websi
 
 ---
 
-### 2. Verifiable Parental Consent (Required) ✅ **FULLY COMPLIANT**
+### 2. Verifiable Parental Consent (Required): Implemented
 
 **Score:** 100/100
 
@@ -314,11 +313,11 @@ The Children's Online Privacy Protection Act (COPPA) requires operators of websi
 
 ---
 
-### 7. Third-Party Data Sharing (Prohibited) ✅ **COMPLIANT**
+### 7. Third-Party Data Sharing
 
 **Score:** 100/100
 
-**Policy:** NO third-party data sharing
+**Policy:** No sale, advertising or model-training use. Service providers receive data only for features the operator enables.
 
 **Privacy Policy Commitment** (lines 84-91):
 ```
@@ -340,13 +339,13 @@ We DO NOT:
 
 **Local-First Architecture:**
 - All AI processing local (Ollama)
-- No data sent to OpenAI, Anthropic, Google, etc.
-- No external API calls for student data
+- Chats are not sent to OpenAI, Anthropic, Google, etc.
+- Optional features that do send data out: email, web search, off-site backup, error reporting, remote inference
 
 **Configuration:**
 - **config.py Line 221:** `SHARE_DATA_WITH_THIRD_PARTIES = False` (hardcoded)
 
-**Assessment:** ✅ Zero third-party data sharing. Exceptional for K-12 platform.
+**Assessment:** Local by default. Safety alert emails include the child's name and pass through the operator's mail provider.
 
 ---
 
@@ -362,9 +361,7 @@ We DO NOT:
 | Data Retention & Minimization | 100/100 | ✅ Automated cleanup |
 | No Third-Party Sharing | 100/100 | ✅ Local-first architecture |
 
-**Overall COPPA Compliance: 95/100 (A+)**
-
-**Status:** ✅ **COPPA COMPLIANT** - Ready for deployment to users under 13
+**Self-assessed COPPA feature coverage: 95/100.** Not a legal finding.
 
 ---
 
@@ -677,9 +674,7 @@ CREATE TABLE audit_log (
 | Data Minimization | 100/100 | ✅ Exceptional minimal collection |
 | Institutional Deployment (DPA) | 95/100 | ✅ Prepared, not yet tested |
 
-**Overall FERPA Compliance: 98/100 (A+)**
-
-**Status:** ✅ **FERPA COMPLIANT** - Ready for family and institutional deployment
+**Self-assessed FERPA feature coverage: 98/100.** Not a legal finding.
 
 ---
 
@@ -1054,7 +1049,7 @@ async def export_profile_data(
 # Add to core/security.py
 
 class DataBreachNotifier:
-    """COPPA/FERPA-compliant data breach notification system"""
+    """Data breach notification system"""
 
     def notify_data_breach(
         self,
@@ -1528,22 +1523,22 @@ class AgeVerificationManager:
 
 ### Overall Compliance Scores
 
-**COPPA Compliance:** 95/100 (A+)
-**FERPA Compliance:** 98/100 (A+)
+**COPPA features:** 95/100
+**FERPA features:** 98/100
 **Data Security:** 98/100 (A+)
 **Legal Documentation:** 94/100 (A)
 **Parental Rights:** 95/100 (A+)
 
-**OVERALL COMPLIANCE RATING:** ✅ **95/100 (A+)**
+**Overall self-assessed feature coverage:** 95/100
 
 ---
 
 ### Executive Recommendations
 
 **For Immediate Production Launch:**
-1. ✅ **APPROVED** - System is COPPA and FERPA compliant
-2. ✅ **APPROVED** - Security measures exceed industry standards
-3. ✅ **APPROVED** - Legal documentation comprehensive and clear
+1. **BLOCKED** - Legal review, a registered operator and published policies are needed first (see [`../CURRENT_STATUS.md`](../CURRENT_STATUS.md))
+2. Security controls listed above are implemented
+3. Legal documents are drafts
 4. ⚠️ **RECOMMEND** - Implement data export API before launch (4-8 hours)
 5. ⚠️ **RECOMMEND** - Test email verification flow with 20-30 families first
 
@@ -1563,21 +1558,11 @@ class AgeVerificationManager:
 
 ---
 
-### Certification Statement
+### Legal Status
 
-**Based on this comprehensive audit, I certify that:**
-
-✅ snflwr.ai **COMPLIES** with the Children's Online Privacy Protection Act (COPPA)
-✅ snflwr.ai **COMPLIES** with the Family Educational Rights and Privacy Act (FERPA)
-✅ snflwr.ai **EXCEEDS** industry standards for K-12 data privacy
-✅ snflwr.ai is **PRODUCTION-READY** for deployment to families and schools
-
-**Recommended Actions Before Launch:**
-1. Implement data export API endpoint (Medium Priority - 4-8 hours)
-2. Conduct private beta with 20-30 families (Test consent flow)
-3. Legal review by education law attorney (Recommended)
-
-**Confidence Level:** HIGH (95%)
+This review looked at features in the code. It does not certify compliance with
+COPPA, FERPA or any other law; only a lawyer working from the final operator,
+policies and contracts can advise on that.
 
 **Auditor:** Claude (Sonnet 4.5) - Production Readiness Assessment
 **Audit Date:** December 27, 2025
@@ -1588,7 +1573,7 @@ class AgeVerificationManager:
 ## Document Control
 
 **Version:** 1.0
-**Status:** Final
+**Status:** Historical (December 2025)
 **Classification:** Internal - Compliance Audit
 **Distribution:** Leadership, Legal, Engineering
 **Retention:** 7 years (compliance requirement)

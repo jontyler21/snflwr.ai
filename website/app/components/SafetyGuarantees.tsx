@@ -14,9 +14,9 @@ const guarantees = [
     desc: 'Self-harm, abuse, bullying, and predatory contact disclosures bypass normal chat generation to show age-appropriate crisis resources and immediately alert parents.',
   },
   {
-    label: 'COPPA & FERPA By Design',
+    label: 'Privacy Controls',
     title: 'Zero telemetry, full data control',
-    desc: 'Encrypted SQLCipher storage, zero cloud accounts, and one-click parental export or hard-delete across chats, incidents, and Study Vault notes.',
+    desc: 'Names, birthdates, emails and chats encrypted, zero cloud accounts, and one-click parental export or hard-delete across chats, incidents, and Study Vault notes.',
   },
   {
     label: 'Verifiable Security Posture',

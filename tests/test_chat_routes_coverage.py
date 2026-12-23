@@ -899,9 +899,8 @@ class TestSuccessfulResponsePath(_HandlerTestBase):
 
 
 class TestNativeBreakReminder(_HandlerTestBase):
-    """SB 243 §22602(c)(2) on the native route. Sessions here cap at 4 hours,
-    which is past the 3-hour mark, so the reminder must fire here too, using the
-    same per-child clock as the proxy path."""
+    """The hourly reminder fires on the native route too, on the same per-child
+    clock as the proxy path."""
 
     def test_reminder_leads_the_reply_when_due(self):
         from api.routes.ollama_proxy import break_reminder as br
@@ -929,6 +928,53 @@ class TestNativeBreakReminder(_HandlerTestBase):
             )
         assert result.message == "Unrestricted response."
         due.assert_not_called()
+
+
+class TestNativePhraseScreen(_HandlerTestBase):
+    """The S9051-B phrase screen covers this route as well as the proxy."""
+
+    def test_student_reply_is_screened(self):
+        result = self._run_handler(ollama_text="Great question! The answer is 42.")
+        assert result.message == "The answer is 42."
+
+    def test_admin_reply_is_not(self):
+        result = self._run_handler(
+            auth_role="admin",
+            profile_id="no_profile_admin",
+            ollama_text="Great question! The answer is 42.",
+        )
+        assert result.message == "Great question! The answer is 42."
+
+    def test_canned_replies_pass_the_screen(self):
+        """Our own fixed messages must meet the rule the model is held to."""
+        import ast
+        from pathlib import Path
+
+        from safety.compliance_screen import scan
+
+        root = Path(__file__).resolve().parents[1]
+        flagged = []
+        for path in (root / "api/routes/chat.py", *(root / "safety").glob("*.py")):
+            if path.name == "compliance_screen.py":
+                continue
+            tree = ast.parse(path.read_text())
+            docs = {
+                id(node.body[0].value)
+                for node in ast.walk(tree)
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef))
+                and node.body
+                and isinstance(node.body[0], ast.Expr)
+            }
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)
+                    and id(node) not in docs
+                    and len(node.value.split()) > 6
+                    and scan(node.value)
+                ):
+                    flagged.append(f"{path.name}:{node.lineno}: {scan(node.value)}")
+        assert not flagged
 
 
 # ---------------------------------------------------------------------------
