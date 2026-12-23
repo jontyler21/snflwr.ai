@@ -35,6 +35,7 @@ jobs:
   failover:
     name: CNPG failover smoke (kind)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
     - uses: actions/checkout@v7
     - name: Create kind cluster
@@ -54,13 +55,5 @@ jobs:
     - name: Run failover smoke
       run: bash scripts/ci/cnpg_failover_smoke.sh
 
-  manifest-lint:
-    name: Validate CNPG manifest
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v4
-    - name: kubeconform
-      run: |
-        curl -sSLo /tmp/kc.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
-        tar -xzf /tmp/kc.tar.gz -C /tmp
-        /tmp/kubeconform -strict -ignore-missing-schemas enterprise/k8s/postgres-cnpg.yaml
+  # Manifest validation lives in k8s-manifests-ci.yml, which runs the same
+  # kubeconform command over every file in enterprise/k8s when one changes.

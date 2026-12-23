@@ -20,6 +20,7 @@ jobs:
   validate:
     name: Validate enterprise/k8s manifests
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - name: kubeconform

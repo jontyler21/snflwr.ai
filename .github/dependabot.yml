@@ -59,6 +59,10 @@ updates:
       time: "08:00"
       timezone: "UTC"
     open-pull-requests-limit: 3
+    # One PR, so one CI run, instead of one per bumped dependency.
+    groups:
+      docker:
+        patterns: ["*"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -68,3 +72,7 @@ updates:
       time: "08:00"
       timezone: "UTC"
     open-pull-requests-limit: 3
+    # One PR, so one CI run, instead of one per bumped dependency.
+    groups:
+      github-actions:
+        patterns: ["*"]
