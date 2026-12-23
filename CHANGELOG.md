@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/health/detailed` shows where errors are logged and whether remote reports are on. A failed request returns the `request_id` that finds its log entry.
 
 ### Fixed
+- The API stops when told to. It ignored the stop signal, so Docker killed it after 10 seconds, cutting off answers in progress. Requests now get up to 20 seconds to finish (`API_SHUTDOWN_TIMEOUT_SECONDS`), followed by queued disclosure checks and parent emails. An idle API stops in about a second.
+- Stopping the school stack lets the background worker finish the job it is on, and stopping the home stack lets a running backup finish.
 - `LOG_PATH` is honoured, so Compose log volumes hold the logs. The worker's and scheduler's error logs were lost whenever their containers were recreated.
 - `errors.log` includes errors logged by libraries, such as a crashed Celery job, and redacts emails and tokens in tracebacks.
 

@@ -167,6 +167,12 @@ class _SystemConfig:
     API_PORT: int = int(os.getenv("API_PORT") or "39150")
     API_RELOAD: bool = os.getenv("API_RELOAD", "False").lower() in ("1", "true", "yes")
     API_WORKERS: int = _resources.api_workers
+    # How long a stopping API waits for requests in progress. Up to 8 seconds of
+    # cleanup follow, so the container's grace period must be at least 10 seconds
+    # longer than this (Kubernetes allows 30 in all by default).
+    API_SHUTDOWN_TIMEOUT_SECONDS: int = int(
+        os.getenv("API_SHUTDOWN_TIMEOUT_SECONDS") or "20"
+    )
     ENABLE_SAFETY_MONITORING: bool = os.getenv(
         "ENABLE_SAFETY_MONITORING", "True"
     ).lower() in ("1", "true", "yes")
@@ -994,9 +1000,7 @@ class _SafetyConfig:
     # 1.000 F1) and automatically falls back to built-in "harm" on Granite 3.0.
     # May also be set to a built-in name ("harm", "jailbreak", "violence") or a
     # custom policy string.
-    GRANITE_GUARDIAN_CRITERIA: str = os.getenv(
-        "GRANITE_GUARDIAN_CRITERIA", "k12_byoc"
-    )
+    GRANITE_GUARDIAN_CRITERIA: str = os.getenv("GRANITE_GUARDIAN_CRITERIA", "k12_byoc")
 
     # Data retention (COPPA compliance)
     SAFETY_LOG_RETENTION_DAYS = 90

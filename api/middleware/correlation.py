@@ -1,7 +1,4 @@
-"""CorrelationIDMiddleware — assign/propagate X-Request-ID and track in-flight
-requests for graceful shutdown. Extracted verbatim from api/server.py except the
-connection counter, which now goes through api.connection_tracking (see B1).
-"""
+"""CorrelationIDMiddleware — assign/propagate X-Request-ID."""
 
 from __future__ import annotations
 
@@ -10,7 +7,6 @@ import uuid
 
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from api.connection_tracking import connection_tracker
 from utils.logger import correlation_id_var, set_correlation_id
 
 # A client-supplied X-Request-ID is echoed into every log line and the response
@@ -44,9 +40,6 @@ class CorrelationIDMiddleware(BaseHTTPMiddleware):
         # runs after the context variable has been reset.
         request.state.correlation_id = request_id
 
-        # Track active connections for graceful shutdown
-        await connection_tracker.increment()
-
         try:
             # Process request
             response = await call_next(request)
@@ -58,6 +51,3 @@ class CorrelationIDMiddleware(BaseHTTPMiddleware):
         finally:
             # Reset context
             correlation_id_var.reset(token)
-
-            # Decrement active connections
-            await connection_tracker.decrement()

@@ -253,6 +253,9 @@ services:
       ollama:
         condition: service_started
     restart: unless-stopped
+    # Up to 20 seconds for requests in progress (API_SHUTDOWN_TIMEOUT_SECONDS) and
+    # 8 for cleanup. Docker's default of 10 would cut off children's answers.
+    stop_grace_period: 40s
     networks:
       - snflwr-net
       # snflwr-api bridges to Ollama's isolated net so it can proxy, while OWUI
@@ -412,6 +415,9 @@ services:
       postgres:
         condition: service_healthy
     restart: unless-stopped
+    # A stopping worker finishes the jobs it has started. The limit for one job is
+    # 5 minutes (task_time_limit); a job killed earlier only runs again an hour later.
+    stop_grace_period: 5m30s
     volumes:
       - snflwr-logs:/app/logs
     networks:

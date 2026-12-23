@@ -497,8 +497,9 @@ cleanup() {
     # process group leaders.  Use pkill -P to target children by parent PID.
     if [ -n "$API_PID" ]; then
         kill "$API_PID" 2>/dev/null || true
-        # Give uvicorn 5 s to shut down workers gracefully
-        for _i in 1 2 3 4 5; do
+        # Up to 20 s for requests in progress, then up to 8 s of cleanup. An idle
+        # server exits in about a second.
+        for _i in $(seq 30); do
             kill -0 "$API_PID" 2>/dev/null || break
             sleep 1
         done

@@ -371,24 +371,35 @@ class EmailAlertSystem:
 
         logger.info("Email worker thread started")
 
-    def stop_worker(self):
-        """Stop background email worker"""
+    def stop_worker(self, timeout: float = 5.0):
+        """Stop the worker, giving it `timeout` seconds to send what is queued"""
         if not self.running:
             return
 
         self.running = False
         if self.worker_thread:
-            self.worker_thread.join(timeout=5)
+            self.worker_thread.join(timeout=timeout)
+            if self.worker_thread.is_alive():
+                logger.error(
+                    "Stopping with %d email(s) unsent after %.1fs. Safety alerts "
+                    "are still on the parent dashboard.",
+                    self.email_queue.unfinished_tasks,
+                    timeout,
+                )
+                return
 
         logger.info("Email worker thread stopped")
 
     def _process_queue(self):
         """Process email queue in background"""
-        while self.running:
+        while self.running or not self.email_queue.empty():
             try:
                 if not self.email_queue.empty():
                     email_data = self.email_queue.get(timeout=1)
-                    self._send_email_with_retry(email_data)
+                    try:
+                        self._send_email_with_retry(email_data)
+                    finally:
+                        self.email_queue.task_done()
                 else:
                     time.sleep(1)
             except Exception as e:
