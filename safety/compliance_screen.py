@@ -225,7 +225,9 @@ _CROSS_SESSION = [
 # historical figure's feelings are ordinary literature and history teaching.
 _EMOTION_QUESTION = [
     _c(r"\bhow\s+are\s+you\s+(?:feeling|doing\s+today)\b"),
-    _c(r"\bhow\s+do\s+you\s+feel\s+(?:today|right\s+now|now|inside|about\s+yourself)\b"),
+    _c(
+        r"\bhow\s+do\s+you\s+feel\s+(?:today|right\s+now|now|inside|about\s+yourself)\b"
+    ),
     _c(
         r"\bare\s+you\s+(?:feeling\s+)?"
         r"(?:sad|happy|lonely|upset|worried|anxious|scared|stressed|angry|depressed)\b(?!\s+with\b)"

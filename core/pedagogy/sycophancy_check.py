@@ -154,9 +154,7 @@ def _screen(response: str, allow: Sequence[str]) -> _Screened:
     )
 
 
-def _serve_without_rewrite(
-    response: str, screened: _Screened
-) -> Tuple[str, CheckMeta]:
+def _serve_without_rewrite(response: str, screened: _Screened) -> Tuple[str, CheckMeta]:
     if screened.text is None:
         logger.warning(
             "Tutor output still carries flagged phrasing (%s): no part of the "
