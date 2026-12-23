@@ -47,6 +47,10 @@ export async function render(container) {
 
   const parentId = getParentId();
 
+  // Loaded alongside the rest so it adds no wait. The notice is shown only when
+  // the server says email is off, so a failure here just means no notice.
+  const accountLoad = apiRequest('GET', '/api/auth/account').catch(() => null);
+
   let profiles = [];
   let allAlerts = [];
   let allIncidents = [];
@@ -70,11 +74,6 @@ export async function render(container) {
     alertsError = (err && (err.detail || err.message)) || 'Could not load safety alerts.';
   }
 
-  let account = null;
-  try {
-    account = await apiRequest('GET', '/api/auth/account');
-  } catch (_) { /* the notice is only shown when the server says email is off */ }
-
   if (profiles.length > 0 && !alertsError) {
     const incidentResults = await Promise.allSettled(
       profiles.map((p) =>
@@ -86,6 +85,8 @@ export async function render(container) {
       if (r.status === 'fulfilled') allIncidents = allIncidents.concat(r.value);
     });
   }
+
+  const account = await accountLoad;
 
   // Sync sidebar badge count when alerts loaded cleanly
   if (!alertsError) {

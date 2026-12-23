@@ -326,6 +326,23 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         cookies = {c["name"]: c["value"] for c in ctx.cookies()}
         assert "csrf_token" in cookies
 
+        # A page still loading when the parent moves on must not replace the page
+        # they moved to: hold the overview's request until Children is showing.
+        held = []
+        page.route("**/api/safety/alerts/**", lambda route: held.append(route))
+        page.goto(f"{base_url}/dashboard#/children")
+        page.goto(f"{base_url}/dashboard#/overview")
+        page.wait_for_selector("text=Welcome Back", timeout=10000)
+        page.wait_for_timeout(300)
+        page.goto(f"{base_url}/dashboard#/children")
+        page.wait_for_selector("#add-child-btn", timeout=10000)
+        assert held, "the overview never asked for its alerts"
+        for route in held:
+            route.continue_()
+        page.unroute("**/api/safety/alerts/**")
+        page.wait_for_timeout(1000)
+        assert page.is_visible("#add-child-btn")
+
         # 2. Children view: create a 14-year-old profile
         page.goto(f"{base_url}/dashboard#/children", wait_until="networkidle")
         page.wait_for_selector("#add-child-btn", timeout=10000)

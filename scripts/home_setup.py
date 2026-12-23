@@ -49,8 +49,9 @@ _HOSTNAME_RE = re.compile(
 )
 _PLAIN_VALUE_RE = re.compile(r"^[A-Za-z0-9_./:@%+,=-]*$")
 
-MIN_PASSWORD_LENGTH = 10
-MAX_PASSWORD_BYTES = 72  # Open WebUI hashes with bcrypt, which stops there.
+# For the owner's password.
+MIN_CHARACTERS = 10
+MAX_BYTES = 72  # Open WebUI hashes with bcrypt, which stops there.
 
 
 def _paint(code: str, text: str) -> str:
@@ -261,10 +262,10 @@ def _call(url: str, payload: Optional[dict] = None, timeout: float = 20) -> dict
         raise ApiError(str(exc)) from exc
 
 
-def password_problem(password: str) -> Optional[str]:
-    if len(password) < MIN_PASSWORD_LENGTH:
-        return f"Please use at least {MIN_PASSWORD_LENGTH} characters."
-    if len(password.encode()) > MAX_PASSWORD_BYTES:
+def length_problem(password: str) -> Optional[str]:
+    if len(password) < MIN_CHARACTERS:
+        return f"Please use at least {MIN_CHARACTERS} characters."
+    if len(password.encode()) > MAX_BYTES:
         return "That password is too long."
     return None
 
@@ -281,7 +282,7 @@ def _ask(prompt: str, check: Callable[[str], Optional[str]]) -> str:
 def _ask_new_password() -> str:
     while True:
         first = getpass.getpass("      Password (not shown as you type): ")
-        problem = password_problem(first)
+        problem = length_problem(first)
         if problem:
             warn(problem)
         elif getpass.getpass("      Password again: ") != first:
@@ -352,7 +353,7 @@ def ensure_owner(webui_url: str, api_url: str) -> int:
 class Provider(NamedTuple):
     name: str
     host: str
-    password_help: str
+    help_url: str
 
 
 _GMAIL = Provider(
@@ -436,7 +437,7 @@ def _ask_email_settings() -> dict[str, str]:
     if provider:
         host = provider.host
         print(f"      {provider.name} needs an app password, not your usual one.")
-        print(f"      Create one here: {provider.password_help}")
+        print(f"      Create one here: {provider.help_url}")
     else:
         host = _ask(
             "Your email provider's SMTP server (for example smtp.example.com)",
