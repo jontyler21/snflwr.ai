@@ -162,6 +162,64 @@ def _apply_tasks_off(config: dict) -> dict:
     return config
 
 
+# What a new chat suggests. Open WebUI's own list is for adults: college entrance
+# exams, options trading, "my kids' art". Every stack sets the same list in
+# DEFAULT_PROMPT_SUGGESTIONS, which Open WebUI reads only for a new database, so
+# an existing one that stored its own list is corrected here.
+_PROMPT_SUGGESTIONS = [
+    {
+        "title": ["Help me with homework", "one hint at a time"],
+        "content": "Help me with my homework. Ask me for the question first, then give me one hint at a time.",
+    },
+    {
+        "title": ["Quiz me", "on my times tables"],
+        "content": "Quiz me on my times tables. Ask one question at a time and tell me how I did.",
+    },
+    {
+        "title": ["Explain", "why the sky is blue"],
+        "content": "Why is the sky blue? Explain it so that a kid can understand.",
+    },
+    {
+        "title": ["Practice spelling", "with five new words"],
+        "content": "Help me practice spelling. Give me five words for my grade, one at a time.",
+    },
+    {
+        "title": ["Tell me a fun fact", "about animals"],
+        "content": "Tell me a fun fact about an animal and ask me a question about it.",
+    },
+    {
+        "title": ["Help me write", "a story of my own"],
+        "content": "Help me write my own story. Ask me questions about the characters and what happens.",
+    },
+]
+_ADULT_SUGGESTIONS = {
+    "Help me study",
+    "Give me ideas",
+    "Show me a code snippet",
+    "Explain options trading",
+    "Overcome procrastination",
+}
+
+
+def _is_adult_suggestion(suggestion: object) -> bool:
+    title = suggestion.get("title") if isinstance(suggestion, dict) else None
+    return bool(title) and title[0] in _ADULT_SUGGESTIONS
+
+
+def _suggestions_ok(config: dict) -> bool:
+    stored = (config.get("ui") or {}).get("prompt_suggestions")
+    return stored is not None and not any(_is_adult_suggestion(s) for s in stored)
+
+
+def _apply_suggestions(config: dict) -> dict:
+    """Replace Open WebUI's list. One that the owner wrote is left alone."""
+    if not _suggestions_ok(config):
+        config.setdefault("ui", {})["prompt_suggestions"] = [
+            dict(s) for s in _PROMPT_SUGGESTIONS
+        ]
+    return config
+
+
 # The safety pipeline runs in the snflwr-api proxy, so a chat that reaches a model
 # any other way is unchecked and never shows up for a parent. Open WebUI has two
 # such ways: its own OpenAI connection, on by default and live as soon as someone
@@ -191,13 +249,18 @@ def _apply_only_proxy_models(config: dict) -> dict:
 
 
 def _ui_settings_ok(config: dict) -> bool:
-    """Banner seeded, background task generation off, no provider but the proxy."""
-    return _banner_present(config) and _tasks_off(config) and _only_proxy_models(config)
+    """Banner, background tasks, providers and suggestions as they should be."""
+    return (
+        _banner_present(config)
+        and _tasks_off(config)
+        and _only_proxy_models(config)
+        and _suggestions_ok(config)
+    )
 
 
 def _apply_ui_settings(config: dict) -> dict:
     config = _apply_tasks_off(_apply_disclosure_banner(config))
-    return _apply_only_proxy_models(config)
+    return _apply_suggestions(_apply_only_proxy_models(config))
 
 
 # Open WebUI 0.10 replaced the single JSON-blob ``config`` row (id, data, version)
@@ -212,6 +275,7 @@ _KV_KEYS = (
     "ollama.base_urls",
     "ollama.api_configs",
     "ui.banners",
+    "ui.prompt_suggestions",
     "task.title.enable",
     "task.tags.enable",
     "task.follow_up.enable",

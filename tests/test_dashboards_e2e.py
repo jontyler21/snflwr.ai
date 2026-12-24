@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import sqlite3
 import subprocess
@@ -91,8 +92,17 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):
+        if self.path.startswith("/api/v1/users/owui-"):
+            user_id = self.path.rsplit("/", 1)[1]
+            self._send_json(
+                200, {"id": user_id, "email": "sky@snflwr.local", "role": "user"}
+            )
+            return
         if self.path.startswith("/api/v1/users"):
             self._send_json(200, [])
+            return
+        if self.path == "/api/v1/auths/":
+            self._send_json(200, {"id": "owui-admin", "role": "admin"})
             return
         self._send_json(200, {"status": "ok"})
 
@@ -354,7 +364,13 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         page.select_option("#new-grade", "9th")
         page.click('.modal button[type="submit"]')
 
-        # Safety setup modal appears after creation — dismiss it cleanly
+        # Nobody has signed in to the admin page yet, so no chat login can be made.
+        # The parent is told what to do and carries on.
+        page.wait_for_selector("text=Alex Rivera cannot sign in to the chat yet")
+        assert "/admin" in page.inner_text(".modal .msg-error")
+        page.click('.modal button:has-text("Continue")')
+
+        # Safety setup modal appears after that — dismiss it cleanly
         page.wait_for_selector(".sfx-modal", timeout=10000)
         page.keyboard.press("Escape")
         page.wait_for_selector(".sfx-modal", state="detached", timeout=5000)
@@ -368,6 +384,7 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         assert page.is_visible(".coppa-notice")
         page.select_option("#new-grade", "4th")
         page.click('.modal button[type="submit"]')
+        page.click('.modal button:has-text("Continue")')
         page.wait_for_selector(".sfx-modal", timeout=10000)
         # Email is off here, as on a fresh home install: the parent is told what to
         # set up, and is not offered a button that can only fail.
@@ -399,6 +416,65 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         page.wait_for_selector("#settings-logout-btn", timeout=10000)
         page.click("#settings-logout-btn")
         page.wait_for_selector("#login-form", timeout=10000)
+
+        assert page_errors == [], f"Unexpected JS errors: {page_errors}"
+    finally:
+        ctx.close()
+
+
+def test_parent_gets_a_chat_login_for_a_child(live_stack, browser_instance):
+    """Add a child, read the login, make a new password, without the admin page."""
+    base_url = live_stack["url"]
+    # The owner signed in to the admin page at some point, as deploy.sh does.
+    request = urllib.request.Request(
+        f"{base_url}/api/admin/login",
+        data=json.dumps(
+            {"email": "owner@snflwr.test", "password": "StrongPass123!"}
+        ).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=10) as resp:
+        assert resp.status == 200
+
+    ctx = browser_instance.new_context(viewport={"width": 390, "height": 844})
+    page = ctx.new_page()
+    page_errors: list[str] = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+    try:
+        page.goto(f"{base_url}/dashboard", wait_until="networkidle")
+        page.fill("#email", "owner@snflwr.test")
+        page.fill("#password", "StrongPass123!")
+        page.click('#login-form button[type="submit"]')
+        page.wait_for_selector("text=Welcome Back", timeout=10000)
+        page.goto(f"{base_url}/dashboard#/children")
+        page.click("#add-child-btn")
+        page.fill("#new-name", "Sky Rivera")
+        page.fill("#new-age", "14")
+        page.select_option("#new-grade", "9th")
+        page.click('.modal button[type="submit"]')
+
+        page.wait_for_selector(".chat-credentials", timeout=10000)
+        login = page.inner_text(".chat-credentials")
+        assert "sky@snflwr.local" in login
+        first_password = page.locator(".login-row dd").nth(2).inner_text()
+        assert re.fullmatch("[a-z]{9,18}", first_password)
+
+        # A stray tap beside the card must not lose the password.
+        page.mouse.click(5, 5)
+        assert page.is_visible(".chat-credentials")
+        page.click('.modal button:has-text("Continue")')
+        page.wait_for_selector(".sfx-modal", timeout=10000)
+        page.keyboard.press("Escape")
+
+        card = page.locator(".profile-card", has_text="Sky Rivera")
+        card.wait_for(timeout=10000)
+        assert "No chat login" not in card.inner_text()
+        card.locator('button:has-text("New Chat Password")').click()
+        page.click('button:has-text("Make New Password")')
+        page.wait_for_selector(".chat-credentials", timeout=10000)
+        assert page.locator(".login-row dd").nth(2).inner_text() != first_password
+        page.click('.modal button:has-text("Done")')
+        page.wait_for_selector(".chat-credentials", state="detached", timeout=5000)
 
         assert page_errors == [], f"Unexpected JS errors: {page_errors}"
     finally:

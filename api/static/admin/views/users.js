@@ -388,7 +388,7 @@ export async function renderUsers(main) {
       }
 
       filtered.forEach((a) => {
-        const cb = el('input', {
+        const cb = a.is_admin ? el('span') : el('input', {
           type: 'checkbox',
           class: 'row-check-acct',
           'data-id': a.parent_id,
@@ -423,6 +423,9 @@ export async function renderUsers(main) {
             text: a.is_active ? 'Active' : 'Disabled',
           }),
           document.createTextNode(' '),
+          ...(a.is_admin
+            ? [el('span', { class: 'badge badge-verified', text: 'Administrator' }), document.createTextNode(' ')]
+            : []),
           el('span', {
             class: 'badge ' + (a.email_verified ? 'badge-verified' : 'badge-unverified'),
             text: a.email_verified ? 'Verified' : 'Unverified',
@@ -440,7 +443,7 @@ export async function renderUsers(main) {
             el('td', {}, statusBadges),
             el('td', { class: 'cell-sub', text: timeAgo(a.last_login) }),
             el('td', { class: 'cell-sub', text: fmtDate(a.created_at) }),
-            el('td', {}, [el('div', { class: 'td-actions' }, [editBtn, delBtn])]),
+            el('td', {}, [el('div', { class: 'td-actions' }, a.is_admin ? [editBtn] : [editBtn, delBtn])]),
           ])
         );
       });

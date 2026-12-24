@@ -700,3 +700,81 @@ class TestDisclosureWording:
         notice = source.split("const AI_NOTICE =")[1].split(";")[0]
         assert "not a human" in notice
         assert "artificially generated" in notice
+
+
+class TestPromptSuggestions:
+    """Open WebUI suggests exam vocabulary, options trading and what to do with
+    "my kids' art" on a new chat. A child should see things a child would ask."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+    STOCK = [
+        {
+            "title": ["Help me study", "vocabulary for a college entrance exam"],
+            "content": "Help me study vocabulary: write a sentence for me",
+        },
+        {
+            "title": ["Give me ideas", "for what to do with my kids' art"],
+            "content": "What are 5 creative things I could do with my kids' art?",
+        },
+    ]
+
+    @pytest.fixture(autouse=True)
+    def _key(self, monkeypatch):
+        monkeypatch.setenv("INTERNAL_API_KEY", "k")
+
+    def test_existing_install_gets_ours(self, owui_connect, tmp_path, monkeypatch):
+        db_path = _make_kv_db(tmp_path, {"ui.prompt_suggestions": self.STOCK})
+        monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
+
+        assert owui_connect.main() == 0
+        assert _kv(db_path)["ui.prompt_suggestions"] == owui_connect._PROMPT_SUGGESTIONS
+        assert owui_connect.main() == 2
+
+    def test_a_family_keeps_its_own(self, owui_connect, tmp_path, monkeypatch):
+        own = {"title": ["Practice", "piano notes"], "content": "Quiz me on notes"}
+        db_path = _make_kv_db(tmp_path, {"ui.prompt_suggestions": [own]})
+        monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
+
+        assert owui_connect.main() == 0
+        assert _kv(db_path)["ui.prompt_suggestions"] == [own]
+
+    @pytest.mark.parametrize(
+        "compose_file",
+        [
+            "frontend/open-webui/docker-compose.yaml",
+            "docker/compose/docker-compose.yml",
+            "docker/compose/docker-compose.home.yml",
+        ],
+    )
+    def test_new_installs_start_with_ours(self, owui_connect, compose_file):
+        import yaml
+
+        compose = yaml.safe_load((self.ROOT / compose_file).read_text())
+        service = next(
+            s
+            for s in compose["services"].values()
+            if any(
+                "ENABLE_ADMIN_CHAT_ACCESS" in str(e) for e in s.get("environment", [])
+            )
+        )
+        env = dict(line.split("=", 1) for line in service["environment"])
+        assert (
+            json.loads(env["DEFAULT_PROMPT_SUGGESTIONS"])
+            == owui_connect._PROMPT_SUGGESTIONS
+        )
+
+    def test_kubernetes_starts_with_ours(self, owui_connect):
+        import yaml
+
+        docs = yaml.safe_load_all(
+            (self.ROOT / "enterprise/k8s/open-webui-deployment.yaml").read_text()
+        )
+        deployment = next(d for d in docs if d["kind"] == "Deployment")
+        env = {
+            e["name"]: e.get("value")
+            for e in deployment["spec"]["template"]["spec"]["containers"][0]["env"]
+        }
+        assert (
+            json.loads(env["DEFAULT_PROMPT_SUGGESTIONS"])
+            == owui_connect._PROMPT_SUGGESTIONS
+        )

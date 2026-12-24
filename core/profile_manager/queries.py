@@ -104,6 +104,7 @@ class _ProfileQueryMixin:
             last_active=g("last_active", 13),
             subjects_focus=subjects,
             parental_consent_verified=bool(g("coppa_verified", 19)),
+            has_chat_login=bool(g("owui_user_id", None)),
         )
 
     def get_profile_by_owui_user_id(self, owui_user_id: str) -> Optional[ChildProfile]:
@@ -187,6 +188,7 @@ class _ProfileQueryMixin:
                     last_active=g("last_active", 13),
                     subjects_focus=[],  # Skip subject lookup for list view (use get_profile for details)
                     parental_consent_verified=bool(g("coppa_verified", 19)),
+                    has_chat_login=bool(g("owui_user_id", None)),
                 )
                 profiles.append(profile)
             except (KeyError, IndexError, TypeError) as e:

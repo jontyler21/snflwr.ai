@@ -49,6 +49,7 @@ from ._common import (  # noqa: F401
     UpdateProfileAdminRequest,
     _get_owui_token,
     _owui_activate_user,
+    _owui_admin_token,
     _owui_create_user,
     _owui_delete_user,
     _owui_find_user_by_email,

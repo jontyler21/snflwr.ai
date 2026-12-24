@@ -16,6 +16,13 @@ services:
       - 'PORT=3000'
       # Forward user identity headers so the proxy can identify students
       - 'ENABLE_FORWARD_USER_INFO_HEADERS=true'
+      # Chats are private to the child who wrote them: a child may have reported
+      # someone at home. Parents read chats in the parent dashboard, which holds
+      # those back. Without these an administrator can open or export any chat.
+      - 'ENABLE_ADMIN_CHAT_ACCESS=false'
+      - 'ENABLE_ADMIN_EXPORT=false'
+      # Same list as scripts/owui_connect.py. Open WebUI's own is for adults.
+      - 'DEFAULT_PROMPT_SUGGESTIONS=[{"title": ["Help me with homework", "one hint at a time"], "content": "Help me with my homework. Ask me for the question first, then give me one hint at a time."}, {"title": ["Quiz me", "on my times tables"], "content": "Quiz me on my times tables. Ask one question at a time and tell me how I did."}, {"title": ["Explain", "why the sky is blue"], "content": "Why is the sky blue? Explain it so that a kid can understand."}, {"title": ["Practice spelling", "with five new words"], "content": "Help me practice spelling. Give me five words for my grade, one at a time."}, {"title": ["Tell me a fun fact", "about animals"], "content": "Tell me a fun fact about an animal and ask me a question about it."}, {"title": ["Help me write", "a story of my own"], "content": "Help me write my own story. Ask me questions about the characters and what happens."}]'
       - 'WEBUI_AUTH=true'
       - 'DEFAULT_MODELS=${OLLAMA_DEFAULT_MODEL:-snflwr.ai-31b}'
       # Required "this is an AI, not a human" and crisis-line banner, always visible.

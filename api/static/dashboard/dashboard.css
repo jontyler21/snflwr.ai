@@ -1173,7 +1173,7 @@ a:hover {
   background: var(--bg-sidebar);
 }
 
-.login-card {
+.chat-login {
   background: var(--bg-card);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
@@ -1834,3 +1834,17 @@ tr:hover td {
   gap: var(--space-2);
   flex-wrap: wrap;
 }
+
+/* Chat login card: read across a room and copied letter by letter. */
+.chat-credentials { margin: var(--space-4) 0; }
+.login-row { padding: var(--space-3) 0; border-top: 1px solid var(--border); }
+.login-row dt { font-size: 0.8125rem; color: var(--text-secondary); }
+.login-row dd {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.25rem;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.modal-body .hint { font-size: 0.8125rem; line-height: 1.5; color: var(--text-secondary); }
