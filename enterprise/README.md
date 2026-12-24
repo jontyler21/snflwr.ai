@@ -258,7 +258,8 @@ See [docs/deployment/SCALING_GUIDE.md](../docs/deployment/SCALING_GUIDE.md) for 
 
 ## Backups
 
-The Compose `celery-worker` backs up both databases every day. See
+The Compose `celery-worker` backs up both databases, the Study Vault's notes and
+uploaded files every day. See
 [docs/guides/DR_RUNBOOK.md](../docs/guides/DR_RUNBOOK.md) for running one by hand,
 restoring, the off-host copy, and saving `MASTER_KEY_PASSPHRASE`, which unlocks the
 encryption key inside each backup.

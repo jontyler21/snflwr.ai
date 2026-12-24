@@ -1,6 +1,7 @@
 # Nightly dump of both databases, snflwr_db and Open WebUI's openwebui.
 #
-# The dumps do NOT contain the master key. Without a copy of the Secret
+# Open WebUI's dump is encrypted with the master key, and the other one holds columns
+# that are. The backups do NOT contain that key. Without a copy of the Secret
 # snflwr-master-key outside the cluster, a restored database cannot be read.
 #
 # This volume is lost with the cluster. To copy each dump off the cluster too, set

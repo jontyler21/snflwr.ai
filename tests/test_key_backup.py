@@ -242,7 +242,7 @@ def run(install, tmp_path, monkeypatch):
         "upload_offhost",
         lambda self, *files: (uploaded.extend(files) or True, "uploaded"),
     )
-    monkeypatch.setattr(DatabaseBackup, "prune_offhost", lambda self: (True, ""))
+    monkeypatch.setattr(DatabaseBackup, "prune_offhost", lambda self, keep: (True, ""))
     return lambda: DatabaseBackup().run_backup(), alerts, uploaded
 
 

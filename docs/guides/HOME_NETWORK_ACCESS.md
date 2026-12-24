@@ -92,7 +92,8 @@ accounts no longer accept password sign-in, so they cannot be used.
 Copy `.env.home` to somewhere other than the computer that runs snflwr.ai, such
 as a USB stick you keep safe. It holds `DB_ENCRYPTION_KEY` and
 `MASTER_KEY_PASSPHRASE`. Restoring a backup on another computer needs both, and
-backups contain neither. Anyone who has the file and a backup can read
+backups contain neither. It also opens the backups of chats and Study Vault notes.
+Anyone who has the file and a backup can read
 everything, so do not store the two together.
 
 ## If something changes

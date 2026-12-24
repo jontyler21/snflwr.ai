@@ -589,6 +589,9 @@ services:
       # is separate from snflwr_db, so it needs its own dump.
       - OWUI_PG_BACKUP_ENABLED=${OWUI_PG_BACKUP_ENABLED:-true}
       - OWUI_DB_PASSWORD=${OWUI_DB_PASSWORD}
+      # Files uploaded to Open WebUI, and the Study Vault's notes.
+      - OWUI_BACKUP_ENABLED=${OWUI_BACKUP_ENABLED:-true}
+      - VAULT_PATH=/app/data/vault
       # Off-host copy. The remote is defined in enterprise/rclone/rclone.conf.
       - OFFHOST_BACKUP_ENABLED=${OFFHOST_BACKUP_ENABLED:-false}
       - OFFHOST_RETENTION_DAYS=${OFFHOST_RETENTION_DAYS:-}
@@ -620,10 +623,28 @@ services:
       - snflwr-data:/app/data
       - snflwr-logs:/app/logs
       - snflwr-backups:/app/data/backups
+      - snflwr-vault-data:/app/data/vault
+      - open-webui-data:/open-webui-data:ro
       - ../../enterprise/rclone:/etc/rclone:ro
     networks:
       - snflwr-net
       - snflwr-ollama-net
+
+  # Puts a backup back. Never started by `up`; docs/guides/DR_RUNBOOK.md has the
+  # steps. Same settings as the backups, but it may write to Open WebUI's data, which
+  # belongs to root.
+  restore:
+    extends:
+      service: celery-worker
+    profiles: ["restore"]
+    container_name: snflwr-restore
+    entrypoint: ["python", "/app/scripts/backup_database.py"]
+    command: ["list"]
+    volumes:
+      - open-webui-data:/open-webui-data
+    healthcheck:
+      disable: true
+    restart: "no"
 
   # Celery Beat - Scheduled task scheduler (cleanup, digests)
   celery-beat:

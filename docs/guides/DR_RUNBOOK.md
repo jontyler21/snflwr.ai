@@ -24,11 +24,27 @@ Wired by the `scripts/backup_database.py backup` CLI. The script:
 
 - Routes to `backup_sqlite()` or `backup_postgresql()` based on `system_config.DB_TYPE`.
 - Writes to `$BACKUP_PATH` (defaults to `$APP_DATA_DIR/backups`).
-- Names files `snflwr_<engine>_<UTC-timestamp>.{db,sql}[.gz]` so they sort chronologically.
+- Names files `snflwr_<kind>_<UTC-timestamp>.…`. All files of one run carry the same time, and `restore --run <time>` puts them back together.
 - Compresses by default (`COMPRESS_BACKUPS=true`); writes a `.json` sidecar with size, type, timestamp.
-- Retains for `BACKUP_RETENTION_DAYS` (default 30) and prunes older files, but only after a new database backup succeeded.
+- Retains for `BACKUP_RETENTION_DAYS` (default 30) and prunes older files. While one kind cannot be saved, its newest backup is kept, however old.
 - Reads each PostgreSQL dump back in full before it counts as a backup. A failed or unreadable dump leaves no `snflwr_*` file behind.
 - Reports any failure the same way: exit code 1 (a failed Celery task in Compose), an email to `ADMIN_EMAIL` when SMTP is on, and a ping to `<BACKUP_HEARTBEAT_URL>/fail`.
+
+**What a run saves**
+
+| Kind | What it holds | Home | School | Kubernetes |
+|---|---|---|---|---|
+| `sqlite` / `postgres` | snflwr.ai's own database | yes | yes | yes |
+| `webui` / `owui_postgres` | Open WebUI's database: chat logins and saved chats | yes | yes | yes |
+| `vault` | The Study Vault's notes | yes | yes | not used there |
+| `uploads` | Files uploaded to Open WebUI. Students cannot upload, so these are an administrator's | yes | yes | **no**, see its [README](../../enterprise/k8s/README.md#back-up-and-restore) |
+| `key` | The encryption key, locked | yes | yes | no, the installer keeps it |
+
+Open WebUI's search index is not saved. After a restore, rebuild it under Admin Settings > Documents if you use uploaded documents.
+
+**Chats, notes and uploads are encrypted in the backup.** They are readable where they live, so their files end in `.sealed` and are encrypted with the key in `$APP_DATA_DIR/.encryption_key`. An encrypted `webui.db` keeps its own encryption (`CHAT_DB_ENCRYPTION_KEY` in `.env.home`) and is saved as `.db`.
+
+**A deleted child's data stays in the backups until they expire**, after `BACKUP_RETENTION_DAYS` here and `OFFHOST_RETENTION_DAYS` off-host. Restoring an older backup brings that data back: delete the child again afterwards.
 
 **SQLite backups copy the encrypted file as-is.** The database key (`DB_ENCRYPTION_KEY`) is *not* in the backup. Restoring a SQLite backup on a host that does not have the same `DB_ENCRYPTION_KEY` (or operator passphrase + `encryption.meta.json`) will produce a file the app cannot open. See `ENCRYPTION_KEY_RECOVERY.md` before you find this out at 3am.
 
@@ -46,7 +62,17 @@ Wired by the `scripts/backup_database.py backup` CLI. The script:
 
 The script is a one-shot — wire it to a scheduler.
 
-**Home Server (systemd timer)**
+**Home — Docker (nothing to add)**
+
+`backup-cron` in `docker/compose/docker-compose.home.yml` runs the backup every day at 03:00 (`BACKUP_HOUR`). The backups are on the same disk as everything else, so copy them to another place: set up the off-host copy below, or copy them to a USB stick now and then:
+
+```bash
+docker cp snflwr-backup-cron:/app/data/backups ./snflwr-backups
+```
+
+Keep a copy of `.env.home` too, but not together with the backups. Without it they cannot be read.
+
+**Home without Docker (systemd timer)**
 
 ```ini
 # /etc/systemd/system/snflwr-backup.service
@@ -78,7 +104,7 @@ WantedBy=timers.target
 
 **School — Docker Compose (nothing to add)**
 
-`celery-worker` in `docker/compose/docker-compose.yml` runs the backup every day at 03:00 UTC, on `celery-beat`'s schedule. It dumps both databases, `snflwr_db` and `openwebui` (student accounts and chat history), into the `snflwr-backups` volume. That volume is on the same machine as the database, so set up the off-host copy below too. Open WebUI's uploaded files and search index (the `open-webui-data` volume) are not included.
+`celery-worker` in `docker/compose/docker-compose.yml` runs the backup every day at 03:00 UTC, on `celery-beat`'s schedule. It saves everything in the table above into the `snflwr-backups` volume. That volume is on the same machine as the database, so set up the off-host copy below too.
 
 ```bash
 # Run one now, check the newest one, and list them
@@ -140,7 +166,7 @@ With Docker Compose, put the finished `rclone.conf` in `enterprise/rclone/` (see
 If you prefer rsync to a host on a separate network segment instead, disable the built-in path (`OFFHOST_BACKUP_ENABLED=false`) and wire your own post-backup step:
 
 ```bash
-rsync -avz --include='*.gz' --include='*.json' --include='*.locked' --exclude='*' \
+rsync -avz --include='snflwr_*' --exclude='*' \
     $BACKUP_PATH/ snflwr-backup@backup.host:/backups/snflwr/
 ```
 
@@ -155,43 +181,49 @@ If the machine itself is gone, the local `$BACKUP_PATH` is gone with it. Pull th
 ```bash
 # List what's off-host (newest first), then pull the one you want.
 rclone lsf "$RCLONE_REMOTE" --include "snflwr_*" | sort
-python scripts/backup_database.py pull --file snflwr_sqlite_<TIMESTAMP>.db.gz
-python scripts/backup_database.py pull --file snflwr_key_<TIMESTAMP>.locked
+python scripts/backup_database.py pull --run <TIMESTAMP>     # everything from one run
 # -> lands in $BACKUP_PATH; now restore from it as below.
 ```
 
 `tests/test_offhost_backup.py::TestPullOffhost::test_pull_then_restore_recovers_data` exercises this exact pull→restore path end-to-end, so it's a proven recovery route, not just documentation.
 
-## Restore — SQLite
+## Restore — home
 
-On a Docker home install, everything runs from the shipped image, which has the backups in its data volume. `DC` keeps the commands short:
+On a Docker install, everything runs from the shipped image. `DC` keeps the commands short:
 
 ```bash
 DC="docker compose --env-file .env.home -f docker/compose/docker-compose.home.yml"
 
-# 1. Stop everything that uses the database.
-$DC stop snflwr-api backup-cron
+# 1. Only on a new computer: put your saved .env.home in place BEFORE anything else.
+#    It holds the keys, and the backups cannot be read without them. The first command
+#    adds the chat database's key if your copy is from before there was one.
+python3 scripts/home_setup.py chat-key --env-file .env.home
+docker build -t snflwr-api:latest -f docker/Dockerfile .
+#    Then bring the backups back, from off-host as described above:
+$DC run --rm --no-deps restore pull --run <TIMESTAMP>
+#    or from a folder on this computer:
+$DC run --rm --no-deps -v "$PWD/snflwr-backups:/saved:ro" --entrypoint sh restore \
+    -c 'mkdir -p /app/data/backups && cp /saved/snflwr_* /app/data/backups/'
 
-# 2. List backups, newest first. On a new computer, first put your saved .env.home
-#    in place: it holds DB_ENCRYPTION_KEY and MASTER_KEY_PASSPHRASE, and the backups
-#    cannot be read without them. Then pull the backup files as described above, with
-#    `$DC run --rm --no-deps backup-cron` in front of each command.
-$DC run --rm --no-deps backup-cron python scripts/backup_database.py list
+# 2. Stop everything, and list the backups, newest first.
+$DC stop
+$DC run --rm --no-deps restore list
 
-# 3. Restore. The script saves the current DB as `.db.pre-restore` first.
-$DC run --rm --no-deps backup-cron python scripts/backup_database.py restore --file /app/data/backups/snflwr_sqlite_<TIMESTAMP>.db.gz
+# 3. Restore everything from one run. TIMESTAMP is the time in the file names, for
+#    example 20260131_030000.
+$DC run --rm --no-deps restore restore --run <TIMESTAMP>
 
-# 4. Only on a new computer: put the encryption key back BEFORE the API starts.
-$DC run --rm --no-deps backup-cron python scripts/backup_database.py restore --file /app/data/backups/snflwr_key_<TIMESTAMP>.locked
-
-# 5. Start again and watch the logs.
+# 4. Start again and watch the logs. On a new computer run ./deploy.sh instead of the
+#    first command: it also downloads the models.
 $DC up -d
 $DC logs -f snflwr-api
 ```
 
-Without Docker, run the same `python scripts/backup_database.py` commands in the install folder, with the files in `$BACKUP_PATH`.
+It stops at the first file that fails, and says why. To put back one thing only, use `restore --file /app/data/backups/<FILE>` instead of `--run`.
 
-The `.db.pre-restore` safety copy is your one chance to back out if you restored the wrong file. **Do not delete it for at least 24 hours.**
+**To undo a restore**, for example of the wrong file: chats, notes and uploads that were replaced are in `snflwr_replaced_<kind>_<TIMESTAMP>.tar.gz.sealed`. Restore that file with `--file`. The replaced main database is `snflwr.db.pre-restore`, next to the live one. A replaced encryption key is kept as `.encryption_key.replaced-<TIMESTAMP>`. The first two expire like backups.
+
+Without Docker, run `python scripts/backup_database.py restore --run <TIMESTAMP>` in the install folder, with the files in `$BACKUP_PATH`.
 
 If the restore succeeds but the app cannot read the DB on startup, the most likely cause is encryption key mismatch — see `ENCRYPTION_KEY_RECOVERY.md`.
 
@@ -202,34 +234,29 @@ With Docker Compose, everything runs from the shipped image. `DC` keeps the comm
 ```bash
 DC="docker compose --env-file .env.production -f docker/compose/docker-compose.yml"
 
-# 1. Stop everything that writes to the databases. Leave postgres running.
-$DC stop snflwr-api open-webui celery-worker celery-beat
+# 1. Stop everything that writes. Leave postgres running.
+$DC stop snflwr-api open-webui snflwr-vault celery-worker celery-beat
 $DC up -d --wait postgres
 
-# 2. Only on a new server: set MASTER_KEY_PASSPHRASE in .env.production to
-#    the one you saved, then bring the backups back from off-host. Pull all three.
-$DC run --rm --no-deps celery-worker python scripts/backup_database.py pull --file snflwr_postgres_<TIMESTAMP>.sql.gz
-$DC run --rm --no-deps celery-worker python scripts/backup_database.py pull --file snflwr_owui_postgres_<TIMESTAMP>.sql.gz
-$DC run --rm --no-deps celery-worker python scripts/backup_database.py pull --file snflwr_key_<TIMESTAMP>.locked
+# 2. Only on a new server: set MASTER_KEY_PASSPHRASE in .env.production to the one you
+#    saved, then bring the backups back from off-host.
+$DC run --rm --no-deps restore pull --run <TIMESTAMP>
 
-# 3. Restore both databases. The file name decides which database is restored.
-$DC run --rm --no-deps celery-worker python scripts/backup_database.py restore --file /app/data/backups/snflwr_postgres_<TIMESTAMP>.sql.gz
-$DC run --rm --no-deps celery-worker python scripts/backup_database.py restore --file /app/data/backups/snflwr_owui_postgres_<TIMESTAMP>.sql.gz
+# 3. Restore everything from one run: the key first, then the databases, notes and
+#    uploads. `restore list` shows what there is; TIMESTAMP is the time in the names.
+$DC run --rm --no-deps restore restore --run <TIMESTAMP>
 
-# 4. Only on a new server: put the encryption key back BEFORE the API starts.
-#    An API that starts without it creates a new key, which opens none of the data.
-$DC run --rm --no-deps celery-worker python scripts/backup_database.py restore --file /app/data/backups/snflwr_key_<TIMESTAMP>.locked
-
-# 5. Start again.
+# 4. Start again. Not before: an API that starts without the key creates a new one,
+#    which opens none of the data.
 $DC up -d
 $DC exec snflwr-api python -c "import urllib.request as u; print(u.urlopen('http://localhost:8000/health').status)"
 ```
 
 If a different key was already there, it is kept next to the restored one as `.encryption_key.replaced-<TIMESTAMP>`. If `MASTER_KEY_FILE` is set (Kubernetes), the restore refuses: the locked file is itself a valid key file, so provide it there together with the passphrase.
 
-A restore that exits with code 1 did not complete; the reason is in the last lines of its output. On bare metal, run the same `restore --file` commands with the PostgreSQL 16 client tools installed.
+A restore that exits with code 1 did not complete; the reason is in the last lines of its output. `restore --file /app/data/backups/<FILE>` puts back one file only, and the file name decides where it goes. On bare metal, run the same `restore` commands with the PostgreSQL 16 client tools installed.
 
-`pg_restore --clean --if-exists` drops tables before recreating them. There is no `.pre-restore` safety copy on the Postgres side — take a `pg_dump` of the current state *before* running restore if you are not 100% sure of the source backup.
+`pg_restore --clean --if-exists` drops tables before recreating them. There is no `.pre-restore` safety copy on the Postgres side. If you are not 100% sure of the source backup, make a backup of the current state *before* you restore.
 
 ## After restore
 
@@ -251,10 +278,11 @@ A restore that exits with code 1 did not complete; the reason is in the last lin
 It does **not** prove:
 
 - Encryption key recovery works (`tests/test_key_backup.py` and the drill below).
+- Chats, notes and uploads come back (`tests/test_app_data_backup.py` and the drill below).
 - An off-host backup destination is reachable (depends on your rclone / rsync config).
 - Postgres restore works (see below).
 - The full app can serve user traffic against the restored DB (the test imports the schema; it does not run the FastAPI lifespan).
 
-`scripts/ci/backup_restore_drill.sh <api-image>` proves the PostgreSQL side, and runs every Monday in `.github/workflows/dr-drill.yml`. The shipped image backs up both databases and the locked key, the server, its data and the key are destroyed, the same image restores into an empty PostgreSQL 16, every row, sequence and definition is compared, and an encrypted value is read back with only the backup and the passphrase. It also checks that a failed backup and a truncated dump are reported. Run it yourself after changing the image, the backup script or the PostgreSQL version.
+`scripts/ci/backup_restore_drill.sh <api-image>` proves the PostgreSQL side, and runs every Monday in `.github/workflows/dr-drill.yml`. The shipped image backs up both databases and the locked key, the server, its data and the key are destroyed, the same image restores into an empty PostgreSQL 16, every row, sequence and definition is compared, and an encrypted value, a Study Vault note and an uploaded file are read back with only the backup and the passphrase. It also checks that no chat, note or upload can be read in the backup files. It also checks that a failed backup and a truncated dump are reported. Run it yourself after changing the image, the backup script or the PostgreSQL version.
 
 Schedule a quarterly *live* drill where you restore last week's backup into a staging environment, point a TestClient at it, and run the smoke suite. The engineering test catches regressions; the live drill catches everything the test can't simulate (disk-full conditions, off-host copy lag, key-vault outages, the cron timer never having fired).
