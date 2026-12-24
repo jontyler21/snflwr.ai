@@ -102,6 +102,8 @@ celery_app.conf.update(
         "tasks.background_tasks.cleanup_audit_logs": {"queue": "maintenance"},
         "tasks.background_tasks.cleanup_ended_sessions": {"queue": "maintenance"},
         "tasks.background_tasks.cleanup_analytics": {"queue": "maintenance"},
+        "tasks.background_tasks.cleanup_chat_page": {"queue": "maintenance"},
+        "tasks.background_tasks.finish_chat_page_deletions": {"queue": "maintenance"},
         "tasks.background_tasks.vacuum_database": {"queue": "maintenance"},
         "tasks.background_tasks.generate_ai_batch": {"queue": "ai"},
         "tasks.background_tasks.export_user_data": {"queue": "data"},
@@ -164,6 +166,16 @@ celery_app.conf.update(
         "cleanup-analytics": {
             "task": "tasks.background_tasks.cleanup_analytics",
             "schedule": timedelta(days=7),  # Weekly
+            "options": {"queue": "maintenance"},
+        },
+        "cleanup-chat-page": {
+            "task": "tasks.background_tasks.cleanup_chat_page",
+            "schedule": timedelta(days=1),  # Daily
+            "options": {"queue": "maintenance"},
+        },
+        "finish-chat-page-deletions": {
+            "task": "tasks.background_tasks.finish_chat_page_deletions",
+            "schedule": timedelta(hours=1),  # Hourly
             "options": {"queue": "maintenance"},
         },
         "vacuum-database": {

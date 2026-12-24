@@ -8,6 +8,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.middleware.auth import require_admin
+from core import chat_page_copy
 from core.authentication import AuthSession
 from core.contact_address import ADDRESS_NOT_ALLOWED_ADMIN, is_contact_address
 from storage.db_adapters import DB_ERRORS
@@ -17,9 +18,10 @@ from ._common import (
     _ACCOUNT_UPDATE_COLUMNS,
     CreateAccountRequest,
     UpdateAccountRequest,
+    _delete_chat_accounts,
     _pkg,
+    _refuse_to_leave_chat_logins,
     _to_dict,
-    _token_to_delete_children,
     logger,
 )
 
@@ -257,7 +259,8 @@ async def delete_account(parent_id: str, session: AuthSession = Depends(require_
             r["owui_user_id"] for r in child_dicts if r.get("owui_user_id")
         ]
 
-        owui_token = _token_to_delete_children(db, session, child_profile_ids)
+        _refuse_to_leave_chat_logins(db, session, child_profile_ids)
+        chat_page_copy.request_deletion(db, child_owui_ids)
         db.execute_write("DELETE FROM accounts WHERE parent_id = ?", (parent_id,))
 
         if child_profile_ids:
@@ -272,22 +275,10 @@ async def delete_account(parent_id: str, session: AuthSession = Depends(require_
                     sanitize_log_value(parent_id),
                     vault_exc,
                 )
-        if child_owui_ids:
-            try:
-                from config import system_config
-
-                open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
-                for oid in child_owui_ids:
-                    _pkg()._owui_delete_user(open_webui_url, owui_token, oid)
-            except Exception as owui_exc:
-                logger.warning(
-                    "OWUI cleanup failed after admin account delete %r: %s",
-                    sanitize_log_value(parent_id),
-                    owui_exc,
-                )
+        chats_removed = await _delete_chat_accounts(db, child_owui_ids)
 
         _pkg().audit_log("delete", "account", parent_id, session)
-        return {"success": True, "deleted": parent_id}
+        return {"success": True, "deleted": parent_id, "chats_removed": chats_removed}
     except HTTPException:
         raise
     except DB_ERRORS as e:
@@ -328,7 +319,8 @@ async def batch_delete_accounts(
             r["owui_user_id"] for r in child_dicts if r.get("owui_user_id")
         ]
 
-        owui_token = _token_to_delete_children(db, session, child_profile_ids)
+        _refuse_to_leave_chat_logins(db, session, child_profile_ids)
+        chat_page_copy.request_deletion(db, child_owui_ids)
         db.execute_write(
             f"DELETE FROM accounts WHERE parent_id IN ({placeholders})", tuple(ids)
         )
@@ -344,21 +336,10 @@ async def batch_delete_accounts(
                     "Study Vault wipe failed after admin batch account delete: %s",
                     vault_exc,
                 )
-        if child_owui_ids:
-            try:
-                from config import system_config
-
-                open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
-                for oid in child_owui_ids:
-                    _pkg()._owui_delete_user(open_webui_url, owui_token, oid)
-            except Exception as owui_exc:
-                logger.warning(
-                    "OWUI cleanup failed after admin batch account delete: %s",
-                    owui_exc,
-                )
+        chats_removed = await _delete_chat_accounts(db, child_owui_ids)
 
         _pkg().audit_log("delete", "accounts_batch", f"count={len(ids)}", session)
-        return {"success": True, "deleted": len(ids)}
+        return {"success": True, "deleted": len(ids), "chats_removed": chats_removed}
     except HTTPException:
         raise
     except DB_ERRORS as e:

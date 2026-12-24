@@ -526,7 +526,7 @@ async function loadProfiles(container) {
           .then((res) => {
             showToast(
               res && res.chat_account_removed === false
-                ? p.name + "'s data was deleted. Their chat login is being removed by the administrator."
+                ? p.name + "'s profile was deleted. The chat page still has a copy of the chats, which will be deleted as soon as it can be reached."
                 : p.name + "'s data was permanently deleted.",
               'success'
             );

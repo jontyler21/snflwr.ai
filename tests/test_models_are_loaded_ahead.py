@@ -136,6 +136,14 @@ async def test_only_one_process_loads(ollama):
     assert sorted(ollama.loads) == sorted(ALL)
 
 
+async def test_a_look_from_before_the_load_does_not_load_again(ollama):
+    late = warm_up.ModelKeeper()
+    loaders = warm_up._loaders()
+    await warm_up.ModelKeeper().look()
+    await late._load(loaders, list(loaders))  # it looked while nothing was loaded
+    assert sorted(ollama.loads) == sorted(ALL)
+
+
 async def test_the_models_are_loaded_when_ollama_comes_back(ollama):
     keeper = warm_up.ModelKeeper()
     await keeper.look()

@@ -17,13 +17,15 @@ what makes it verifiable: without a delivered confirmation the profile stays clo
 
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, EmailStr
 
 from api.middleware.auth import audit_log, get_current_session, is_genuine_admin
+from api.routes.admin._common import _delete_chat_accounts
 from config import system_config
+from core import chat_page_copy
 from core.age_verification import (
     AgeVerificationError,
     AgeVerificationManager,
@@ -442,44 +444,27 @@ async def verify_parental_consent(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-def _purge_owui_account(owui_user_id: Optional[str], auth_session: AuthSession) -> bool:
-    """Delete the child's Open WebUI account (and with it OWUI's chat copy).
+async def _finish_chat_deletion(chat_accounts: List[str]) -> bool:
+    """Delete the chat page's copy of the child's chats now, if it can be reached.
 
-    Needs an administrator who has signed in to the admin page recently. When
-    the deletion cannot be completed here, the operator is alerted to finish it
-    by hand — the one outcome that is never acceptable is a silent leftover.
-    Returns True when there was nothing to delete or the deletion succeeded.
+    If not, a scheduled job keeps trying, and the operator is told: the one outcome
+    that is never acceptable is a silent leftover.
     """
-    if not owui_user_id:
+    if await _delete_chat_accounts(auth_manager.db, chat_accounts):
         return True
     try:
-        from api.routes.admin import _common
-
-        token = _common._owui_admin_token(auth_session)
-        if token and _common._owui_delete_user(
-            system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/"), token, owui_user_id
-        ):
-            return True
-    except Exception as exc:
-        logger.warning(f"OWUI account removal after consent revocation failed: {exc}")
-
-    logger.error(
-        "Consent revoked but Open WebUI account %r was NOT removed; its chats "
-        "still exist in Open WebUI. Delete it manually (Admin > Users).",
-        sanitize_log_value(owui_user_id),
-    )
-    try:
         email_service.send_operator_alert(
-            subject="Finish a COPPA deletion: remove an Open WebUI account",
+            subject="A child's chats are not deleted yet",
             description=(
-                "A parent revoked consent and snflwr deleted the child's data, but "
-                f"the child's Open WebUI account ({owui_user_id}) could not be removed "
-                "automatically. Its chat history still exists in Open WebUI. Delete "
-                "that user in Open WebUI (Admin Panel > Users) to complete the deletion."
+                "A parent withdrew consent. snflwr.ai deleted the child's data, but "
+                "the chat page (Open WebUI) still has their account "
+                f"({', '.join(chat_accounts)}) and its chats. snflwr.ai keeps trying. "
+                "Check that the chat page is running. The admin page shows when this "
+                "is finished, and can try again at once."
             ),
         )
-    except Exception:
-        pass  # alert is best-effort; the ERROR log above always lands
+    except Exception as exc:
+        logger.error(f"Could not tell the operator about an unfinished deletion: {exc}")
     return False
 
 
@@ -522,6 +507,10 @@ async def revoke_parental_consent(
                 detail="Access denied: You can only revoke consent for your own children",
             )
 
+        # Open WebUI keeps its OWN copy of the child's chats, which the cascade below
+        # cannot reach. §312.6(a)(4) deletion is incomplete until that is gone too.
+        chat_accounts = chat_page_copy.request_deletion(auth_manager.db, [owui_user_id])
+
         # Revoke consent
         success = age_manager.revoke_parental_consent(
             profile_id=revocation.profile_id,
@@ -546,10 +535,7 @@ async def revoke_parental_consent(
         # Audit log
         audit_log("revoke", "parental_consent", revocation.profile_id, auth_session)
 
-        # Open WebUI keeps its OWN copy of the child's chats under the child's
-        # OWUI account; the cascade above cannot reach it. §312.6(a)(4) deletion
-        # is incomplete until that account is gone too.
-        owui_removed = _purge_owui_account(owui_user_id, auth_session)
+        chats_removed = await _finish_chat_deletion(chat_accounts)
 
         logger.warning(
             f"Parental consent revoked for profile {sanitize_log_value(revocation.profile_id)!r}"
@@ -560,9 +546,13 @@ async def revoke_parental_consent(
             "message": (
                 "Parental consent revoked. The child profile and all "
                 "associated data have been permanently deleted."
+                if chats_removed
+                else "Parental consent revoked. The child profile is deleted. The "
+                "chat page still has a copy of the chats, which will be deleted as "
+                "soon as it can be reached."
             ),
             "profile_id": revocation.profile_id,
-            "chat_account_removed": owui_removed,
+            "chat_account_removed": chats_removed,
         }
 
     except HTTPException:

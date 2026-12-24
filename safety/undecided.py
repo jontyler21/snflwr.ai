@@ -10,7 +10,9 @@ in the SQLite file that the workers of one server share, and in Redis when that 
 from __future__ import annotations
 
 import secrets
-from typing import Any, Iterator, List, Optional, Set, Tuple
+import time
+from typing import Any, Iterator, List, MutableMapping, Optional, Set, Tuple
+from weakref import WeakKeyDictionary
 
 from utils import shared_state
 from utils.logger import get_logger
@@ -31,13 +33,21 @@ _OPEN_TTL_S = 120
 # Long enough for every message that was sent before the chat was held back. Those sent
 # later find it in the database.
 _HELD_TTL_S = 900
+# A store that takes this long to answer is hanging. The reports are settled on the event
+# loop, where every child of this worker would wait for each further question to it.
+_SLOW_S = 1.0
+_LEAVE_OUT_S = 30.0
+
+_clock = time.monotonic
+_left_out_until: MutableMapping[Any, float] = WeakKeyDictionary()
 
 
 class ChatStatus:
     """What one message's report knows about the other reports in its chat.
 
     Everything is written to each store that works and read from all of them. When Redis
-    stops answering, the workers of one server still share the file.
+    stops answering, the workers of one server still share the file. A store that hangs is
+    left out for a while; a mark that could not be removed from it expires.
 
     ``earlier_key`` names the same chat before midnight, on the route that starts a new
     one every day.
@@ -115,11 +125,25 @@ class ChatStatus:
     @staticmethod
     def _ask(store: Any, action: str, *args: Any) -> Any:
         """None when the store fails, which must never cost the child their answer."""
+        asked_at = _clock()
+        if _left_out_until.get(store, asked_at) > asked_at:
+            return None
         try:
             return getattr(store, action)(*args, namespace=_NAMESPACE)
         except Exception as exc:  # noqa: BLE001 - the other stores are left
             logger.warning("could not share a chat's state (%s)", _name(exc))
             return None
+        finally:
+            answered_at = _clock()
+            if answered_at - asked_at >= _SLOW_S:
+                _left_out_until[store] = answered_at + _LEAVE_OUT_S
+                logger.error(
+                    "%s took %.1f s to answer and is left out for %.0f s. Workers on "
+                    "other servers don't share open reports meanwhile.",
+                    type(store).__name__,
+                    answered_at - asked_at,
+                    _LEAVE_OUT_S,
+                )
 
     def _read(self, key: str) -> Set[str]:
         found = {self._ask(store, "get", key) for store in self._stores()}

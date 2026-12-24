@@ -30,6 +30,7 @@ from core.age_verification import (
     validate_birthdate,
 )
 from core.authentication import AuthSession, auth_manager
+from core.chat_recorder import EXPORT_NOTE
 from core.profile_manager import (
     PermissionDeniedError,
     ProfileError,
@@ -585,12 +586,16 @@ def export_profile_data(
 
     **COPPA/FERPA Compliance: Right to Data Portability**
 
-    Returns comprehensive export including:
+    Returns an export of what a parent may see, including:
     - Profile information
     - All conversation history with messages
     - Safety incidents
     - Usage statistics
     - Export metadata (date, format version)
+
+    It is read from snflwr.ai's own records only. The chat page (Open WebUI) also has
+    chats that were never checked, or that are held back because a child reported harm
+    by someone at home, so its copy must not be added here.
 
     [LOCKED] SECURED: Parents can only export their own children's data, admins can export all
     """
@@ -660,6 +665,7 @@ def export_profile_data(
 
         # Build comprehensive export
         export_data = {
+            "note": EXPORT_NOTE,
             # Profile information
             "profile": profile.to_dict(),
             # Conversation history
@@ -676,7 +682,7 @@ def export_profile_data(
             # Export metadata
             "export_metadata": {
                 "export_date": datetime.now(timezone.utc).isoformat(),
-                "export_format_version": "1.0",
+                "export_format_version": "1.1",
                 "exported_by": session.user_id,
                 "data_types_included": [
                     "profile",
@@ -685,11 +691,6 @@ def export_profile_data(
                     "study_vault_notes",
                     "usage_statistics",
                 ],
-                "compliance": {
-                    "coppa_compliant": True,
-                    "ferpa_compliant": True,
-                    "right_to_portability": True,
-                },
             },
         }
 

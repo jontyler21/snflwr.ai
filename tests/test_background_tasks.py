@@ -16,6 +16,8 @@ pytest.importorskip("celery")
 
 from celery.schedules import crontab
 
+from core.chat_recorder import EXPORT_NOTE
+
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -418,6 +420,7 @@ class TestExportUserData:
         with open(result) as f:
             data = json.load(f)
         assert data["user"]["parent_id"] == "u1"
+        assert data["note"] == EXPORT_NOTE
         assert len(data["profiles"]) == 1
         assert data["profiles"][0]["profile"]["name"] == "Child1"
 

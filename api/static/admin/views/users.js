@@ -3,7 +3,7 @@
 import { apiJson } from '../core/api.js';
 import { clear, el, emptyStateEl, fmtDate, loadingEl, timeAgo } from '../core/dom.js';
 import { confirmDialog, mkGradeSelect, mkInput, openModal, paginationBar, showErr } from '../components/modal.js';
-import { toast } from '../components/toast.js';
+import { toast, toastDeleted } from '../components/toast.js';
 
 const PAGE_SIZE = 50;
 
@@ -409,8 +409,8 @@ export async function renderUsers(main) {
           });
           if (!ok) return;
           try {
-            await apiJson('DELETE', '/api/admin/accounts/' + encodeURIComponent(a.parent_id));
-            toast('Parent account deleted', 'success');
+            const res = await apiJson('DELETE', '/api/admin/accounts/' + encodeURIComponent(a.parent_id));
+            toastDeleted(res, 'Parent account deleted');
             loadPage();
           } catch (err) {
             toast(err.message || 'Delete failed', 'error');
@@ -472,8 +472,8 @@ export async function renderUsers(main) {
       });
       if (!ok) return;
       try {
-        await apiJson('DELETE', '/api/admin/accounts', ids);
-        toast(`Deleted ${ids.length} parent account(s)`, 'success');
+        const res = await apiJson('DELETE', '/api/admin/accounts', ids);
+        toastDeleted(res, `Deleted ${ids.length} parent account(s)`);
         loadPage();
       } catch (err) {
         toast(err.message || 'Batch delete failed', 'error');

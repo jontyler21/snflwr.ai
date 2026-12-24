@@ -260,7 +260,8 @@ class ModelKeeper:
         failed = False
         renewing = asyncio.create_task(_hold_claim())
         try:
-            if tutor in missing:
+            # Another process may have loaded it since this one looked.
+            if tutor in missing and tutor not in await _names("/api/ps"):
                 failed = not await self._load_one(tutor, loaders[tutor])
             # Loading the tutor pushes out models that were loaded a moment ago.
             ready = await _names("/api/ps")

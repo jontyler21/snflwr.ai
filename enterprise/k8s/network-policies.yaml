@@ -104,6 +104,10 @@ spec:
     - podSelector:
         matchLabels:
           app: snflwr-api
+    # Deletes old chats, and those of deleted children.
+    - podSelector:
+        matchLabels:
+          app: celery-worker
     ports:
     - { protocol: TCP, port: 8080 }
 ---

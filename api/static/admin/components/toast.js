@@ -20,3 +20,12 @@ export function toast(message, kind = 'success') {
   ensureContainer().appendChild(node);
   setTimeout(() => node.remove(), 4000);
 }
+
+// Children were deleted, and maybe not yet the chat page's own copy of their chats.
+export function toastDeleted(response, message) {
+  if (response && response.chats_removed === false) {
+    toast(message + '. The chat page still has the chats; see Dashboard.', 'error');
+  } else {
+    toast(message, 'success');
+  }
+}
