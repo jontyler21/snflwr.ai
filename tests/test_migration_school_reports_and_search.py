@@ -6,8 +6,8 @@ database that the version before left behind.
 """
 
 import pytest
-
 from database.migrations import runner
+
 from storage.conversation_store import ConversationStore
 from storage.database import DatabaseManager
 from storage.encryption import encryption_manager
