@@ -245,39 +245,6 @@ class TestOwuiHelpers:
         assert uid == "signup-id"
 
 
-class TestCheckAuthRateLimit:
-    """Test rate limit check function."""
-
-    def test_allows_request_within_limit(self):
-        from api.routes.admin import check_auth_rate_limit
-        mock_request = MagicMock()
-        mock_request.client.host = "127.0.0.1"
-        with patch("api.routes.admin.rate_limiter") as mock_rl:
-            mock_rl.check_rate_limit.return_value = (True, {"requests_made": 1})
-            result = check_auth_rate_limit(mock_request)
-            assert result == {"requests_made": 1}
-
-    def test_blocks_request_over_limit(self):
-        from api.routes.admin import check_auth_rate_limit
-        from fastapi import HTTPException
-        mock_request = MagicMock()
-        mock_request.client.host = "192.168.1.1"
-        with patch("api.routes.admin.rate_limiter") as mock_rl:
-            mock_rl.check_rate_limit.return_value = (False, {"retry_after": 60})
-            with pytest.raises(HTTPException) as exc:
-                check_auth_rate_limit(mock_request)
-            assert exc.value.status_code == 429
-
-    def test_no_client(self):
-        from api.routes.admin import check_auth_rate_limit
-        mock_request = MagicMock()
-        mock_request.client = None
-        with patch("api.routes.admin.rate_limiter") as mock_rl:
-            mock_rl.check_rate_limit.return_value = (True, {})
-            result = check_auth_rate_limit(mock_request)
-            assert result == {}
-
-
 class TestToDictHelper:
     """Test _to_dict helper."""
 
@@ -318,8 +285,7 @@ class TestAdminLoginRoute:
              patch("api.routes.admin.DatabaseManager") as MockDB, \
              patch("api.routes.admin.get_email_crypto") as mock_crypto, \
              patch("api.routes.admin.auth_manager") as mock_am, \
-             patch("api.routes.admin.set_csrf_cookie", return_value="csrf-tok"), \
-             patch("api.routes.admin.check_auth_rate_limit", return_value={}):
+             patch("api.routes.admin.set_csrf_cookie", return_value="csrf-tok"):
             mock_db = MockDB.return_value
             mock_db.execute_query.return_value = []
             mock_db.execute_write.return_value = None
@@ -340,8 +306,7 @@ class TestAdminLoginRoute:
             "id": "user-id", "name": "User", "email": "u@test.com",
             "role": "user", "token": "jwt"
         }
-        with patch("requests.post", return_value=mock_resp), \
-             patch("api.routes.admin.check_auth_rate_limit", return_value={}):
+        with patch("requests.post", return_value=mock_resp):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 response = await client.post(
                     "/api/admin/login",
@@ -356,8 +321,7 @@ class TestAdminLoginRoute:
              patch("api.routes.admin.DatabaseManager") as MockDB, \
              patch("api.routes.admin.get_email_crypto") as mock_crypto, \
              patch("api.routes.admin.auth_manager") as mock_am, \
-             patch("api.routes.admin.set_csrf_cookie", return_value="csrf"), \
-             patch("api.routes.admin.check_auth_rate_limit", return_value={}):
+             patch("api.routes.admin.set_csrf_cookie", return_value="csrf"):
             mock_db = MockDB.return_value
             mock_db.execute_query.return_value = [{"username": "admin_user"}]
             mock_am.authenticate_parent.return_value = (True, {"parent_id": "p1", "session_token": "tok"})
@@ -380,8 +344,7 @@ class TestAdminLoginRoute:
         with patch("requests.post", side_effect=requests.exceptions.Timeout()), \
              patch("api.routes.admin.get_email_crypto") as mock_crypto, \
              patch("api.routes.admin.DatabaseManager") as MockDB, \
-             patch("api.routes.admin.auth_manager") as mock_am, \
-             patch("api.routes.admin.check_auth_rate_limit", return_value={}):
+             patch("api.routes.admin.auth_manager") as mock_am:
             mock_db = MockDB.return_value
             mock_db.execute_query.return_value = []
             mock_crypto.return_value.hash_email.return_value = "hash"
@@ -399,8 +362,7 @@ class TestAdminLoginRoute:
         with patch("requests.post", side_effect=requests.exceptions.ConnectionError()), \
              patch("api.routes.admin.DatabaseManager") as MockDB, \
              patch("api.routes.admin.get_email_crypto") as mock_crypto, \
-             patch("api.routes.admin.auth_manager") as mock_am, \
-             patch("api.routes.admin.check_auth_rate_limit", return_value={}):
+             patch("api.routes.admin.auth_manager") as mock_am:
             mock_db = MockDB.return_value
             mock_db.execute_query.side_effect = [
                 [{"username": "parentuser"}],
@@ -422,8 +384,7 @@ class TestAdminLoginRoute:
         with patch("requests.post", side_effect=requests.exceptions.ConnectionError()), \
              patch("api.routes.admin.DatabaseManager") as MockDB, \
              patch("api.routes.admin.get_email_crypto") as mock_crypto, \
-             patch("api.routes.admin.auth_manager") as mock_am, \
-             patch("api.routes.admin.check_auth_rate_limit", return_value={}):
+             patch("api.routes.admin.auth_manager") as mock_am:
             mock_db = MockDB.return_value
             mock_db.execute_query.return_value = [{"username": "admin_user"}]
             mock_am.authenticate_parent.return_value = (False, "Invalid password")
@@ -939,8 +900,7 @@ class TestAdminLoginErrors:
         with patch("requests.post", side_effect=requests.exceptions.ConnectionError()), \
              patch("api.routes.admin.DatabaseManager") as MockDB, \
              patch("api.routes.admin.get_email_crypto") as mock_crypto, \
-             patch("api.routes.admin.auth_manager") as mock_am, \
-             patch("api.routes.admin.check_auth_rate_limit", return_value={}):
+             patch("api.routes.admin.auth_manager") as mock_am:
             MockDB.return_value.execute_query.side_effect = sqlite3.OperationalError("db error")
             mock_crypto.return_value.hash_email.return_value = "hash"
             mock_am.authenticate_parent.side_effect = sqlite3.OperationalError("db")
@@ -965,8 +925,7 @@ class TestAdminLoginErrors:
         }
         with patch("requests.post", return_value=mock_resp), \
              patch("api.routes.admin.DatabaseManager") as MockDB, \
-             patch("api.routes.admin.get_email_crypto") as mock_crypto, \
-             patch("api.routes.admin.check_auth_rate_limit", return_value={}):
+             patch("api.routes.admin.get_email_crypto") as mock_crypto:
             mock_db = MockDB.return_value
             mock_db.execute_query.side_effect = sqlite3.OperationalError("db error")
             mock_crypto.return_value.prepare_email_for_storage.return_value = ("hash", "enc")

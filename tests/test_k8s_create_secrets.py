@@ -106,7 +106,12 @@ def test_generated_values_are_all_different(cluster):
     ]
     values += [
         _secret(cluster, name)["password"]
-        for name in ("snflwr-pg-app", "openwebui-db-app", "open-webui-admin")
+        for name in (
+            "snflwr-pg-app",
+            "openwebui-db-app",
+            "open-webui-admin",
+            "chat-sessions",
+        )
     ]
     assert len(set(values)) == len(values)
 

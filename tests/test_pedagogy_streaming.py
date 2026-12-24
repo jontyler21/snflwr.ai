@@ -126,6 +126,8 @@ def _run(stream_chunks, forward_responses, *, enforcement=True):
         patch("api.routes.ollama_proxy.profile._get_profile_for_user",
               new=AsyncMock(return_value="profile-s")),
         patch("api.routes.ollama_proxy.transport._stream_chunks_from_ollama", _chunks),
+        # Its background call would take one of the replies scripted below.
+        patch("api.routes.ollama_proxy.chat._disclosure_queue"),
         patch("api.routes.ollama_proxy.transport._forward_request",
               new=AsyncMock(side_effect=forward_responses)),
         patch("safety.pipeline.safety_pipeline", pipeline),
@@ -225,6 +227,7 @@ class TestProgressivePathBuffersHomework:
             patch("api.routes.ollama_proxy.profile._get_profile_for_user",
                   new=AsyncMock(return_value="profile-h")),
             patch("api.routes.ollama_proxy.transport._stream_chunks_from_ollama", _chunks),
+            patch("api.routes.ollama_proxy.chat._disclosure_queue"),
             patch("api.routes.ollama_proxy.transport._forward_request",
                   new=AsyncMock(side_effect=forwards)),
             patch("safety.pipeline.safety_pipeline", pipeline),

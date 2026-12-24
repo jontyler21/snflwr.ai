@@ -573,46 +573,41 @@ class TestInitializationEdgePaths:
 class TestSaveMasterKeyEdgePaths:
     """Cover _save_master_key permission and error paths."""
 
-    def test_save_key_permissions_warning_non_group_readable(self, tmp_path):
-        """Cover the warning path when permissions != 0o600 but not group/other readable."""
-        from storage.encryption import EncryptionManager
-
-        mgr = EncryptionManager(key_dir=tmp_path)
-
+    @staticmethod
+    def _reported_mode(mode):
+        """Have key files report a mode, as mounts that ignore chmod do."""
         original_stat = os.stat
 
         def fake_stat(path, **kwargs):
             result = original_stat(path, **kwargs)
-            if str(path).endswith(".encryption_key"):
-                mock_result = MagicMock()
-                mock_result.st_mode = 0o100700
-                return mock_result
+            if ".encryption_key" in str(path):
+                return MagicMock(st_mode=0o100000 | mode)
             return result
 
-        with patch("storage.encryption.os.stat", side_effect=fake_stat):
-            with patch("storage.encryption.os.chmod"):
-                mgr._save_master_key()
+        return patch("storage.encryption.os.stat", side_effect=fake_stat)
+
+    def test_save_key_permissions_warning_non_group_readable(self, tmp_path):
+        """A mode other than 0o600 that keeps others out is only a warning."""
+        from storage.encryption import EncryptionManager
+
+        with self._reported_mode(0o700):
+            with patch("storage.encryption.logger") as log:
+                EncryptionManager(key_dir=tmp_path)
+
+        assert any(
+            "expected 0o600" in call.args[0] for call in log.warning.call_args_list
+        )
+        assert (tmp_path / ".encryption_key").stat().st_size > 0
 
     def test_save_key_group_readable_deletes_and_raises(self, tmp_path):
-        """Cover the fail-closed path: group/other readable → unlink + raise (lines 208-213)."""
+        """A key that others could read is removed again, and startup stops."""
         from storage.encryption import EncryptionManager
 
-        mgr = EncryptionManager(key_dir=tmp_path)
+        with self._reported_mode(0o644):
+            with pytest.raises(RuntimeError, match="CRITICAL"):
+                EncryptionManager(key_dir=tmp_path)
 
-        original_stat = os.stat
-
-        def fake_stat(path, **kwargs):
-            result = original_stat(path, **kwargs)
-            if str(path).endswith(".encryption_key"):
-                mock_result = MagicMock()
-                mock_result.st_mode = 0o100644
-                return mock_result
-            return result
-
-        with patch("storage.encryption.os.stat", side_effect=fake_stat):
-            with patch("storage.encryption.os.chmod"):
-                with pytest.raises(RuntimeError, match="CRITICAL"):
-                    mgr._save_master_key()
+        assert os.listdir(tmp_path) == []
 
     def test_save_key_oserror(self, tmp_path):
         """Cover OSError in _save_master_key (lines 222-224)."""

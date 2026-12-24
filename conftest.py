@@ -69,6 +69,20 @@ requires_schedule = pytest.mark.skipif(
 )
 
 
+@pytest.fixture(autouse=True)
+def _alerts_are_not_remembered_between_tests(monkeypatch):
+    """Give each test its own record of outages and of the warnings already sent.
+
+    It lives in Redis or a shared file, where one test's outage would silence the
+    next test's alert.
+    """
+    from utils import shared_state
+
+    store = shared_state.ProcessState()
+    monkeypatch.setattr(shared_state, "process_state", store)
+    monkeypatch.setattr(shared_state, "widest_store", lambda: store)
+
+
 # ---------------------------------------------------------------------------
 # Real databases
 # ---------------------------------------------------------------------------

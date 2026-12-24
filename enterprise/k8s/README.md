@@ -180,6 +180,8 @@ kubectl -n snflwr-ai rollout restart deployment/snflwr-api deployment/celery-wor
 
 - After `INTERNAL_API_KEY`, also run `scripts/owui_k8s_seed_and_restart.sh`.
 - After `REDIS_PASSWORD`, restart `deployment/redis` first.
+- After the password in `chat-sessions`, restart `deployment/chat-sessions` and
+  then `deployment/open-webui` instead.
 - `WEBUI_ADMIN_PASSWORD` only counts on the first start. Change that password in
   the chat itself.
 - **Never change the master key.** There is no way yet to encrypt the stored data
@@ -249,6 +251,7 @@ is lost. To fail over automatically instead:
 | `open-webui-*.yaml` | The student chat, its database and its volume |
 | `postgres-cnpg.yaml` | PostgreSQL: one primary and two standbys |
 | `redis-deployment.yaml`, `redis-sentinel.yaml` | Redis, without and with failover |
+| `chat-sessions.yaml` | Remembers ended sign-ins of the student chat, so that a new password signs every device out |
 | `ollama-deployment.yaml` | The model server on the GPU |
 | `network-policies.yaml` | Who may talk to whom, including the child-safety rule |
 | `ingress.yaml` | The two public addresses |
@@ -272,6 +275,7 @@ kubectl -n snflwr-ai logs POD --previous   # why it stopped
 | API log says a value is a placeholder | A Secret still holds a `CHANGE-THIS` value |
 | Ollama is `Pending` | No node offers `nvidia.com/gpu`, or another pod has it |
 | `install-models` fails with "Cannot install the models" | The GPU is too small, or the tutor is not a certified one. The message says which |
+| The student chat shows an error to everyone | `chat-sessions` or the database is down: the chat lets nobody in while it cannot tell whether a sign-in was ended |
 | No model in the student chat | Run `scripts/owui_k8s_seed_and_restart.sh` |
 | Certificate stays not ready | The host name does not point at Traefik yet: `kubectl -n snflwr-ai describe challenge` |
 | Every visitor has the same address in the logs | `externalTrafficPolicy` or `FORWARDED_ALLOW_IPS` does not fit your load balancer |

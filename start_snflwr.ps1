@@ -129,6 +129,13 @@ try {
 if (-not $ollamaRunning) {
     Write-Host "Ollama is not running. Starting..." -ForegroundColor Yellow
 
+    # Room for the tutor on the card and the two safety models on the processor.
+    if (-not $env:OLLAMA_MAX_LOADED_MODELS) { $env:OLLAMA_MAX_LOADED_MODELS = "3" }
+    if (-not $env:OLLAMA_KEEP_ALIVE) { $env:OLLAMA_KEEP_ALIVE = "30m" }
+    # Students cannot send images, and the tutor's image reader does not fit on
+    # a 24 GB card next to it.
+    if (-not $env:LLAMA_ARG_MMPROJ_OFFLOAD) { $env:LLAMA_ARG_MMPROJ_OFFLOAD = "false" }
+
     # Try launching the Ollama app (installed via winget/installer)
     $appExe = Join-Path $env:LOCALAPPDATA "Programs\Ollama\ollama app.exe"
     if (Test-Path $appExe) {
@@ -189,24 +196,30 @@ if ($env:BASE_MODEL) {
     # certified registry instead of the hardware ladder. The ladder picks a BASE
     # variant and the floor then refuses it -- that disagreement is what had
     # every deploy building an uncertified tutor.
-    $tutorModel = (& $py "scripts/certified_tutor.py" "--vram-gb" $vramGB "--format" "model" 2>$null)
-    $chatModel  = (& $py "scripts/certified_tutor.py" "--vram-gb" $vramGB "--format" "base" 2>$null)
-
-    if (-not $tutorModel -or -not $chatModel) {
-        Write-Host "No certified tutor fits this machine, or the registry could not be read." -ForegroundColor Red
-        Write-Host "Run 'python scripts/certified_tutor.py' to see the requirement." -ForegroundColor Yellow
+    #
+    # It also has to fit in the card memory that is free right now. Idle models
+    # left in this Ollama do not count against it: Ollama would evict them to
+    # load the tutor, so unload them before measuring.
+    foreach ($attempt in 1..5) {
+        $loaded = @((ollama ps 2>$null) | Select-Object -Skip 1 | ForEach-Object { ($_ -split '\s+')[0] } | Where-Object { $_ })
+        if ($loaded.Count -eq 0) { break }
+        foreach ($name in $loaded) { ollama stop $name 2>$null | Out-Null }
+        Start-Sleep -Seconds 2
+    }
+    $currentCtx = if ($env:INFERENCE_NUM_CTX -match '^\d+$') { $env:INFERENCE_NUM_CTX } else { 0 }
+    $certified = (& $py "scripts/certified_tutor.py" "--vram-gb" $vramGB "--check-free" "--current-num-ctx" $currentCtx "--format" "tsv" 2>$null)
+    if ($LASTEXITCODE -ne 0 -or -not $certified) {
+        if ($certified) {
+            Write-Host $certified -ForegroundColor Red
+        } else {
+            Write-Host "The certified tutor registry could not be read." -ForegroundColor Red
+            Write-Host "Run 'python scripts/certified_tutor.py' to see why." -ForegroundColor Yellow
+        }
         exit 1
     }
+    # The API sends INFERENCE_NUM_CTX and the wrapper below is built with it.
+    $tutorModel, $chatModel, $env:INFERENCE_NUM_CTX = $certified -split "`t"
     $env:OLLAMA_DEFAULT_MODEL = $tutorModel
-    if ($chatModel -like "UNSUPPORTED*") {
-        # No safe smaller backbone exists to fall back to: gemma4:e2b was removed
-        # 2026-09-10 for measuring 9 points below e4b overall and 7 below on
-        # homework integrity. Refuse rather than quietly serve children from it.
-        Write-Host ($chatModel -replace '^UNSUPPORTED ', '') -ForegroundColor Red
-        Write-Host "Set BASE_MODEL=<tag> to override deliberately." -ForegroundColor Yellow
-        exit 1
-    }
-
     Write-Host "Detected $ramGB GB RAM / $vramGB GB VRAM -> base model $chatModel" -ForegroundColor Green
 }
 
@@ -237,7 +250,11 @@ $modelfileSrc = Join-Path $scriptDir "models\Snflwr_AI_Kids.modelfile"
 if (Test-Path $modelfileSrc) {
     Write-Host "Building '$tutorModel' on top of '$chatModel'..." -ForegroundColor Green
     $tmpModelfile = [System.IO.Path]::GetTempFileName()
-    (Get-Content $modelfileSrc) -replace '^FROM .*', "FROM $chatModel" | Set-Content $tmpModelfile
+    $modelfile = (Get-Content $modelfileSrc) -replace '^FROM .*', "FROM $chatModel"
+    if ($env:INFERENCE_NUM_CTX -match '^\d+$') {
+        $modelfile = $modelfile -replace '^PARAMETER num_ctx .*', "PARAMETER num_ctx $env:INFERENCE_NUM_CTX"
+    }
+    $modelfile | Set-Content $tmpModelfile
 
     # gemma4 ships `PARAMETER num_gpu 0` in its OWN manifest and `FROM` inherits
     # it, so without this the tutor runs on CPU even on a machine with a large
@@ -288,6 +305,21 @@ if ($env:ENABLE_SAFETY_MODEL -eq "true") {
         } else {
             Write-Host "Safety model ready." -ForegroundColor Green
         }
+    }
+
+    # Notices a child telling us about abuse, grooming or self-harm.
+    $disclosureModel = if ($env:DISCLOSURE_MODEL) { $env:DISCLOSURE_MODEL } else { "gemma4:e4b" }
+    $env:DISCLOSURE_MODEL = $disclosureModel
+    if ($disclosureModel -notin $modelNames) {
+        Write-Host "Pulling disclosure model $disclosureModel..." -ForegroundColor Yellow
+        ollama pull $disclosureModel
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "ERROR: Failed to pull $disclosureModel. Without it, a child telling the" -ForegroundColor Red
+            Write-Host "tutor about abuse or grooming can go unnoticed. Check your connection" -ForegroundColor Red
+            Write-Host "and disk space, then run this again." -ForegroundColor Red
+            exit 1
+        }
+        Write-Host "Disclosure model ready." -ForegroundColor Green
     }
 }
 

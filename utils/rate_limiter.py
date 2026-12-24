@@ -68,7 +68,12 @@ class LocalRateLimiter:
                 self._db_path = None
 
     def _check_shared(
-        self, window_key: str, max_requests: int, window_seconds: int, now: float
+        self,
+        window_key: str,
+        max_requests: int,
+        window_seconds: int,
+        now: float,
+        consume: bool = True,
     ) -> Tuple[bool, int, Optional[float]]:
         """Atomic sliding-window check across processes. Returns
         (allowed, count_before, oldest_ts_in_window)."""
@@ -86,7 +91,7 @@ class LocalRateLimiter:
                 (window_key,),
             ).fetchone()
             allowed = count < max_requests
-            if allowed:
+            if allowed and consume:
                 conn.execute(
                     "INSERT INTO shared_rate_limits (key, ts) VALUES (?, ?)",
                     (window_key, now),
@@ -108,6 +113,7 @@ class LocalRateLimiter:
         max_requests: int,
         window_seconds: int,
         limit_type: str = "api",
+        consume: bool = True,
     ) -> Tuple[bool, dict]:
         current_time = time.time()
         window_key = f"{limit_type}:{identifier}"
@@ -115,9 +121,10 @@ class LocalRateLimiter:
         if self._db_path:
             try:
                 allowed, count, oldest = self._check_shared(
-                    window_key, max_requests, window_seconds, current_time
+                    window_key, max_requests, window_seconds, current_time, consume
                 )
-                remaining = max(0, max_requests - count - (1 if allowed else 0))
+                used = count + (1 if allowed and consume else 0)
+                remaining = max(0, max_requests - used)
                 if not allowed and oldest is not None:
                     retry_after = max(0, int((oldest + window_seconds) - current_time))
                     reset_time = oldest + window_seconds
@@ -149,10 +156,10 @@ class LocalRateLimiter:
             request_count = len(self._windows[window_key])
             allowed = request_count < max_requests
 
-            if allowed:
+            if allowed and consume:
                 self._windows[window_key].append(current_time)
 
-            remaining = max(0, max_requests - request_count - (1 if allowed else 0))
+            remaining = max(0, max_requests - len(self._windows[window_key]))
 
             # Calculate retry_after
             if not allowed and self._windows[window_key]:
@@ -250,6 +257,7 @@ class RateLimiter:
         window_seconds: int,
         limit_type: str = "api",
         fail_closed: bool = None,
+        consume: bool = True,
     ) -> Tuple[bool, dict]:
         """
         Check if request is within rate limit using sliding window
@@ -261,6 +269,9 @@ class RateLimiter:
             limit_type: Type of limit (api, auth, etc.)
             fail_closed: If True, deny requests on errors. If None, auto-detect based on limit_type.
                         Critical endpoints (auth, password_reset) default to fail-closed.
+            consume: If False, report whether the limit is reached without counting
+                        this call against it. For limits on outcomes (such as failed
+                        logins), which are only known afterwards.
 
         Returns:
             Tuple of (allowed: bool, info: dict)
@@ -302,7 +313,7 @@ class RateLimiter:
 
             # Fall back to in-memory rate limiting (non-distributed but still protective)
             return _local_limiter.check_rate_limit(
-                identifier, max_requests, window_seconds, limit_type
+                identifier, max_requests, window_seconds, limit_type, consume
             )
 
         current_time = time.time()
@@ -319,11 +330,12 @@ class RateLimiter:
             # Count requests in current window
             pipe.zcard(window_key)
 
-            # Add current request with timestamp as score
-            pipe.zadd(window_key, {str(current_time): current_time})
+            if consume:
+                # Add current request with timestamp as score
+                pipe.zadd(window_key, {str(current_time): current_time})
 
-            # Set expiration on the key
-            pipe.expire(window_key, window_seconds + 10)
+                # Set expiration on the key
+                pipe.expire(window_key, window_seconds + 10)
 
             # Execute pipeline
             results = pipe.execute()
@@ -331,7 +343,7 @@ class RateLimiter:
 
             # Check if limit exceeded
             allowed = request_count < max_requests
-            remaining = max(0, max_requests - request_count - 1)
+            remaining = max(0, max_requests - request_count - (1 if consume else 0))
 
             # Calculate reset time
             if request_count > 0:
@@ -389,7 +401,7 @@ class RateLimiter:
                     e,
                 )
                 return _local_limiter.check_rate_limit(
-                    identifier, max_requests, window_seconds, limit_type
+                    identifier, max_requests, window_seconds, limit_type, consume
                 )
 
     def reset_limit(self, identifier: str, limit_type: str = "api") -> bool:

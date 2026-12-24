@@ -143,12 +143,18 @@ def _webui_admin(args: argparse.Namespace) -> Dict[str, str]:
     return {"email": args.admin_email, "password": secrets.token_urlsafe(24)}
 
 
+def _password(_: argparse.Namespace) -> Dict[str, str]:
+    # Hex is safe inside a connection URL, where this password is used.
+    return {"password": secrets.token_hex(32)}
+
+
 SECRETS = (
     ("snflwr-master-key", "Opaque", _master_key),
     ("snflwr-secrets", "Opaque", _app_secrets),
     ("snflwr-pg-app", BASIC_AUTH, _role("snflwr")),
     ("openwebui-db-app", BASIC_AUTH, _role("openwebui")),
     ("open-webui-admin", "Opaque", _webui_admin),
+    ("chat-sessions", "Opaque", _password),
 )
 
 

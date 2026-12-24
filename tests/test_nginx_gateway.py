@@ -24,6 +24,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -69,6 +70,7 @@ OWUI_REQUESTS = [
     ("GET", "/api/usage"),
     ("GET", "/api/v1/auths/"),
     ("POST", "/api/v1/auths/signin"),
+    ("POST", "/api/v1/auths/signout"),
     ("GET", "/api/v1/chats/"),
     ("POST", "/api/v1/chat/completions"),
     # Same words as snflwr-api's prefixes, but under Open WebUI's /api/v1/.
@@ -218,7 +220,7 @@ def _write_self_signed_certificate(directory):
     )
 
 
-def _render_config(workdir, https_port, api_port, owui_port):
+def _render_config(workdir, https_port, api_port, owui_port, throttled):
     """The shipped nginx.conf with only machine-specific values replaced."""
     config = NGINX_CONF.read_text()
 
@@ -227,14 +229,15 @@ def _render_config(workdir, https_port, api_port, owui_port):
         config, count = re.subn(pattern, lambda _: replacement, config, flags=re.M)
         assert count, f"nginx.conf no longer contains {pattern!r}; update this test"
 
-    substitute(r"server snflwr-api:8000;", f"server 127.0.0.1:{api_port};")
-    substitute(r"server open-webui:8080;", f"server 127.0.0.1:{owui_port};")
+    substitute(r"server snflwr-api:8000 resolve;", f"server 127.0.0.1:{api_port};")
+    substitute(r"server open-webui:8080 resolve;", f"server 127.0.0.1:{owui_port};")
     substitute(r"listen 80;", f"listen 127.0.0.1:{_free_port()};")
     substitute(r"listen 443 ssl", f"listen 127.0.0.1:{https_port} ssl")
     substitute(r"/etc/nginx/ssl/", f"{workdir}/")
     substitute(r"/var/log/nginx/", f"{workdir}/")
-    # Throttling is not under test, and every request here comes from one address.
-    substitute(r"rate=\d+r/m", "rate=10000r/s")
+    if not throttled:
+        # Every request here comes from one address, faster than any limit allows.
+        substitute(r"rate=\d+r/m", "rate=10000r/s")
     temp_paths = "".join(
         f"    {kind}_temp_path {workdir}/{kind}_temp;\n"
         for kind in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi")
@@ -252,8 +255,8 @@ def _render_config(workdir, https_port, api_port, owui_port):
     return config.replace("/var/cache/nginx", str(workdir / "cache"))
 
 
-@pytest.fixture(scope="module")
-def gateway(tmp_path_factory):
+@contextmanager
+def _running_gateway(tmp_path_factory, throttled):
     nginx = shutil.which("nginx") or shutil.which("nginx", path="/usr/sbin")
     if nginx is None:
         message = "nginx is not installed; the gateway tests need the real binary"
@@ -268,7 +271,7 @@ def gateway(tmp_path_factory):
     api, owui = _StubService(API), _StubService(OWUI)
     port = _free_port()
     config = workdir / "nginx.conf"
-    config.write_text(_render_config(workdir, port, api.port, owui.port))
+    config.write_text(_render_config(workdir, port, api.port, owui.port, throttled))
 
     startup_log = workdir / "startup.log"
     with startup_log.open("wb") as output:
@@ -297,6 +300,19 @@ def gateway(tmp_path_factory):
         process.wait(timeout=10)
         api.close()
         owui.close()
+
+
+@pytest.fixture(scope="module")
+def gateway(tmp_path_factory):
+    with _running_gateway(tmp_path_factory, throttled=False) as running:
+        yield running
+
+
+@pytest.fixture
+def throttled_gateway(tmp_path_factory):
+    """The shipped rate limits, with nothing counted against them yet."""
+    with _running_gateway(tmp_path_factory, throttled=True) as running:
+        yield running
 
 
 # ---------------------------------------------------------------------------
@@ -411,6 +427,36 @@ def test_page_load_burst_from_one_address_is_not_refused(gateway, path):
             pool.map(lambda _: gateway.request("GET", f"{path}?hold"), range(40))
         )
     assert {status for status, _, _ in replies} == {200}
+
+
+def _burst(gateway, method, paths):
+    with ThreadPoolExecutor(max_workers=40) as pool:
+        return list(pool.map(lambda path: gateway.request(method, path)[0], paths))
+
+
+def test_a_whole_school_can_sign_in_at_once(throttled_gateway):
+    """Students, then staff, from one address; and one source is still capped."""
+    assert (
+        _burst(throttled_gateway, "POST", ["/api/v1/auths/signin"] * 200) == [200] * 200
+    )
+    assert _burst(throttled_gateway, "POST", ["/api/auth/login"] * 60) == [200] * 60
+
+    statuses = _burst(throttled_gateway, "POST", ["/api/v1/auths/signin"] * 200)
+    assert set(statuses) == {200, 429}
+    assert statuses.count(429) > 100
+    # A used-up sign-in allowance does not affect people who are already in.
+    assert throttled_gateway.json("GET", "/api/config")["service"] == OWUI
+
+
+def test_dashboards_load_for_many_staff_behind_one_address(throttled_gateway):
+    paths = [
+        "/api/auth/account",
+        "/api/profiles/parent/id-1",
+        "/api/safety/alerts/id-1",
+        "/api/safety/incidents/id-1",
+        "/api/vault/status",
+    ] * 30
+    assert _burst(throttled_gateway, "GET", paths) == [200] * len(paths)
 
 
 @pytest.mark.parametrize("path", ["/api/auth/account", "/api/config", "/dashboard"])

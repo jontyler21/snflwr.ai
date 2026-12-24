@@ -16,6 +16,7 @@ resources:
 - celery-deployment.yaml
 - backup-cronjob.yaml
 - open-webui-db.yaml
+- chat-sessions.yaml
 - open-webui-pvc.yaml
 - open-webui-deployment.yaml
 - ingress.yaml

@@ -97,6 +97,13 @@ spec:
         - name: WEBUI_SECRET_KEY
           valueFrom:
             secretKeyRef: { name: snflwr-secrets, key: WEBUI_SECRET_KEY }
+        # Lets a new password sign a student out on every device: chat-sessions.yaml.
+        # The password MUST be declared before REDIS_URL.
+        - name: CHAT_SESSIONS_PASSWORD
+          valueFrom:
+            secretKeyRef: { name: chat-sessions, key: password }
+        - name: REDIS_URL
+          value: "redis://:$(CHAT_SESSIONS_PASSWORD)@chat-sessions:6379/0"
         # --- auth / signup ---
         - { name: ENABLE_FORWARD_USER_INFO_HEADERS, value: "true" }
         - { name: ENABLE_SIGNUP, value: "false" }
