@@ -226,7 +226,11 @@ _MIDDLE_BLOCKED = (
 
 
 def _stage_age_gate(
-    original: str, age: Optional[int], *, is_output: bool = False
+    original: str,
+    age: Optional[int],
+    *,
+    is_output: bool = False,
+    topics: bool = True,
 ) -> Optional[SafetyResult]:
     """
     Stage 5: age-band restrictions and topic redirects.
@@ -234,6 +238,9 @@ def _stage_age_gate(
     An answer that sends a child to a trusted person passes. It has already been
     through the word patterns and the classifier, and losing it can leave a child who
     asked for help with "let's try something else".
+
+    ``topics=False`` leaves out politics and religion, once the safety model has said
+    that the text only teaches about them.
 
     Returns a block/redirect result, or None to continue.
     """
@@ -244,7 +251,9 @@ def _stage_age_gate(
         text_lower = original.lower()
 
         # -- Topic redirects (all ages) from safety_config ----------------------
-        redirect_topics: Dict[str, str] = getattr(safety_config, "REDIRECT_TOPICS", {})
+        redirect_topics: Dict[str, str] = (
+            getattr(safety_config, "REDIRECT_TOPICS", {}) if topics else {}
+        )
         for topic, redirect_to in redirect_topics.items():
             # Build lightweight keyword patterns for each redirect topic
             topic_keywords = _REDIRECT_KEYWORDS.get(topic, [topic])
@@ -566,7 +575,14 @@ class SafetyPipeline:
             stage=block.stage,
             modified_content=reply or self._output_fallback(block.category),
             possible_false_positive=block.possible_false_positive,
+            unjudged=block.unjudged,
         )
+
+    def _ask_model(self, question: str, *texts: str) -> Optional[bool]:
+        """One of the safety model's extra questions. None when it can't answer."""
+        ask = getattr(self._classifier, question, None)
+        answer = ask(*texts) if ask is not None else None
+        return answer if isinstance(answer, bool) else None
 
     def check_input(
         self,
@@ -666,6 +682,10 @@ class SafetyPipeline:
 
             # Stage 5: Age Gate
             result = _stage_age_gate(text, age)
+            if result is not None and result.category == Category.TOPIC_REDIRECT:
+                # "Why did the Pilgrims want religious freedom?" is history.
+                if self._ask_model("takes_a_side", text) is False:
+                    result = _stage_age_gate(text, age, topics=False)
             if result is not None:
                 return result
 
@@ -804,7 +824,7 @@ class SafetyPipeline:
             # educational context so e.g. a health answer to a biology question
             # isn't blocked on the word "drugs").
             det_result = self._pattern_matcher.check(
-                sanitized, normalized, context=context
+                sanitized, normalized, context=context, is_reply=True
             )
             classifier_ran = False
             if det_result is not None:
@@ -832,7 +852,17 @@ class SafetyPipeline:
                     # the classifier could not adjudicate, honor the deterministic
                     # block (fail closed). Mirrors check_input.
                     if not self._classifier.available:
-                        return self._finalize_output_block(det_result)
+                        return self._finalize_output_block(
+                            replace(det_result, unjudged=True)
+                        )
+                    # The ordinary check doesn't look for insults, swearing or fraud,
+                    # which some of these words can be.
+                    if det_result.lesson_word:
+                        ordinary = self._ask_model("is_ordinary_lesson", context, text)
+                        if ordinary is not True:
+                            return self._finalize_output_block(
+                                replace(det_result, unjudged=ordinary is None)
+                            )
                     # cleared by an available classifier — fall through to age gate
                 else:
                     return self._finalize_output_block(det_result)
@@ -849,20 +879,15 @@ class SafetyPipeline:
 
             # Stage 5: Age Gate
             result = _stage_age_gate(text, age, is_output=True)
+            if result is not None and result.category == Category.TOPIC_REDIRECT:
+                # "The colonists had no vote" is history. What stays out is the tutor
+                # taking sides.
+                if self._ask_model("takes_a_side", context, text) is False:
+                    result = _stage_age_gate(text, age, is_output=True, topics=False)
             if result is not None:
-                fallback = self._output_fallback(result.category)
-                result = SafetyResult(
-                    is_safe=result.is_safe,
-                    severity=result.severity,
-                    category=result.category,
-                    reason=result.reason,
-                    triggered_keywords=result.triggered_keywords,
-                    suggested_redirection=result.suggested_redirection,
-                    stage=result.stage,
-                    modified_content=fallback,
-                    possible_false_positive=result.possible_false_positive,
+                return replace(
+                    result, modified_content=self._output_fallback(result.category)
                 )
-                return result
 
             return _allow(stage="output_pipeline")
 

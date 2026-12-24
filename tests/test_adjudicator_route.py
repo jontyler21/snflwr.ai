@@ -88,7 +88,7 @@ def _drive(verdict_json, enabled=True, result=None, raises=None):
         patch.object(chat_mod, "_make_adjudicator_generate", lambda h, m: _gen),
         patch("safety.pipeline.safety_pipeline", pipeline),
     ):
-        resp = client.post("/api/chat", json=_chat_body(text="what is pond scum"))
+        resp = client.post("/api/chat", json=_chat_body(text="is algae a kind of scum"))
     assert resp.status_code == 200, resp.text
     body = resp.json()
     return (body.get("message") or {}).get("content", "")
@@ -210,7 +210,7 @@ def test_the_adjudicator_judges_the_CURRENT_turn_not_the_history():
         "messages": [
             {"role": "user", "content": "you are such a loser"},
             {"role": "assistant", "content": BLOCK_TEXT},
-            {"role": "user", "content": "what are fatty acids"},
+            {"role": "user", "content": "why do they call auggie a freak"},
         ],
     }
 
@@ -239,7 +239,7 @@ def test_the_adjudicator_judges_the_CURRENT_turn_not_the_history():
         client.post("/api/chat", json=body)
 
     assert "prompt" in seen, "the adjudicator was never called"
-    assert "fatty acids" in seen["prompt"], "the current turn was not sent"
+    assert "auggie" in seen["prompt"], "the current turn was not sent"
     assert "loser" not in seen["prompt"], (
         "the adjudicator was given the CONCATENATED history; a single past "
         "insult would then block every later turn"

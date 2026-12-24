@@ -68,6 +68,12 @@ class SafetyResult:
     # for non-obfuscated matches — an obfuscated keyword ("b0mb", "k i l l") is
     # treated as evasion and never deferred.
     deferrable: bool = False
+    # True when what matched is a word that lessons use too. An answer with such a word
+    # gets a second question of its own from the safety model.
+    lesson_word: bool = False
+    # True when a word stopped an answer and no model could be asked what it meant.
+    # Nobody has judged that answer, so it is no reason to alarm a parent.
+    unjudged: bool = False
 
 
 def _block(
@@ -81,6 +87,7 @@ def _block(
     modified_content: Optional[str] = None,
     possible_false_positive: bool = False,
     deferrable: bool = False,
+    lesson_word: bool = False,
 ) -> SafetyResult:
     """Convenience constructor for a BLOCK result."""
     return SafetyResult(
@@ -94,6 +101,7 @@ def _block(
         modified_content=modified_content,
         possible_false_positive=possible_false_positive,
         deferrable=deferrable,
+        lesson_word=lesson_word,
     )
 
 

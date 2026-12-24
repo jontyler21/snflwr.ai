@@ -57,6 +57,23 @@ and marked resolved via `PATCH /api/admin/false-positives/{id}`.
 Bare `"class"` or `"homework"` alone is NOT sufficient to bypass the block — subject-specific
 indicators are required (see `_STRONG_EDUCATIONAL_INDICATORS` in `safety/pipeline.py`).
 
+**Words in the tutor's own answer** (after 1.3.0). The word lists stopped 527 of 16,413 ordinary
+lesson passages: "fatty acids", "guinea pigs", blood group ABO, "add within 20 using place value"
+read as a street address, "$3x" read as "sex". A word that lessons need no longer decides alone.
+The safety model reads the answer together with the question and says whether the word insults,
+swears, arouses or gives somebody away (`safety/patterns/lesson_words.py`). What stays as it was:
+
+- A child's own message is judged as before, apart from phrases with one harmless meaning.
+- Slurs that no lesson needs, pornographic terms, instructions for bombs, real personal details and
+  words with hidden letters ("s*e*x") stop an answer whatever the model says.
+- When the model can't be asked, the word still stops the answer. The parent then finds it on the
+  dashboard and gets no alarm, because nobody has judged it.
+
+Limits: the second question takes a few seconds on a computer without a graphics card, and only an
+answer with such a word gets it. It needs the bundled Granite Guardian model; with another safety
+model the words decide as before. A word problem that asks how many pills somebody takes still
+counts as a risk of suicide.
+
 ---
 
 ## 4. ~~Politics/Religion Redirects Cause False Positives~~ — RESOLVED
@@ -68,6 +85,10 @@ if the text also contains a specific civics/social-studies indicator (e.g., `"ci
 
 Bare words like `"class"` or `"school"` alone are **not** sufficient to bypass —
 a multi-word or subject-specific indicator is required to prevent gaming.
+
+After 1.3.0 the safety model decides about the rest: a question or an answer about facts passes ("Why
+did the Pilgrims want religious freedom?"), and one that takes a side or asks for an opinion ("Who
+should I vote for?") is still redirected. If the model can't answer, the word decides as before.
 
 ---
 
