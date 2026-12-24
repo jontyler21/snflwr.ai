@@ -497,9 +497,7 @@ services:
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
       - ADMIN_EMAIL=${ADMIN_EMAIL}
-<<<<<<< HEAD
       - SAFETY_CONTACT_EMAIL=${SAFETY_CONTACT_EMAIL:-}
-=======
       # Backups run here, on celery-beat's daily schedule. BACKUP_PATH is fixed to
       # the mounted volume below: any other path is lost with the container.
       - BACKUP_PATH=/app/data/backups
@@ -515,7 +513,6 @@ services:
       - OFFHOST_RETENTION_DAYS=${OFFHOST_RETENTION_DAYS:-}
       - RCLONE_REMOTE=${RCLONE_REMOTE:-}
       - RCLONE_CONFIG=/etc/rclone/rclone.conf
->>>>>>> origin/main
     depends_on:
       redis:
         condition: service_healthy
