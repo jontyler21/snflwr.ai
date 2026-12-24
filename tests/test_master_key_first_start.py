@@ -16,7 +16,7 @@ from storage import encryption
 from storage.encryption import EncryptionManager
 
 PROCESSES = 4
-TIMEOUT_S = 30
+TIMEOUT_S = 60
 
 
 def _start_and_encrypt(key_dir, barrier, results):
@@ -28,17 +28,20 @@ def _start_and_encrypt(key_dir, barrier, results):
         results.put((f"error: {exc!r}", ""))
 
 
-@pytest.mark.skipif(
-    "fork" not in multiprocessing.get_all_start_methods(), reason="needs fork"
-)
 @pytest.mark.parametrize("passphrase", ["", "a passphrase"])
 def test_processes_starting_together_share_one_key(tmp_path, monkeypatch, passphrase):
+    key_dir = tmp_path / "shared"
+    key_dir.mkdir()
     monkeypatch.setenv("MASTER_KEY_PASSPHRASE", passphrase)
-    context = multiprocessing.get_context("fork")
+    # Importing the app creates a key too. Keep it away from the one tested here.
+    monkeypatch.setenv("SNFLWR_DATA_DIR", str(tmp_path / "import"))
+    # New interpreters, as in a real start. A fork of this process could inherit a
+    # lock that one of its threads holds, and wait for it forever.
+    context = multiprocessing.get_context("spawn")
     barrier = context.Barrier(PROCESSES)
     results = context.Queue()
     processes = [
-        context.Process(target=_start_and_encrypt, args=(tmp_path, barrier, results))
+        context.Process(target=_start_and_encrypt, args=(key_dir, barrier, results))
         for _ in range(PROCESSES)
     ]
     for process in processes:
@@ -48,7 +51,7 @@ def test_processes_starting_together_share_one_key(tmp_path, monkeypatch, passph
         process.join(TIMEOUT_S)
 
     assert len({key for key, _ in outcomes}) == 1, outcomes
-    later = EncryptionManager(key_dir=tmp_path)
+    later = EncryptionManager(key_dir=key_dir)
     assert [later.decrypt_string(token) for _, token in outcomes] == [
         "hello"
     ] * PROCESSES
