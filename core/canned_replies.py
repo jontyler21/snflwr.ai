@@ -59,6 +59,7 @@ def infrastructure_replies() -> Dict[str, str]:
     from core.profile_gate import NO_PROFILE_MESSAGE
     from core.proxy_messages import (
         BUSY_MESSAGE,
+        STARTING_MESSAGE,
         TIMEOUT_MESSAGE,
         UNSUPPORTED_MESSAGE,
     )
@@ -66,6 +67,7 @@ def infrastructure_replies() -> Dict[str, str]:
     return {
         "busy": BUSY_MESSAGE,
         "timeout": TIMEOUT_MESSAGE,
+        "starting": STARTING_MESSAGE,
         "unsupported": UNSUPPORTED_MESSAGE,
         "no_profile": NO_PROFILE_MESSAGE,
     }

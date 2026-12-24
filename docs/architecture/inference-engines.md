@@ -103,8 +103,8 @@ both (30 GB or more). `OLLAMA_MAX_LOADED_MODELS` has to be at least 3.
 On a processor, a safety check spends nearly all its time reading its prompt.
 The criteria therefore come first and stay the same, so that the model reads
 them once and each check reads only the new text
-(`safety/pipeline/granite_prompt.py`). The API has the model read them when it
-starts. After changing the prompt, the criteria or the model, certify it again:
+(`safety/pipeline/granite_prompt.py`). The API has the model read them whenever it
+loads the model ahead of a message. After changing the prompt, the criteria or the model, certify it again:
 
 ```bash
 DB_ENCRYPTION_ENABLED=false python -m evals.safety.bench_guard \
@@ -115,6 +115,41 @@ A turn is refused when the safety classifier cannot run. It is not refused when
 the disclosure check cannot run, because the pattern check has already read it.
 That gap is reported instead: an incident on the child's page, an email to
 `ADMIN_EMAIL`, and `disclosure_check` in `/health`.
+While that gap lasts, one API process asks the model a harmless question every
+minute, and the first answer ends it. Nobody has to write for `/health` to recover.
+
+### Loading the models ahead of a message
+
+Loading all three models takes over a minute on a 24 GB card. The API therefore
+loads them when it starts, when Ollama comes back after a restart (within about
+half a minute), and when somebody opens the chat page
+(`api/routes/ollama_proxy/warm_up.py`). It sends the requests that a child's
+message would send, so the tutor needs no more graphics memory than it does in use.
+
+The tutor is loaded first and alone, by one API process for all of them. Ollama
+0.30.9 loads a model next to others only if it needs less than 80% of the free
+graphics memory. On a 24 GB card the tutor never does, so Ollama first unloads
+every other model, including the two that only use the processor. No Ollama setting
+prevents this. When a later load of the tutor pushes the safety models out, the API
+loads them again within about half a minute.
+
+While a model is loading, a child who writes waits at most a minute for the tutor's
+first word. Then the reply says that the tutor is still waking up, and the load goes
+on, so the next try is quick.
+
+- **Never send `keep_alive` with a request.** `OLLAMA_KEEP_ALIVE` on the server says
+  how long a model stays loaded. When Ollama waits for a busy model to go idle so
+  that it can unload it, a request with its own `keep_alive` cancels the unload but
+  not the wait. No other model can load from then on. The proxy drops `keep_alive`
+  from the chat page's requests for the same reason.
+- The tutor still gives the card back after `OLLAMA_KEEP_ALIVE` (30 minutes)
+  without a message. Opening the chat page loads it again.
+- If the card is too full, the tutor is not put on the processor instead. The API
+  tries again after 30 seconds, then less and less often, up to every 10 minutes.
+- With `SNFLWR_GPU_ARBITER_URL` set, the tutor waits for the first message, because
+  loading it would take the card from the other program.
+- With several Ollama servers behind one address, only the one that answers is
+  loaded ahead.
 
 At runtime the serving plan serves that window **capped at the largest window a
 tutoring run has validated** for the backbone

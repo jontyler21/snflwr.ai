@@ -696,15 +696,16 @@ class _SystemConfig:
         # DB_ENCRYPTION_KEY is deliberately not listed: replacing it on a running
         # install makes the SQLite database unreadable, so blocking startup would
         # push the operator into losing their data.
-        secrets_in_use = {
-            "JWT_SECRET_KEY": self.JWT_SECRET_KEY,
-            "REDIS_PASSWORD": self.REDIS_PASSWORD if self.REDIS_ENABLED else "",
-            "SMTP_PASSWORD": self.SMTP_PASSWORD if self.SMTP_ENABLED else "",
-            "POSTGRES_PASSWORD": (
-                self.POSTGRES_PASSWORD if self.DB_TYPE == "postgresql" else ""
-            ),
+        # Only names and booleans go in here, because the names are logged.
+        left_in_place = {
+            "JWT_SECRET_KEY": _is_placeholder(self.JWT_SECRET_KEY),
+            "REDIS_PASSWORD": self.REDIS_ENABLED
+            and _is_placeholder(self.REDIS_PASSWORD),
+            "SMTP_PASSWORD": self.SMTP_ENABLED and _is_placeholder(self.SMTP_PASSWORD),
+            "POSTGRES_PASSWORD": self.DB_TYPE == "postgresql"
+            and _is_placeholder(self.POSTGRES_PASSWORD),
         }
-        placeholders = [k for k, v in secrets_in_use.items() if _is_placeholder(v)]
+        placeholders = [name for name, found in left_in_place.items() if found]
         if placeholders:
             msg = (
                 f"These secrets still hold the public template value: "
