@@ -277,6 +277,9 @@ services:
       # OWU talks to snflwr-api's Ollama proxy — NOT directly to Ollama.
       # Safety pipeline is enforced at the proxy layer.
       - OLLAMA_BASE_URL=http://snflwr-api:39150
+      # An update gives snflwr-api a new address. Open WebUI remembers the old one for
+      # 300 seconds by default, and every chat fails until then.
+      - AIOHTTP_POOL_DNS_TTL=10
       # ...and it is the only model provider. Open WebUI otherwise enables an
       # OpenAI connection by default, which would not pass through the proxy.
       # These apply to a new database; scripts/owui_connect.py, run by deploy.sh,

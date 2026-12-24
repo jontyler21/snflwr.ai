@@ -32,7 +32,8 @@ WHAT COUNTS AS A CANNED REPLY
 
 Any fixed string served to a child in place of a freely-composed tutor answer:
 
-  * infrastructure  -- busy, timeout, unsupported box, no profile
+  * infrastructure  -- busy, timeout, unsupported box, no profile, no
+                       consent, no license
   * pedagogy        -- the withholding fallback (a deliberate teaching choice)
   * safety          -- every category's refusal, both the input-side
                        (`get_safe_response`) and output-side (`_output_fallback`)
@@ -57,10 +58,12 @@ def infrastructure_replies() -> Dict[str, str]:
     # scripts/ under two module names -- a failure that passes every test,
     # because it is module resolution and not typing. The same move was already
     # made once, for the classifier system override; the note is in chat.py.
+    from core.coppa_gate import COPPA_BLOCK_MESSAGE
     from core.profile_gate import NO_PROFILE_MESSAGE
     from core.proxy_messages import (
         BUSY_MESSAGE,
         DAILY_LIMIT_MESSAGE,
+        LICENSE_MESSAGE,
         NOT_OPEN_MESSAGE,
         STARTING_MESSAGE,
         TIMEOUT_MESSAGE,
@@ -75,6 +78,8 @@ def infrastructure_replies() -> Dict[str, str]:
         "starting": STARTING_MESSAGE,
         "unsupported": UNSUPPORTED_MESSAGE,
         "no_profile": NO_PROFILE_MESSAGE,
+        "no_consent": COPPA_BLOCK_MESSAGE,
+        "no_license": LICENSE_MESSAGE,
     }
 
 
