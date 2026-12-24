@@ -152,7 +152,7 @@ class ChatRecorder:
     def _store(self, turn: ChatTurn) -> None:
         if self.is_withheld(turn.chat_key):
             return
-        # Not get_profile(), which also answers None when the query fails.
+        # Not get_profile(), which can answer from its cache for a deleted child.
         child = conversation_store.db.execute_query(
             "SELECT parent_id FROM child_profiles WHERE profile_id = ?",
             (turn.profile_id,),

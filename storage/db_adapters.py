@@ -165,7 +165,7 @@ class SQLiteAdapter(DatabaseAdapter):
                     conn.execute("PRAGMA journal_mode = DELETE")
                 else:
                     conn.execute("PRAGMA journal_mode = WAL")
-            except sqlite3.Error as e:
+            except DB_ERRORS as e:
                 # Best-effort, continue if unsupported
                 logger.debug(f"Failed to set journal mode (non-critical): {e}")
             conn.execute("PRAGMA synchronous = NORMAL")
@@ -183,12 +183,12 @@ class SQLiteAdapter(DatabaseAdapter):
             # Ensure WAL changes are checkpointed and files are truncated so Windows can remove them
             try:
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            except sqlite3.Error as e:
+            except DB_ERRORS as e:
                 logger.warning(
                     f"WAL checkpoint failed (may cause disk space issues): {e}"
                 )
             conn.close()
-        except sqlite3.Error:
+        except DB_ERRORS:
             pass
 
     def close(self):
@@ -226,7 +226,7 @@ class SQLiteAdapter(DatabaseAdapter):
             finally:
                 try:
                     cursor.close()
-                except sqlite3.Error as e:
+                except DB_ERRORS as e:
                     logger.debug(f"Failed to close cursor (non-critical): {e}")
 
     def execute_write(
@@ -256,9 +256,9 @@ class SQLiteAdapter(DatabaseAdapter):
                 finally:
                     try:
                         cursor.close()
-                    except sqlite3.Error as e:
+                    except DB_ERRORS as e:
                         logger.debug(f"Failed to close cursor (non-critical): {e}")
-            except Exception:  # SQLCipher errors are not sqlite3.Error
+            except Exception:
                 if auto_commit:
                     conn.rollback()
                 raise
@@ -277,9 +277,9 @@ class SQLiteAdapter(DatabaseAdapter):
                 finally:
                     try:
                         cursor.close()
-                    except sqlite3.Error as e:
+                    except DB_ERRORS as e:
                         logger.debug(f"Failed to close cursor (non-critical): {e}")
-            except Exception:  # SQLCipher errors are not sqlite3.Error
+            except Exception:
                 conn.rollback()
                 raise
 
@@ -293,9 +293,8 @@ class SQLiteAdapter(DatabaseAdapter):
                 yield conn
                 conn.commit()
             except Exception as e:
-                # Any error, not only sqlite3.Error: SQLCipher raises its own
-                # classes, and a half-finished transaction left open would be
-                # committed by the next write on this connection.
+                # Any error, not only a database error: a half-finished transaction
+                # left open would be committed by the next write on this connection.
                 conn.rollback()
                 logger.error(f"Transaction failed, rolling back: {e}")
                 raise

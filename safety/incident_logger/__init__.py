@@ -14,7 +14,7 @@ from core.email_crypto import get_email_crypto
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS, DB_INTEGRITY_ERRORS
 from storage.encryption import encryption_manager
-from utils.logger import get_logger, sanitize_log_value
+from utils.logger import get_logger, log_safety_incident, sanitize_log_value
 
 try:
     from cryptography.fernet import InvalidToken
@@ -23,7 +23,7 @@ except ImportError:
 
 logger = get_logger(__name__)
 
-from safety.incident_logger.escalation import _IncidentEscalationMixin
+from safety.incident_logger.escalation import _IncidentEscalationMixin, tell_operator
 from safety.incident_logger.models import (
     SafetyIncident,
     get_email_system,
@@ -144,23 +144,17 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
                 insert(None, None, self.encryption.encrypt_dict(unlinked_meta))
                 # No valid profile -> no parent can be notified. For
                 # major/critical severities the operator alert is the ONLY
-                # escalation path, so send it best-effort here (mirrors the
-                # outer DB_ERRORS handler; swallow all exceptions).
+                # escalation path.
                 if severity in ("major", "critical"):
-                    try:
-                        from core.email_service import email_service
-
-                        email_service.send_operator_alert(
-                            subject=f"Unlinked {severity} incident recorded ({incident_type})",
-                            description=(
-                                f"A {severity} safety incident (type={incident_type}) was "
-                                f"recorded UNLINKED because profile "
-                                f"{sanitize_log_value(profile_id)!r} had no valid child_profiles "
-                                "reference — no parent can be notified. Review immediately."
-                            ),
-                        )
-                    except Exception:
-                        pass  # operator alert is best-effort; never raise from logger
+                    tell_operator(
+                        subject=f"Unlinked {severity} incident recorded ({incident_type})",
+                        description=(
+                            f"A {severity} safety incident (type={incident_type}) was "
+                            f"recorded UNLINKED because profile "
+                            f"{sanitize_log_value(profile_id)!r} had no valid child_profiles "
+                            "reference — no parent can be notified. Review immediately."
+                        ),
+                    )
                 return True, None  # no linked profile -> no incident-id lookup/alert
 
             # Get incident ID
@@ -192,26 +186,22 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
 
         except DB_ERRORS as e:
             logger.error(f"Failed to log incident: {e}")
+            log_safety_incident(incident_type, profile_id, content_snippet, severity)
             # Fail-safe: a crisis incident must never be silently dropped. The DB
             # insert can fail for a profile-less session whose synthetic
             # profile_id can't satisfy the FK we keep for COPPA cascade-delete.
             # For major/critical severities, escalate to a human via an operator
-            # alert (the incident is still captured in the safety log file).
+            # alert. The safety log file keeps the type and severity, not the words.
             if severity in ("major", "critical"):
-                try:
-                    from core.email_service import email_service
-
-                    email_service.send_operator_alert(
-                        subject=f"Crisis incident could not be recorded ({incident_type})",
-                        description=(
-                            f"A {severity} safety incident (type={incident_type}) "
-                            f"for profile {sanitize_log_value(profile_id)!r} failed "
-                            f"to persist to the database ({e}). It is captured in "
-                            "the safety incident log file. Review immediately."
-                        ),
-                    )
-                except Exception:
-                    pass  # operator alert is best-effort; never raise from logger
+                tell_operator(
+                    subject=f"Crisis incident could not be recorded ({incident_type})",
+                    description=(
+                        f"A {severity} safety incident (type={incident_type}) "
+                        f"for profile {sanitize_log_value(profile_id)!r} failed "
+                        f"to persist to the database ({e}). It is captured in "
+                        "the safety incident log file. Review immediately."
+                    ),
+                )
             return False, None
 
     def mark_parent_notified(self, incident_id: int) -> bool:

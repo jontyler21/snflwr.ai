@@ -612,7 +612,7 @@ class SessionManager:
         }
 
     def get_messages(self, session_id: str) -> list:
-        """Get all messages for a session via conversation store."""
+        """Get all messages for a session. Raises a database error."""
         if self.db is None:
             return []
         try:
@@ -670,7 +670,7 @@ class SessionManager:
             logger.error(
                 f"Failed to get messages for session {sanitize_log_value(session_id)!r}: {e}"
             )
-            return []
+            raise
 
 
 # Module-level convenience instance — uses db_manager for persistence

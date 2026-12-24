@@ -17,15 +17,13 @@ class _ProfileQueryMixin:
 
     @cached(ttl=120, key_prefix="child_profile")
     def get_profile(self, profile_id: str) -> Optional[ChildProfile]:
-        try:
-            rows = self.db.execute_query(
-                "SELECT * FROM child_profiles WHERE profile_id = ?", (profile_id,)
-            )
-        except DB_ERRORS as e:
-            logger.debug(
-                f"Failed to query profile {sanitize_log_value(profile_id)!r} (non-critical): {e}"
-            )
-            return None
+        """Return the profile, or None if there is none.
+
+        Raises a database error, because None means that the child is gone.
+        """
+        rows = self.db.execute_query(
+            "SELECT * FROM child_profiles WHERE profile_id = ?", (profile_id,)
+        )
         if not rows:
             return None
         row = rows[0]
@@ -111,23 +109,16 @@ class _ProfileQueryMixin:
         """Resolve the newest active child profile for an OWUI chat login.
 
         Mirrors api/routes/system.py's resolver so the proxy and that route agree.
-        Returns None on miss or any DB error (caller fails closed).
+        Returns None on a miss. Raises a database error (callers fail closed).
         """
         if not owui_user_id:
             return None
-        try:
-            rows = self.db.execute_query(
-                "SELECT profile_id FROM child_profiles "
-                "WHERE owui_user_id = ? AND is_active = TRUE "
-                "ORDER BY created_at DESC LIMIT 1",
-                (owui_user_id,),
-            )
-        except DB_ERRORS as e:
-            logger.debug(
-                f"owui_user_id lookup failed for "
-                f"{sanitize_log_value(owui_user_id)!r} (non-critical): {e}"
-            )
-            return None
+        rows = self.db.execute_query(
+            "SELECT profile_id FROM child_profiles "
+            "WHERE owui_user_id = ? AND is_active = TRUE "
+            "ORDER BY created_at DESC LIMIT 1",
+            (owui_user_id,),
+        )
         if not rows:
             return None
         row = rows[0]
@@ -138,15 +129,10 @@ class _ProfileQueryMixin:
         return self.get_profile(profile_id)
 
     def get_profiles_by_parent(self, parent_id: str) -> List[ChildProfile]:
-        try:
-            rows = self.db.execute_query(
-                "SELECT * FROM child_profiles WHERE parent_id = ?", (parent_id,)
-            )
-        except DB_ERRORS as e:
-            logger.debug(
-                f"Failed to query profiles for parent {sanitize_log_value(parent_id)!r} (non-critical): {e}"
-            )
-            return []
+        """Return the family's profiles. Raises a database error."""
+        rows = self.db.execute_query(
+            "SELECT * FROM child_profiles WHERE parent_id = ?", (parent_id,)
+        )
 
         if not rows:
             return []
@@ -316,14 +302,10 @@ class _ProfileQueryMixin:
         Returns:
             List of active ChildProfile objects
         """
-        try:
-            rows = self.db.execute_query(
-                "SELECT * FROM child_profiles WHERE parent_id = ? AND is_active = TRUE",
-                (parent_id,),
-            )
-        except DB_ERRORS as e:
-            logger.debug(f"Failed to query active profiles (non-critical): {e}")
-            return []
+        rows = self.db.execute_query(
+            "SELECT * FROM child_profiles WHERE parent_id = ? AND is_active = TRUE",
+            (parent_id,),
+        )
 
         profiles = []
         for row in rows:

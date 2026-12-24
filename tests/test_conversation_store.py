@@ -473,11 +473,11 @@ class TestGetProfileConversations:
         assert len(convs) == 2
         assert all(isinstance(c, Conversation) for c in convs)
 
-    def test_returns_empty_list_on_error(self, store):
+    def test_raises_db_error(self, store):
         s, db, enc, cfg = store
         db.execute_query.side_effect = sqlite3.OperationalError("fail")
-        result = s.get_profile_conversations("prof-1")
-        assert result == []
+        with pytest.raises(sqlite3.Error):
+            s.get_profile_conversations("prof-1")
 
     def test_pagination_params_passed_to_db(self, store):
         s, db, enc, cfg = store
@@ -808,11 +808,11 @@ class TestGetConversationMessages:
         msgs = s.get_conversation_messages("conv-1")
         assert msgs == []
 
-    def test_returns_empty_list_on_db_error(self, store):
+    def test_raises_db_error(self, store):
         s, db, enc, cfg = store
         db.execute_query.side_effect = sqlite3.OperationalError("error")
-        result = s.get_conversation_messages("conv-1")
-        assert result == []
+        with pytest.raises(sqlite3.Error):
+            s.get_conversation_messages("conv-1")
 
     def test_decrypts_content(self, store_enc):
         s, db, enc, cfg = store_enc

@@ -312,7 +312,8 @@ def mark_incident_reviewed(incident_id):
     """Mark incident as reviewed"""
     data = request.json or {}
     notes = data.get("notes", "")
-    incident_logger.resolve_incident(incident_id, notes)
+    if not incident_logger.resolve_incident(incident_id, notes):
+        return jsonify({"error": "The incident could not be marked as reviewed"}), 500
     return jsonify({"success": True})
 
 

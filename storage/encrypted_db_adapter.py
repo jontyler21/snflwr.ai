@@ -7,7 +7,12 @@ import os
 import sqlite3
 from pathlib import Path
 
-from storage.db_adapters import SQLCIPHER_AVAILABLE, SQLiteAdapter, sqlcipher
+from storage.db_adapters import (
+    DB_ERRORS,
+    SQLCIPHER_AVAILABLE,
+    SQLiteAdapter,
+    sqlcipher,
+)
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -155,13 +160,12 @@ class EncryptedSQLiteAdapter(SQLiteAdapter):
                 )
 
                 # WAL + busy_timeout must come after PRAGMA key (SQLCipher
-                # requirement). Wrap in _cipher_errors so a wrong key raises the
-                # clear ValueError below instead of leaking a raw sqlcipher3 error.
-                _cipher_errors = (sqlite3.Error, sqlcipher.Error)
+                # requirement). A wrong key raises the clear ValueError below
+                # instead of leaking a raw sqlcipher3 error.
                 try:
                     self.connection.execute("PRAGMA journal_mode = WAL")
                     self.connection.execute("PRAGMA busy_timeout = 5000")
-                except _cipher_errors as e:
+                except DB_ERRORS as e:
                     logger.error(
                         f"Failed to access encrypted database. "
                         f"Incorrect encryption key or corrupted database: {e}"
@@ -194,17 +198,12 @@ class EncryptedSQLiteAdapter(SQLiteAdapter):
             self.connection.execute("PRAGMA foreign_keys = ON")
 
             # Performance optimizations
-            _db_err_types = (
-                (sqlite3.Error, sqlcipher.Error)
-                if SQLCIPHER_AVAILABLE
-                else (sqlite3.Error,)
-            )
             try:
                 if os.name == "nt":
                     self.connection.execute("PRAGMA journal_mode = DELETE")
                 else:
                     self.connection.execute("PRAGMA journal_mode = WAL")
-            except _db_err_types as e:
+            except DB_ERRORS as e:
                 logger.debug(f"Failed to set journal mode (non-critical): {e}")
 
             self.connection.execute("PRAGMA synchronous = NORMAL")
@@ -220,7 +219,7 @@ class EncryptedSQLiteAdapter(SQLiteAdapter):
                     cursor.execute("SELECT name FROM sqlite_master LIMIT 1")
                     cursor.close()
                     logger.debug("Encryption key verification successful")
-                except _db_err_types as e:
+                except DB_ERRORS as e:
                     logger.error(
                         f"Failed to access encrypted database. "
                         f"Incorrect encryption key or corrupted database: {e}"
@@ -317,7 +316,7 @@ def test_encryption_key(db_path: Path, encryption_key: str) -> bool:
         cursor.close()
         adapter.close()
         return True
-    except (sqlite3.Error, ValueError) as e:
+    except (*DB_ERRORS, ValueError) as e:
         logger.debug(f"Encryption key test failed (non-critical): {e}")
         return False
 
