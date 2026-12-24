@@ -27,7 +27,7 @@ a worker thread.
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, Optional, Set
+from typing import Any, Callable, Dict, Optional, Set
 
 from utils import once, shared_state
 
@@ -49,13 +49,15 @@ UNKNOWN = "unknown"
 AVAILABLE = "available"
 UNAVAILABLE = "unavailable"
 
-# The outage, as every process sees it. It ends when the model answers again, so
+# The outage, as every process sees it. It ends when a message is checked, so
 # the limit only matters for an install that nobody uses any more.
 _NAMESPACE = "disclosure_check"
 _SINCE = "down_since"
 _REASON = "down_reason"
 _TOLD = "down_told"
 _OUTAGE_KEPT_S = 7 * 24 * 3600
+
+_NOT_INSTALLED = "is not installed"
 
 GapRecorder = Callable[[Optional[str], str], None]
 
@@ -108,7 +110,7 @@ class DisclosureCheckHealth:
 
     def turn_checked(self) -> None:
         """The classifier answered for a turn."""
-        self._run(self._end_outage)
+        self._run(self._end_outage, None)
 
     def turn_not_checked(self, profile_id: Optional[str], reason: str) -> None:
         """A turn went without the semantic pass because the check failed."""
@@ -128,11 +130,15 @@ class DisclosureCheckHealth:
 
     def model_missing(self, model: str) -> None:
         """The probe found that the model is not installed."""
-        self._run(self._begin_outage, f"the model {model} is not installed")
+        self._run(self._begin_outage, f"the model {model} {_NOT_INSTALLED}")
 
     def model_present(self) -> None:
-        """The probe found the model, and no outage is recorded."""
-        self._seen_working = True
+        """The probe found the model.
+
+        That ends an outage caused by a missing model. It proves nothing about
+        calls that failed for another cause, so those wait for a checked turn.
+        """
+        self._run(self._end_outage, _NOT_INSTALLED)
 
     def status(self) -> Dict[str, Any]:
         """The state every process agrees on. Reads the shared store."""
@@ -181,8 +187,12 @@ class DisclosureCheckHealth:
             "the children's chats in the dashboard.",
         )
 
-    def _end_outage(self) -> None:
+    def _end_outage(self, only_if_reason: Optional[str]) -> None:
         store = shared_state.widest_store()
+        if only_if_reason is not None:
+            reason = store.get(_REASON, namespace=_NAMESPACE)
+            if reason and only_if_reason not in reason:
+                return
         self._seen_working = True
         # Deleting settles which process ends the outage: only one succeeds.
         if not store.delete(_SINCE, namespace=_NAMESPACE):
@@ -234,35 +244,16 @@ class DisclosureCheckHealth:
 
 disclosure_check_health = DisclosureCheckHealth()
 
-# How often to look for the model, and to try it again while an outage lasts.
-_PROBE_EVERY_S = 60.0
-
-# Nothing in it is about harm, and the answer does not matter: a verdict of any
-# kind shows that the check runs.
-_TRIAL_MESSAGE = "Can you help me practice my spelling words?"
-_TRIAL = "disclosure_check_trial"
-
-
-async def try_the_check(
-    generate: Callable[[str], Awaitable[str]],
-    health: DisclosureCheckHealth = disclosure_check_health,
-) -> None:
-    """Check a harmless message. Raises when the check does not run.
-
-    An answer ends the outage, whatever had caused it. Waiting for a child's next
-    message to show that would leave ``/health`` wrong until somebody writes.
-    """
-    from safety.disclosure_semantic import classify_disclosure
-
-    await classify_disclosure(_TRIAL_MESSAGE, generate)
-    health.turn_checked()
+# How often to look for the model: soon while it is missing, so that recovery
+# shows quickly, and rarely once it is there.
+_PROBE_WHILE_DOWN_S = 60.0
+_PROBE_WHILE_UP_S = 300.0
 
 
 async def probe_model_once(
-    generate: Callable[[str], Awaitable[str]],
     health: DisclosureCheckHealth = disclosure_check_health,
 ) -> None:
-    """Report whether the disclosure check can run. Never raises.
+    """Report whether the disclosure model is installed. Never raises.
 
     Says nothing when this machine doesn't tutor, because no child can send a
     message there and no models are installed on purpose. The same goes when
@@ -291,19 +282,10 @@ async def probe_model_once(
     except Exception as exc:  # noqa: BLE001 - any failure means "can't tell"
         logger.warning("could not look for the disclosure model: %s", exc)
         return
-    if not has_model(names, DISCLOSURE_MODEL):
+    if has_model(names, DISCLOSURE_MODEL):
+        health.model_present()
+    else:
         health.model_missing(DISCLOSURE_MODEL)
-        return
-
-    try:
-        status = await asyncio.to_thread(health.status)
-        if status["state"] != UNAVAILABLE:
-            health.model_present()
-        # One process tries for all of them: they share the outage.
-        elif await asyncio.to_thread(once.claim, _TRIAL, _PROBE_EVERY_S):
-            await try_the_check(generate, health)
-    except Exception as exc:  # noqa: BLE001 - the outage simply goes on
-        logger.warning("the disclosure check still does not run: %s", exc)
 
 
 def has_model(names: Set[str], wanted: str) -> bool:
@@ -312,11 +294,16 @@ def has_model(names: Set[str], wanted: str) -> bool:
 
 
 async def run_model_probe(
-    generate: Callable[[str], Awaitable[str]],
     health: DisclosureCheckHealth = disclosure_check_health,
 ) -> None:
     """Background task: keep looking for the disclosure model."""
     while True:
-        await probe_model_once(generate, health)
+        await probe_model_once(health)
         await health.drain()
-        await asyncio.sleep(_PROBE_EVERY_S)
+        try:
+            status = await asyncio.to_thread(health.status)
+            down = status["state"] != AVAILABLE
+        except Exception as exc:  # noqa: BLE001 - the probe must keep running
+            logger.warning("could not read the disclosure check state: %s", exc)
+            down = True
+        await asyncio.sleep(_PROBE_WHILE_DOWN_S if down else _PROBE_WHILE_UP_S)

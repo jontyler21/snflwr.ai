@@ -254,20 +254,14 @@ class _SemanticClassifier:
         except Exception:
             return False
 
-    @property
-    def model(self) -> Optional[str]:
-        """The installed safety model that is used, or None."""
-        return self._model
-
-    def warm_up(self) -> bool:
+    def warm_up(self) -> None:
         """Load the model and have it read its fixed instructions. Best-effort.
 
         Otherwise the first child to write waits for both. Never changes the
-        state: a check that fails later reports itself. Returns False when the
-        model should have answered and did not.
+        state: a check that fails later reports itself.
         """
         if not self.available or not self._reuses_instructions():
-            return True
+            return
         try:
             from utils.ollama_client import OllamaClient
 
@@ -282,10 +276,8 @@ class _SemanticClassifier:
                 )
             else:
                 logger.warning("Safety model did not answer while warming up")
-            return bool(ok)
         except Exception as exc:  # noqa: BLE001 - only the first check is slower
             logger.warning("Safety model warm-up failed: %s", exc)
-            return False
 
     async def run_health_probe(self) -> None:
         """Background task: probe Ollama periodically, auto-recover."""

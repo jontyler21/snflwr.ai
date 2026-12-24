@@ -118,6 +118,15 @@ def test_a_healthy_check_says_nothing(health):
     health._recorder.assert_not_called()
 
 
+def test_finding_the_model_does_not_end_an_outage_with_another_cause(health):
+    health.turn_not_checked("p1", "the model's answer could not be read")
+    health.model_present()
+    assert health.status()["state"] == UNAVAILABLE
+    health.model_missing("m:1")
+    health.model_present()
+    assert health.status()["state"] == AVAILABLE
+
+
 def test_a_broken_database_or_mail_server_never_reaches_the_turn():
     h = DisclosureCheckHealth(
         recorder=MagicMock(side_effect=RuntimeError("db")),
@@ -145,9 +154,7 @@ def test_the_incident_row_is_accepted_and_holds_none_of_the_childs_words(monkeyp
 
 
 async def _run_queue(health, generate, **kwargs):
-    q = DisclosureQueue(
-        generate, MagicMock(return_value=False), health=health, **kwargs
-    )
+    q = DisclosureQueue(generate, MagicMock(return_value=False), health=health, **kwargs)
     q.start()
     q.submit(_Job(profile_id="p1", child_text="my secret words"))
     await q._queue.join()
@@ -201,14 +208,6 @@ async def test_a_turn_dropped_from_a_full_queue_is_reported(health):
 # --- the probe finds the gap before a child does ------------------------------
 
 
-async def _answers(_prompt):
-    return '{"kind": "none", "why": "schoolwork"}'
-
-
-async def _fails(_prompt):
-    raise httpx.ConnectError("refused")
-
-
 def _ollama_with(monkeypatch, *names, tutoring=True, engine="ollama"):
     plan = MagicMock(tutoring_enabled=tutoring, engine=engine)
     monkeypatch.setattr("core.serving_plan.get_plan", lambda: plan)
@@ -226,7 +225,7 @@ def _ollama_with(monkeypatch, *names, tutoring=True, engine="ollama"):
 
 async def test_the_probe_reports_a_model_that_was_never_installed(health, monkeypatch):
     _ollama_with(monkeypatch, "snflwr.ai-31b:latest")
-    await probe_model_once(_fails, health)
+    await probe_model_once(health)
     await health.drain()
     assert health.status()["state"] == UNAVAILABLE
     assert DISCLOSURE_MODEL in health.status()["reason"]
@@ -235,61 +234,15 @@ async def test_the_probe_reports_a_model_that_was_never_installed(health, monkey
 
 async def test_the_probe_finds_an_installed_model(health, monkeypatch):
     _ollama_with(monkeypatch, DISCLOSURE_MODEL)
-    await probe_model_once(_fails, health)
+    await probe_model_once(health)
     await health.drain()
     assert health.status()["state"] == AVAILABLE
-
-
-@pytest.mark.parametrize("why", ["HTTP 404, the model is not installed", "HTTP 500"])
-async def test_health_recovers_without_waiting_for_a_child(health, monkeypatch, why):
-    """/health stayed wrong until the next message, whatever had failed."""
-    _ollama_with(monkeypatch, DISCLOSURE_MODEL)
-    health.turn_not_checked("p1", why)
-    await health.drain()
-    await probe_model_once(_answers, health)
-    await health.drain()
-    assert health.status()["state"] == AVAILABLE
-    assert "running again" in health._alerter.call_args.args[0]
-
-
-async def test_an_installed_model_that_does_not_answer_is_still_an_outage(
-    health, monkeypatch
-):
-    _ollama_with(monkeypatch, DISCLOSURE_MODEL)
-    health.turn_not_checked("p1", "HTTP 500")
-    await health.drain()
-    await probe_model_once(_fails, health)
-    await health.drain()
-    assert health.status() | {"since": None} == {
-        "state": UNAVAILABLE,
-        "since": None,
-        "reason": "HTTP 500",
-    }
-    assert health._recorder.call_count == 1  # the trial is no child's message
-
-
-async def test_one_process_tries_for_all_of_them(health, monkeypatch, clock):
-    _ollama_with(monkeypatch, DISCLOSURE_MODEL)
-    asked = []
-
-    async def _still_broken(prompt):
-        asked.append(prompt)
-        raise httpx.ConnectError("refused")
-
-    health.turn_not_checked("p1", "HTTP 500")
-    await health.drain()
-    for _process in range(8):
-        await probe_model_once(_still_broken, health)
-    assert len(asked) == 1
-    clock.now += disclosure_health._PROBE_EVERY_S + 1
-    await probe_model_once(_still_broken, health)
-    assert len(asked) == 2
 
 
 @pytest.mark.parametrize("plan", [{"tutoring": False}, {"engine": "remote"}])
 async def test_the_probe_is_quiet_where_no_model_belongs(health, monkeypatch, plan):
     _ollama_with(monkeypatch, **plan)
-    await probe_model_once(_fails, health)
+    await probe_model_once(health)
     assert health.status()["state"] == UNKNOWN
 
 

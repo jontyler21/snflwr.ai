@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from api.middleware.auth import get_current_session, is_genuine_admin
-from api.routes.ollama_proxy import access, transport, warm_up
+from api.routes.ollama_proxy import access, transport
 from config import system_config
 from core.authentication import AuthSession
 from utils.logger import get_logger
@@ -30,8 +30,6 @@ async def proxy_tags(
     closed: only a genuine admin *session* sees the full list — the internal
     service key (relay) cannot unlock it with a forwarded admin header.
     """
-    # Open WebUI asks for the models whenever somebody opens the chat page.
-    warm_up.chat_opened()
     response = await transport._proxy_to_ollama(request, "/api/tags")
     if is_genuine_admin(session) or response.status_code != 200:
         return response

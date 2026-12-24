@@ -107,11 +107,6 @@ def _arbiter_url() -> str:
     return os.getenv("SNFLWR_GPU_ARBITER_URL", "").strip()
 
 
-def card_is_shared() -> bool:
-    """True when loading the tutor would make another program give up the card."""
-    return bool(_arbiter_url())
-
-
 # The arbiter frees the card by unloading the co-tenant and waiting for the VRAM
 # to come back; measured at 2.5 s on the reference box. The cap is generous
 # because the alternative is not "fast" -- it is a cold CPU load at ~131 s.

@@ -33,19 +33,6 @@ def claim(key: str, ttl_seconds: float) -> bool:
         )
 
 
-def renew(key: str, ttl_seconds: float) -> None:
-    """Hold a claim for another ``ttl_seconds``, for work that is still going.
-
-    A short claim that is renewed ends soon after its process was killed, where a
-    long one would keep everybody else from doing the work.
-    """
-    ttl = max(1, int(ttl_seconds))
-    try:
-        shared_state.widest_store().set(key, "1", ttl, namespace=_NAMESPACE)
-    except Exception as exc:  # noqa: BLE001 - at worst somebody else helps
-        logger.warning("could not renew %s: %s", key, exc)
-
-
 def release(key: str) -> None:
     """Let the next ``claim`` of ``key`` succeed."""
     shared_state.process_state.delete(key, namespace=_NAMESPACE)

@@ -561,12 +561,6 @@ class LoggerManager:
         console_handler.addFilter(pii_sanitizer)
         root_logger.addHandler(console_handler)
 
-        # httpx reports every request at INFO, with its address. The API looks at
-        # what Ollama has loaded several times a minute in each process, which
-        # would bury everything else. Failures are reported by the callers.
-        if self.log_level > logging.DEBUG:
-            logging.getLogger("httpx").setLevel(logging.WARNING)
-
     def _setup_application_logger(self):
         """Setup main application logger with rotation"""
         app_logger = logging.getLogger("snflwr")
