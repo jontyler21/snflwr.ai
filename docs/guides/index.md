@@ -11,6 +11,7 @@ Setup and configuration guides.
 - [Using snflwr.ai from Other Devices at Home](HOME_NETWORK_ACCESS.md)
 - [Admin Setup Guide](ADMIN_SETUP_GUIDE.md)
 - [Admin Bootstrap](ADMIN_BOOTSTRAP.md)
+- [Upgrading to 1.2.0](UPGRADING.md)
 - [Admin Model Restriction Guide](ADMIN_MODEL_RESTRICTION_GUIDE.md)
 - [Secrets Management Guide](SECRETS_MANAGEMENT_GUIDE.md)
 - [Database Guide](DATABASE_GUIDE.md)
