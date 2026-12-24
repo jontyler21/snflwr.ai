@@ -25,7 +25,7 @@ from api.routes.ollama_proxy import (
     profile,
     transport,
 )
-from api.routes.ollama_proxy.support import TurnSupport
+from api.routes.ollama_proxy.support import TurnSupport, check_input
 from config import safety_config, system_config
 from core import pedagogy as _pedagogy_mod
 from core import response_scaffolding as _scaffolding_mod
@@ -49,7 +49,7 @@ from core.pedagogy import sycophancy_check as _sycophancy_check_mod
 from core.pedagogy import trigger as _pedagogy_trigger_mod
 from core.profile_gate import no_profile_block_reason
 from core.proxy_messages import BUSY_MESSAGE as _BUSY_MESSAGE
-from core.proxy_messages import DAILY_LIMIT_MESSAGE
+from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE
 from core.proxy_messages import STARTING_MESSAGE as _STARTING_MESSAGE
 from core.proxy_messages import TIMEOUT_MESSAGE as _TIMEOUT_MESSAGE
 from core.proxy_messages import UNSUPPORTED_MESSAGE as _UNSUPPORTED_MESSAGE
@@ -59,6 +59,7 @@ from safety import disclosure_semantic as _disclosure_semantic_mod
 from safety import escalation_signals as _escalation_signals_mod
 from safety import pipeline as _safety_pipeline_mod
 from safety import speech_act_adjudicator as _adjudicator_mod
+from safety.safety_contact import tutor_may_open
 from utils import observability
 from utils.logger import get_logger, sanitize_log_value
 
@@ -366,7 +367,9 @@ def _extract_forward_headers(request: Request) -> Dict[str, str]:
 
 def _emit_turn_trace(ctx: _StudentTurn) -> None:
     """Finalize timing, log stage latencies, and emit metadata-only trace."""
-    if ctx.withhold_from_parent:
+    if ctx.withhold_from_parent or (
+        ctx.support is not None and ctx.support.report.undecided
+    ):
         # On a home server the parent can read the traces.
         ctx.tracer.data.pop("safety", None)
         ctx.tracer.data.pop("escalation", None)
@@ -587,24 +590,12 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
     Returns a blocking ``Response`` if the turn must be refused; ``None`` when
     safe to forward to the tutor.
     """
-    safety_pipeline = _safety_pipeline_mod.safety_pipeline
-    text = ctx.text
-    try:
-        with ctx.tracer.stage("guard_in"):
-            result = await asyncio.to_thread(
-                safety_pipeline.check_input,
-                text=text,
-                age=ctx.age,
-                profile_id=ctx.profile_id,
-            )
-    except Exception as exc:
-        logger.error("Safety pipeline raised unexpectedly: %s", exc, exc_info=True)
-        ctx.tracer.data["safety"] = {"blocked_layer": "input"}
-        _emit_turn_trace(ctx)
-        return _gate_block(
-            ctx.model,
-            "I'm unable to process that request right now.",
-            stream=ctx.stream,
+    with ctx.tracer.stage("guard_in"):
+        result = await check_input(
+            _safety_pipeline_mod.safety_pipeline,
+            ctx.text,
+            age=ctx.age,
+            profile_id=ctx.profile_id,
         )
 
     # ---- Speech-act adjudicator (DEROGATORY trigger only, default OFF) ------
@@ -753,6 +744,7 @@ def _build_holdback_stream_response(
                 age=ctx.age,
                 profile_id=ctx.profile_id,
                 context=user_question,
+                write_log=False,
             )
 
     def _fallback_for(out_result) -> str:
@@ -1030,6 +1022,7 @@ async def _run_pedagogy_and_sycophancy(
                             age=ctx.age,
                             profile_id=ctx.profile_id,
                             context=ctx.user_question,
+                            write_log=False,
                         )
                     if rewrite_result.is_safe:
                         upstream_json["message"]["content"] = new_text
@@ -1090,6 +1083,7 @@ async def _run_pedagogy_and_sycophancy(
                         age=ctx.age,
                         profile_id=ctx.profile_id,
                         context=ctx.user_question,
+                        write_log=False,
                     )
                 rewrite_safe = bool(syco_res.is_safe)
                 if not rewrite_safe:
@@ -1149,6 +1143,7 @@ async def _finalize_buffered_response(
                     age=ctx.age,
                     profile_id=ctx.profile_id,
                     context=user_question,
+                    write_log=False,
                 )
         except Exception as exc:
             logger.error(
@@ -1167,11 +1162,6 @@ async def _finalize_buffered_response(
                 out_result.modified_content
                 or safety_pipeline.get_safe_response(out_result, user_question)
                 or "I'm not able to share that. Let's try something else!"
-            )
-            logger.info(
-                "Output safety blocked response for profile %s (category=%s)",
-                ctx.profile_id,
-                out_result.category,
             )
             _report_output_block(ctx, out_result, assistant_text)
             return _fixed_reply(ctx, block_msg)
@@ -1291,7 +1281,7 @@ def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
             reply_tokens=(ctx.tracer.data.get("tokens") or {}).get("output"),
             question_filtered=blocked_at == "input",
             reply_filtered=blocked_at in ("input", "output"),
-            counts=blocked_at != "daily_limit",
+            counts=blocked_at not in ("daily_limit", "not_open"),
             asked_at=ctx.asked_at,
         )
     )
@@ -1359,6 +1349,15 @@ async def _daily_limit_reached(ctx: _StudentTurn) -> bool:
         return False
 
 
+async def _why_closed(ctx: _StudentTurn) -> Optional[Tuple[str, str]]:
+    """What stopped the tutor and the words for it, or None when it may answer."""
+    if not tutor_may_open():
+        return "not_open", NOT_OPEN_MESSAGE
+    if await _daily_limit_reached(ctx):
+        return "daily_limit", DAILY_LIMIT_MESSAGE
+    return None
+
+
 @router.post("/chat")
 async def proxy_chat(
     request: Request,
@@ -1406,16 +1405,16 @@ async def proxy_chat(
     if safety_response is not None:
         return _save_with_reply(ctx, safety_response)
 
-    if await _daily_limit_reached(ctx):
+    closed = await _why_closed(ctx)
+    if closed is not None:
         supportive = await _instead_of_tutor(ctx)
         if supportive is not None:
             return _save_with_reply(ctx, _fixed_reply(ctx, supportive))
-        logger.info("Daily time limit reached for profile %s", ctx.profile_id)
-        ctx.tracer.data["safety"] = {"blocked_layer": "daily_limit"}
+        layer, message = closed
+        logger.info("Tutor closed (%s) for profile %s", layer, ctx.profile_id)
+        ctx.tracer.data["safety"] = {"blocked_layer": layer}
         _emit_turn_trace(ctx)
-        return _save_with_reply(
-            ctx, _gate_block(ctx.model, DAILY_LIMIT_MESSAGE, stream=ctx.stream)
-        )
+        return _save_with_reply(ctx, _gate_block(ctx.model, message, stream=ctx.stream))
 
     # Annotate a fresh copy of `messages` with the student's age-range hint and
     # optional deterministic arithmetic check (never mutates `ctx.messages[-1]`
@@ -1450,7 +1449,7 @@ async def proxy_chat(
         forwarded_messages = annotated_messages
         body_changed = True
         ctx.tracer.data["arith_check"] = {"flagged": True}
-        logger.info("arith_check: a shown step is wrong; note added to the turn")
+        logger.info("arith_check: a calculator's note was added to the turn")
 
     if body_changed:
         ctx.body["messages"] = forwarded_messages

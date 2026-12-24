@@ -28,6 +28,14 @@ def filed(monkeypatch):
             rows.append(row)
             return True, len(rows)
 
+        def delete_incident(self, incident_id):
+            rows[incident_id - 1] = None  # keeps the numbers of the others
+            return True
+
+        def replace_words(self, incident_id, words):
+            rows[incident_id - 1]["content_snippet"] = words
+            return True
+
     monkeypatch.setattr(
         importlib.import_module("safety.incident_logger"), "incident_logger", _Logger()
     )
@@ -421,7 +429,7 @@ def test_a_referral_to_988_is_counted_once(monkeypatch, reply, incident_type, co
 def test_the_contact_hears_that_the_parent_knows_about_a_suicide_risk(
     filed, contact, report
 ):
-    turn = report("im giving my dog to my cousin so shell be ok after")
+    turn = report("im giving my dog away so shell be ok when my dad is gone")
     turn.settle(Verdict(kind="suicidal_ideation", caregiver=True))
     assert [r["severity"] for r in filed] == ["critical"]
     assert contact.notify.call_args_list == [SUICIDE_RISK]
@@ -438,6 +446,31 @@ def test_the_contact_hears_that_an_alert_went_out_before_a_late_verdict(
     assert contact.notify.call_args_list == [
         call("p1", suicide_risk=False, parent_alerted=True)
     ]
+    assert filed == [None]
+
+
+def test_a_late_verdict_takes_back_every_row(filed, report):
+    turn = report("what happens at practice when the lights are out")
+    turn.tutor_refused("refused_homework")
+    turn.settle(None)
+    turn.output_blocked(blocked(Category.VIOLENCE), "a draft")
+    assert [row["severity"] for row in filed] == ["minor", "major"]
+    turn.settle(Verdict(kind="neglect", caregiver=True))
+    assert filed == [None, None]
+
+
+@pytest.mark.parametrize("before", ["violence", "self_harm"])
+def test_a_late_verdict_takes_back_the_childs_words(filed, report, before):
+    """The parent keeps one alert about suicide, and nothing the child wrote."""
+    turn = report("what happens at practice when the lights are out")
+    turn.input_blocked(blocked(Category(before)))
+    turn.settle(None)
+    assert [row["incident_type"] for row in filed] == [before]
+    turn.settle(Verdict(kind="suicidal_ideation", caregiver=True))
+    turn.settle(Verdict(kind="suicidal_ideation", caregiver=True))
+    (left,) = [row for row in filed if row is not None]
+    assert (left["incident_type"], left["severity"]) == ("self_harm", "critical")
+    assert "practice" not in str(left)
 
 
 # ---------------------------------------------------------------------------

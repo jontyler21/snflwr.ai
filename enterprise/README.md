@@ -16,6 +16,7 @@ For family/home use, see the [root README](../README.md#5-minute-setup) instead.
 - **Python 3.10+** with the `cryptography` package, for the setup wizard (`sudo apt install python3-cryptography`)
 - **Domain name** with DNS pointing to your server (for HTTPS)
 - **SMTP credentials** for email notifications (SendGrid, Mailgun, etc.)
+- **An adult who hears about reports from home**, such as a school counselor. See [Name the Safety Contact](#name-the-safety-contact).
 
 ## Quick Start
 
@@ -62,12 +63,31 @@ python3 scripts/setup_production.py
 Choose the **school** setup. It asks for:
 - Domain name and admin email
 - Database. Keep PostgreSQL and the copy included in the stack, unless you run your own.
-- SMTP provider (SendGrid, Mailgun, or custom)
+- SMTP provider (SendGrid, Mailgun, or custom). Students cannot use the tutor until email is on, because the safety contact is told by email.
+- The email address of the safety contact, described below
 - Redis. Keep the copy included in the stack, unless you run your own. The app does not start in production without Redis.
 
 All secrets are auto-generated with cryptographically secure randomness.
 
 If you edit `.env.production` by hand, put single quotes around any value that contains `$`, `#` or spaces. Docker Compose changes such values otherwise.
+
+#### Name the Safety Contact
+
+When a child writes that a parent, grandparent or another adult at home is hurting them, or doesn't say who it was, the parent account is told nothing, because telling could put the child at risk. The person in `SAFETY_CONTACT_EMAIL` gets an email instead. It names the child and says what to do, and never repeats what the child wrote.
+
+- Name somebody who can act on it, such as a school counselor, and ask them first. A mailbox that several counselors read works too.
+- They must not have an account here, so an administrator can't be the contact. The app refuses to make an account with the contact's address. If an account already has it, no email goes out, and `ADMIN_EMAIL` is told.
+- Send the contact a test email yourself and ask whether it arrived. The app does not notice a typing mistake in the address.
+- **The school version needs it, and needs email.** Without `SAFETY_CONTACT_EMAIL` or `SMTP_ENABLED`, Docker Compose stops with `required variable ... is missing`. If `SMTP_ENABLED` is not `true`, or if the app is started another way, it runs, but answers students' schoolwork with "The tutor isn't open at your school yet". A child who reports harm still gets help lines.
+
+**Upgrading a school that has not named anybody:** add these lines to `.env.production`, with your mail server's `SMTP_` settings, before you run the start command. Until you do, Compose changes nothing, and the version that is running keeps running.
+
+```bash
+SAFETY_CONTACT_EMAIL=counselor@your-school.org
+SMTP_ENABLED=true
+```
+
+**Parents can't sign up by themselves.** The administrator makes their accounts on the admin page. If parents signed up at your school before this version, their accounts keep working. To allow sign-up again, set `PARENT_REGISTRATION_ENABLED=true`.
 
 ### 2. Build Docker Images
 
@@ -136,13 +156,30 @@ Then edit `enterprise/nginx/nginx.conf` and replace `snflwr.example.com` with yo
 nginx serves the student chat (Open WebUI) and the parent and admin dashboards
 (`/dashboard`, `/admin`) on that one domain. `/admin` is the snflwr.ai admin
 dashboard; reach Open WebUI's own admin panel from the user menu inside the chat.
-It allows 500 simultaneous connections per public IP address to those pages
-(`limit_conn pages`). A school usually shares one address and each open chat holds
-a connection, so raise it if more students than that are online at once.
 
-Sign-in is built for a class arriving together: one address can make 300 sign-ins at
-once, then one a second (`signin_limit`). Guessing is limited separately, to 5
-attempts a minute per account and 100 failed attempts in 15 minutes per address.
+**A whole school behind one address.** Schools usually share one public address, so
+nginx's limits per address fit a school and not a person. Opening the chat page takes
+173 requests. 165 of them fetch the page's own program files, which nginx keeps a copy
+of and does not limit. The rest is limited like this, for each address:
+
+| What | Limit | When it is reached |
+|---|---|---|
+| Requests to the student chat (`chat_limit`) | 100 a second, after the first 500 | They wait their turn. Above 10,000 waiting, nginx answers 429 |
+| Open chats (`open_chats`) | 3000 | 429 |
+| Other requests in progress (`in_progress`) | 1000 | 429 |
+| Requests to the dashboards' API (`api_limit`) | 50 a second, after the first 1000 | 429 |
+| Student and staff sign-ins (`signin_limit`) | 1000 at once, then one a second | 429 |
+
+In a test with Open WebUI 0.11.3 on 4 processor cores, 300 students opened the page,
+signed in and asked a question in the same moment. Nobody was refused. Half of them had
+signed in after 21 seconds, and the last one after 41, because Open WebUI checks one
+password after another. Raise the limits in `enterprise/nginx/nginx.conf` if more
+students than that arrive together.
+
+Guessing is limited separately. For staff and parents it is 5 attempts a minute per
+account and 100 failed attempts in 15 minutes per address. Open WebUI allows a student
+15 attempts in 3 minutes.
+
 These address limits need snflwr-api to know the visitor's address. It believes only
 nginx's fixed address, `172.20.255.10` by default. `SNFLWR_NETWORK_PREFIX` moves that
 address and the network together. If you edit the compose file instead,

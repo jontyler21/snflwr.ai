@@ -15,6 +15,7 @@
 #   6. SETUP STEPS: one step makes an adult the administrator of the chat page and
 #      of the admin page. An imported student is an administrator of neither.
 #   7. CHAT PAGE: it lists the tutor, with nothing run by hand.
+#      It starts a second time on the settings that the first start saved.
 #   8. REPLACED API: nginx finds the new container. The configuration checker
 #      passes.
 #   9. SIGN-IN: the API believes nginx about visitors' addresses, and one address
@@ -55,10 +56,10 @@ trap on_exit EXIT
 step "Setup wizard"
 # One line per question: school, ready, domain, admin email, PostgreSQL, included
 # PostgreSQL, email alerts, custom SMTP server, its host, port, user name,
-# password and sender, the adult told about reports from home, included Redis.
+# password and sender, the adult told about reports from home (twice), included Redis.
 printf '%s\n' 2 y school.example.org admin@example.org 1 y \
     y 3 smtp.example.org 587 mailer "$SMTP_TEST_PASSWORD" alerts@example.org \
-    counselor@example.org y \
+    counselor@example.org counselor@example.org y \
     | python3 scripts/setup_production.py >/dev/null
 [ "$(stat -c %a .env.production)" = 600 ] || fail ".env.production is readable by others"
 
@@ -183,6 +184,13 @@ tutor=$(sed -n 's/^OLLAMA_DEFAULT_MODEL=//p' .env.production)
 models=$(chat_models) || fail "the chat page has no model list"
 [[ " $models " == *" $tutor:latest "* ]] || fail "the chat page does not offer $tutor, only: ${models:-nothing}"
 
+step "The chat page starts again on a database that holds its settings"
+# The first start writes them and later ones read them back, as after an upgrade.
+"${COMPOSE[@]}" up -d --wait --force-recreate --no-deps open-webui >/dev/null 2>&1 \
+    || fail "the chat page does not start a second time"
+models=$(chat_models) || fail "the chat page has no model list after a restart"
+[[ " $models " == *" $tutor:latest "* ]] || fail "the chat page lost the tutor after a restart, and offers only: ${models:-nothing}"
+
 step "nginx follows a replaced API container"
 network=$(docker inspect snflwr-nginx --format '{{range $name, $net := .NetworkSettings.Networks}}{{$name}}{{end}}')
 api_address() {
@@ -206,6 +214,13 @@ docker stop snflwr-smoke-placeholder >/dev/null
 step "Configuration checker"
 docker exec -u snflwr snflwr-api python scripts/validate_env.py --env production \
     || fail "the configuration checker reports a problem"
+
+step "An address with an account here can't be the safety contact"
+check=(python scripts/check_safety_contact.py)
+docker exec -u snflwr snflwr-api "${check[@]}" || fail "the safety contact was refused, or not checked"
+rc=0
+docker exec -i -u snflwr snflwr-api "${check[@]}" - <<<"Admin+x@example.org" || rc=$?
+[ "$rc" = 4 ] || fail "the administrator's own address gave $rc, not 4"
 
 step "A school behind one address can sign in"
 nginx_address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' snflwr-nginx)

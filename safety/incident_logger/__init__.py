@@ -14,7 +14,7 @@ from core.email_crypto import get_email_crypto
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS, DB_INTEGRITY_ERRORS
 from storage.encryption import encryption_manager
-from utils.logger import get_logger, sanitize_log_value
+from utils.logger import get_logger, log_safety_incident, sanitize_log_value
 
 try:
     from cryptography.fernet import InvalidToken
@@ -23,7 +23,7 @@ except ImportError:
 
 logger = get_logger(__name__)
 
-from safety.incident_logger.escalation import _IncidentEscalationMixin
+from safety.incident_logger.escalation import _IncidentEscalationMixin, tell_operator
 from safety.incident_logger.models import (
     SafetyIncident,
     get_email_system,
@@ -96,8 +96,11 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
             if metadata:
                 encrypted_metadata = self.encryption.encrypt_dict(metadata)
 
-            # Insert incident
-            try:
+            timestamp = datetime.now(timezone.utc).isoformat()
+
+            def insert(
+                profile: Optional[str], session: Optional[str], details: Optional[str]
+            ) -> None:
                 self.db.execute_write(
                     """
                 INSERT INTO safety_incidents (
@@ -107,17 +110,28 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
-                        profile_id,
-                        session_id,
+                        profile,
+                        session,
                         incident_type,
                         severity,
                         encrypted_snippet,
-                        datetime.now(timezone.utc).isoformat(),
+                        timestamp,
                         False,
                         False,
-                        encrypted_metadata,
+                        details,
                     ),
                 )
+
+            try:
+                try:
+                    insert(profile_id, session_id, encrypted_metadata)
+                except DB_INTEGRITY_ERRORS:
+                    if session_id is None:
+                        raise
+                    # The session may be gone (a deleted or withheld chat). The parent
+                    # has to be told all the same, so keep the child and drop the chat.
+                    session_id = None
+                    insert(profile_id, None, encrypted_metadata)
             except DB_INTEGRITY_ERRORS:
                 # profile_id isn't a valid child_profiles reference (synthetic /
                 # unknown / deleted). A crisis must never be dropped: record it
@@ -129,51 +143,28 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
                 )
                 unlinked_meta = dict(metadata or {})
                 unlinked_meta["original_profile_id"] = profile_id
-                self.db.execute_write(
-                    """
-                INSERT INTO safety_incidents (
-                    profile_id, session_id, incident_type, severity,
-                    content_snippet, timestamp, parent_notified,
-                    resolved, metadata
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                    (
-                        None,
-                        session_id,
-                        incident_type,
-                        severity,
-                        encrypted_snippet,
-                        datetime.now(timezone.utc).isoformat(),
-                        False,
-                        False,
-                        self.encryption.encrypt_dict(unlinked_meta),
-                    ),
-                )
+                insert(None, None, self.encryption.encrypt_dict(unlinked_meta))
                 # No valid profile -> no parent can be notified. For
                 # major/critical severities the operator alert is the ONLY
-                # escalation path, so send it best-effort here (mirrors the
-                # outer DB_ERRORS handler; swallow all exceptions).
+                # escalation path.
                 if severity in ("major", "critical"):
-                    try:
-                        from core.email_service import email_service
-
-                        email_service.send_operator_alert(
-                            subject=f"Unlinked {severity} incident recorded ({incident_type})",
-                            description=(
-                                f"A {severity} safety incident (type={incident_type}) was "
-                                f"recorded UNLINKED because profile "
-                                f"{sanitize_log_value(profile_id)!r} had no valid child_profiles "
-                                "reference — no parent can be notified. Review immediately."
-                            ),
-                        )
-                    except Exception:
-                        pass  # operator alert is best-effort; never raise from logger
+                    tell_operator(
+                        subject=f"Unlinked {severity} incident recorded ({incident_type})",
+                        description=(
+                            f"A {severity} safety incident (type={incident_type}) was "
+                            f"recorded UNLINKED because profile "
+                            f"{sanitize_log_value(profile_id)!r} had no valid child_profiles "
+                            "reference — no parent can be notified. Review immediately."
+                        ),
+                    )
                 return True, None  # no linked profile -> no incident-id lookup/alert
 
-            # Get incident ID
+            # This row and not the child's latest one, which another process may have
+            # added since. Encrypting the same words twice gives different text.
             result = self.db.execute_query(
-                "SELECT incident_id FROM safety_incidents WHERE profile_id = ? ORDER BY incident_id DESC LIMIT 1",
-                (profile_id,),
+                "SELECT incident_id FROM safety_incidents "
+                "WHERE profile_id = ? AND timestamp = ? AND content_snippet = ?",
+                (profile_id, timestamp, encrypted_snippet),
             )
 
             if result:
@@ -199,27 +190,54 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
 
         except DB_ERRORS as e:
             logger.error(f"Failed to log incident: {e}")
+            log_safety_incident(incident_type, profile_id, content_snippet, severity)
             # Fail-safe: a crisis incident must never be silently dropped. The DB
             # insert can fail for a profile-less session whose synthetic
             # profile_id can't satisfy the FK we keep for COPPA cascade-delete.
             # For major/critical severities, escalate to a human via an operator
-            # alert (the incident is still captured in the safety log file).
+            # alert. The safety log file keeps the type and severity, not the words.
             if severity in ("major", "critical"):
-                try:
-                    from core.email_service import email_service
-
-                    email_service.send_operator_alert(
-                        subject=f"Crisis incident could not be recorded ({incident_type})",
-                        description=(
-                            f"A {severity} safety incident (type={incident_type}) "
-                            f"for profile {sanitize_log_value(profile_id)!r} failed "
-                            f"to persist to the database ({e}). It is captured in "
-                            "the safety incident log file. Review immediately."
-                        ),
-                    )
-                except Exception:
-                    pass  # operator alert is best-effort; never raise from logger
+                tell_operator(
+                    subject=f"Crisis incident could not be recorded ({incident_type})",
+                    description=(
+                        f"A {severity} safety incident (type={incident_type}) "
+                        f"for profile {sanitize_log_value(profile_id)!r} failed "
+                        f"to persist to the database ({e}). It is captured in "
+                        "the safety incident log file. Review immediately."
+                    ),
+                )
             return False, None
+
+    def delete_incident(self, incident_id: int) -> bool:
+        """Remove an incident and its alert. False when the database failed.
+
+        For a report that turned out to be about the parent after it was filed.
+        """
+        try:
+            self.db.execute_write(
+                "DELETE FROM parent_alerts WHERE related_incident_id = ?",
+                (incident_id,),
+            )
+            self.db.execute_write(
+                "DELETE FROM safety_incidents WHERE incident_id = ?", (incident_id,)
+            )
+            return True
+        except DB_ERRORS as e:
+            logger.error("An incident could not be changed (%s)", type(e).__name__)
+            return False
+
+    def replace_words(self, incident_id: int, words: str) -> bool:
+        """Put ``words`` in place of what the child wrote. False when that failed."""
+        try:
+            self.db.execute_write(
+                "UPDATE safety_incidents SET content_snippet = ?, metadata = NULL "
+                "WHERE incident_id = ?",
+                (self.encryption.encrypt_string(words), incident_id),
+            )
+            return True
+        except DB_ERRORS as e:
+            logger.error("An incident could not be changed (%s)", type(e).__name__)
+            return False
 
     def mark_parent_notified(self, incident_id: int) -> bool:
         """

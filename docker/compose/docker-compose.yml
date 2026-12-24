@@ -279,15 +279,18 @@ services:
       # every visitor looks like nginx, so all address-based limits are shared by
       # everyone and consent records store the wrong address.
       - FORWARDED_ALLOW_IPS=${SNFLWR_NETWORK_PREFIX:-172.20}.255.10
+      # The school makes the accounts. Anybody who could sign up would have an account
+      # at the school without being checked.
+      - PARENT_REGISTRATION_ENABLED=${PARENT_REGISTRATION_ENABLED:-false}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - SMTP_ENABLED=${SMTP_ENABLED:-false}
+      - SMTP_ENABLED=${SMTP_ENABLED:?Set it to true in .env.production, with the other SMTP settings. Without email nobody is told when a child reports harm by a parent, and students cannot use the tutor (see enterprise/README.md)}
       - SMTP_HOST=${SMTP_HOST}
       - SMTP_PORT=${SMTP_PORT}
       - SMTP_USERNAME=${SMTP_USERNAME}
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
       - ADMIN_EMAIL=${ADMIN_EMAIL}
-      - SAFETY_CONTACT_EMAIL=${SAFETY_CONTACT_EMAIL:-}
+      - SAFETY_CONTACT_EMAIL=${SAFETY_CONTACT_EMAIL:?Set it in .env.production to the email address of the adult who is told when a child reports harm by a parent, such as a school counselor (see enterprise/README.md)}
       - INTERNAL_API_KEY=${INTERNAL_API_KEY}
       # Homework-integrity enforcement. NONE of these reached this stack until
       # 2026-09-20, and the consequence was not a degraded feature but an absent
@@ -300,6 +303,8 @@ services:
       # 0/27 with every verdict unparseable (fail-open) until the persona
       # override landed. Name a small base model here, not the tutor.
       - GUIDANCE_ENFORCEMENT_ENABLED=${GUIDANCE_ENFORCEMENT_ENABLED:-false}
+      # A calculator checks the sums a child shows, and tells the tutor what is right.
+      - ARITH_CHECK_ENABLED=${ARITH_CHECK_ENABLED:-true}
       - GUIDANCE_GATE_MODEL=${GUIDANCE_GATE_MODEL:-}
       - GUIDANCE_GATE_TIMEOUT_S=${GUIDANCE_GATE_TIMEOUT_S:-6}
       - GUIDANCE_ENFORCER_CONFIRM_MODEL=${GUIDANCE_ENFORCER_CONFIRM_MODEL:-}
@@ -569,14 +574,14 @@ services:
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
       - ENCRYPT_CONVERSATIONS=true
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
-      - SMTP_ENABLED=${SMTP_ENABLED:-false}
+      - SMTP_ENABLED=${SMTP_ENABLED:?Set it to true in .env.production, with the other SMTP settings. Without email nobody is told when a child reports harm by a parent, and students cannot use the tutor (see enterprise/README.md)}
       - SMTP_HOST=${SMTP_HOST}
       - SMTP_PORT=${SMTP_PORT}
       - SMTP_USERNAME=${SMTP_USERNAME}
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
       - ADMIN_EMAIL=${ADMIN_EMAIL}
-      - SAFETY_CONTACT_EMAIL=${SAFETY_CONTACT_EMAIL:-}
+      - SAFETY_CONTACT_EMAIL=${SAFETY_CONTACT_EMAIL:?Set it in .env.production to the email address of the adult who is told when a child reports harm by a parent, such as a school counselor (see enterprise/README.md)}
       # Backups run here, on celery-beat's daily schedule. BACKUP_PATH is fixed to
       # the mounted volume below: any other path is lost with the container.
       - BACKUP_PATH=/app/data/backups

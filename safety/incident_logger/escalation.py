@@ -25,6 +25,24 @@ from safety.incident_logger.models import (
 )
 
 
+def tell_operator(subject: str, description: str) -> None:
+    """Send an operator alert about an incident. Never raises.
+
+    Nothing else tells an adult about these incidents, so an alert that could not be
+    sent is an error of its own.
+    """
+    try:
+        from core.email_service import email_service
+
+        sent, error = email_service.send_operator_alert(
+            subject=subject, description=description
+        )
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        sent, error = False, str(exc)
+    if not sent:
+        logger.critical("Operator alert not sent (%s): %s", subject, error)
+
+
 class _IncidentEscalationMixin:
     """Escalation methods for IncidentLogger (composed in __init__.py)."""
 
@@ -38,25 +56,17 @@ class _IncidentEscalationMixin:
         profile. Ensures a crisis is never silent on the human-escalation side.
         Best-effort: never raises.
         """
-        try:
-            from core.email_service import email_service
-
-            email_service.send_operator_alert(
-                subject=f"Crisis incident with no resolvable parent ({incident_type})",
-                description=(
-                    f"A {severity} safety incident (type={incident_type}, "
-                    f"incident_id={incident_id}) was recorded for profile "
-                    f"{sanitize_log_value(profile_id)!r}, but no child profile / "
-                    "parent could be resolved, so no parent alert could be sent "
-                    "(likely a session with no provisioned child profile). "
-                    "Review immediately."
-                ),
-            )
-        except Exception as exc:  # operator escalation is best-effort
-            logger.error(
-                "Operator escalation for unresolved parent failed (non-fatal): %s",
-                exc,
-            )
+        tell_operator(
+            subject=f"Crisis incident with no resolvable parent ({incident_type})",
+            description=(
+                f"A {severity} safety incident (type={incident_type}, "
+                f"incident_id={incident_id}) was recorded for profile "
+                f"{sanitize_log_value(profile_id)!r}, but no child profile / "
+                "parent could be resolved, so no parent alert could be sent "
+                "(likely a session with no provisioned child profile). "
+                "Review immediately."
+            ),
+        )
 
     def _send_parent_alert(
         self, profile_id: str, incident_id: int, severity: str, incident_type: str
@@ -165,6 +175,15 @@ class _IncidentEscalationMixin:
 
         except DB_ERRORS as e:
             logger.error(f"Failed to send parent alert: {e}")
+            tell_operator(
+                subject=f"A parent may not have been alerted ({incident_type})",
+                description=(
+                    f"A {severity} safety incident (type={incident_type}, "
+                    f"incident_id={incident_id}) was recorded for profile "
+                    f"{sanitize_log_value(profile_id)!r}, but a database error "
+                    f"({e}) stopped the alert to the parent. Review immediately."
+                ),
+            )
 
     def _format_alert_message(
         self,

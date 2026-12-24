@@ -542,4 +542,4 @@ class AgeVerificationManager:
 
         except DB_ERRORS as e:
             logger.error(f"Failed to get consent status: {e}")
-            return {"error": "Failed to retrieve consent status"}
+            raise

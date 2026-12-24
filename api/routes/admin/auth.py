@@ -11,6 +11,7 @@ from api.middleware.auth import require_admin
 from api.middleware.login_throttle import login_rate_limit
 from config import system_config
 from core.authentication import AuthSession, hash_session_token
+from core.contact_address import ADDRESS_NOT_ALLOWED_ADMIN, is_contact_address
 from storage.db_adapters import DB_ERRORS
 from utils.logger import sanitize_log_value
 
@@ -290,6 +291,8 @@ async def sync_admin(
     Note: For first admin account creation, use the bootstrap script:
     python scripts/bootstrap_admin.py
     """
+    if is_contact_address(request.email):
+        raise HTTPException(status_code=400, detail=ADDRESS_NOT_ALLOWED_ADMIN)
     try:
         db = _pkg().DatabaseManager()
         email_crypto = _pkg().get_email_crypto()

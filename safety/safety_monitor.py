@@ -14,6 +14,7 @@ from typing import Dict, List, Optional, Tuple
 
 import core.profile_manager.field_crypto as field_crypto
 from config import safety_config
+from safety.incident_logger.escalation import tell_operator
 from safety.pipeline import safety_pipeline
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
@@ -454,6 +455,15 @@ class SafetyMonitor:
 
         except DB_ERRORS as e:
             logger.error(f"Failed to record incident: {e}")
+            if severity in ("major", "critical"):
+                tell_operator(
+                    subject="Crisis incident could not be recorded",
+                    description=(
+                        f"A {severity} safety incident for profile "
+                        f"{sanitize_log_value(profile.profile_id)!r} failed to persist "
+                        f"to the database ({e}). Review immediately."
+                    ),
+                )
 
     def _create_parent_alert(self, profile: MonitoringProfile, session_id: str):
         """
@@ -531,6 +541,14 @@ class SafetyMonitor:
 
         except DB_ERRORS as e:
             logger.error(f"Failed to create parent alert: {e}")
+            tell_operator(
+                subject="A parent may not have been alerted",
+                description=(
+                    f"A database error ({e}) stopped the alert to the parent of "
+                    f"profile {sanitize_log_value(profile.profile_id)!r}. "
+                    "Review immediately."
+                ),
+            )
 
     def _generate_alert_description(self, profile: MonitoringProfile) -> str:
         """Generate alert description"""
@@ -827,7 +845,8 @@ class SafetyMonitor:
             if isinstance(rows, list) and rows:
                 return self._row_to_alert(rows[0])
         except DB_ERRORS as e:
-            logger.warning(f"Database error looking up alert {target!r}: {e}")
+            logger.error(f"Database error looking up alert {target!r}: {e}")
+            raise
         return None
 
     def get_pending_alerts(self, parent_id: Optional[str] = None) -> List[SafetyAlert]:
@@ -880,7 +899,9 @@ class SafetyMonitor:
                         db_alerts.append(alert)
                         seen_ids.add(str(alert.alert_id))
         except DB_ERRORS as e:
-            logger.debug(f"Could not read persisted parent_alerts (using memory): {e}")
+            # Without them the list would look as if there were no alerts.
+            logger.error(f"Could not read persisted parent_alerts: {e}")
+            raise
 
         return mem_alerts + db_alerts
 
@@ -959,7 +980,7 @@ class SafetyMonitor:
             return True
         except DB_ERRORS as e:
             logger.error(f"Failed to acknowledge DB alert: {e}")
-            return False
+            raise
 
     def get_profile_statistics(self, profile_id: str) -> Dict:
         """Get monitoring statistics for a profile"""

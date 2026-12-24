@@ -1203,8 +1203,8 @@ class TestGetMessagesDBError:
         mock_db.execute_query.side_effect = sqlite3.Error("query failed")
 
         sm = SessionManager(mock_db)
-        result = sm.get_messages("s1")
-        assert result == []
+        with pytest.raises(sqlite3.Error):
+            sm.get_messages("s1")
 
 
 class TestModuleLevelImportFallback:

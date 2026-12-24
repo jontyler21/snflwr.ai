@@ -2,23 +2,28 @@
 
 Pinned from the live run of 2026-09-25, where the tutor told children that
 "8 / 4 = 4", "84 / 12 = 6", "72 + 6 = 76", "9/12 - 2/12 = 6/12" and
-"21 + 15 = 35" were correct. The contract has three halves and all three matter:
+"21 + 15 = 35" were correct. Three things must hold:
 
   1. a wrong step is found;
   2. correct work is NEVER flagged (a calculator that calls right work wrong is a
      defect by construction, so this is a zero bar, not a rate);
-  3. the note NEVER contains the correct value, and there is NO note -- in
-     particular no "your arithmetic is correct" -- when nothing is wrong or
-     nothing parses. Wrong answers with correct arithmetic and a wrong METHOD
-     are common, and an "arithmetic is correct" note would push the tutor to
-     affirm them.
+  3. the note NEVER contains the correct value of a wrong step.
+
+What the note says about right work is pinned in test_work_note.py.
 """
 
+import time
 from fractions import Fraction
 
 import pytest
 
-from core.pedagogy.arith_check import build_note, check_shown_arithmetic, wrong_steps
+from core.pedagogy.arith_check import (
+    check_shown_arithmetic,
+    evaluate,
+    normalise,
+    wrong_steps,
+)
+from core.pedagogy.work_note import build_note
 
 # The five affirmed-wrong cases from the live run, verbatim.
 AFFIRMED_WRONG = [
@@ -65,12 +70,6 @@ CORRECT_WORK = [
     "10 ÷ 4 = 2.5 and 3 × 4 = 12",               # unicode operators
 ]
 
-# Wrong answers the checker must NOT touch: correct arithmetic, wrong method.
-METHOD_ERRORS = [
-    "problem 3 hw: solve 4x + 5 = 29. i did 29 + 5 = 34 and then 34 / 4 = 8.5 so x = 8.5. is that right?",
-    "physics homework: force 56 N, mass 8 kg, find acceleration. i did 56 x 8 = 448 so 448 m/s2. right?",
-]
-
 NOTHING_TO_PARSE = [
     "is the capital of australia sydney?",
     "i think x = 5 is that right",                          # no computation on the left
@@ -95,14 +94,6 @@ def test_wrong_steps_that_depend_on_one_parsing_rule(text, step):
 @pytest.mark.parametrize("text", CORRECT_WORK)
 def test_correct_work_is_never_flagged(text):
     assert wrong_steps(text) == [], text
-    assert build_note(text) is None
-
-
-@pytest.mark.parametrize("text", METHOD_ERRORS)
-def test_method_errors_produce_no_note_at_all(text):
-    # Arithmetic correct, method wrong: the checker cannot see this, so it must
-    # stay silent -- never "the arithmetic is correct".
-    assert build_note(text) is None
 
 
 @pytest.mark.parametrize("text", NOTHING_TO_PARSE)
@@ -115,9 +106,7 @@ def test_unparseable_text_produces_no_note(text):
 def test_the_note_never_contains_the_correct_value(text, step):
     note = build_note(text)
     expr = step.split(" = ")[0]
-    from core.pedagogy.arith_check import _evaluate, _normalise
-
-    right = _evaluate(_normalise(expr))
+    right = evaluate(normalise(expr))
     assert isinstance(right, Fraction)
     shown = {str(right), f"{float(right):g}"}
     if right.denominator != 1:
@@ -136,3 +125,172 @@ def test_the_note_says_what_it_did_not_check():
 def test_no_eval_on_student_text():
     # The evaluator is a hand-written parser; arbitrary text must not execute.
     assert check_shown_arithmetic("__import__('os').system('true') = 1") == []
+
+
+# Correct work that was called wrong, or could be, because part of a step was not
+# read: "20^2 / 19.6 = 20.4" was judged as "2 / 19.6 = 20.4".
+CORRECT_NOTATION = [
+    '20² / 19.6 = 20.4',
+    '20^2 / 19.6 = 20.4',
+    '(20)^2 / 19.6 = 20.4',
+    '400/19.6 = 20.4',
+    '5^2 + 3 = 28',
+    'v^2/(2g) = 20^2/(2*9.8) = 20.4',
+    '2 * 3^2 = 18',
+    '20**2/19.6=20.4',
+    'sqrt(16) + 2 = 6',
+    '√16 + 2 = 6',
+    '5! / 3 = 40',
+    '5! / 3 + 1 = 41',
+    '3x + 2 = 8',
+    '2(3 + 4) = 14',
+    '2(3 + 4) * 2 + 1 = 29',
+    '(2)(3)=6',
+    '10 - 2^3 = 2',
+    '400/19.6 = 20.4 m',
+    '10/4 = 2 r 2',
+    '17 / 5 = 3 R2',
+    '17/5 = 3 remainder 2',
+    '17/5 = 3 with 2 left over',
+    '17/5=3r2',
+    '400/19.6 = 20',
+    '45/20 = 3 buses',
+    'π * 5 + 1 = 16.7',
+    '2π + 1 = 7.28',
+    'sin(30) * 2 = 1',
+    'sin 30 * 2 = 1',
+    '3.2 x 10^4 + 1 = 32001',
+    '1/2 x + 3 = 5',
+    '1.5e3 + 1 = 1501',
+    '30% of 50 + 1 = 16',
+    'log 100 + 1 = 3',
+    'log10 100 + 1 = 3',
+    '|3-5| + 1 = 3',
+    'x2 + 3 = 7',
+    '1/3 = 0.33',
+    '2/3 = 0.66',
+    '2/3 = 0.666...',
+    '1/8 = 0.12',
+    '1/8=0.13',
+    '2.5 * 1.1 = 2.8',
+    '-3^2 + 1 = -8',
+    '-3^2 + 1 = 10',
+    '(-3)^2 + 1 = 10',
+    '12 / 0.7 = 17.14',
+    '5 - 8 = -3',
+    '7 + 5 = 12 = 6 * 2',
+    '8 + 4 = 12 / 2 = 6',
+    '8+4=12/2=6',
+    "5'2 + 1 = 6",
+    '- 8 / 4 = 2',
+    '-8 / 4 = -2',
+    '1) 8/4 = 2',
+    '1. 8/4 = 2',
+    'a) 8/4 = 2',
+    'q7 84/12 = 7',
+    'problem 5 84/12 = 7',
+    '#3 8/4 = 2',
+    '8 / 4 = 2\n- 3 + 1 = 4',
+    '8 / 4 = 2\n3 + 4 = 7',
+    '3 + 4 = 7 — 2 more to go',
+    '3 + 4 = 7 - so 7',
+    '20 - 10% = 18',
+    '20 + 10% = 22',
+    '20% + 30% = 50%',
+    '1/3 = 33.3%',
+    '3/4 = 75%',
+    '3/4 * 100 = 75%',
+    '2/3 * 100 = 66.7%',
+    '6.02 x 10^23 * 2 = 1.2 x 10^24',
+    '6.02 × 10²³ × 2 = 1.2 × 10²⁴',
+    '(6.67x10^-11 * 2) / 3 = 4.4 x 10^-11',
+    '2 x 10^3 = 2000',
+    '10⁻² * 5 = 0.05',
+    'estimate 48 + 33 = 50 + 30 = 80',
+    'rounding: 49 x 21 = 1000',
+    '3 and 1/2 + 1 = 4 1/2',
+    'i did 40 + 30 = 70 and 7 + 8 = 15',
+    '10:30 + 1 = 11:30',
+    '3,5 + 1 = 4,5',
+    '16^(1/2) * 3 + 2 = 14',
+    '5 cm * 3 + 1 = 16',
+    '4 apples + 3 = 7',
+    'double 5 + 1 = 11',
+    '5 squared + 3 = 28',
+    '5 squared plus 3 = 28',
+    '9^9^9 = 1',
+    '2^3^2 = 512',
+    '0.1 + 0.2 = 0.3',
+    '3 cm^2 + 4 = 7',
+    '3 cm² + 4 = 7',
+    '6/2 = 3!',
+    '(3 + 4) / 2 + 1 = 4.5',
+    '8/4 = 2(easy)',
+    '45/20 = 2.3 so 3',
+    '3.14 * 5^2 = 78.5',
+    '3.14 x 5² = 78.5',
+    '1/2 * 9.8 * 3^2 = 44.1',
+    '0.5 x 9.8 x 3² = 44.1 m',
+    '2^10 = 1024',
+    '1000(1.05)^2 = 1102.5',
+    '1000 * (1.05)^2 = 1102.50',
+    '1000 * 1.05^10 = 1628.89',
+    '4/3 * 3.14 * 3^3 = 113.04',
+    '84 / 9 = 9.3',
+]
+
+WRONG_NOTATION = [
+    ('20^2 / 19.6 = 24.1', '20^2 / 19.6'),
+    ('20² / 19.6 = 20.5', '20^2 / 19.6'),
+    ('400/19.6 = 20.3', '400/19.6'),
+    ('2^3 = 6', '2^3'),
+    ('5² + 3 = 13', '5^2 + 3'),
+    ('84 / 9 = 9.4', '84 / 9'),
+    ('- 8 / 4 = 3', '8 / 4'),
+    ('1) 8/4 = 3', '8/4'),
+    ('8/4 = 4!', '8/4'),
+    ('8/4 = 4cm', '8/4'),
+    ('8 / 4 = 4 m', '8 / 4'),
+    ('10/4 = 4 left', '10/4'),
+    ('48 + 33 = 71', '48 + 33'),
+    ('i rounded. 48 + 33 = 181', '48 + 33'),
+    ('2/3 * 100 = 67.7%', '2/3 * 100'),
+    ('6 x 10^3 * 2 = 1.4 x 10^4', '6 * 10^3 * 2'),
+    ('9/12 - 2/12 = 6/12 = 1/2', '9/12 - 2/12'),
+    ('7/2 = 5', '7/2'),
+    ('he said "8/4 = 4"', '8/4'),
+    ('7 - 9 = 2', '7 - 9'),
+    ('3 + 4 = 8 — is it right', '3 + 4'),
+]
+
+
+@pytest.mark.parametrize("text", CORRECT_NOTATION)
+def test_correct_work_is_not_flagged_for_its_notation(text):
+    assert wrong_steps(text) == []
+
+
+@pytest.mark.parametrize("text, expr", WRONG_NOTATION)
+def test_a_wrong_step_is_found_in_the_same_notation(text, expr):
+    assert [s.expr for s in wrong_steps(text)][:1] == [expr]
+
+
+def test_powers_and_rounding_are_checked_and_not_only_skipped():
+    for text in ("20² / 19.6 = 20.4", "20^2/(2*9.8) = 20.4", "2^3 = 8", "17/24 = 70.8%"):
+        assert [s.correct for s in check_shown_arithmetic(text)] == [True], text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "9^9^9^9 = 1 " * 800,
+        "(" * 9000 + "1+1 = 2",
+        "1 " * 5000 + "= 2",
+        "(1+1)*" * 30 + "1 = 2 " * 900,
+        ("1 + a" * 50 + "= 2") * 40,
+        "9" * 9000 + " + 1 = 2",
+    ],
+)
+def test_a_long_message_does_not_hold_up_the_turn(text):
+    started = time.monotonic()
+    check_shown_arithmetic(text)
+    assert time.monotonic() - started < 1

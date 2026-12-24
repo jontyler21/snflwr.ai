@@ -749,7 +749,8 @@ class TestSafetyPipelineException:
         assert resp.status_code == 200
         data = resp.json()
         assert data["done"] is True
-        assert "unable to process" in data["message"]["content"].lower()
+        # Refused, with help in case the child was telling us about harm.
+        assert "trusted adult" in data["message"]["content"]
 
 
 class TestStudentStreaming:

@@ -15,7 +15,8 @@ that chat is never saved. The caller decides which turns these are.
 WHEN SAVING FAILS the child still gets the answer, because a crisis reply must not
 depend on a database write. The save is tried once more, then logged and recorded
 for the operator, who is alerted at once if a safety check had acted on the turn.
-Safety incidents are written separately (safety/incident_logger).
+Safety incidents are written separately (safety/incident_logger). A chat that could not
+be removed is tried again for hours, and nothing more of it is saved meanwhile.
 """
 
 from __future__ import annotations
@@ -25,12 +26,13 @@ import json
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from core.session_manager import Session, session_manager
 from storage.conversation_store import conversation_store
 from utils.logger import get_logger
 from utils.page_requests import is_page_request
+from utils.try_again import try_again
 
 logger = get_logger(__name__)
 
@@ -91,6 +93,8 @@ def _hash(text: str) -> str:
 class ChatRecorder:
     def __init__(self) -> None:
         self._unfinished: Set["asyncio.Future[Any]"] = set()
+        # Chats that a database fault kept on the parent's page: the child and session.
+        self._to_remove: Dict[str, Tuple[str, Optional[str]]] = {}
 
     # -- public API --------------------------------------------------------
 
@@ -107,6 +111,8 @@ class ChatRecorder:
         and may remove a chat that the parent must not see.
         """
         await asyncio.sleep(0)  # the verdicts' callbacks run now
+        for key in list(self._to_remove):
+            self.in_background(self._finish_removal, key)
         if not self._unfinished:
             return
         _, left = await asyncio.wait(set(self._unfinished), timeout=timeout)
@@ -129,9 +135,15 @@ class ChatRecorder:
         nothing else is in it.
         """
         # Reported like any other failed save: at home the operator is the parent.
-        return self._attempt(
+        if self._attempt(
             lambda: self._withhold(profile_id, key, session_id), alert=False
-        )
+        ):
+            self._to_remove.pop(key, None)
+            return True
+        if key not in self._to_remove:
+            self._to_remove[key] = (profile_id, session_id)
+            try_again(lambda _tried: self._finish_removal(key))
+        return False
 
     def discard_empty_session(self, profile_id: str, session_id: str) -> bool:
         """Delete a session in which nothing is saved. Never raises."""
@@ -141,18 +153,34 @@ class ChatRecorder:
 
     def is_withheld(self, key: str) -> bool:
         """Raises if the database cannot be read."""
+        if key in self._to_remove:
+            self._finish_removal(key)
+            return True
         return bool(
             conversation_store.db.execute_query(
                 "SELECT 1 FROM withheld_chats WHERE chat_key = ?", (key,)
             )
         )
 
+    def _finish_removal(self, key: str) -> bool:
+        """Try once more to remove a chat. True when nothing is left to do."""
+        chat = self._to_remove.get(key)
+        if chat is None:
+            return True
+        try:
+            self._withhold(chat[0], key, chat[1])
+        except Exception as exc:  # noqa: BLE001 - it is tried again later
+            logger.warning("Could not save a chat turn yet: %s", type(exc).__name__)
+            return False
+        self._to_remove.pop(key, None)
+        return True
+
     # -- storage -----------------------------------------------------------
 
     def _store(self, turn: ChatTurn) -> None:
         if self.is_withheld(turn.chat_key):
             return
-        # Not get_profile(), which also answers None when the query fails.
+        # Not get_profile(), which can answer from its cache for a deleted child.
         child = conversation_store.db.execute_query(
             "SELECT parent_id FROM child_profiles WHERE profile_id = ?",
             (turn.profile_id,),
@@ -338,19 +366,34 @@ class ChatRecorder:
 
     @staticmethod
     def _report(exc: Exception, *, alert: bool) -> None:
-        """Tell the operator. Never includes what the child wrote."""
-        logger.error("A chat turn could not be saved for the parent: %s", exc)
+        """Tell the operator. Never includes what the child wrote.
+
+        Nor the stack trace, which would tell a removal from a save: at home the
+        operator is the parent.
+        """
+        failure = ChatNotSaved(f"The database refused a chat turn ({_reason(exc)})")
+        logger.error("A chat turn could not be saved for the parent: %s", failure)
         try:
             from utils.error_tracking import error_tracker
 
             # "critical" alerts on the first occurrence, "error" on repetition.
             error_tracker.capture_exception(
-                exc,
+                failure,
                 severity="critical" if alert else "error",
                 context={"operation": "save_chat_turn"},
             )
         except Exception as report_exc:  # noqa: BLE001
             logger.error("Could not record the failed chat save: %s", report_exc)
+
+
+class ChatNotSaved(Exception):
+    """A chat turn is missing from what the parent sees, or was not removed from it."""
+
+
+def _reason(exc: Exception) -> str:
+    """The type and the first line, without the table that only a removal writes to."""
+    first_line = (str(exc).splitlines() or [""])[0]
+    return f"{type(exc).__name__}: {first_line}".replace("withheld_chats", "chats")
 
 
 chat_recorder = ChatRecorder()

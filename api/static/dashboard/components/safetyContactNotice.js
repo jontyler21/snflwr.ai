@@ -1,17 +1,17 @@
 /**
  * safetyContactNotice.js — tells a parent that no adult outside the family would be told.
  *
- * A report about somebody in the family or at home is held back from the parent
- * account. Without that person, no adult hears of it. The words are the same for
+ * A report about a parent, a grandparent or another adult at home is held back from
+ * the parent account. Without that person, no adult hears of it. The words are the same for
  * every family and say nothing about whether a report was made.
  */
 
 import { el } from '../core/dom.js';
 
 export const NO_CONTACT_TEXT =
-  'If a child says that someone in the family or at home is hurting them, snflwr.ai does not tell the parent account, because that could put the child at risk. Nobody else is named, so no adult would be told. This note is about your setup and does not mean that a child reported something.';
+  'If a child says that a parent, grandparent or another adult at home is hurting them, snflwr.ai does not tell the parent account, because that could put the child at risk. Nobody else is named, so no adult would be told. This note is about your setup and does not mean that a child reported something.';
 export const HAS_ACCOUNT_TEXT =
-  'If a child says that someone in the family or at home is hurting them, snflwr.ai does not tell any parent account, because that could put the child at risk. The adult who was named has an account here, so they would not be told either. This note is about your setup and does not mean that a child reported something.';
+  'If a child says that a parent, grandparent or another adult at home is hurting them, snflwr.ai does not tell any parent account, because that could put the child at risk. The adult who was named has an account here, so they would not be told either. This note is about your setup and does not mean that a child reported something.';
 
 /** True only when the server says so, and only where an email could be sent. */
 export function safetyContactMissing(account) {

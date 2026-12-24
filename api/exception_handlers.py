@@ -12,6 +12,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from storage.db_adapters import DB_ERRORS
 from utils.logger import correlation_id_var, get_logger
 
 logger = get_logger(__name__)
@@ -83,6 +84,25 @@ async def generic_exception_handler(request, exc):
     )
 
 
+async def database_error_handler(request: Request, exc: Exception) -> Response:
+    """Answer 503 when a database error reaches no route, as the routes do.
+
+    The access checks run before a route's own handling. They let the error through
+    instead of answering that the child, session or alert does not exist.
+    """
+    logger.error(
+        f"Database error: {request.method} {request.url.path}: "
+        f"{type(exc).__name__}: {exc}"
+    )
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "Service temporarily unavailable",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+
+
 async def inference_busy_handler(request: Request, exc: Exception) -> Response:
     """Render "no capacity right now" in the shape the client asked for.
 
@@ -120,4 +140,6 @@ def register_exception_handlers(app: FastAPI) -> None:
     from api.routes.ollama_proxy.admission import InferenceBusy
 
     app.exception_handler(InferenceBusy)(inference_busy_handler)
+    for error in DB_ERRORS:
+        app.exception_handler(error)(database_error_handler)
     app.exception_handler(Exception)(generic_exception_handler)

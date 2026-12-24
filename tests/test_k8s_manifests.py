@@ -6,6 +6,7 @@ valid Kubernetes objects that do not work with each other or with the app.
 """
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -381,6 +382,52 @@ def test_the_deploy_script_asks_for_every_secret():
     assert set(asked.split()) == set(_template_secrets())
 
 
+@pytest.mark.parametrize(
+    "address, email, missing",
+    [
+        ('""   # EDIT', '"true"', "SAFETY_CONTACT_EMAIL"),
+        ('"the counselor"', '"true"', "SAFETY_CONTACT_EMAIL"),
+        ('"counselor@school.org"   # EDIT', '"false"', "SMTP_ENABLED"),
+        ('"counselor@school.org"   # EDIT', '"true"', None),
+        ("counselor@school.org", '"true"', None),
+    ],
+)
+def test_the_deploy_script_stops_before_it_changes_anything(
+    tmp_path, address, email, missing
+):
+    """A school has to name the adult who hears about reports from home, and needs
+    email to tell that adult anything."""
+    script = tmp_path / "scripts/k8s_deploy.sh"
+    settings = tmp_path / "enterprise/k8s/configmap.yaml"
+    for path in (script, settings):
+        path.parent.mkdir(parents=True)
+        path.write_text((ROOT / path.relative_to(tmp_path)).read_text())
+    settings.write_text(
+        re.sub(
+            r"(?m)^  SAFETY_CONTACT_EMAIL:.*$",
+            f"  SAFETY_CONTACT_EMAIL: {address}",
+            settings.read_text().replace(
+                '  SMTP_ENABLED: "true"', f"  SMTP_ENABLED: {email}"
+            ),
+        )
+    )
+    kubectl = tmp_path / "bin/kubectl"
+    kubectl.parent.mkdir()
+    kubectl.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/asked\nexit 1\n')
+    kubectl.chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(script)],
+        env={**os.environ, "PATH": f"{kubectl.parent}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert (tmp_path / "asked").exists() is (missing is None)
+    assert (missing or "kubectl") in result.stderr
+
+
 # --- Models ------------------------------------------------------------------
 
 
@@ -502,31 +549,40 @@ def test_other_connections_are_not(source, target, port):
 
 
 def _hosts():
-    """Public host -> the service that gets all of its traffic."""
+    """Public host -> {path: the service that gets its traffic}."""
     hosts = {}
     for ingress in (doc for doc in _applied() if doc["kind"] == "Ingress"):
         tls = {host for entry in ingress["spec"]["tls"] for host in entry["hosts"]}
         for rule in ingress["spec"]["rules"]:
-            (path,) = rule["http"]["paths"]
-            assert (path["path"], path["pathType"]) == ("/", "Prefix")
             assert rule["host"] in tls
-            hosts[rule["host"]] = path["backend"]["service"]
+            for path in rule["http"]["paths"]:
+                assert path["pathType"] == "Prefix"
+                services = hosts.setdefault(rule["host"], {})
+                services[path["path"]] = path["backend"]["service"]
     return hosts
 
 
 def test_each_public_host_goes_to_one_service():
-    services = {host: service["name"] for host, service in _hosts().items()}
+    services = {
+        host: {path: service["name"] for path, service in paths.items()}
+        for host, paths in _hosts().items()
+    }
     config = _config()
+    chat = "open-webui-service"
     assert services == {
-        config["BASE_URL"].removeprefix("https://"): "snflwr-api-service",
-        config["OPEN_WEBUI_URL"].removeprefix("https://"): "open-webui-service",
+        config["BASE_URL"].removeprefix("https://"): {"/": "snflwr-api-service"},
+        config["OPEN_WEBUI_URL"].removeprefix("https://"): {
+            "/": chat,
+            "/_app/immutable": chat,
+        },
     }
 
 
 def test_public_hosts_use_ports_that_the_services_have():
-    for service in _hosts().values():
-        ports = _one("Service", service["name"])["spec"]["ports"]
-        assert service["port"]["number"] in [port["port"] for port in ports]
+    for paths in _hosts().values():
+        for service in paths.values():
+            ports = _one("Service", service["name"])["spec"]["ports"]
+            assert service["port"]["number"] in [port["port"] for port in ports]
 
 
 def test_ingress_middlewares_exist():

@@ -28,10 +28,11 @@ from core.coppa_gate import coppa_consent_block_reason
 from core.inference import client as inference_client
 from core.inference.base import EngineOverloaded
 from core.profile_manager import ProfileManager
-from core.proxy_messages import DAILY_LIMIT_MESSAGE
+from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE
 from core.serving_plan import CERTIFIED_BACKBONES, baked_num_ctx_for
 from core.session_manager import SessionError, SessionLimitError, session_manager
 from safety.pipeline import safety_pipeline
+from safety.safety_contact import tutor_may_open
 from safety.safety_monitor import safety_monitor
 from storage.conversation_store import conversation_store
 from storage.db_adapters import DB_ERRORS
@@ -99,8 +100,23 @@ def _get_or_create_conversation_id(session_id: str, profile_id: str) -> str:
     return conv.conversation_id
 
 
-def _supportive_response(reply: str, model: str, session_id: str) -> "ChatResponse":
+async def _hide_while_undecided(support: Any, profile_id: str, session_id: str) -> None:
+    """Drop the session that was started while it is open whom a report is about.
+
+    Nothing is saved in that time, so the parent would see a session with nothing in it.
+    Saving the message later starts another one.
+    """
+    if support.report.undecided:
+        await asyncio.to_thread(
+            chat_recorder.discard_empty_session, profile_id, session_id
+        )
+
+
+async def _supportive_response(
+    support: Any, reply: str, model: str, profile_id: str, session_id: str
+) -> "ChatResponse":
     """A fixed reply to a child who told us about harm. Not saved to the history."""
+    await _hide_while_undecided(support, profile_id, session_id)
     return ChatResponse(
         message=reply,
         blocked=False,
@@ -409,9 +425,12 @@ async def send_chat_message(
 
         # Unified safety pipeline (pattern matching + semantic classification + age gate)
         if not skip_safety:
-            filter_result = await asyncio.to_thread(
-                safety_pipeline.check_input,
-                text=request.message,
+            # Imported here to avoid a module cycle with the proxy.
+            from api.routes.ollama_proxy.support import check_input
+
+            filter_result = await check_input(
+                safety_pipeline,
+                request.message,
                 age=profile.age,
                 profile_id=request.profile_id,
             )
@@ -453,6 +472,7 @@ async def send_chat_message(
                 source="chat_api",
                 session_id=session.session_id,
                 chat_key=chat_keys[0],
+                earlier_chat_key=chat_keys[1],
                 withheld=withheld,
                 on_withhold=_hold_back,
             )
@@ -462,10 +482,16 @@ async def send_chat_message(
                 proxy_chat._make_disclosure_generate({}, request.model),
             )
             reply = await support.before_tutor()
+            await _hide_while_undecided(support, request.profile_id, session.session_id)
             if reply is not None and filter_result.is_safe:
-                return _supportive_response(reply, request.model, session.session_id)
+                return await _supportive_response(
+                    support,
+                    reply,
+                    request.model,
+                    request.profile_id,
+                    session.session_id,
+                )
             if reply is not None:
-                logger.warning(f"Content filtered: {filter_result.reason}")
                 category = support.report.input_category() or filter_result.category
                 return ChatResponse(
                     message=reply,
@@ -483,6 +509,28 @@ async def send_chat_message(
                     session_id=session.session_id,
                 )
 
+        # A school that has not named the adult who hears about reports from home. After
+        # the safety checks, so that a child in trouble is answered all the same.
+        if not skip_safety and not is_admin_test and not tutor_may_open():
+            reply = await support.before_first_words() if support else None
+            if reply is not None:
+                return await _supportive_response(
+                    support,
+                    reply,
+                    request.model,
+                    request.profile_id,
+                    session.session_id,
+                )
+            return ChatResponse(
+                message=NOT_OPEN_MESSAGE,
+                blocked=True,
+                block_reason="tutor_not_open",
+                block_category="not_open",
+                model=request.model,
+                timestamp=datetime.now(timezone.utc).isoformat(),
+                session_id=session.session_id,
+            )
+
         # The parent's daily time limit. After the safety checks, so that a child in
         # trouble is answered whatever the time.
         if not skip_safety and not is_admin_test:
@@ -499,8 +547,12 @@ async def send_chat_message(
             if not allowed and not told_us_of_harm:
                 reply = await support.before_first_words() if support else None
                 if reply is not None:
-                    return _supportive_response(
-                        reply, request.model, session.session_id
+                    return await _supportive_response(
+                        support,
+                        reply,
+                        request.model,
+                        request.profile_id,
+                        session.session_id,
                     )
                 return ChatResponse(
                     message=DAILY_LIMIT_MESSAGE,
@@ -742,7 +794,9 @@ async def send_chat_message(
         if support is not None:
             reply = await support.before_first_words()
             if reply is not None:
-                return _supportive_response(reply, model_name, session.session_id)
+                return await _supportive_response(
+                    support, reply, model_name, request.profile_id, session.session_id
+                )
 
         # Response validation via safety pipeline (skipped for admins)
         if not skip_safety:
@@ -752,11 +806,10 @@ async def send_chat_message(
                 age=profile.age,
                 profile_id=request.profile_id,
                 context=request.message,
+                write_log=False,
             )
 
             if not response_filter.is_safe:
-                logger.error(f"AI generated unsafe content: {response_filter.reason}")
-
                 if support is not None:
                     support.report.output_blocked(response_filter, response_text)
 
@@ -804,17 +857,27 @@ async def send_chat_message(
                 session_id=session.session_id,
                 asked_at=asked_at,
             )
+            student = support is not None  # an administrator's test is logged above
+
+            def _save() -> None:
+                if student:
+                    audit_log("chat", "message", turn.profile_id, auth_session)
+                chat_recorder.save_turn(turn)
+
             if support is None or support.verdict is None or support.verdict.done():
                 if support is None or not support.report.withheld:
-                    await asyncio.to_thread(chat_recorder.save_turn, turn)
+                    await asyncio.to_thread(_save)
             else:
                 turn_support = support
 
                 def _save_unless_withheld(_verdict: Any) -> None:
                     if not turn_support.report.withheld:
-                        chat_recorder.in_background(chat_recorder.save_turn, turn)
+                        chat_recorder.in_background(_save)
 
                 support.verdict.add_done_callback(_save_unless_withheld)
+                await _hide_while_undecided(
+                    support, request.profile_id, session.session_id
+                )
 
         # Note: assistant responses are already vetted by
         # safety_pipeline.check_output() above and reported through
@@ -822,11 +885,6 @@ async def send_chat_message(
         # safety_monitor.monitor_message() here would pass the assistant's own
         # safe reply (including 988 helpline suffixes) through check_input()
         # with a hardcoded age=12 and create spurious duplicate alerts.
-
-        # Audit log — admin requests are already logged above with 'chat_admin' scope;
-        # only log the generic 'chat' event for non-admin (student) requests.
-        if support is not None and not support.report.withheld:
-            audit_log("chat", "message", request.profile_id, auth_session)
 
         # Return successful response
         return ChatResponse(

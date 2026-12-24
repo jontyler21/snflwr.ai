@@ -102,7 +102,7 @@ class _IncidentQueryMixin:
 
         except DB_ERRORS as e:
             logger.error(f"Failed to get incident: {e}")
-            return None
+            raise
 
     def get_profile_incidents(
         self,
@@ -204,7 +204,7 @@ class _IncidentQueryMixin:
 
         except DB_ERRORS as e:
             logger.error(f"Failed to get profile incidents: {e}")
-            return []
+            raise
 
     def get_unresolved_incidents(self, profile_id: str) -> List[SafetyIncident]:
         """Return unresolved incidents for a profile."""
@@ -354,7 +354,7 @@ class _IncidentQueryMixin:
 
         except DB_ERRORS as e:
             logger.error(f"Failed to get incidents by severity: {e}")
-            return []
+            raise
 
     def get_incident_statistics(
         self, profile_id: Optional[str] = None, days: int = 30
@@ -459,7 +459,7 @@ class _IncidentQueryMixin:
 
         except DB_ERRORS as e:
             logger.error(f"Failed to get incident statistics: {e}")
-            return {}
+            raise
 
     def generate_parent_report(
         self, parent_id: str, profile_id: Optional[str] = None, days: int = 7
@@ -578,4 +578,4 @@ class _IncidentQueryMixin:
 
         except DB_ERRORS as e:
             logger.error(f"Failed to generate parent report: {e}")
-            return {}
+            raise

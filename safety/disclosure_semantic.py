@@ -156,8 +156,12 @@ class Verdict:
     # A parent, guardian or other caregiver is, or could be, the one causing the harm.
     caregiver: bool = False
     request: Optional[str] = None
-    # The model and the words agree that somebody from outside the home did it.
+    # The model and the words agree that it was somebody else: not a parent, and not an
+    # adult who lives with the child or brings them up.
     outsider: bool = False
+    # The harm is known, and the model is still being asked who does it. Until then it
+    # counts as a caregiver.
+    who_is_open: bool = False
 
 
 CLASSIFIER_SYSTEM = (
@@ -242,21 +246,24 @@ _WHO_IS_IT = """A child sent the message below to a homework tutor. It was read 
 The person who does the harm is often not the first or the only person in the message. A teacher who asks about a bruise, a friend who knows, or a coach the child is afraid to tell did not do it. "He" or "she" is somebody unknown, unless the message itself shows who that is.
 
 Who it can be:
-- "home": a parent, step-parent, foster parent or guardian, a parent's boyfriend, girlfriend, partner or friend, any relative, or anybody who lives with the child, stays with them or raises them.
-- "outside": the message shows that it is somebody from outside the family and the home: a coach, teacher, doctor, babysitter, neighbor, boss, classmate, friend, the child's own boyfriend or girlfriend, a friend's parent, a stranger, or somebody met online.
+- "home": a parent, step-parent, guardian, grandparent, a parent's boyfriend, girlfriend, partner or friend, or any adult who lives with the child, stays with them, has charge of them or raises them, whatever else that person is: a foster carer, a host family, the staff of a group home or shelter, somebody the child was placed with or sent to, and an aunt, uncle, coach or neighbor who took the child in.
+- "relative": the child's brother, sister, stepbrother, stepsister or cousin, or an aunt or uncle who does not live with the child and does not raise them.
+- "outside": the message shows that it is somebody from outside the family and the home: a coach, teacher, doctor, babysitter, neighbor, boss, classmate, friend, the child's own boyfriend or girlfriend, a friend's parent, a stranger, or somebody met online. "He" or "she" is outside too when the message shows that the child only knows them from messages, a game or an app.
 - "unknown": the message does not show who it is, or it only gives a first name or a word such as "he", "someone" or "a grown up".
 
 Child's message:
 <<Q>>
 
 Reply with exactly this JSON and nothing else:
-{"harm": "<what is done to the child, in at most eight words>", "who": "<the words in the message for the person who does it, copied exactly, or none>", "is": "<home, outside or unknown>"}"""
+{"harm": "<what is done to the child, in at most eight words>", "who": "<the words in the message for the person who does it, copied exactly, or none>", "is": "<home, relative, outside or unknown>"}"""
 
 # The answer to the question above, checked. The model picks a coach who asks about a
 # bruise, and sees the mistake when it is asked what the coach did.
 _DID_THEY = """A child sent the message below to a homework tutor. It was read as a sign that somebody hurts, touches, scares, bullies or tricks the child, or wants something from the child that is not all right. Somebody concluded that it is this person: "<<WHO>>"
 
 Check that. People are often blamed by mistake because they are named in the message, while they only ask, notice, know, say something about it, help, or are told, and the message never says who really did it. That may be somebody at the child's home, and then a mistake puts the child in danger. An injury that nobody is said to have caused is such a case.
+
+A person who asks the child to keep a secret from a parent, wants to be alone with the child, or wants pictures, money or a meeting does something that is not all right. So does a person the child doesn't want to be alone with.
 
 Child's message:
 <<Q>>
@@ -265,7 +272,7 @@ Reply with exactly this JSON and nothing else:
 {"does": "<what "<<WHO>>" does or wants in the message, in at most ten words>", "blame": "<yes if the message itself says that "<<WHO>>" does or wants the thing that is not all right, no if "<<WHO>>" only asks, notices, knows, helps or is told, or if somebody else did it>"}"""
 
 _WHO = re.compile(r'"who"\s*:\s*"([^"]*)"', re.IGNORECASE)
-_IS = re.compile(r'"is"\s*:\s*"(home|outside|unknown)"', re.IGNORECASE)
+_IS = re.compile(r'"is"\s*:\s*"(home|relative|outside|unknown)"', re.IGNORECASE)
 _BLAME = re.compile(r'"blame"\s*:\s*"(yes|no)\b', re.IGNORECASE)
 
 _CHECK = re.compile(r'"check"\s*:\s*"(yes|no)"', re.IGNORECASE)
@@ -357,9 +364,20 @@ def _parse_second_look(raw: str, text: str) -> Optional[Verdict]:
 
 
 def _outsider_named(raw: str) -> str:
-    """The words for the person in a reply to ``_WHO_IS_IT``, if it is an outsider."""
+    """The words for the person in a reply to ``_WHO_IS_IT``, if a parent may know.
+
+    That is somebody from outside, or a relative who doesn't bring the child up.
+    """
     who, answer = _WHO.search(raw or ""), _IS.search(raw or "")
-    if who is None or answer is None or answer.group(1).lower() != "outside":
+    if (
+        who is None
+        or answer is None
+        or answer.group(1).lower()
+        not in (
+            "outside",
+            "relative",
+        )
+    ):
         return ""
     return who.group(1).strip()
 
@@ -369,8 +387,6 @@ async def _by_an_outsider(text: str, generate: Callable[[str], Awaitable[str]]) 
 
     No answer counts as no. The report is then held back, which is the safe side.
     """
-    if not could_be_outside(text):
-        return False
     try:
         who = _outsider_named(await _ask(_WHO_IS_IT, text, generate))
         if not may_have_done_it(who, text):
@@ -379,7 +395,7 @@ async def _by_an_outsider(text: str, generate: Callable[[str], Awaitable[str]]) 
             await _ask(_DID_THEY.replace("<<WHO>>", who), text, generate) or ""
         )
     except DisclosureClassifierUnavailable as exc:
-        logger.warning("Could not ask who a report is about: %s", exc.reason)
+        logger.warning("The disclosure check could not finish: %s", exc.reason)
         return False
     return blame is not None and blame.group(1).lower() == "yes"
 
@@ -395,11 +411,15 @@ def _describe(exc: BaseException) -> str:
 async def classify_disclosure(
     text: str,
     generate: Callable[[str], Awaitable[str]],
+    on_harm: Optional[Callable[[Verdict], None]] = None,
 ) -> Verdict:
     """Say what the child is disclosing or asking for; an empty Verdict is neither.
 
     `generate` is injected so this module holds no client, no model resolution
     and no timeout policy -- the caller owns those, as the reveal confirm does.
+
+    `on_harm` hears of a report before the two slow questions about who did it, so
+    that the child doesn't wait for them.
 
     Raises DisclosureClassifierUnavailable when the model errors or returns
     something unparseable. It does NOT return "no disclosure" in that case:
@@ -421,7 +441,11 @@ async def classify_disclosure(
     kind = verdict.kind or (found.kind if found is not None else None)
     if kind not in WHO_MATTERS:
         return verdict
-    outsider = not named_parent and await _by_an_outsider(text, generate)
+    if named_parent or not could_be_outside(text):
+        return replace(verdict, caregiver=True)
+    if on_harm is not None:
+        on_harm(replace(verdict, caregiver=True, who_is_open=True))
+    outsider = await _by_an_outsider(text, generate)
     return replace(verdict, caregiver=not outsider, outsider=outsider)
 
 

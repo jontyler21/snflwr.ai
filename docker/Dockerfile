@@ -131,6 +131,9 @@ COPY --chown=snflwr:snflwr scripts/home_gateway_ca.py ./scripts/home_gateway_ca.
 # dependencies and its private database, so they run inside this container.
 COPY --chown=snflwr:snflwr scripts/bootstrap_admin.py ./scripts/bootstrap_admin.py
 COPY --chown=snflwr:snflwr scripts/validate_env.py ./scripts/validate_env.py
+# Asked by home setup and `deploy.sh --status` whether the adult who hears about reports
+# from home has an account here. Only the API can read the accounts.
+COPY --chown=snflwr:snflwr scripts/check_safety_contact.py ./scripts/check_safety_contact.py
 # Asked by enterprise/build.sh which tutor to build.
 COPY --chown=snflwr:snflwr scripts/certified_tutor.py ./scripts/certified_tutor.py
 

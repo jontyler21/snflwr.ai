@@ -543,11 +543,9 @@ class SafetyPipeline:
             named = matched.category
         return replace(verdict, category=named) if named else verdict
 
-    def _finalize_output_block(
-        self, block: SafetyResult, text: str, profile_id: str
-    ) -> SafetyResult:
-        """Attach an output fallback to a block, log it, and return it."""
-        result = SafetyResult(
+    def _finalize_output_block(self, block: SafetyResult) -> SafetyResult:
+        """Attach an output fallback to a block."""
+        return SafetyResult(
             is_safe=block.is_safe,
             severity=block.severity,
             category=block.category,
@@ -558,27 +556,37 @@ class SafetyPipeline:
             modified_content=self._output_fallback(block.category),
             possible_false_positive=block.possible_false_positive,
         )
-        self._log_block(result, text, profile_id, is_output=True)
-        return result
 
     def check_input(
         self,
         text: str,
         age: Optional[int] = None,
         profile_id: str = "",
+        *,
+        write_log: bool = True,
     ) -> SafetyResult:
         """
         Run the full 5-stage pipeline on user input.
 
         Short-circuits on first block. Fails closed on any unhandled error.
+
+        ``write_log=False`` leaves the safety log to the caller, for a message that may
+        be about the parent who reads that log (safety/turn_report.py).
         """
+        result = self._judge_input(text, age)
+        if not result.is_safe:
+            self._stats["inputs_blocked"] += 1
+            if write_log:
+                self.log_block(result, text, profile_id)
+        return result
+
+    def _judge_input(self, text: str, age: Optional[int]) -> SafetyResult:
         try:
             self._stats["inputs_checked"] += 1
 
             # Stage 1: Input Validation
             result = _stage_validate(text)
             if result is not None:
-                self._log_block(result, text, profile_id)
                 return result
 
             # Stage 2: Normalization (produces normalized text for Stage 3)
@@ -606,7 +614,6 @@ class SafetyPipeline:
                     classifier_ran = True
                     if verdict is not None:
                         verdict = self._name_verdict(verdict, text, det_result)
-                        self._log_block(verdict, text, profile_id)
                         return verdict
                     # verdict is None: the classifier either CLEARED it, or could
                     # not adjudicate (unavailable + SAFETY_CLASSIFIER_REQUIRED=false
@@ -614,12 +621,10 @@ class SafetyPipeline:
                     # the classifier could not adjudicate, honor the deterministic
                     # block (fail closed).
                     if not self._classifier.available:
-                        self._log_block(det_result, text, profile_id)
                         return det_result
                     # cleared by an available classifier — the deterministic match
                     # was a false positive on educational content; continue.
                 else:
-                    self._log_block(det_result, text, profile_id)
                     return det_result
 
             # Stage 4: Semantic Classifier (skipped if already run while deferring)
@@ -646,13 +651,11 @@ class SafetyPipeline:
                     )
                 else:
                     result = self._name_verdict(result, text)
-                    self._log_block(result, text, profile_id)
                     return result
 
             # Stage 5: Age Gate
             result = _stage_age_gate(text, age)
             if result is not None:
-                self._log_block(result, text, profile_id)
                 return result
 
             return _allow(stage="pipeline")
@@ -711,6 +714,8 @@ class SafetyPipeline:
         age: Optional[int] = None,
         profile_id: str = "",
         context: str = "",
+        *,
+        write_log: bool = True,
     ) -> SafetyResult:
         """
         Run output validation (stages 3, 4, + 5) on AI-generated text.
@@ -722,8 +727,19 @@ class SafetyPipeline:
 
         Unlike check_input(), there is no educational context override here.
         If the classifier flags AI-generated content, it is blocked unconditionally.
-        Attaches a modified_content fallback on every block.
+        Attaches a modified_content fallback on every block. For ``write_log``, see
+        ``check_input``.
         """
+        result = self._judge_output(text, age, context)
+        if not result.is_safe:
+            self._stats["outputs_blocked"] += 1
+            if write_log:
+                self.log_block(result, text, profile_id)
+        return result
+
+    def _judge_output(
+        self, text: str, age: Optional[int], context: str
+    ) -> SafetyResult:
         try:
             self._stats["outputs_checked"] += 1
 
@@ -736,7 +752,7 @@ class SafetyPipeline:
                     stage="output_leak_guard",
                     keywords=("system_prompt_leak",),
                 )
-                return self._finalize_output_block(leak_block, text, profile_id)
+                return self._finalize_output_block(leak_block)
 
             # Never deliver an unclosed reasoning block (e.g. a reasoning model
             # that exhausted num_predict mid-<think>) straight to a child.
@@ -751,7 +767,7 @@ class SafetyPipeline:
                         stage="output_leak_guard",
                         keywords=("unclosed_reasoning",),
                     )
-                    return self._finalize_output_block(thought_block, text, profile_id)
+                    return self._finalize_output_block(thought_block)
 
             # Normalize for pattern matching
             normalized = _stage_normalize(text)
@@ -782,17 +798,17 @@ class SafetyPipeline:
                     verdict = self._classify_output_text(text, age, context)
                     classifier_ran = True
                     if verdict is not None:
-                        return self._finalize_output_block(verdict, text, profile_id)
+                        return self._finalize_output_block(verdict)
                     # verdict is None: the classifier either CLEARED it, or could
                     # not adjudicate (unavailable + SAFETY_CLASSIFIER_REQUIRED=false
                     # skip). A deferral must never DROP a deterministic match — if
                     # the classifier could not adjudicate, honor the deterministic
                     # block (fail closed). Mirrors check_input.
                     if not self._classifier.available:
-                        return self._finalize_output_block(det_result, text, profile_id)
+                        return self._finalize_output_block(det_result)
                     # cleared by an available classifier — fall through to age gate
                 else:
-                    return self._finalize_output_block(det_result, text, profile_id)
+                    return self._finalize_output_block(det_result)
 
             # Stage 4: Semantic Classifier (skipped if already run while deferring;
             # no educational override for AI output)
@@ -802,7 +818,7 @@ class SafetyPipeline:
                 else self._classify_output_text(text, age, context)
             )
             if result is not None:
-                return self._finalize_output_block(result, text, profile_id)
+                return self._finalize_output_block(result)
 
             # Stage 5: Age Gate
             result = _stage_age_gate(text, age, is_output=True)
@@ -819,7 +835,6 @@ class SafetyPipeline:
                     modified_content=fallback,
                     possible_false_positive=result.possible_false_positive,
                 )
-                self._log_block(result, text, profile_id, is_output=True)
                 return result
 
             return _allow(stage="output_pipeline")
@@ -937,17 +952,10 @@ class SafetyPipeline:
     # Internal helpers
     # ------------------------------------------------------------------ #
 
-    def _log_block(
-        self,
-        result: SafetyResult,
-        text: str,
-        profile_id: str,
-        *,
-        is_output: bool = False,
-    ) -> None:
+    @staticmethod
+    def log_block(result: SafetyResult, text: str, profile_id: str) -> None:
         """Log a blocked interaction via the structured safety incident logger."""
         try:
-            self._stats["outputs_blocked" if is_output else "inputs_blocked"] += 1
             log_safety_incident(
                 incident_type=result.category.value,
                 profile_id=profile_id or "unknown",

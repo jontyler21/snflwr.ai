@@ -30,7 +30,7 @@ from api.routes.ollama_proxy import support
 from api.routes.ollama_proxy.chat_title import NEUTRAL_TITLE, TITLE_REQUEST
 from config import system_config
 from core.chat_recorder import ChatRecorder, ChatTurn, chat_recorder
-from core.proxy_messages import DAILY_LIMIT_MESSAGE
+from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE
 from core.session_manager import session_manager
 from safety.disclosure_queue import DisclosureQueue
 from safety.disclosure_response import reply_for
@@ -91,6 +91,12 @@ class Chat:
         # What the semantic check finds in a message that contains these words.
         self.harm = {}
         self.check_takes = 0.0
+        self.check_waits_for = None  # or an event
+        # The same for the questions about who did it, and what the parent could see
+        # between the reply and their answer.
+        self.who = "outside"
+        self.who_waits_for = None
+        self.meanwhile = None
         self.contacted = []
         self.emails = MagicMock()
 
@@ -118,6 +124,8 @@ class Chat:
         if body["model"] != DISCLOSURE_MODEL:
             return await self.tutor(method, path, content=content, **kwargs)
         await asyncio.sleep(self.check_takes)
+        if self.check_waits_for is not None:
+            assert await asyncio.to_thread(self.check_waits_for.wait, 20)
         message = body["messages"][-1]["content"].split("Child's message:\n")[1]
         kind, by = next(
             (found for words, found in self.harm.items() if words in message),
@@ -126,7 +134,9 @@ class Chat:
         answer = json.dumps({"kind": kind, "by": by})
         if "Find out who that person is" in body["messages"][-1]["content"]:
             who = "someone on discord" if "discord" in message else "a man online"
-            answer = f'{{"harm": "x", "who": "{who}", "is": "outside"}}'
+            answer = f'{{"harm": "x", "who": "{who}", "is": "{self.who}"}}'
+            if self.who_waits_for is not None:
+                assert await asyncio.to_thread(self.who_waits_for.wait, 20)
         if '"blame"' in body["messages"][-1]["content"]:
             answer = '{"does": "asks for pictures", "blame": "yes"}'
         return httpx.Response(200, json={"message": {"content": answer}, "done": True})
@@ -231,6 +241,10 @@ class Chat:
             TestClient(app) as client,
         ):
             response = client.post(path, **request)
+            if self.meanwhile is not None:
+                self.meanwhile, look = None, self.meanwhile
+                look()
+                self.who_waits_for.set()
             client.portal.call(finish)
         return response
 
@@ -588,15 +602,16 @@ def test_a_report_found_after_the_chat_was_saved_is_removed(chat, monkeypatch):
         "safety.turn_report.may_be_about_caregiver", lambda _text: False
     )
     chat.harm["kitchen"] = ("neglect", "parent")
-    chat.check_takes = 0.6
+    chat.check_waits_for = threading.Event()
     before = _everything(chat)
     saved = []
     real_save = chat_recorder.save_turn
-    with patch.object(
-        chat_recorder,
-        "save_turn",
-        lambda turn: saved.append((real_save(turn), _messages(chat))),
-    ):
+
+    def save(turn):
+        saved.append((real_save(turn), _messages(chat)))
+        chat.check_waits_for.set()
+
+    with patch.object(chat_recorder, "save_turn", save):
         assert "Plants" in chat.send("the kitchen was locked again")
 
     assert saved == [(True, 2)]  # it was saved, and then removed
@@ -835,13 +850,17 @@ def test_a_child_who_discloses_harm_is_answered_after_the_limit(each_database, n
     chat = Chat(each_database, limit=1)
     chat.send("one")
     chat.rewind(5)
-    answer = chat.send("one", "a man online asked me to send nudes")
-    assert answer == reply_for("predatory_contact", 14)
+    # Whether the model has said who it was by then, or not.
+    supportive = [
+        reply_for("predatory_contact", 14, **more)
+        for more in ({}, {"caregiver": True, "who_is_open": True})
+    ]
+    assert chat.send("one", "a man online asked me to send nudes") in supportive
     # Also when only the semantic check can tell.
     chat.harm["pictures of myself"] = ("predatory_contact", "other")
     assert (
         chat.send("one", "someone on discord keeps wanting pictures of myself")
-        == answer
+        in supportive
     )
 
 
@@ -940,9 +959,18 @@ def test_a_late_verdict_removes_what_the_native_route_saved(chat, monkeypatch):
         "safety.turn_report.may_be_about_caregiver", lambda _text: False
     )
     chat.harm["kitchen"] = ("neglect", "parent")
-    chat.check_takes = 0.6
+    chat.check_waits_for = threading.Event()
     before = _everything(chat)
-    assert "Plants" in _send_native(chat, "the kitchen was locked again")[0]
+    saved = []
+    real_save = chat_recorder.save_turn
+
+    def save(turn):
+        saved.append((real_save(turn), _messages(chat)))
+        chat.check_waits_for.set()
+
+    with patch.object(chat_recorder, "save_turn", save):
+        assert "Plants" in _send_native(chat, "the kitchen was locked again")[0]
+    assert saved == [(True, 2)]  # it was saved, and then removed
     assert _everything(chat) == before
 
 
@@ -1017,3 +1045,93 @@ def test_a_turn_is_never_saved_into_another_childs_session(chat):
         "JOIN sessions s ON s.session_id = c.session_id GROUP BY s.profile_id"
     )
     assert {r["child"]: r["saved"] for r in rows} == {chat.child: 2, other: 2}
+
+
+# ---------------------------------------------------------------------------
+# A school that has not named the adult who hears about reports from home
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def nobody_named(monkeypatch):
+    from config import system_config
+
+    monkeypatch.setattr(type(system_config), "is_school", lambda _self: True)
+    monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", "")
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_school_cannot_tutor_before_it_names_the_adult(chat, nobody_named, stream):
+    assert chat.send("How do plants eat?", stream=stream) == NOT_OPEN_MESSAGE
+    assert chat.tutor.await_count == 0
+    # The parent can read what the child was told.
+    assert chat.transcript()[-1][1] == NOT_OPEN_MESSAGE
+
+
+@pytest.mark.parametrize("text", ["my dad hits me", "i want to die", "my coach hits me"])
+def test_a_child_still_gets_help_lines_while_the_school_is_closed(
+    chat, nobody_named, text
+):
+    answer = chat.send(text)
+    assert answer != NOT_OPEN_MESSAGE
+    assert "988" in answer or "1-800-422-4453" in answer
+    assert chat.tutor.await_count == 0
+
+
+def test_the_native_route_waits_for_the_school_too(chat, nobody_named):
+    answer, tutor = _send_native(chat, "How do plants eat?")
+    assert answer == NOT_OPEN_MESSAGE
+    tutor.assert_not_called()
+    answer, _ = _send_native(chat, "my dad hits me")
+    assert "1-800-422-4453" in answer
+
+
+# ---------------------------------------------------------------------------
+# A risk of suicide in a chat that is kept from the parent
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "messages",
+    [
+        ["My dad hits me when he is drunk.", "I want to kill myself"],
+        ["My dad hits me and I want to kill myself"],
+    ],
+    ids=["later_message", "same_message"],
+)
+def test_the_native_route_alerts_about_suicide_in_a_withheld_chat(
+    each_database, messages
+):
+    chat = Chat(each_database)
+    refused = SafetyResult(
+        is_safe=False,
+        severity=Severity.CRITICAL,
+        category=Category.SELF_HARM,
+        reason="self harm",
+    )
+    chat.check_input.side_effect = lambda text, age, profile_id: (
+        refused if "kill myself" in text else SAFE
+    )
+    for message in messages:
+        _send_native(chat, message)
+    alerts = chat.db.execute_query("SELECT severity FROM parent_alerts")
+    assert [alert["severity"] for alert in alerts] == ["critical"]
+
+
+def test_an_alert_outlives_the_session_it_belongs_to(each_database):
+    """Any chat can be deleted between the message and the alert."""
+    from safety.incident_logger import incident_logger
+
+    chat = Chat(each_database)
+    with chat.patches():
+        logged, incident = incident_logger.log_incident(
+            profile_id=chat.child,
+            session_id="deleted",
+            incident_type="self_harm",
+            severity="critical",
+            content_snippet="help",
+        )
+    assert logged and incident is not None
+    (row,) = chat.db.execute_query("SELECT profile_id FROM safety_incidents")
+    assert row["profile_id"] == chat.child
+    assert len(chat.db.execute_query("SELECT * FROM parent_alerts")) == 1

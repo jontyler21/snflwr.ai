@@ -104,6 +104,7 @@ class _Ready:
 
     def submit(self, job: Any) -> bool:
         job.on_verdict(self._verdict)
+        job.first_look.set_result(self._verdict)
         job.verdict.set_result(self._verdict)
         return True
 

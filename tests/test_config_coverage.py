@@ -82,7 +82,7 @@ class TestGetJWTSecret:
                 _SystemConfig._get_jwt_secret()
 
     def test_short_jwt_from_env_raises(self):
-        """JWT secret shorter than MIN_JWT_SECRET_LENGTH raises RuntimeError."""
+        """JWT secret shorter than MIN_JWT_KEY_LENGTH raises RuntimeError."""
         with patch.dict(os.environ, {"JWT_SECRET_KEY": "short"}):
             with pytest.raises(RuntimeError, match="CRITICAL SECURITY ERROR"):
                 _SystemConfig._get_jwt_secret()

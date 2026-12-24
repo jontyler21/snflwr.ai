@@ -6,10 +6,11 @@ without this nobody would hear about it. The family names the adult at setup, wi
 because a report can be about one.
 
 That adult must not have an account here. A dashboard parent who is named would be told
-that a report exists, which is what holding it back prevents. A parent can sign up, or
-change their address, after setup, so the address is checked again for each email. A
-refused email leaves no trace: startup, the dashboard and ``deploy.sh --status`` warn
-about the address itself, whether or not a child ever reported anything.
+that a report exists, which is what holding it back prevents. Accounts refuse the named
+address, and it is checked again for each email, because the account can be older. At
+home a refused email leaves no trace: startup, the dashboard and ``deploy.sh --status``
+warn about the address itself, whether or not a child ever reported anything. In a
+school the operator is told.
 
 The email says that the child may need help and what to do. It never repeats the
 child's words, because it can be forwarded, and because on a home server it is sent
@@ -18,35 +19,31 @@ through the family's own mail account.
 
 from __future__ import annotations
 
-import re
 import threading
 import time
-from typing import Iterator, Optional, Tuple
+from dataclasses import dataclass
+from enum import Enum
+from functools import partial
+from typing import Iterator, Optional, Set, Tuple
 
 import core.profile_manager.field_crypto as field_crypto
 from config import system_config
+from core.contact_address import contact_address, same_mailbox
 from core.email_crypto import get_email_crypto
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 from utils import once
 from utils.logger import get_logger
+from utils.try_again import WAITS_S, try_again
 
 logger = get_logger(__name__)
 
 # A child who tells us keeps talking. One message an hour is enough to act on.
 REPEAT_AFTER_S = 3600.0
 
-_ADDRESS = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
-
-
-def same_mailbox(address: str) -> str:
-    """The address in a form that is equal for everything that reaches one mailbox."""
-    local, _, domain = (address or "").strip().lower().rpartition("@")
-    domain = domain.rstrip(".")
-    local = local.split("+", 1)[0]
-    if domain in ("gmail.com", "googlemail.com"):
-        local, domain = local.replace(".", ""), "gmail.com"
-    return f"{local}@{domain}"
+# Failed tries in the background before a school hears that nobody could be told. By then
+# about 11 minutes have passed.
+_TELL_SCHOOL_AFTER = 3
 
 
 def _account_addresses() -> Iterator[str]:
@@ -84,18 +81,20 @@ class SafetyContact:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._checked: Tuple[str, float, bool] = ("", 0.0, False)
+        self._waiting: Set[str] = set()  # reports that are tried again later
 
     @staticmethod
     def address() -> Optional[str]:
         """The configured address, or None when it is unset or unusable."""
-        value = (system_config.SAFETY_CONTACT_EMAIL or "").strip()
-        return value if _ADDRESS.fullmatch(value) else None
+        return contact_address()
 
     def problem(self) -> Optional[str]:
-        """Why nobody outside the family would be told: "unset", "has_account" or None."""
+        """Why no adult would be told: "unset", "no_email", "has_account" or None."""
         address = self.address()
         if address is None:
             return "unset"
+        if not system_config.SMTP_ENABLED:
+            return "no_email"
         with self._lock:
             known, until, has_account = self._checked
             if known == address and time.monotonic() < until:
@@ -122,34 +121,135 @@ class SafetyContact:
     ) -> bool:
         """Tell the contact about this child. True when an email was queued.
 
+        A failure is tried again in the background, also when the mail server refuses
+        the email later: nobody else hears of the report.
+
         Never raises, and logs nothing that says a child told us something: on a
         home server the parent can read the logs. That includes a refused address.
         """
-        address = self.address()
-        if address is None or not profile_id:
+        if not profile_id:
             return False
-        # A risk of suicide is news, also in the hour after another report.
-        key = f"safety-contact:{'crisis' if suicide_risk else 'harm'}:{profile_id}"
-        claimed = sent = False
+        notice = _Notice(profile_id, suicide_risk, parent_alerted)
+        outcome = self._send(notice)
+        if outcome is _Outcome.FAILED:
+            outcome = self._send(notice)  # a dropped connection is open again now
+        if outcome in _TRY_AGAIN:
+            self._try_later(notice)
+        return outcome is _Outcome.QUEUED
+
+    def _send(self, notice: "_Notice", tried: int = 0) -> "_Outcome":
+        """One try. ``tried`` counts those in the background so far."""
+        address = self.address()
+        if address is None:
+            return _Outcome.NOT_NEEDED
+        claimed = queued = False
         try:
             if belongs_to_an_account(address):
-                return False
-            claimed = once.claim(key, REPEAT_AFTER_S)
+                # At home a trace would tell the parent. A school has to hear of it, or
+                # one account would silence the counselor for every child.
+                return (
+                    _Outcome.HAS_ACCOUNT
+                    if system_config.is_school()
+                    else _Outcome.NOT_NEEDED
+                )
+            claimed = once.claim(notice.key, REPEAT_AFTER_S)
             if not claimed:
-                return False
+                return _Outcome.NOT_NEEDED
             from utils.email_alerts import email_alert_system
 
-            sent = email_alert_system.send_safety_contact_alert(
+            queued = email_alert_system.send_safety_contact_alert(
                 address,
-                _child_name(profile_id),
-                suicide_risk=suicide_risk,
-                parent_alerted=parent_alerted,
+                _child_name(notice.profile_id),
+                suicide_risk=notice.suicide_risk,
+                parent_alerted=notice.parent_alerted,
+                child_details=_child_details(notice.profile_id),
+                on_failure=partial(self._not_delivered, notice, tried),
             )
+            return _Outcome.QUEUED if queued else _Outcome.NOT_NEEDED
         except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
             logger.error("a message could not be queued (%s)", type(exc).__name__)
-        if claimed and not sent:
-            once.release(key)
-        return sent
+            return _Outcome.FAILED
+        finally:
+            if claimed and not queued:
+                once.release(notice.key)
+
+    def _not_delivered(self, notice: "_Notice", tried: int) -> None:
+        """The mail server did not take the email. Runs in the email thread."""
+        once.release(notice.key)
+        self._tell_school(_Outcome.FAILED, tried)
+        self._try_later(notice, tried)
+
+    def _try_later(self, notice: "_Notice", tried: int = 0) -> None:
+        if tried >= len(WAITS_S):
+            return
+        with self._lock:
+            if notice.key in self._waiting:
+                return  # an earlier report about this child is being tried already
+            self._waiting.add(notice.key)
+        try_again(partial(self._again, notice), tried=tried)
+
+    def _again(self, notice: "_Notice", tried: int) -> bool:
+        outcome = self._send(notice, tried)
+        failed = outcome in _TRY_AGAIN
+        if failed:
+            self._tell_school(outcome, tried)
+        if not failed or tried >= len(WAITS_S):
+            with self._lock:
+                self._waiting.discard(notice.key)
+        return not failed
+
+    @staticmethod
+    def _tell_school(why: "_Outcome", tried: int) -> None:
+        """Say once an hour that reports don't arrive. Names no child.
+
+        At home the operator is the parent, who may be the one it is about. With one
+        child in the family, even "a report exists" would give the child away.
+        """
+        if not system_config.is_school():
+            return
+        if why is _Outcome.FAILED and tried < _TELL_SCHOOL_AFTER:
+            return
+        if not once.claim(f"operator:safety-contact:{why.name}", REPEAT_AFTER_S):
+            return
+        from safety.incident_logger.escalation import tell_operator
+
+        tell_operator(
+            subject="A safety report could not be delivered",
+            description=(
+                "The address in SAFETY_CONTACT_EMAIL belongs to somebody who has an "
+                "account here, so the adult you named is told nothing about any "
+                "student. Remove that account's address or name another adult now, and "
+                "ask that adult to look out for the students."
+                if why is _Outcome.HAS_ACCOUNT
+                else "A child's report could not be sent to the adult named in "
+                "SAFETY_CONTACT_EMAIL, because of a database or email failure. Check "
+                "the database and the email settings, and ask that adult to look out "
+                "for the students."
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class _Notice:
+    profile_id: str
+    suicide_risk: bool
+    parent_alerted: bool
+
+    @property
+    def key(self) -> str:
+        # A risk of suicide is news, also in the hour after another report.
+        kind = "crisis" if self.suicide_risk else "harm"
+        return f"safety-contact:{kind}:{self.profile_id}"
+
+
+class _Outcome(Enum):
+    QUEUED = "queued"
+    NOT_NEEDED = "told already, or there is nobody to tell"
+    HAS_ACCOUNT = "somebody with an account reads that address"
+    FAILED = "failed"
+
+
+_TRY_AGAIN = (_Outcome.FAILED, _Outcome.HAS_ACCOUNT)
 
 
 def _child_name(profile_id: str) -> str:
@@ -170,15 +270,63 @@ def _child_name(profile_id: str) -> str:
     return "A child you know"
 
 
+def _child_details(profile_id: str) -> str:
+    """Tells two students of a school with the same name apart. Empty at home."""
+    if not system_config.is_school():
+        return ""
+    try:
+        rows = db_manager.execute_query(
+            "SELECT grade FROM child_profiles WHERE profile_id = ?", (profile_id,)
+        )
+        if rows and rows[0]["grade"]:
+            return f"Grade: {rows[0]['grade']}. Student profile: {profile_id}."
+    except DB_ERRORS:
+        logger.warning("a profile could not be read")
+    return f"Student profile: {profile_id}."
+
+
+def tutor_may_open() -> bool:
+    """False in a school where a report from home would reach nobody.
+
+    A school has to name an adult (required by the project owner), and without email
+    that adult could never be told. The routes then answer schoolwork with
+    ``NOT_OPEN_MESSAGE``, after the safety checks, so that a child who reports harm still
+    gets help lines. A home is asked to name somebody and never made to. An address that
+    belongs to an account only gives a warning: otherwise a parent could close the
+    school's tutor by taking it.
+    """
+    return not system_config.is_school() or (
+        SafetyContact.address() is not None and system_config.SMTP_ENABLED
+    )
+
+
 def warn_if_nobody_is_told() -> None:
     """Say at startup when a report about a caregiver would reach no adult."""
     configured = (system_config.SAFETY_CONTACT_EMAIL or "").strip()
-    if configured and SafetyContact.address() is None:
+    if not tutor_may_open():
+        if SafetyContact.address() is not None:
+            missing = (
+                "email is off, so the adult you named can't be told anything. Set "
+            )
+            missing += "SMTP_ENABLED=true and the other SMTP settings"
+        else:
+            state = "not an email address" if configured else "not set"
+            missing = (
+                f"SAFETY_CONTACT_EMAIL is {state}. Set it to the email address of "
+            )
+            missing += "the adult who is told when a child reports harm by a parent, "
+            missing += "such as a school counselor"
+        logger.critical(
+            "STUDENTS CANNOT USE THE TUTOR YET: %s, and start snflwr.ai again. Until then "
+            "students only get help lines.",
+            missing,
+        )
+    elif configured and SafetyContact.address() is None:
         logger.error("SAFETY_CONTACT_EMAIL is not an email address, so it is not used.")
     elif not configured:
         logger.warning(
-            "SAFETY_CONTACT_EMAIL is not set. If a child says that someone in the family "
-            "or at home is hurting them, the child gets help lines but no adult is told."
+            "SAFETY_CONTACT_EMAIL is not set. If a child says that a parent or another "
+            "adult at home is hurting them, the child gets help lines but no adult is told."
         )
     elif not system_config.SMTP_ENABLED:
         logger.warning(

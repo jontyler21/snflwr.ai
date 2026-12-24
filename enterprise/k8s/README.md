@@ -77,7 +77,9 @@ kubectl -n snflwr-ai patch serviceaccount default \
 
 Change every line marked `EDIT` in:
 
-- `enterprise/k8s/configmap.yaml`: addresses, privacy policy, mail server, GPU size
+- `enterprise/k8s/configmap.yaml`: addresses, privacy policy, mail server, GPU size, and
+  `SAFETY_CONTACT_EMAIL`, [the adult who hears about reports from home](../README.md#name-the-safety-contact).
+  The deploy script changes nothing until that adult is named and `SMTP_ENABLED` is `"true"`.
 - `enterprise/k8s/ingress.yaml`: the two host names, each in two places
 
 ### 4. Create the secrets
@@ -296,6 +298,7 @@ kubectl -n snflwr-ai logs POD --previous   # why it stopped
 | No model in the student chat | Run `scripts/owui_k8s_seed_and_restart.sh` |
 | Certificate stays not ready | The host name does not point at Traefik yet: `kubectl -n snflwr-ai describe challenge` |
 | Every visitor has the same address in the logs | `externalTrafficPolicy` or `FORWARDED_ALLOW_IPS` does not fit your load balancer |
+| Students behind one address see "Too Many Requests" | More of them arrive together than the limit fits. Raise `average` and `burst` in `ingress.yaml`; the comment there has the number of requests a student makes |
 
 ## Remove it
 

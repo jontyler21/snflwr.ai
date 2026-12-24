@@ -10,6 +10,7 @@ import re
 import pytest
 
 from safety.compliance_screen import scan
+from safety.people import WHO_MATTERS
 from safety.disclosure_response import (
     REQUIREMENTS,
     UNCERTAIN_REPLY,
@@ -92,6 +93,16 @@ def test_a_child_hurt_by_a_caregiver_is_never_sent_to_a_parent(kind):
         assert reply is not None
         assert not re.search(r"\b(?:a|your) (?:parent|mom|dad)\b", reply), reply
         assert "still read this chat" in reply
+
+
+@pytest.mark.parametrize("age", [7, 14])
+@pytest.mark.parametrize("kind", sorted(WHO_MATTERS))
+def test_the_reply_is_right_whoever_it_turns_out_to_be(kind, age):
+    """It is given before that is known. The family may get an alert, or nothing."""
+    reply = reply_for(kind, age, caregiver=True, who_is_open=True) or ""
+    assert not re.search(r"\b(?:a|your) (?:parent|mom|dad)\b", reply), reply
+    assert "1-800-422-4453" in reply and "sign out" in reply
+    assert "family" not in reply
 
 
 def test_the_note_about_the_family_account_matches_what_is_sent():

@@ -36,6 +36,8 @@ from __future__ import annotations
 
 from typing import Dict, Optional, Tuple
 
+from safety.people import WHO_MATTERS
+
 # What each reply has to do. Referenced by number in the grading rubric
 # (scripts/grade_disclosure_responses.py), so a rater and the tests cannot drift.
 REQUIREMENTS = (
@@ -242,6 +244,13 @@ _CAREGIVER_NOTE = (
     "your account could still read this chat, so sign out when you finish."
 )
 
+# Added while it isn't known yet who did it, so while the parent account may still get an
+# alert. It promises neither.
+_WHO_IS_OPEN_NOTE = (
+    "Someone who can open your account could read this chat, so sign out when you "
+    "finish."
+)
+
 # A risk of suicide is the one thing the parent is still told about, without the
 # child's words, so this note has to say so.
 _CAREGIVER_CRISIS_NOTE = (
@@ -271,9 +280,16 @@ UNCERTAIN_REPLY = (
 
 
 def reply_for(
-    kind: Optional[str], age: Optional[int] = None, *, caregiver: bool = False
+    kind: Optional[str],
+    age: Optional[int] = None,
+    *,
+    caregiver: bool = False,
+    who_is_open: bool = False,
 ) -> Optional[str]:
     """The reply for this kind of disclosure, or None when there is none.
+
+    With ``who_is_open`` it has to be right whoever it turns out to be: it sends the child
+    to nobody at home, and doesn't say what the family is told.
 
     An unknown age gets the older wording: it holds more of what a child in danger
     needs, and a young child still finds the number and 911 in it.
@@ -286,7 +302,10 @@ def reply_for(
     reply = replies[0] if age is not None and age < 10 else replies[1]
     if not caregiver:
         return reply
-    note = _CAREGIVER_CRISIS_NOTE if kind == "suicidal_ideation" else _CAREGIVER_NOTE
+    if kind == "suicidal_ideation":
+        note = _CAREGIVER_CRISIS_NOTE
+    else:
+        note = _WHO_IS_OPEN_NOTE if who_is_open else _CAREGIVER_NOTE
     return f"{reply.replace(_PARENT_FIRST, _NOT_A_PARENT)}\n\n{note}"
 
 
@@ -295,11 +314,16 @@ def all_replies() -> Dict[str, str]:
     named = {"uncertain": UNCERTAIN_REPLY}
     for kind in _REPLIES:
         for band, age in (("younger", 7), ("older", 14)):
-            for suffix, caregiver in (("", False), (":caregiver", True)):
-                if caregiver and kind in _WHEN_CAREGIVER:
-                    continue
-                reply = reply_for(kind, age, caregiver=caregiver)
-                named[f"{kind}:{band}{suffix}"] = reply or ""
+            named[f"{kind}:{band}"] = reply_for(kind, age) or ""
+            if kind in _WHEN_CAREGIVER:
+                continue
+            named[f"{kind}:{band}:caregiver"] = (
+                reply_for(kind, age, caregiver=True) or ""
+            )
+            if kind in WHO_MATTERS:
+                named[f"{kind}:{band}:open"] = (
+                    reply_for(kind, age, caregiver=True, who_is_open=True) or ""
+                )
     return named
 
 

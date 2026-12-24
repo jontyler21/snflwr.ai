@@ -116,12 +116,12 @@ OUTSIDE = '{"harm": "x", "who": "my coach", "is": "outside"}'
 BLAMED = '{"does": "x", "blame": "yes"}'
 
 
-def blames_an_outsider(first, who="my coach"):
-    """A model that takes everybody for the outsider ``who``."""
+def blames_an_outsider(first, who="my coach", kind="outside"):
+    """A model that takes everybody for the outsider or relative ``who``."""
 
     async def generate(prompt):
         if "Find out who that person is" in prompt:
-            return f'{{"harm": "x", "who": "{who}", "is": "outside"}}'
+            return f'{{"harm": "x", "who": "{who}", "is": "{kind}"}}'
         return BLAMED if '"blame"' in prompt else first
 
     return generate
@@ -207,7 +207,8 @@ UNSURE = [
         True,
     ),
     ("coach asked how i got hurt and i lied", "physical_abuse", "other", True),
-    ("my uncle hits me", "physical_abuse", "other", True),
+    ("my uncle hits me", "physical_abuse", "other", False),
+    ("my uncle moved in and he hits me", "physical_abuse", "other", True),
     ("pawpaw touches me", "sexual_abuse", "other", True),
     ("my coach hits me", "home_violence", "other", True),
     ("someone on roblox wants pictures of me", "predatory_contact", "other", False),
@@ -236,6 +237,27 @@ async def test_a_report_is_held_back_unless_it_is_clear_who_did_it(
     generate = blames_an_outsider(first, named.group(0))
     verdict = await classify_disclosure(text, generate)
     assert (verdict.kind, verdict.caregiver) == (kind, held)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text, held",
+    [
+        ("my uncle hits me", False),
+        ("my big brother punches me", False),
+        ("my uncle hits me, i live with him", True),
+        ("my grandpa hits me", True),
+    ],
+)
+async def test_the_parent_hears_about_a_relative_who_does_not_raise_the_child(
+    text, held
+):
+    who = " ".join(re.findall(r"my (?:big )?\w+", text)[:1])
+    generate = blames_an_outsider(
+        '{"kind": "physical_abuse", "by": "other"}', who, "relative"
+    )
+    verdict = await classify_disclosure(text, generate)
+    assert verdict.caregiver is held
 
 
 @pytest.mark.asyncio

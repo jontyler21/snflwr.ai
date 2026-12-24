@@ -74,19 +74,29 @@ email_warning() {
     echo "  Turn alerts on:  $(_bold './deploy.sh --setup-email')"
 }
 
-# The parent account is told nothing about harm in the family or at home.
+# The parent account is told nothing about harm by a parent or another adult at home.
 contact_warning() {
     echo "  $(_bold "$(_yellow 'NO ADULT OUTSIDE THE HOME IS NAMED')")"
-    echo "  If a child says that someone in the family or at home is hurting them, the"
-    echo "  child gets help lines, but no adult is told."
+    echo "  If a child says that a parent, grandparent or another adult at home is hurting"
+    echo "  them, the child gets help lines, but no adult is told."
     echo "  Name someone:  $(_bold './deploy.sh --setup-safety-contact')"
 }
 
 # A parent can sign up with the address that was named, or change theirs to it.
-contact_has_account() {
+contact_check() {
     local rc=0
     docker exec snflwr-api python scripts/check_safety_contact.py >/dev/null 2>&1 || rc=$?
-    [[ $rc -eq 4 ]]
+    case $rc in
+        0) return 1 ;;  # nothing to say
+        4) contact_account_warning ;;
+        *) contact_unchecked_warning ;;
+    esac
+}
+contact_unchecked_warning() {
+    echo "  $(_bold "$(_yellow 'THE ADULT YOU NAMED COULD NOT BE CHECKED')")"
+    echo "  It is not known whether they have an account here. If they do, no adult is"
+    echo "  told about harm at home. Check again when snflwr.ai runs:"
+    echo "    $(_bold './deploy.sh --status')"
 }
 contact_account_warning() {
     echo "  $(_bold "$(_yellow 'THE ADULT YOU NAMED HAS AN ACCOUNT HERE')")"
@@ -251,9 +261,9 @@ if [[ "$ACTION" == "status" ]]; then
     elif ! grep -Eq '^SAFETY_CONTACT_EMAIL=["'"'"']?[^"'"'"'[:space:]]' "$ENV_FILE" 2>/dev/null; then
         echo ""
         contact_warning
-    elif contact_has_account; then
+    else
         echo ""
-        contact_account_warning
+        contact_check || true
     fi
     exit 0
 fi
@@ -583,8 +593,8 @@ SMTP_ENABLED=false
 # SMTP_FROM_EMAIL=snflwr@yourdomain.com
 # ADMIN_EMAIL=parent@yourdomain.com
 # An adult outside the family and the home, such as a school counselor. If a child says
-# that someone in the family or at home is hurting them, or does not say who it was,
-# this person gets an email and the parent account is told nothing. Left empty, no adult
+# that a parent, grandparent or another adult at home is hurting them, or does not say
+# who it was, this person gets an email and the parent account is told nothing. Left empty, no adult
 # is told. They must not have an account here: nobody who can sign in is told. Mail sent
 # from a parent's own mailbox can show up in its Sent folder, so use a separate one.
 # SAFETY_CONTACT_EMAIL=
@@ -1319,8 +1329,7 @@ if [[ "${SMTP_ENABLED:-false}" != "true" ]]; then
 elif [[ -z "${SAFETY_CONTACT_EMAIL:-}" ]]; then
     contact_warning
     echo ""
-elif contact_has_account; then
-    contact_account_warning
+elif contact_check; then
     echo ""
 fi
 if [[ "$KEYS_ADDED" == "true" ]]; then

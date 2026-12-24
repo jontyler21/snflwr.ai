@@ -111,6 +111,8 @@ class _ConversationQueryMixin:
 
         Returns:
             List of Conversation objects (without messages)
+
+        Raises a database error: an export must not leave chats out unnoticed.
         """
         try:
             results = self.db.execute_query(
@@ -144,7 +146,7 @@ class _ConversationQueryMixin:
 
             return conversations
 
-        except DB_ERRORS + (KeyError, IndexError, TypeError, ValueError) as e:
+        except (KeyError, IndexError, TypeError, ValueError) as e:
             logger.error(f"Failed to get profile conversations: {e}")
             return []
 
@@ -437,6 +439,8 @@ class _ConversationQueryMixin:
 
         Returns:
             List of Message objects
+
+        Raises a database error: an export must not leave messages out unnoticed.
         """
         try:
             rows = self.db.execute_query(
@@ -484,7 +488,7 @@ class _ConversationQueryMixin:
 
             return messages
 
-        except DB_ERRORS + (KeyError, IndexError, TypeError, ValueError) as e:
+        except (KeyError, IndexError, TypeError, ValueError) as e:
             logger.error(f"Failed to get conversation messages: {e}")
             return []
 

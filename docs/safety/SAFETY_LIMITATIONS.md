@@ -101,8 +101,8 @@ been blocked) without actually blocking, for audit purposes.
 `core/chat_recorder.py`
 
 **Description:**
-When a child says that a parent, or someone at home, is hurting them, the message is kept
-out of the parent's alerts, emails, digest, dashboard and export, and so is the rest of that
+When a child says that a parent, a grandparent or another adult at home is hurting them, the message
+is kept out of the parent's alerts, emails, digest, dashboard and export, and so is the rest of that
 chat. That lowers the risk to the child. It does not remove it:
 
 - The chat page keeps its own copy of every chat, for the child to come back to. A parent
@@ -111,25 +111,66 @@ chat. That lowers the risk to the child. It does not remove it:
 - The chat page's administrator (at home, the parent who set it up) can't open, export or
   search children's chats: every setup turns that off. A person who runs the server can
   turn it back on, or open the chat database and the logs directly.
-- With no `SAFETY_CONTACT_EMAIL`, no adult is told. The child gets the help lines only.
+- With no `SAFETY_CONTACT_EMAIL`, or with email off, no adult is told. The child gets the
+  help lines only. A school can't open the tutor to students without both. A home can.
 - Nobody who has an account here is told as the safety contact, because a parent could name
-  themselves. The address is compared with every account before each email. A parent who
-  uses a mailbox that no account here knows can still name it as the contact, and a parent
-  who changes their account to the contact's address stops the emails. The dashboard, the
-  API log at startup and `./deploy.sh --status` then say that the contact isn't used.
+  themselves. Accounts refuse the contact's address, and it is compared with every account
+  before each email, because an account can be older than the setting. A school's operator
+  is told when that stops an email. At home the dashboard, the API log at startup and
+  `./deploy.sh --status` say that the contact isn't used. A parent who uses a mailbox that
+  no account here knows can still name it as the contact.
+- If the database, the mail queue or the mail server fails while the safety contact is being
+  told, it is tried again for about five hours. After about eleven minutes a school's
+  operator is told that a report could not be delivered. At home only the log says that a
+  message could not be sent, because the operator there is a parent. A restart ends the
+  attempts.
+- **A wrong address can go unnoticed.** Setup asks for it twice, which catches most typing
+  mistakes, but does not write to it, and a value set by hand in `.env` or in Kubernetes is
+  only checked for its form. The mail server accepts an email to a wrong address, and the
+  message that it could not be delivered goes to the sending mailbox, which at home can be
+  the parent's, often with the whole email in it. Send the contact an ordinary email first
+  and ask whether it arrived.
 - The email to the safety contact goes through the configured mail account. If that is a
   parent's own mailbox, a copy can show up in its Sent folder.
-- The parent is told only when the message clearly names somebody from outside the family
-  and the home, such as a coach, a classmate or a stranger online. A report about an uncle
-  or a brother is held back, and so is one that doesn't say who it was ("he hits me"). The
-  model often recognises harm and mistakes the person, and telling a parent can't be
-  undone. The price is that a parent who could have helped hears nothing. A safety contact
-  is told in all these cases.
+- The parent is told only when the message clearly names somebody who isn't raising the
+  child: a coach, a classmate, a stranger online, or a relative such as an uncle, an aunt,
+  a cousin, a brother or a sister. A report about a grandparent is held back, and so is one
+  about anybody the child lives with or was placed with: a foster carer, a host family, the
+  staff of a group home, or a relative or coach who took the child in. One that doesn't say
+  who it was ("he hits me", "the lady hits me") is held back too. The model often recognises
+  harm and mistakes the person, and telling a parent can't be undone. A safety contact is
+  told in all these cases.
+- **That caution has a price: a parent who could have helped often hears nothing.** Of 80
+  practice reports about somebody from outside the home, 45 reached the parent (2026-12-24).
+  Most of the others, 24, were held back only because the child also mentioned a parent or
+  grandparent ("my coach hits me and my dad drives me there"). That rule stays, because nine
+  reports about a caregiver were stopped by nothing else.
+- Children find new words for the people they live with. The rules know many of them, not
+  all, and then only the model's answer stands between the report and that person.
+- A parent who is told about a relative may side with that relative, and a relative who
+  lives in the home is only recognised when the child says so.
 - To decide who it was, the model is asked twice, and word rules can overrule its yes but
   not its no. Without an answer from the model, only plain sentences ("my coach hits me")
   reach the parent. All of this can still be wrong in both directions.
-- When the risk is suicide, the parent is alerted without the child's words, and the safety
-  contact is told that the parent was.
+- The child is answered as soon as harm is found, some seconds before it is known who did
+  it, so that reply can't say whether the family is told. Until it is known, the parent sees
+  nothing of the report or of what the child writes next in that chat. Earlier messages of
+  the chat can still be read in those seconds. A school with several servers and Redis
+  shares this between them. While Redis is down, only the workers of one server do.
+- When the risk is suicide, the parent is alerted at once. Unless it is known by then that
+  the message is not about home, the alert leaves out the child's words. If the report turns
+  out to be about somebody else, the words are added on the dashboard, and the email, which
+  has gone out, stays without them. If not, the safety contact is told. The alert shows a fixed sentence where other alerts
+  show what the child wrote. A parent who knows other alerts can notice that, and may guess
+  why. No child-safeguarding professional has looked at this yet.
+- The verdict on who is meant can come after the 60 seconds that an alert waits for it. If
+  it then names somebody at home, the alert and the chat are removed, but a parent may have
+  read the email, and the log keeps the line that an incident was stored. The safety contact is told so.
+- If the database fails while a chat is being removed, it is tried again for about five
+  hours, and with the child's next message. The earlier messages of that chat can be read
+  until then, and after a restart in that time.
+- `safety_incidents.log` leaves out messages that are held back, and refused messages that the
+  model gave no verdict on. The incidents in the database are the complete record.
 - Bullying by a brother or sister and worries about eating are still shown to the parent.
 - The chat list shows the start of a child's first message as the title, unless the
   message may be personal. The title is chosen by word patterns, so a hint without any
@@ -145,6 +186,28 @@ lawyer review how this fits a parent's right to see their child's data (COPPA, 1
 
 ---
 
+## 7. The Tutor Can Misjudge a Student's Work
+
+**Affected component:** the tutor model, `core/pedagogy/work_note.py`
+
+**Description:**
+The tutor is a language model. It can call a right answer wrong, or a wrong one right. When a
+student writes out a calculation, a calculator checks it and tells the tutor what it found. It
+checks the arithmetic and the rounding. It can't check the method, an answer without its
+calculation, or anything outside arithmetic.
+
+Measured on 2026-12-24 with 59 pieces of shown work, five times each (`evals/tutoring/shown_work.py`):
+the tutor called 2 of 145 right answers wrong, and 5 of 150 wrong ones right. Those 5 were all one
+question, a percentage with a rounding mistake, which the calculator has checked since. Other
+questions can do worse.
+
+**Risk level:** Low to medium. A student may correct work that was right.
+
+**What to tell families and teachers:** when the tutor and the student disagree about a result,
+check it with a calculator, an answer key or a teacher. Don't use the tutor for grading.
+
+---
+
 ## Summary Table
 
 | Limitation | Risk | Status |
@@ -155,3 +218,4 @@ lawyer review how this fits a parent's right to see their child's data (COPPA, 1
 | Civics/politics false positives | Low | Planned improvement |
 | Admin bypasses all safety | Low | Mitigated by audit logging |
 | A report about a parent can still be found by that parent | High | Reduced: held back from everything the parent account shows (see §6) |
+| The tutor misjudges a student's work | Low–Medium | Reduced: a calculator checks shown arithmetic and rounding |

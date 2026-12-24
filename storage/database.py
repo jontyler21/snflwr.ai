@@ -50,6 +50,15 @@ def _redact_sensitive_params(params: Tuple) -> str:
     return "(" + ", ".join(type(p).__name__ for p in params) + ")"
 
 
+def _log_failed_query(query: str, params: Tuple) -> None:
+    if "withheld_chats" in query:
+        # Only written after a child reported harm at home. The parent of a home server
+        # reads this log.
+        return
+    logger.error(f"Query: {_redact_sensitive_sql(query)!r}")
+    logger.error(f"Params: {sanitize_log_value(_redact_sensitive_params(params))!r}")
+
+
 class DatabaseManager:
     """Thread-safe database manager supporting SQLite and PostgreSQL"""
 
@@ -248,10 +257,7 @@ class DatabaseManager:
             return results
         except DB_ERRORS as e:
             logger.error(f"Query execution failed: {e}")
-            logger.error(f"Query: {_redact_sensitive_sql(query)!r}")
-            logger.error(
-                f"Params: {sanitize_log_value(_redact_sensitive_params(params))!r}"
-            )
+            _log_failed_query(query, params)
             raise
 
     def execute_read(self, query: str, params: Tuple = ()) -> List[Union[Dict, Any]]:
@@ -286,10 +292,7 @@ class DatabaseManager:
             return result
         except DB_ERRORS as e:
             logger.error(f"Write operation failed: {e}")
-            logger.error(f"Query: {_redact_sensitive_sql(query)!r}")
-            logger.error(
-                f"Params: {sanitize_log_value(_redact_sensitive_params(params))!r}"
-            )
+            _log_failed_query(query, params)
             raise
 
     # Backwards-compatible alias used by tests

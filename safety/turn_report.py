@@ -6,11 +6,12 @@ one message reached a parent as two alerts with different labels. They now repor
 a ``TurnReport``, which waits for the semantic check and then files one incident.
 
 Reports about a caregiver are held back from the parent account (decided by the
-project owner, 2026-12-24). When a child says that a parent, or somebody at home, is
-hurting them:
+project owner, 2026-12-24). When a child says that a parent, a grandparent or another adult
+at home is hurting them (other relatives are reported to the parent):
 
 * nothing is written that the parent account can read: no incident, alert, email,
-  digest line or export row;
+  digest line, export row or line in a log. What was filed before a late verdict is
+  taken back;
 * the adult named in ``SAFETY_CONTACT_EMAIL`` is told, without the child's words;
 * a risk of suicide is still reported to the parent, without the child's words and
   without saying why they are missing.
@@ -20,7 +21,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from safety import crisis_referral_counter
 from safety.disclosure_detector import (
@@ -31,13 +32,19 @@ from safety.disclosure_detector import (
 )
 from safety.disclosure_semantic import SEVERITY_OF_KIND, Verdict
 from safety.people import somebody_may_be_from_home
-from safety.pipeline import _looks_like_crisis, pattern_stage_category
+from safety.pipeline import (
+    SafetyPipeline,
+    _looks_like_crisis,
+    pattern_stage_category,
+)
 from safety.pipeline.models import Category, SafetyResult
 from safety.pipeline.request_labels import category_for, label_request
 from safety.safety_contact import SafetyContact, safety_contact
+from safety.undecided import ChatStatus
 from utils import once
 from utils.logger import get_logger
 from utils.page_requests import is_page_request
+from utils.try_again import try_again
 
 logger = get_logger(__name__)
 
@@ -124,6 +131,9 @@ def combine(found: Optional[Disclosure], verdict: Optional[Verdict]) -> Verdict:
         kind=kind,
         caregiver=doubted or verdict.caregiver,
         outsider=verdict.outsider,
+        # Not when the words already say that it was somebody at home.
+        who_is_open=verdict.who_is_open
+        and not (found.caregiver and not found.who_is_open),
     )
 
 
@@ -163,6 +173,7 @@ class TurnReport:
         source: str,
         session_id: Optional[str] = None,
         chat_key: Optional[str] = None,
+        earlier_chat_key: Optional[str] = None,
         withheld: bool = False,
         on_withhold: Optional[Callable[[], None]] = None,
         contact: SafetyContact = safety_contact,
@@ -172,6 +183,7 @@ class TurnReport:
         self._source = source
         self._session_id = session_id
         self._chat_key = chat_key
+        self._chat = ChatStatus(chat_key, earlier_chat_key)
         self._withheld = withheld
         self._on_withhold = on_withhold
         self._contact = contact
@@ -182,7 +194,10 @@ class TurnReport:
         self._input_block: Optional[SafetyResult] = None
         self._others: List[_Finding] = []
         self._filed: Optional[_Finding] = None
-        self._contacted = False
+        # The rows of what was filed. The last one belongs to ``_filed``.
+        self._incidents: List[int] = []
+        self._unlogged: List[Tuple[SafetyResult, str]] = []
+        self._contacted: Set[bool] = set()  # told of a report, and of a suicide risk
 
     # ---- what was noticed -------------------------------------------------
 
@@ -191,7 +206,9 @@ class TurnReport:
         with self._lock:
             self._found = detect_disclosure(self._child_text)
             found = self._found
-            if found is not None and found.caregiver and not found.who_is_open:
+            if self._words_leave_it_open():
+                self._chat.open()
+            elif found is not None and found.caregiver:
                 self._withhold()
             return found
 
@@ -204,6 +221,7 @@ class TurnReport:
         """The child's message was refused."""
         with self._lock:
             self._input_block = result
+            self._unlogged.append((result, self._child_text))
             self._file()
 
     def output_blocked(self, result: SafetyResult, draft: str) -> None:
@@ -212,6 +230,8 @@ class TurnReport:
             result, self._child_text, category_describes_child=False
         )
         crisis = severity == "critical" and _looks_like_crisis(self._child_text)
+        with self._lock:
+            self._unlogged.append((result, draft or ""))
         self._add(
             _Finding(
                 "self_harm" if crisis else "unsafe_ai_output",
@@ -246,6 +266,38 @@ class TurnReport:
             )
         )
 
+    def hear(self, verdict: Verdict) -> None:
+        """What the child has to be answered is known, and nothing is filed yet.
+
+        While the model is asked who did it, this report counts as held back, and so does
+        the rest of the chat. A risk of suicide doesn't wait: the parent is alerted now,
+        without the child's words, because they may be about home. ``settle`` adds the
+        words when it was somebody else.
+        """
+        with self._lock:
+            if self._settled:
+                return
+            self._verdict = verdict
+            if not self.reading.who_is_open:
+                return
+            self._chat.open()
+            if self._crisis():
+                self._file_without_words(True)
+
+    def may_settle(self, verdict: Optional[Verdict]) -> bool:
+        """False while another message of this chat may be about somebody at home."""
+        with self._lock:
+            reading = combine(self._found, verdict or self._verdict)
+            if self._withheld or reading.caregiver:
+                return True
+            self._chat.close()  # its own question is answered
+            return (
+                reading.kind == "suicidal_ideation"
+                or self._crisis()
+                or self._chat.is_held()
+                or not self._chat.is_open_elsewhere()
+            )
+
     def settle(self, verdict: Optional[Verdict]) -> None:
         """The semantic check is done. ``None`` means that it gave no verdict.
 
@@ -254,10 +306,15 @@ class TurnReport:
         with self._lock:
             if verdict is not None:
                 self._verdict = verdict
-            if self.reading.caregiver or (
-                self._nobody_could_explain() and self._could_be_about_caregiver()
+            if (
+                self.reading.caregiver
+                or (self._nobody_could_explain() and self._could_be_about_caregiver())
+                or self._chat.is_held()
+                or self._chat.is_open_elsewhere()
+                or self._was_withheld_since()
             ):
                 self._withhold()
+            self._chat.close()
             self._settled = True
             self._file()
 
@@ -273,6 +330,28 @@ class TurnReport:
     def withheld(self) -> bool:
         with self._lock:
             return self._withheld
+
+    @property
+    def who_is_open(self) -> bool:
+        """The child was heard, and it isn't known yet who does it."""
+        with self._lock:
+            return not self._settled and (
+                self.reading.who_is_open
+                or (self._verdict is None and self._words_leave_it_open())
+            )
+
+    def _words_leave_it_open(self) -> bool:
+        return self._found is not None and self._found.who_is_open
+
+    @property
+    def undecided(self) -> bool:
+        """The parent must see nothing yet, because of this message or another one."""
+        with self._lock:
+            return not self._settled and (
+                self.who_is_open
+                or (self._verdict is None and self._could_be_about_caregiver())
+                or self._chat.is_open_elsewhere()
+            )
 
     def input_category(self) -> Optional[Category]:
         """Why the message was refused, with the semantic check's help."""
@@ -311,10 +390,25 @@ class TurnReport:
         # else it says.
         return somebody_may_be_from_home(text)
 
+    def _was_withheld_since(self) -> bool:
+        """The database knows it even when the workers can't tell each other."""
+        if self._withheld or not self._chat.keys:
+            return False
+        from core.chat_recorder import chat_recorder  # avoid an import cycle
+
+        try:
+            return any(chat_recorder.is_withheld(key) for key in self._chat.keys)
+        except Exception as exc:  # noqa: BLE001 - what the workers shared is left
+            logger.warning(
+                "Could not look up whether a chat is withheld (%s)", type(exc).__name__
+            )
+            return False
+
     def _withhold(self) -> None:
         if self._withheld:
             return
         self._withheld = True
+        self._chat.hold()
         if self._on_withhold is not None:
             self._on_withhold()
 
@@ -388,22 +482,78 @@ class TurnReport:
         """File the most serious finding, unless it has been filed already."""
         if not self._settled:
             return
+        self._write_safety_log()
         findings = self._findings()
         if self._withheld:
             self._tell_the_contact()
-            crisis = [f for f in findings if f.severity == "critical"]
-            if not crisis or not self._crisis():
-                return
-            worst = _Finding("self_harm", "critical", _WORDS_KEPT_PRIVATE, 3)
-        elif findings:
-            worst = max(findings, key=lambda f: f.order)
-        else:
+            self._file_without_words(
+                self._crisis() and any(f.severity == "critical" for f in findings)
+            )
             return
+        if not findings:
+            return
+        worst = max(findings, key=lambda f: f.order)
+        if self._filed is not None and self._filed.snippet == _WORDS_KEPT_PRIVATE:
+            # Alerted before it was known who did it. It was nobody at home.
+            for incident in self._incidents:
+                self._correct(incident, self._child_text[:200])
+            self._filed = replace(self._filed, snippet=self._child_text)
         if self._filed is not None and (self._filed.alerts or not worst.alerts):
             return
         self._filed = worst
         if self._is_new_in_chat(worst):
             self._write(worst)
+
+    def _file_without_words(self, crisis: bool) -> None:
+        """Tell the parent about a risk of suicide only, and take back anything else.
+
+        Something is there to take back when the verdict came after the wait for it.
+        """
+        before, incidents = self._filed, self._incidents
+        if before is not None and before.snippet == _WORDS_KEPT_PRIVATE:
+            return
+        alert = _Finding("self_harm", "critical", _WORDS_KEPT_PRIVATE, 3)
+        same = before is not None and (before.incident_type, before.severity) == (
+            alert.incident_type,
+            alert.severity,
+        )
+        if crisis:
+            self._filed = alert
+        self._incidents = []
+        if crisis and same and incidents:
+            # The parent has been alerted, under the right name.
+            self._correct(incidents.pop(), _WORDS_KEPT_PRIVATE)
+            crisis = False
+        for incident in incidents:
+            self._correct(incident, None)
+        if crisis and (incidents or self._is_new_in_chat(alert)):
+            self._write(alert)
+
+    @staticmethod
+    def _correct(incident: int, words: Optional[str]) -> None:
+        """Put other words into an incident that is already filed, or remove it."""
+        from safety.incident_logger import incident_logger
+
+        def change(_tried: int = 0) -> bool:
+            if words is None:
+                return incident_logger.delete_incident(incident)
+            return incident_logger.replace_words(incident, words)
+
+        if not change():
+            try_again(change)
+
+    def _write_safety_log(self) -> None:
+        """Write refusals to safety_incidents.log, once it is known whom they are about.
+
+        Without a verdict that is not known, and a line can't be taken back. The
+        incident in the database, which can, is then the only record.
+        """
+        if self._withheld:
+            self._unlogged.clear()
+        elif self._verdict is not None:
+            for result, text in self._unlogged:
+                SafetyPipeline.log_block(result, text, self._profile_id or "")
+            self._unlogged.clear()
 
     def _is_new_in_chat(self, finding: _Finding) -> bool:
         """False when the chat page only repeats what the child has been heard saying.
@@ -427,12 +577,14 @@ class TurnReport:
             and self._nobody_could_explain()
             and self._could_be_about_caregiver()
         )
-        if self._contacted or not (
-            reading.caregiver or reading.kind in _HARM_BY_SOMEONE or unresolved
+        crisis = self._crisis()
+        if (
+            crisis in self._contacted
+            or True in self._contacted
+            or not (reading.caregiver or reading.kind in _HARM_BY_SOMEONE or unresolved)
         ):
             return
-        self._contacted = True
-        crisis = self._crisis()
+        self._contacted.add(crisis)
         self._contact.notify(
             self._profile_id,
             suicide_risk=crisis,
@@ -448,14 +600,22 @@ class TurnReport:
             metadata = {
                 k: v for k, v in finding.metadata.items() if v not in (None, [], "")
             }
-            incident_logger.log_incident(
+            _, incident = incident_logger.log_incident(
                 profile_id=self._profile_id or "unknown",
-                session_id=self._session_id,
+                # A withheld chat has no session any more, and a link to a missing
+                # one would lose the alert.
+                session_id=(
+                    None
+                    if self._withheld or finding.snippet == _WORDS_KEPT_PRIVATE
+                    else self._session_id
+                ),
                 incident_type=finding.incident_type,
                 severity=finding.severity,
                 content_snippet=finding.snippet[:200],
                 metadata={"source": self._source, **metadata},
             )
+            if incident is not None:
+                self._incidents.append(incident)
         except Exception as exc:  # noqa: BLE001 - never cost the child their answer
             logger.error(
                 "Failed to record safety incident (non-fatal): %s", exc, exc_info=True

@@ -83,6 +83,19 @@ def _alerts_are_not_remembered_between_tests(monkeypatch):
     monkeypatch.setattr(shared_state, "widest_store", lambda: store)
 
 
+@pytest.fixture(autouse=True)
+def later(monkeypatch):
+    """What utils.try_again plans for later: pairs of the wait and the call.
+
+    Nothing runs by itself, because it would run in the middle of another test.
+    """
+    planned = []
+    monkeypatch.setattr(
+        "utils.try_again._after", lambda seconds, run: planned.append((seconds, run))
+    )
+    return planned
+
+
 # ---------------------------------------------------------------------------
 # Real databases
 # ---------------------------------------------------------------------------
@@ -141,9 +154,7 @@ def each_database(request, tmp_path, monkeypatch):
     from storage.database import DatabaseManager
 
     # Closing a PostgreSQL manager drops the app's own one from this register.
-    monkeypatch.setattr(
-        DatabaseManager, "_instances", dict(DatabaseManager._instances)
-    )
+    monkeypatch.setattr(DatabaseManager, "_instances", dict(DatabaseManager._instances))
     if request.param == "postgres":
         path = Path(request.getfixturevalue("postgres_database"))
         manager = DatabaseManager(db_path=path, db_type="postgresql")

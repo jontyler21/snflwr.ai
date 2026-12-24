@@ -310,7 +310,23 @@ def test_ollama_keeps_the_tutor_and_both_safety_models_loaded():
 
 def test_example_file_holds_every_required_setting():
     example = dotenv_values(ROOT / ".env.production.example", interpolate=False)
-    assert {name for name in required_settings() if not example.get(name)} == set()
+    empty = {name for name in required_settings() if not example.get(name)}
+    # Left empty on purpose: a made-up address would let a school start without an
+    # adult who hears about reports from home.
+    assert empty == {"SAFETY_CONTACT_EMAIL"}
+
+
+@pytest.mark.parametrize("service", ["snflwr-api", "celery-worker"])
+def test_the_stack_does_not_start_before_the_school_names_an_adult(service):
+    setting = environment(service)["SAFETY_CONTACT_EMAIL"]
+    assert setting.startswith("${SAFETY_CONTACT_EMAIL:?") and "counselor" in setting
+    # Without email that adult could not be told.
+    assert environment(service)["SMTP_ENABLED"].startswith("${SMTP_ENABLED:?")
+
+
+def test_nobody_can_sign_up_at_a_school_by_themselves():
+    setting = environment("snflwr-api")["PARENT_REGISTRATION_ENABLED"]
+    assert setting == "${PARENT_REGISTRATION_ENABLED:-false}"
 
 
 # ---------------------------------------------------------------------------
@@ -329,7 +345,10 @@ def wizard_output(tmp_path_factory):
     answers = [
         "2", "y", "school.example.org", "admin@example.org", "1", "y",
         "y", "3", "smtp.example.org", "587", "mailer", SMTP_PASSWORD,
-        "alerts@example.org", "counselor@example.org", "y",
+        # Refused: empty, the administrator's own, and one with a typing mistake.
+        "alerts@example.org", "", "Admin@example.org",
+        "counsellor@example.org", "counselor@example.org",
+        "counselor@example.org", "Counselor@example.org", "y",
     ]  # fmt: skip
     result = subprocess.run(
         [sys.executable, "scripts/setup_production.py"],
@@ -346,6 +365,7 @@ def wizard_output(tmp_path_factory):
 
 def test_wizard_writes_every_setting_the_stack_requires(wizard_output):
     values = dotenv_values(wizard_output, interpolate=False)
+    assert values["SAFETY_CONTACT_EMAIL"] == "counselor@example.org"
     assert required_settings(), "no required settings found: the pattern is stale"
     assert {name for name in required_settings() if not values.get(name)} == set()
     assert values["POSTGRES_SSLMODE"] == "require"

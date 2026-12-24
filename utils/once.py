@@ -43,7 +43,7 @@ def renew(key: str, ttl_seconds: float) -> None:
     try:
         shared_state.widest_store().set(key, "1", ttl, namespace=_NAMESPACE)
     except Exception as exc:  # noqa: BLE001 - at worst somebody else helps
-        logger.warning("could not renew %s: %s", key, exc)
+        logger.warning("could not renew a claim (%s)", type(exc).__name__)
 
 
 def release(key: str) -> None:
@@ -52,4 +52,5 @@ def release(key: str) -> None:
     try:
         shared_state.widest_store().delete(key, namespace=_NAMESPACE)
     except Exception as exc:  # noqa: BLE001 - the claim expires by itself
-        logger.warning("could not clear %s: %s", key, exc)
+        # Not the key: it can say what a child was heard saying.
+        logger.warning("could not end a claim (%s)", type(exc).__name__)

@@ -10,7 +10,7 @@ set up:
               and the links in emails, at it
     owner     make sure the owner account exists before the network is let in
     email     offer to turn on safety alert emails, and prove that they work
-    contact   ask for an adult outside the family who hears about harm in the family
+    contact   ask for an adult outside the family who hears about harm by a parent
 
 The settings live in .env.home. That file is read by bash (`source`) and by
 Docker Compose, whose quoting rules differ, so every value written here is in a
@@ -316,6 +316,20 @@ def _ask(prompt: str, check: Callable[[str], Optional[str]]) -> str:
         warn(problem)
 
 
+def _ask_twice(prompt: str, check: Callable[[str], Optional[str]]) -> str:
+    """Ask for an address that nobody would notice is wrong until it is needed."""
+    while True:
+        address = _ask(prompt, check)
+        if not address:
+            return address
+        again = _ask(
+            "Type it once more, to catch a typing mistake", lambda _again: None
+        )
+        if again.lower() == address.lower():
+            return address
+        warn("The two addresses are not the same. Please start again.")
+
+
 def _ask_new_password() -> str:
     while True:
         first = getpass.getpass("      Password (not shown as you type): ")
@@ -567,8 +581,8 @@ def configure_email(env: EnvFile, force: bool) -> int:
 # --- outside adult ------------------------------------------------------------
 
 
-# scripts/check_safety_contact.py
-_HAS_ACCOUNT = 4
+# Exit codes of scripts/check_safety_contact.py. Anything else means that it didn't run.
+_USABLE, _HAS_ACCOUNT, _NO_ADDRESS = 0, 4, 5
 
 
 def same_mailbox(address: str) -> str:
@@ -581,29 +595,34 @@ def same_mailbox(address: str) -> str:
     return f"{local}@{domain}"
 
 
-def _has_account(address: str, container: str) -> bool:
-    """Ask the running API whether a parent here uses this address.
-
-    A first install has no API and no accounts yet. deploy.sh asks again at the end, and
-    the API checks before each email.
-    """
+def _docker(*args: str, typed: str = "") -> int:
+    """The exit code of a docker command, or -1 when it could not be run."""
     try:
-        answer = subprocess.run(
-            ["docker", "exec", "-i", container]
-            + ["python", "scripts/check_safety_contact.py", "-"],
-            input=address + "\n",
+        return subprocess.run(
+            ["docker", *args],
+            input=typed,
             text=True,
             capture_output=True,
             timeout=60,
             check=False,
-        )
+        ).returncode
     except (OSError, subprocess.SubprocessError):
-        return False
-    return answer.returncode == _HAS_ACCOUNT
+        return -1
+
+
+def _check_address(address: str, container: str) -> int:
+    """Ask the API whether somebody with an account here reads mail to ``address``."""
+    command = ("python", "scripts/check_safety_contact.py", "-")
+    return _docker("exec", "-i", container, *command, typed=address + "\n")
 
 
 def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
-    """Ask for the adult who is told what the parent account must not be told."""
+    """Ask for the adult who is told what the parent account must not be told.
+
+    A parent who is named would be told about a report against them. So once there is an
+    installation, nobody is saved without asking it whether they have an account. A first
+    install has no container and no accounts yet.
+    """
     named = bool(env.get("SAFETY_CONTACT_EMAIL"))
     if named and not force:
         info("An adult outside the home is named.")
@@ -619,6 +638,14 @@ def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
             return EXIT_FAILED
         return EXIT_OK  # deploy.sh ends with the warning
 
+    # `docker inspect` answers 1 when there is no such container.
+    installed = bool(container) and _docker("inspect", container) != 1
+    if installed and _check_address("", container) != _NO_ADDRESS:
+        # It is stopped, or older than the check.
+        warn("snflwr.ai has to be running, in this version, to name an adult outside")
+        warn("the home. Run ./deploy.sh, and then ./deploy.sh --setup-safety-contact")
+        return EXIT_FAILED if force else EXIT_OK
+
     own = {
         same_mailbox(env.get(key))
         for key in ("ADMIN_EMAIL", "SMTP_FROM_EMAIL", "SMTP_USERNAME")
@@ -632,22 +659,31 @@ def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
             return wrong
         if same_mailbox(address) in own:
             return "That is your own address. It has to be somebody else's."
-        if container and _has_account(address, container):
+        if not installed:
+            return None
+        answer = _check_address(address, container)
+        if answer == _HAS_ACCOUNT:
             return "That person has an account here. Name somebody who has none."
+        if answer != _USABLE:
+            return "That address could not be checked just now, so it was not saved."
         return None
 
     print()
     print(
-        "      If a child says that someone in the family or at home is hurting them,"
+        "      If a child says that a parent, grandparent or another adult at home is"
     )
-    print("      the parent account is not told, because that could put the child at")
-    print("      risk. Name one adult outside the family who should be told, such as a")
+    print(
+        "      hurting them, the parent account is not told, because that could put the"
+    )
+    print(
+        "      child at risk. Name one adult outside the family who should be told, such as a"
+    )
     print("      school counselor or a doctor. They must not have an account here. Ask")
     print("      them first.")
     print("      The email never repeats what the child wrote.")
     print()
     skip = "keep the one that is set" if named else "skip"
-    address = _ask(f"Their email address (leave empty to {skip})", problem)
+    address = _ask_twice(f"Their email address (leave empty to {skip})", problem)
     if not address:
         if not named:
             warn("Nobody is named, so no adult will hear about such a report.")

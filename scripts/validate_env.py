@@ -110,6 +110,44 @@ def validate_smtp_config():
     return issues, warnings
 
 
+def validate_safety_contact():
+    """The adult who is told when a child reports harm by a parent"""
+    issues: list = []
+    warnings: list = []
+
+    from safety.safety_contact import safety_contact, tutor_may_open
+
+    problem = safety_contact.problem()
+    if problem == "no_email":
+        (warnings if tutor_may_open() else issues).append(
+            "SMTP_ENABLED is not true, so the adult in SAFETY_CONTACT_EMAIL can't be "
+            "told when a child reports harm by a parent"
+            + (
+                ""
+                if tutor_may_open()
+                else " - students cannot use the tutor until it is"
+            )
+        )
+    elif not tutor_may_open():
+        issues.append(
+            "SAFETY_CONTACT_EMAIL is not set to an email address - students cannot use "
+            "the tutor until it names the adult who is told when a child reports harm "
+            "by a parent, such as a school counselor"
+        )
+    elif problem == "unset":
+        warnings.append(
+            "SAFETY_CONTACT_EMAIL is not set - no adult is told when a child reports "
+            "harm by a parent"
+        )
+    elif problem == "has_account":
+        warnings.append(
+            "SAFETY_CONTACT_EMAIL belongs to somebody who has an account here, so no "
+            "adult is told - name somebody who has none"
+        )
+
+    return issues, warnings
+
+
 def validate_encryption_key():
     """Validate encryption key"""
     issues: list = []
@@ -281,8 +319,20 @@ def main():
         else:
             print_success("SMTP connection test passed")
 
-    # 3. Encryption
-    print_header("3. Data Encryption")
+    # 3. Safety contact
+    print_header("3. Adult Told About Reports From Home")
+    issues, warnings = validate_safety_contact()
+    all_issues.extend(issues)
+    all_warnings.extend(warnings)
+    for issue in issues:
+        print_error(issue)
+    for warning in warnings:
+        print_warning(warning)
+    if not issues and not warnings:
+        print_success("SAFETY_CONTACT_EMAIL names an adult who has no account here")
+
+    # 4. Encryption
+    print_header("4. Data Encryption")
     issues = validate_encryption_key()
     if issues:
         all_issues.extend(issues)
@@ -291,8 +341,8 @@ def main():
     else:
         print_success("ENCRYPTION_KEY is set")
 
-    # 4. CORS
-    print_header("4. CORS Configuration")
+    # 5. CORS
+    print_header("5. CORS Configuration")
     issues, warnings = validate_cors_origins()
     if issues:
         all_issues.extend(issues)
@@ -305,8 +355,8 @@ def main():
     if not issues:
         print_success(f"CORS origins: {', '.join(system_config.CORS_ORIGINS)}")
 
-    # 5. Database
-    print_header("5. Database Configuration")
+    # 6. Database
+    print_header("6. Database Configuration")
     issues, warnings = validate_database_config()
     if issues:
         all_issues.extend(issues)
@@ -319,8 +369,8 @@ def main():
     if not issues:
         print_success(f"Database type: {system_config.DATABASE_TYPE}")
 
-    # 6. API Server
-    print_header("6. API Server Configuration")
+    # 7. API Server
+    print_header("7. API Server Configuration")
     issues, warnings = validate_api_config()
     if issues:
         all_issues.extend(issues)

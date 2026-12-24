@@ -2,6 +2,7 @@
 
 import io
 import re
+import sqlite3
 from queue import Queue
 from unittest.mock import MagicMock, patch
 
@@ -9,9 +10,15 @@ import pytest
 
 from config import system_config
 from safety import safety_contact as module
-from safety.safety_contact import REPEAT_AFTER_S, SafetyContact, warn_if_nobody_is_told
+from safety.safety_contact import (
+    REPEAT_AFTER_S,
+    SafetyContact,
+    tutor_may_open,
+    warn_if_nobody_is_told,
+)
 from utils import shared_state
 from utils.email_alerts import EmailAlertSystem, EmailConfig, EmailTemplate
+from utils.try_again import WAITS_S
 
 
 @pytest.fixture
@@ -21,6 +28,7 @@ def mail(monkeypatch):
     system.config.ENABLE_EMAIL_ALERTS = True
     system.email_queue = Queue()
     monkeypatch.setattr("utils.email_alerts.email_alert_system", system)
+    monkeypatch.setattr(system_config, "SMTP_ENABLED", True)
     monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", "aunt@example.com")
     monkeypatch.setattr(module, "_child_name", lambda _profile_id: "Maya")
     monkeypatch.setattr(module, "_account_addresses", lambda: iter(["dad@example.com"]))
@@ -217,3 +225,183 @@ def test_startup_says_when_no_adult_would_be_told(monkeypatch, address, smtp, le
         warn_if_nobody_is_told()
     assert bool(logger.warning.called) is (level == "warning")
     assert bool(logger.error.called) is (level == "error")
+
+
+def _run(later):
+    """Run what is planned for later, and what that plans. Returns the waits."""
+    waits = []
+    while later:
+        seconds, run = later.pop(0)
+        waits.append(seconds)
+        run()
+    return waits
+
+
+@pytest.mark.parametrize(
+    "faults, tries", [(1, []), (2, [5.0]), (4, [5.0, 60.0, 600.0])]
+)
+def test_a_failed_database_does_not_lose_the_report(
+    mail, monkeypatch, later, faults, tries
+):
+    broken = [sqlite3.OperationalError("locked")] * faults
+    known = MagicMock(side_effect=[*broken, ["dad@example.com"]])
+    monkeypatch.setattr(module, "_account_addresses", known)
+    contact = SafetyContact()
+    contact.notify("p1", suicide_risk=True, parent_alerted=True)
+    assert _run(later) == tries
+    assert mail.email_queue.qsize() == 1
+    assert contact._waiting == set()
+
+
+def test_a_refused_email_is_sent_again_later(mail, monkeypatch, later):
+    monkeypatch.setattr(EmailConfig, "RETRY_DELAY", 0)
+    contact = SafetyContact()
+    assert contact.notify("p1")
+    waits = []
+    with patch.object(mail, "_send_email", side_effect=OSError("down")):
+        while not mail.email_queue.empty():
+            assert not mail._send_email_with_retry(mail.email_queue.get())
+            waits += _run(later)
+    assert waits == list(WAITS_S)  # and then it ends
+    assert contact.notify("p1"), "a new report is sent again"
+
+
+def test_many_reports_are_tried_again_only_once(mail, monkeypatch, later):
+    monkeypatch.setattr(
+        module, "_account_addresses", MagicMock(side_effect=sqlite3.Error("gone"))
+    )
+    contact = SafetyContact()
+    for _ in range(5):
+        contact.notify("p1")
+    contact.notify("p2")
+    assert len(later) == 2
+
+
+@pytest.mark.parametrize("school", [True, False])
+def test_only_a_schools_operator_hears_that_nobody_could_be_told(
+    mail, monkeypatch, later, school
+):
+    """At home the operator can be the parent whom the report is about."""
+    monkeypatch.setattr(type(system_config), "is_school", lambda _self: school)
+    monkeypatch.setattr(
+        module, "_account_addresses", MagicMock(side_effect=sqlite3.Error("gone"))
+    )
+    with patch("safety.incident_logger.escalation.tell_operator") as operator:
+        SafetyContact().notify("p1")
+        assert not operator.called  # it may only be a moment
+        assert _run(later) == list(WAITS_S)
+    assert operator.call_count == (1 if school else 0)  # once an hour
+    assert "p1" not in str(operator.mock_calls) and "Maya" not in str(
+        operator.mock_calls
+    )
+
+
+@pytest.mark.parametrize("school", [True, False])
+def test_an_account_with_the_contacts_address_is_reported_in_a_school(
+    mail, monkeypatch, later, school
+):
+    """It stops the emails about every child, and at home saying so names the report."""
+    monkeypatch.setattr(type(system_config), "is_school", lambda _self: school)
+    accounts = ["aunt@example.com"]
+    monkeypatch.setattr(module, "_account_addresses", lambda: iter(accounts))
+    with patch("safety.incident_logger.escalation.tell_operator") as operator:
+        assert not SafetyContact().notify("p1")
+        assert len(later) == (1 if school else 0)
+        if school:
+            later.pop(0)[1]()
+            assert "account here" in operator.call_args.kwargs["description"]
+            accounts.clear()  # the operator has put it right
+            _run(later)
+            assert mail.email_queue.qsize() == 1
+    assert operator.call_count == (1 if school else 0)
+
+
+def test_a_school_tells_two_students_with_one_name_apart(monkeypatch):
+    rows = [{"grade": "8th"}]
+    monkeypatch.setattr(module, "db_manager", MagicMock())
+    module.db_manager.execute_query.return_value = rows
+    monkeypatch.setattr(type(system_config), "is_school", lambda _self: True)
+    details = module._child_details("p1")
+    assert details == "Grade: 8th. Student profile: p1."
+    assert (
+        details in EmailTemplate.safety_contact("Maya", "now", child_details=details)[1]
+    )
+    monkeypatch.setattr(type(system_config), "is_school", lambda _self: False)
+    assert module._child_details("p1") == ""
+
+
+# ---------------------------------------------------------------------------
+# A school has to name somebody (decided by the project owner, 2026-12-24)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def install(monkeypatch):
+    def _install(environment, database, address, email=True):
+        monkeypatch.setattr(system_config, "SMTP_ENABLED", email)
+        monkeypatch.setenv("ENVIRONMENT", environment)
+        monkeypatch.delenv("SNFLWR_ENV", raising=False)
+        monkeypatch.setattr(system_config, "DB_TYPE", database)
+        monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", address)
+
+    return _install
+
+
+@pytest.mark.parametrize(
+    "environment, database, address, email, opens",
+    [
+        ("production", "postgresql", "", True, False),
+        ("production", "postgresql", "to be decided", True, False),
+        ("production", "postgresql", "counselor@school.org", True, True),
+        # Somebody is named, and could never be told.
+        ("production", "postgresql", "counselor@school.org", False, False),
+        # A home is asked, and never made to.
+        ("development", "sqlite", "", False, True),
+        ("production", "sqlite", "", False, True),
+        ("development", "postgresql", "", False, True),
+    ],
+)
+def test_only_a_school_has_to_name_somebody(
+    install, environment, database, address, email, opens
+):
+    install(environment, database, address, email)
+    assert tutor_may_open() is opens
+
+
+def test_a_parent_cannot_close_the_school_by_taking_the_address(install, monkeypatch):
+    install("production", "postgresql", "counselor@school.org")
+    monkeypatch.setattr(
+        module, "_account_addresses", lambda: iter(["counselor@school.org"])
+    )
+    assert SafetyContact().problem() == "has_account"
+    assert tutor_may_open()
+
+
+@pytest.mark.parametrize(
+    "address, email, why",
+    [
+        ("", True, "not set"),
+        ("Ms Lee", True, "not an email"),
+        ("counselor@school.org", False, "SMTP_ENABLED=true"),
+    ],
+)
+def test_a_school_is_told_at_startup_what_to_do(install, address, email, why):
+    install("production", "postgresql", address, email)
+    with patch.object(module, "logger") as logger:
+        warn_if_nobody_is_told()
+    text = logger.critical.call_args.args[0] % logger.critical.call_args.args[1:]
+    assert "STUDENTS CANNOT USE THE TUTOR YET" in text and why in text
+
+
+@pytest.mark.parametrize(
+    "environment, database, issues, warnings",
+    [("production", "postgresql", 1, 0), ("development", "sqlite", 0, 1)],
+)
+def test_the_settings_check_fails_only_for_a_school(
+    install, environment, database, issues, warnings
+):
+    from scripts.validate_env import validate_safety_contact
+
+    for address, email in (("", True), ("counselor@school.org", False)):
+        install(environment, database, address, email)
+        assert tuple(map(len, validate_safety_contact())) == (issues, warnings)

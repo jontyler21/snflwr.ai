@@ -42,6 +42,7 @@ except ImportError:
 from core.auth_email_verification import EmailVerificationMixin
 from core.auth_password import _PasswordMixin
 from core.auth_session_cache import SessionCacheMixin
+from core.contact_address import ADDRESS_NOT_ALLOWED, is_contact_address
 from core.email_crypto import get_email_crypto
 from utils.logger import get_logger, mask_email
 
@@ -134,6 +135,9 @@ class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _Password
             email_pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"
             if not re.match(email_pattern, email):
                 return False, "Invalid email format"
+
+        if is_contact_address(email) or is_contact_address(username):
+            return False, ADDRESS_NOT_ALLOWED
 
         # Check duplicate username
         existing = self.db.execute_query(
@@ -550,6 +554,10 @@ class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _Password
         email_pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"
         if not re.match(email_pattern, new_email):
             logger.warning(f"Invalid email format: {mask_email(new_email)}")
+            return False
+
+        if is_contact_address(new_email):
+            logger.warning("Refused the address in SAFETY_CONTACT_EMAIL for an account")
             return False
 
         try:
