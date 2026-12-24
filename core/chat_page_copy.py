@@ -359,6 +359,18 @@ def _used_at(chat: Dict[str, Any]) -> float:
 # -- deleting a child ----------------------------------------------------------
 
 
+def has_administrator(db: Any, owui_user_ids: Iterable[str]) -> bool:
+    """Whether one of these accounts is an administrator of the chat page.
+
+    Raises ChatPageError when the chat page can't tell.
+    """
+    with ChatPage(db) as chat_page:
+        return any(
+            chat_page.account(user_id).get("role") == "admin"
+            for user_id in owui_user_ids
+        )
+
+
 def request_deletion(db: Any, owui_user_ids: Iterable[Optional[str]]) -> List[str]:
     """Write down accounts to delete. Call this BEFORE deleting the profiles.
 

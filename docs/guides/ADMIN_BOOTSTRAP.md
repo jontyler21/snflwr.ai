@@ -513,7 +513,7 @@ A: Yes, with the same email and password. It adds what is missing and changes no
 A: You can reset it manually in the database or create a new admin account.
 
 **Q: Can I delete admin accounts?**
-A: Not in snflwr.ai. The admin dashboard refuses to delete an administrator's account.
+A: Not in snflwr.ai. The admin dashboard refuses to delete an administrator's account, and so does **Settings > Delete Account** in the parent dashboard.
 
 **Q: Is the email really encrypted?**
 A: Yes, using Fernet (AES-128-CBC) with HMAC authentication. Check `core/email_crypto.py`.

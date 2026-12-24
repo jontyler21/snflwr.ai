@@ -15,16 +15,18 @@ child's information is used internally and not disclosed to others, and step 4 i
 what makes it verifiable: without a delivered confirmation the profile stays closed.
 """
 
-import asyncio
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, EmailStr
 
 from api.middleware.auth import audit_log, get_current_session, is_genuine_admin
-from api.routes.admin._common import _delete_chat_accounts
+from api.routes.deletion_follow_up import (
+    finish_chat_deletion,
+    tell_operator_about_notes,
+)
 from config import system_config
 from core import retention
 from core.age_verification import (
@@ -448,45 +450,6 @@ async def verify_parental_consent(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-async def _finish_chat_deletion(chat_accounts: List[str]) -> bool:
-    """Delete the chat page's copy of the child's chats now, if it can be reached.
-
-    If not, a scheduled job keeps trying, and the operator is told: the one outcome
-    that is never acceptable is a silent leftover.
-    """
-    if await _delete_chat_accounts(auth_manager.db, chat_accounts):
-        return True
-    try:
-        email_service.send_operator_alert(
-            subject="A child's chats are not deleted yet",
-            description=(
-                "A parent withdrew consent. snflwr.ai deleted the child's data, but "
-                "the chat page (Open WebUI) still has their account "
-                f"({', '.join(chat_accounts)}) and its chats. snflwr.ai keeps trying. "
-                "Check that the chat page is running. The admin page shows when this "
-                "is finished, and can try again at once."
-            ),
-        )
-    except Exception as exc:
-        logger.error(f"Could not tell the operator about an unfinished deletion: {exc}")
-    return False
-
-
-def _tell_operator_about_notes() -> None:
-    """Whoever runs the computer can look why the files cannot be deleted."""
-    try:
-        email_service.send_operator_alert(
-            subject="A child's study notes are not deleted yet",
-            description=(
-                "A parent withdrew consent. snflwr.ai deleted the child's data, but "
-                "some study notes could not be removed from the disk. snflwr.ai tries "
-                "again every day. The log says which folder it is."
-            ),
-        )
-    except Exception as exc:
-        logger.error(f"Could not tell the operator about study notes: {exc}")
-
-
 @router.post("/revoke")
 async def revoke_parental_consent(
     revocation: ConsentRevocation,
@@ -548,9 +511,11 @@ async def revoke_parental_consent(
 
         # Open WebUI keeps its OWN copy of the child's chats, which the database
         # cannot reach. §312.6(a)(4) deletion is incomplete until that is gone too.
-        chats_removed = await _finish_chat_deletion(deletion.chat_accounts)
+        chats_removed = await finish_chat_deletion(
+            auth_manager.db, deletion.chat_accounts
+        )
         if not deletion.notes_removed:
-            await asyncio.to_thread(_tell_operator_about_notes)
+            await tell_operator_about_notes()
 
         logger.warning(
             f"Parental consent revoked for profile {sanitize_log_value(revocation.profile_id)!r}"

@@ -113,8 +113,8 @@ archiving (`postgres-cnpg.yaml`) does not: encrypt that bucket.
 
 ## Deletion
 
-- **Deleting a child.** Withdrawing consent, and deleting a child or a family in the
-  admin dashboard, also deletes the child's chat page account with its chats, folders,
+- **Deleting a child.** Withdrawing consent, a parent deleting their own account, and
+  deleting a child or a family in the admin dashboard also delete the child's chat page account with its chats, folders,
   tags and files. If the chat page cannot be reached, the deletion is unfinished:
   snflwr.ai tries again every hour (at home once a night), the first page of the
   admin dashboard shows it with the reason and a **Try again** button, and the operator gets

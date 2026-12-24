@@ -59,6 +59,9 @@ deletes the profile, chats, safety records, learning history, study notes and co
 records, together with the child's Open WebUI account. If that account cannot be removed
 automatically, the operator is emailed to finish the job.
 
+**Settings > Delete Account** does the same for all the children in the account, and deletes
+the parent's account with them. An administrator's account can't be deleted that way.
+
 ## Email must be working
 
 Without `SMTP_ENABLED=true` and a working mail provider, no under-13 profile can be
