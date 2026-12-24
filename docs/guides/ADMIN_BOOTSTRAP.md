@@ -19,8 +19,8 @@ You do not need the script at home, where `./deploy.sh` asks for the owner's acc
 
 **Features:**
 - ✅ Interactive or command-line mode
-- ✅ Argon2 password hashing (enterprise-grade security)
-- ✅ Email encryption (Fernet + SHA256 for COPPA compliance)
+- ✅ Argon2 password hashing
+- ✅ Email encryption (Fernet, with a hash to look it up)
 - ✅ Password strength validation
 - ✅ Creates nothing unless the chat page confirms the administrator
 - ✅ Safe to run again with the same email and password
@@ -153,7 +153,7 @@ Database
 ```
 
 **Why encrypt emails?**
-- COPPA compliance (protect parent/admin PII)
+- Protects parents' and administrators' addresses
 - Data breach mitigation
 - Privacy best practice
 
@@ -513,13 +513,13 @@ A: Yes, with the same email and password. It adds what is missing and changes no
 A: You can reset it manually in the database or create a new admin account.
 
 **Q: Can I delete admin accounts?**
-A: Yes, but ensure at least one admin account always exists.
+A: Not in snflwr.ai. The admin dashboard refuses to delete an administrator's account.
 
 **Q: Is the email really encrypted?**
 A: Yes, using Fernet (AES-128-CBC) with HMAC authentication. Check `core/email_crypto.py`.
 
 **Q: Can I change the email after creation?**
-A: Not directly. Create a new admin account with new email, then delete old one.
+A: Yes, in the dashboard's settings, with a code that is sent to the new address. This needs email to be set up.
 
 **Q: What happens to the test session in verification?**
 A: It's immediately logged out after verification. No active sessions remain.

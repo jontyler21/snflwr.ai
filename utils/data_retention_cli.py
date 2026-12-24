@@ -205,7 +205,7 @@ Examples:
             print("=" * 70)
             print()
             print(
-                "[INFO]  Note: The periods count from different moments, see docs/compliance/SECURITY_COMPLIANCE.md"
+                "[INFO]  Note: The periods count from different moments, see docs/guides/DATA_RETENTION.md"
             )
             print(
                 "[INFO]  Parents can export data before deletion through the dashboard"

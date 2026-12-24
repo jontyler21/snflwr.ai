@@ -69,6 +69,9 @@ async def test_notice_says_how_long_everything_is_kept(svc):
     assert "the copy in the chat page 180 days after the chat was last used" in text
     assert "90 days after they are resolved, or after 365 days" in text
     assert "study notes 365 days after they were last changed" in text
+    assert "learning activity 180 days after each session was last used" in text
+    assert "total numbers of sessions and questions stay with the profile" in text
+    assert "730" not in text
     assert "Backup copies are deleted after another 30 days" in text
 
 
@@ -88,10 +91,12 @@ async def test_notice_shows_the_periods_that_are_set(svc, monkeypatch):
     monkeypatch.setattr(config + "SAFETY_LOG_RETENTION_DAYS", 60)
     monkeypatch.setattr(config + "OPEN_INCIDENT_RETENTION_DAYS", 200)
     monkeypatch.setattr(config + "STUDY_NOTE_RETENTION_DAYS", 100)
+    monkeypatch.setattr(config + "SESSION_RETENTION_DAYS", 45)
     svc[1].BACKUP_RETENTION_DAYS = 7
     text = _words(await _render(svc[0]))
     assert "60 days after they are resolved, or after 200 days" in text
     assert "study notes 100 days after" in text
+    assert "learning activity 45 days after" in text
     assert "after another 7 days" in text
 
 

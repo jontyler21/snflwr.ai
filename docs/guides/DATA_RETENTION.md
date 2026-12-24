@@ -18,8 +18,7 @@ be brought back, except from a backup.
 | Reports of messages blocked by mistake | after 180 days | `FALSE_POSITIVE_RETENTION_DAYS` |
 | Study Vault notes | 365 days after their last change, **30 days after a warning at the earliest** | `STUDY_NOTE_RETENTION_DAYS` |
 | Profiles of children under 13 whose parent doesn't consent | 30 days after the consent email | `CONSENT_WAIT_DAYS` |
-| When children were online | 180 days after the session was last used | `SESSION_RETENTION_DAYS` |
-| Learning statistics | after 730 days | fixed |
+| When children were online, and the learning activity that parents see | 180 days after the session was last used | `SESSION_RETENTION_DAYS` |
 | Recorded errors | 90 days after they last happened | `ERROR_RETENTION_DAYS` |
 | Log of who did what in snflwr.ai | after 365 days | `AUDIT_LOG_RETENTION_DAYS` |
 | Log files | after 30 days | `LOG_FILE_RETENTION_DAYS` |
@@ -47,7 +46,9 @@ in any case.
 Safety records that belong to no child any more are announced to the operator instead.
 
 Profiles that a school imported with its own consent record are not deleted this way.
-The parent's account always stays: the parent can delete it, or ask the operator to.
+The parent's account always stays. Parents can't delete their own account in snflwr.ai:
+they ask an administrator, who deletes it with its children in the admin dashboard. An
+administrator's own account can't be deleted in snflwr.ai.
 
 ## Deleting a child at once
 
@@ -66,6 +67,7 @@ This is left afterwards:
 
 - Chats of adults on the chat page.
 - Accounts and profiles in use. Deactivating a profile deletes nothing.
+- The total numbers of sessions and questions on a child's profile. They go with the profile.
 - Pages that somebody made in SilverBullet outside a child's own folder.
 - The marks that keep a chat with a report of harm at home out of what parents see. They
   hold none of the chat's words, and stay as long as the child's profile.

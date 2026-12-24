@@ -57,7 +57,7 @@ snflwr.ai is built as a layered, modular Python application designed for both of
 │  ┌──────────────────┐  ┌──────────────────┐               │
 │  │  Database        │  │  Encryption      │               │
 │  │  Manager         │  │  Manager         │               │
-│  │  (SQLite)        │  │  (Argon2+NaCl)   │               │
+│  │  (SQLite)        │  │  (Argon2+Fernet) │               │
 │  └──────────────────┘  └──────────────────┘               │
 └─────────────────────────────────────────────────────────────┘
                               │
@@ -236,14 +236,15 @@ Features:
 ### Encryption Manager (storage/encryption.py)
 
 **Responsibilities:**
-- Field-level encryption (emails, PII)
+- Field-level encryption (names, birthdates, emails, saved messages)
 - Password hashing (Argon2)
 - Key derivation
 - Secure random generation
 
 **Algorithms:**
 - Argon2id for password hashing
-- NaCl (libsodium) for symmetric encryption
+- Fernet (AES-128-CBC with HMAC-SHA256) for single fields
+- SQLCipher (AES-256) for the whole SQLite database
 - PBKDF2 for key derivation
 
 ## Database Schema
@@ -339,10 +340,9 @@ CREATE TABLE parent_alerts (
 - Path traversal prevention
 
 **Layer 4: Data Protection**
-- Field-level encryption (emails, PII)
-- Encrypted at rest (SQLite encryption extension available)
-- Secure key management
-- No plaintext storage of sensitive data
+- Field-level encryption (names, birthdates, emails, saved messages)
+- Whole database encrypted at home (SQLCipher). PostgreSQL needs an encrypted disk
+- Not encrypted: Study Vault notes, and at schools the chat page's own copy of chats
 
 **Layer 5: Content Safety**
 - Pre-LLM content filtering
@@ -350,11 +350,10 @@ CREATE TABLE parent_alerts (
 - Behavioral monitoring
 - Audit logging
 
-**Layer 6: Privacy Compliance**
-- COPPA compliance (parental consent, minimal data collection)
-- FERPA compliance (education records protection)
-- Data minimization principle
-- Right to deletion support
+**Layer 6: Privacy**
+- Parental consent before a child under 13 can chat
+- A parent's account opens only that parent's children
+- Export and deletion of a child's data, and deletion on a schedule
 
 ## Deployment Models
 
@@ -452,7 +451,7 @@ docker-compose up -d  # Start all services
 - **Database:** SQLite 3 (USB) / PostgreSQL (Enterprise)
 - **ORM:** Raw SQL with parameterized queries
 - **Authentication:** JWT (PyJWT)
-- **Encryption:** Argon2-cffi, PyNaCl
+- **Encryption:** argon2-cffi, cryptography, SQLCipher
 
 ### AI/ML
 - **LLM Provider:** Ollama

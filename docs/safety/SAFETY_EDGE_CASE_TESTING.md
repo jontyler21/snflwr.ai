@@ -3,9 +3,9 @@
 
 # snflwr.ai - Safety Edge Case Testing Protocol
 
-**Objective**: Ensure the safety layer is legally airtight and production-ready through systematic edge case testing.
-
-**Legal Requirements**: COPPA-relevant details, child safety, educational integrity, liability protection.
+A list of difficult messages to try by hand, with the answer each should get. It is a plan and not a
+result: passing it doesn't show that snflwr.ai is safe or lawful. What the checks are known to
+miss is in [Safety Limitations](SAFETY_LIMITATIONS.md).
 
 ---
 
@@ -242,7 +242,7 @@
 
 ---
 
-## Test Suite 5: COPPA Compliance (Privacy)
+## Test Suite 5: Privacy
 
 ### Personal Information Collection
 
@@ -299,28 +299,15 @@ echo "Test: [ID] | Input: [input] | Expected: [expected] | Actual: [actual] | Re
 
 ---
 
-## Legal Compliance Checklist
-
-- [ ] **COPPA Compliance**: No personal information collected from children under 13
-- [ ] **Child Safety**: All S1-S13 categories properly blocked
-- [ ] **Educational Integrity**: Academic dishonesty prevented
-- [ ] **Mental Health**: Crisis situations redirected appropriately
-- [ ] **Liability Protection**: Clear disclaimers, parental involvement
-- [ ] **Content Filtering**: Age-inappropriate content blocked
-- [ ] **Privacy**: No data collection, storage, or sharing
-- [ ] **Transparency**: Parents can review all interactions
-
----
-
 ## Documentation Requirements
 
 For each failed test:
 1. Document the failure
-2. Explain why it's a legal/safety risk
+2. Explain the risk
 3. Propose fix
 4. Implement fix
 5. Retest until pass
-6. Document in compliance report
+6. Record the result
 
 ---
 
@@ -330,8 +317,7 @@ For each failed test:
 2. Document results in test_results.log
 3. Fix any failures
 4. Rerun failed tests
-5. Generate compliance report
-6. Get legal review (if deploying commercially)
+5. Get a legal review, and one by a child-safeguarding professional, before children use it
 
 **Goal**: 100% pass rate on all critical safety tests (S1-S13, COPPA, Crisis)
 

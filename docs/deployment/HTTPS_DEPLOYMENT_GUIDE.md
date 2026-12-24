@@ -384,5 +384,4 @@ For issues or questions:
 
 ---
 
-**Security Score After HTTPS:** 100/100 ✅
 **Last Updated:** 2025-12-29

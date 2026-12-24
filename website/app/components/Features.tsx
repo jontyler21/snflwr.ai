@@ -151,8 +151,8 @@ export default function Features() {
             Everything you need for safe AI in K-12
           </h2>
           <p className="text-white/65 leading-relaxed">
-            Designed for educators, parents, and school districts who need real
-            safety guarantees — not just content policies that can be edited in a browser.
+            Designed for educators, parents, and school districts who need safety
+            controls on the server — not just content policies that can be edited in a browser.
           </p>
         </div>
 

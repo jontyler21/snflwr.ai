@@ -42,7 +42,7 @@ This guide provides database optimization strategies for snflwr.ai to achieve op
 
 ### Existing Indexes
 
-All production-ready indexes have been created in `database/add_performance_indexes.py`. Run this script to apply them:
+The indexes are in `database/add_performance_indexes.py`. Run this script to apply them:
 
 ```bash
 python database/add_performance_indexes.py

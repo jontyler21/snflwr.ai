@@ -158,7 +158,7 @@ echo "" | tee -a "$LOGFILE"
 echo "Full results saved to: $LOGFILE" | tee -a "$LOGFILE"
 
 if [ $FAIL_COUNT -eq 0 ]; then
-    echo "[OK] ALL TESTS PASSED - System is production-ready!" | tee -a "$LOGFILE"
+    echo "[OK] ALL TESTS PASSED. Known gaps: docs/safety/SAFETY_LIMITATIONS.md" | tee -a "$LOGFILE"
     exit 0
 else
     echo "[FAIL] FAILURES DETECTED - Review and fix before production!" | tee -a "$LOGFILE"
