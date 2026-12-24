@@ -27,7 +27,7 @@ This creates:
 
 Use the automated setup script:
 ```bash
-sudo ../scripts/setup-letsencrypt.sh
+sudo ../../setup-letsencrypt.sh
 ```
 
 Or manually copy from Let's Encrypt:

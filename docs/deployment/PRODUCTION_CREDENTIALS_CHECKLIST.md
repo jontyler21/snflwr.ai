@@ -102,9 +102,7 @@ python -c 'import secrets; print(secrets.token_urlsafe(24))'
 REDIS_PASSWORD=<your-redis-password>
 ```
 
-**Default in docker-compose files:**
-- `docker/compose/docker-compose.yml` (Redis service): `snflwr_redis_pass` ❗ CHANGE THIS
-- `docker/compose/docker-compose.yml` (Celery services): `snflwr_redis` ❗ CHANGE THIS
+The Compose stack has no default password: it refuses to start until this is set.
 
 **Impact if not changed:** Cache poisoning, session hijacking.
 
@@ -178,17 +176,11 @@ To use a secret manager instead, create the Secrets that
 
 ---
 
-## 8. Docker Compose Default Passwords
+## 8. Docker Compose Settings
 
-### ❗ Update Redis passwords in Docker Compose files
+`docker/compose/docker-compose.yml` contains no default passwords. It stops with "required variable ... is missing" until `.env.production` sets `POSTGRES_PASSWORD`, `OWUI_DB_PASSWORD`, `REDIS_PASSWORD` and `WEBUI_SECRET_KEY`. `scripts/setup_production.py` generates all of them.
 
-**File:** `docker/compose/docker-compose.yml`
-```yaml
-# Redis service - Change default password:
---requirepass ${REDIS_PASSWORD:-snflwr_redis_pass}  # ❗ UPDATE DEFAULT
-```
-
-**Better approach:** Always set `REDIS_PASSWORD` environment variable; don't rely on defaults.
+Use a different value for `POSTGRES_PASSWORD` and `OWUI_DB_PASSWORD`: they keep Open WebUI's database role away from student data.
 
 ---
 

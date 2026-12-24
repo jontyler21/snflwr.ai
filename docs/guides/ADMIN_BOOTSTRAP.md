@@ -29,7 +29,10 @@ The admin bootstrap script creates the first admin account for snflwr.ai. This i
 ### Interactive Mode (Recommended)
 
 ```bash
-# Run the bootstrap script
+# School stack (Docker Compose): run it inside the API container
+docker exec -it -u snflwr snflwr-api python scripts/bootstrap_admin.py
+
+# Without Docker
 python scripts/bootstrap_admin.py
 ```
 

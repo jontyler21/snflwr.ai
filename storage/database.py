@@ -125,7 +125,11 @@ class DatabaseManager:
         """Get thread-local adapter"""
         if not hasattr(self._local, "adapter") or self._local.adapter is None:
             self._local.adapter = self.adapter
-            self._local.adapter.connect()
+            # PostgreSQL borrows a pooled connection for each operation instead. A
+            # thread that connects here would hold one for good, and FastAPI has more
+            # threads than the pool has connections.
+            if self.db_type != "postgresql":
+                self._local.adapter.connect()
         return self._local.adapter
 
     @contextmanager
@@ -152,6 +156,10 @@ class DatabaseManager:
         if self._local.in_transaction:
             raise RuntimeError("Transaction already in progress")
 
+        if self.db_type == "postgresql":
+            # Hold one connection until the end, so that reads belong to it as well
+            self._get_adapter().connect()
+
         # Just mark that we're in a transaction - SQLite will auto-begin on first DML
         self._local.in_transaction = True
 
@@ -163,7 +171,7 @@ class DatabaseManager:
         adapter = self._get_adapter()
         conn = adapter.connect()
         conn.commit()
-        self._local.in_transaction = False
+        self._end_transaction(adapter)
 
     def rollback_transaction(self):
         """Rollback the current transaction"""
@@ -173,7 +181,12 @@ class DatabaseManager:
         adapter = self._get_adapter()
         conn = adapter.connect()
         conn.rollback()
+        self._end_transaction(adapter)
+
+    def _end_transaction(self, adapter: DatabaseAdapter) -> None:
         self._local.in_transaction = False
+        if self.db_type == "postgresql":
+            adapter.close()  # back to the pool
 
     def _initialize_database(self):
         """Create/upgrade the schema by running migrations to head.

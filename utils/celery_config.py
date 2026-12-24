@@ -107,6 +107,8 @@ celery_app.conf.update(
         "tasks.background_tasks.export_user_data": {"queue": "data"},
         "tasks.background_tasks.delete_user_data": {"queue": "data"},
     },
+    # Celery's own default is a queue named "celery", which no worker reads here.
+    task_default_queue="default",
     # Queue definitions with dead letter queue for failed tasks
     task_queues=(
         Queue("default", Exchange("default"), routing_key="default"),

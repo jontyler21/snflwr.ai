@@ -244,8 +244,9 @@ def create_admin_account(
                 username,
                 device_id,
                 datetime.now(timezone.utc).isoformat(),
-                1,  # is_active
-                1,  # email_notifications_enabled
+                # Booleans, not 1: PostgreSQL rejects an integer here.
+                True,  # is_active
+                True,  # email_notifications_enabled
             ),
         )
 

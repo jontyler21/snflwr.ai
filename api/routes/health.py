@@ -80,7 +80,6 @@ async def health_check_detailed(session=Depends(require_admin)):
     try:
         from storage.database import db_manager
 
-        db_manager.adapter.connect()
         # Try a simple query (the call is the health probe; result unused)
         db_manager.adapter.execute_query("SELECT 1")
         health["checks"]["database"] = {
@@ -276,7 +275,6 @@ async def readiness_check():
         # Check database is accessible
         from storage.database import db_manager
 
-        db_manager.adapter.connect()
         db_manager.adapter.execute_query("SELECT 1")
 
         return {"status": "ready"}

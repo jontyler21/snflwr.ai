@@ -3,10 +3,12 @@
 ## Main Stack
 
 ```bash
-docker compose -f docker/compose/docker-compose.yml up -d
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 ```
 
-`docker-compose.yml` runs the full production stack: nginx, Open WebUI, Snflwr API, Ollama, PostgreSQL, Redis, Celery worker, and Celery beat.
+`docker-compose.yml` runs the full production stack: nginx, Open WebUI, Snflwr API, Ollama, PostgreSQL, Redis, Celery worker, Celery beat, and the study vault. `snflwr-db-tls` makes the database certificate and then exits, which is normal.
+
+Compose does not read `.env.production` by itself, so pass `--env-file .env.production` to **every** command (`ps`, `logs` and `down` too). First-time setup is in [enterprise/README.md](../../enterprise/README.md).
 
 ## Home Stack (Single-Box Family / Classroom Appliance)
 
@@ -56,7 +58,7 @@ docker compose \
 Example — Enterprise stack with Redis HA:
 
 ```bash
-docker compose \
+docker compose --env-file .env.production \
   -f docker/compose/docker-compose.yml \
   -f docker/compose/docker-compose.redis-sentinel.yml \
   up -d
