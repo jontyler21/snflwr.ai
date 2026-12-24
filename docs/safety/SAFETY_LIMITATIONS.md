@@ -155,9 +155,12 @@ chat. That lowers the risk to the child. It does not remove it:
 - The child is answered as soon as harm is found, some seconds before it is known who did
   it, so that reply can't say whether the family is told. Until it is known, the parent sees
   nothing of the report or of what the child writes next in that chat. Earlier messages of
-  the chat can still be read in those seconds.
-- When the risk is suicide, the parent is alerted without the child's words, and the safety
-  contact is told that the parent was. The alert shows a fixed sentence where other alerts
+  the chat can still be read in those seconds. A school with several servers and Redis
+  shares this between them. While Redis is down, only the workers of one server do.
+- When the risk is suicide, the parent is alerted at once. Unless it is known by then that
+  the message is not about home, the alert leaves out the child's words. If the report turns
+  out to be about somebody else, the words are added on the dashboard, and the email, which
+  has gone out, stays without them. If not, the safety contact is told. The alert shows a fixed sentence where other alerts
   show what the child wrote. A parent who knows other alerts can notice that, and may guess
   why. No child-safeguarding professional has looked at this yet.
 - The verdict on who is meant can come after the 60 seconds that an alert waits for it. If

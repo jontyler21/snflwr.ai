@@ -115,7 +115,8 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
   reply is given when harm is found, and fits whoever did it. Until the answers are there,
   the report counts as held back, and other messages of the chat wait with it, in every
   worker process (`safety/undecided.py`). Without an answer it stays held back. A risk of
-  suicide is reported at once.
+  suicide is reported at once, without the child's words, which are added when it was
+  somebody outside the home.
 - Held back means no incident, alert, email, digest line, export row or line in
   `safety_incidents.log`. An incident filed before a late verdict is removed. The whole chat is left out of the
   chats saved for the parent, the earlier messages too, also when the model answers

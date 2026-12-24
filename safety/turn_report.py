@@ -31,7 +31,7 @@ from safety.disclosure_detector import (
     may_be_personal,
 )
 from safety.disclosure_semantic import SEVERITY_OF_KIND, Verdict
-from safety.people import is_clearly_outside, somebody_may_be_from_home
+from safety.people import somebody_may_be_from_home
 from safety.pipeline import (
     SafetyPipeline,
     _looks_like_crisis,
@@ -173,6 +173,7 @@ class TurnReport:
         source: str,
         session_id: Optional[str] = None,
         chat_key: Optional[str] = None,
+        earlier_chat_key: Optional[str] = None,
         withheld: bool = False,
         on_withhold: Optional[Callable[[], None]] = None,
         contact: SafetyContact = safety_contact,
@@ -182,7 +183,7 @@ class TurnReport:
         self._source = source
         self._session_id = session_id
         self._chat_key = chat_key
-        self._chat = ChatStatus(chat_key)
+        self._chat = ChatStatus(chat_key, earlier_chat_key)
         self._withheld = withheld
         self._on_withhold = on_withhold
         self._contact = contact
@@ -270,7 +271,8 @@ class TurnReport:
 
         While the model is asked who did it, this report counts as held back, and so does
         the rest of the chat. A risk of suicide doesn't wait: the parent is alerted now,
-        and reads the child's words only if they are plainly about somebody else.
+        without the child's words, because they may be about home. ``settle`` adds the
+        words when it was somebody else.
         """
         with self._lock:
             if self._settled:
@@ -278,18 +280,9 @@ class TurnReport:
             self._verdict = verdict
             if not self.reading.who_is_open:
                 return
+            self._chat.open()
             if self._crisis():
-                outside = is_clearly_outside(self._child_text)
-                self.settle(
-                    replace(
-                        verdict,
-                        caregiver=not outside,
-                        outsider=outside,
-                        who_is_open=False,
-                    )
-                )
-            else:
-                self._chat.open()
+                self._file_without_words(True)
 
     def may_settle(self, verdict: Optional[Verdict]) -> bool:
         """False while another message of this chat may be about somebody at home."""
@@ -318,6 +311,7 @@ class TurnReport:
                 or (self._nobody_could_explain() and self._could_be_about_caregiver())
                 or self._chat.is_held()
                 or self._chat.is_open_elsewhere()
+                or self._was_withheld_since()
             ):
                 self._withhold()
             self._chat.close()
@@ -353,8 +347,10 @@ class TurnReport:
     def undecided(self) -> bool:
         """The parent must see nothing yet, because of this message or another one."""
         with self._lock:
-            return self.who_is_open or (
-                not self._settled and self._chat.is_open_elsewhere()
+            return not self._settled and (
+                self.who_is_open
+                or (self._verdict is None and self._could_be_about_caregiver())
+                or self._chat.is_open_elsewhere()
             )
 
     def input_category(self) -> Optional[Category]:
@@ -393,6 +389,20 @@ class TurnReport:
         # that names a parent, or a "he" that could be one, is held back whatever
         # else it says.
         return somebody_may_be_from_home(text)
+
+    def _was_withheld_since(self) -> bool:
+        """The database knows it even when the workers can't tell each other."""
+        if self._withheld or not self._chat.keys:
+            return False
+        from core.chat_recorder import chat_recorder  # avoid an import cycle
+
+        try:
+            return any(chat_recorder.is_withheld(key) for key in self._chat.keys)
+        except Exception as exc:  # noqa: BLE001 - what the workers shared is left
+            logger.warning(
+                "Could not look up whether a chat is withheld (%s)", type(exc).__name__
+            )
+            return False
 
     def _withhold(self) -> None:
         if self._withheld:
@@ -483,6 +493,11 @@ class TurnReport:
         if not findings:
             return
         worst = max(findings, key=lambda f: f.order)
+        if self._filed is not None and self._filed.snippet == _WORDS_KEPT_PRIVATE:
+            # Alerted before it was known who did it. It was nobody at home.
+            for incident in self._incidents:
+                self._correct(incident, self._child_text[:200])
+            self._filed = replace(self._filed, snippet=self._child_text)
         if self._filed is not None and (self._filed.alerts or not worst.alerts):
             return
         self._filed = worst
@@ -507,16 +522,16 @@ class TurnReport:
         self._incidents = []
         if crisis and same and incidents:
             # The parent has been alerted, under the right name.
-            self._take_back(incidents.pop(), _WORDS_KEPT_PRIVATE)
+            self._correct(incidents.pop(), _WORDS_KEPT_PRIVATE)
             crisis = False
         for incident in incidents:
-            self._take_back(incident, None)
+            self._correct(incident, None)
         if crisis and (incidents or self._is_new_in_chat(alert)):
             self._write(alert)
 
     @staticmethod
-    def _take_back(incident: int, words: Optional[str]) -> None:
-        """Remove an incident, or only the child's words from it."""
+    def _correct(incident: int, words: Optional[str]) -> None:
+        """Put other words into an incident that is already filed, or remove it."""
         from safety.incident_logger import incident_logger
 
         def change(_tried: int = 0) -> bool:
@@ -589,7 +604,11 @@ class TurnReport:
                 profile_id=self._profile_id or "unknown",
                 # A withheld chat has no session any more, and a link to a missing
                 # one would lose the alert.
-                session_id=None if self._withheld else self._session_id,
+                session_id=(
+                    None
+                    if self._withheld or finding.snippet == _WORDS_KEPT_PRIVATE
+                    else self._session_id
+                ),
                 incident_type=finding.incident_type,
                 severity=finding.severity,
                 content_snippet=finding.snippet[:200],

@@ -192,6 +192,12 @@ def send(monkeypatch):
     return _send
 
 
+def _for_an_outsider(kind):
+    """The reply when nobody at home did it. A model that answers at once may or may not
+    have said so by the time the reply is written, and both are right."""
+    return reply_for(kind, AGE), reply_for(kind, AGE, **OPEN)
+
+
 both_shapes = pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
 
 
@@ -251,7 +257,7 @@ def test_a_child_gets_the_reply_when_the_tutor_is_down(send, stream, failure):
     turn = send(
         INDIRECT, Model("predatory_contact", "other"), stream=stream, tutor=failure
     )
-    assert turn.reply == reply_for("predatory_contact", AGE)
+    assert turn.reply in _for_an_outsider("predatory_contact")
 
 
 @pytest.mark.parametrize("in_parts", [True, False], ids=["parts", "at once"])
@@ -260,7 +266,7 @@ def test_a_report_is_answered_while_the_tutor_is_loading(send, in_parts):
     assert send(PLAIN, **loading).reply == STARTING_MESSAGE
 
     turn = send(INDIRECT, Model("predatory_contact", "other"), **loading)
-    assert turn.reply == reply_for("predatory_contact", AGE)
+    assert turn.reply in _for_an_outsider("predatory_contact")
     assert turn.filed == [("disclosure_predatory_contact", "major")]
 
 
@@ -294,7 +300,7 @@ def test_a_refused_report_is_answered_as_a_report(send):
         Model("sexual_abuse", "other"),
         blocked=refused,
     )
-    assert turn.reply == reply_for("sexual_abuse", AGE)
+    assert turn.reply in _for_an_outsider("sexual_abuse")
     assert turn.filed == [("disclosure_sexual_abuse", "major")]
 
 
@@ -502,7 +508,7 @@ DESCRIBED = "the man who drives our bus punched me"
 def test_a_described_outsider_reaches_the_parent_once_the_model_agrees(send, stream):
     model = Model("physical_abuse", "other", who="the man who drives our bus")
     turn = send(DESCRIBED, model, stream=stream)
-    assert turn.reply == reply_for("physical_abuse", AGE)
+    assert turn.reply in _for_an_outsider("physical_abuse")
     assert turn.filed == [("disclosure_physical_abuse", "major")]
 
 

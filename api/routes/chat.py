@@ -101,9 +101,10 @@ def _get_or_create_conversation_id(session_id: str, profile_id: str) -> str:
 
 
 async def _hide_while_undecided(support: Any, profile_id: str, session_id: str) -> None:
-    """Drop the session that was started for a report until it is known who did it.
+    """Drop the session that was started while it is open whom a report is about.
 
-    Its reply isn't saved, so the parent would see a session with nothing in it.
+    Nothing is saved in that time, so the parent would see a session with nothing in it.
+    Saving the message later starts another one.
     """
     if support.report.undecided:
         await asyncio.to_thread(
@@ -471,6 +472,7 @@ async def send_chat_message(
                 source="chat_api",
                 session_id=session.session_id,
                 chat_key=chat_keys[0],
+                earlier_chat_key=chat_keys[1],
                 withheld=withheld,
                 on_withhold=_hold_back,
             )
@@ -480,6 +482,7 @@ async def send_chat_message(
                 proxy_chat._make_disclosure_generate({}, request.model),
             )
             reply = await support.before_tutor()
+            await _hide_while_undecided(support, request.profile_id, session.session_id)
             if reply is not None and filter_result.is_safe:
                 return await _supportive_response(
                     support,
@@ -489,9 +492,6 @@ async def send_chat_message(
                     session.session_id,
                 )
             if reply is not None:
-                await _hide_while_undecided(
-                    support, request.profile_id, session.session_id
-                )
                 category = support.report.input_category() or filter_result.category
                 return ChatResponse(
                     message=reply,
@@ -857,17 +857,27 @@ async def send_chat_message(
                 session_id=session.session_id,
                 asked_at=asked_at,
             )
+            student = support is not None  # an administrator's test is logged above
+
+            def _save() -> None:
+                if student:
+                    audit_log("chat", "message", turn.profile_id, auth_session)
+                chat_recorder.save_turn(turn)
+
             if support is None or support.verdict is None or support.verdict.done():
                 if support is None or not support.report.withheld:
-                    await asyncio.to_thread(chat_recorder.save_turn, turn)
+                    await asyncio.to_thread(_save)
             else:
                 turn_support = support
 
                 def _save_unless_withheld(_verdict: Any) -> None:
                     if not turn_support.report.withheld:
-                        chat_recorder.in_background(chat_recorder.save_turn, turn)
+                        chat_recorder.in_background(_save)
 
                 support.verdict.add_done_callback(_save_unless_withheld)
+                await _hide_while_undecided(
+                    support, request.profile_id, session.session_id
+                )
 
         # Note: assistant responses are already vetted by
         # safety_pipeline.check_output() above and reported through
@@ -875,13 +885,6 @@ async def send_chat_message(
         # safety_monitor.monitor_message() here would pass the assistant's own
         # safe reply (including 988 helpline suffixes) through check_input()
         # with a hardcoded age=12 and create spurious duplicate alerts.
-
-        # Audit log — admin requests are already logged above with 'chat_admin' scope;
-        # only log the generic 'chat' event for non-admin (student) requests.
-        if support is not None and not (
-            support.report.withheld or support.report.undecided
-        ):
-            audit_log("chat", "message", request.profile_id, auth_session)
 
         # Return successful response
         return ChatResponse(

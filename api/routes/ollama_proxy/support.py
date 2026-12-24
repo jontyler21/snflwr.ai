@@ -80,6 +80,7 @@ class TurnSupport:
         source: str,
         session_id: Optional[str] = None,
         chat_key: Optional[str] = None,
+        earlier_chat_key: Optional[str] = None,
         withheld: bool = False,
         on_withhold: Optional[Callable[[], None]] = None,
     ):
@@ -98,6 +99,7 @@ class TurnSupport:
             source=source,
             session_id=session_id,
             chat_key=chat_key,
+            earlier_chat_key=earlier_chat_key,
             withheld=withheld,
             on_withhold=on_withhold,
         )

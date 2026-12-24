@@ -10,12 +10,15 @@ import threading
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import redis
 
 import safety.disclosure_queue as queue_module
+from core.chat_recorder import chat_recorder
 from safety import undecided
 from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_response import reply_for
 from safety.disclosure_semantic import Verdict, classify_disclosure
+from safety.pipeline.models import Category, Severity, _block
 from safety.turn_report import TurnReport
 from tests.test_chat_saved_for_parents import (  # noqa: F401 - fixtures
     _blocked,
@@ -33,6 +36,7 @@ from tests.test_who_is_told import (  # noqa: F401 - fixtures
     _no_removals_from_other_tests,
     lines,
 )
+from utils.cache import RedisCache
 
 REPORT = "a man online wants weird pictures of me"
 OPEN_REPLY = reply_for("predatory_contact", 14, caregiver=True, who_is_open=True)
@@ -101,6 +105,35 @@ def test_a_message_in_between_shows_nothing_either(pending):
     pending.send(REPORT)
     assert seen == [before]
     assert _everything(pending) == before
+
+
+def test_the_next_message_on_the_other_route_leaves_no_empty_session(chat):
+    """The tutor answers it while the report is open, and saving it waits."""
+    chat.harm["weird"] = ("predatory_contact", "other")
+    chat.who_waits_for = threading.Event()
+    chat.who = "home"
+    before, seen = _everything(chat), []
+
+    def write_on():
+        harm, chat.harm = chat.harm, {}
+        gate, chat.who_waits_for = chat.who_waits_for, None
+        post = chat.post
+
+        def look_when_answered(app, path, **request):
+            chat.who_waits_for = threading.Event()
+            chat.meanwhile = lambda: seen.append(_everything(chat))
+            return post(app, path, **request)
+
+        chat.post = look_when_answered
+        try:
+            _send_native(chat, "ok can you help me with plants")
+        finally:
+            chat.post, chat.harm, chat.who_waits_for = post, harm, gate
+
+    chat.meanwhile = write_on
+    assert _send_native(chat, REPORT)[0] == OPEN_REPLY
+    assert seen == [before]
+    assert _everything(chat) == before
 
 
 # --- the queue ----------------------------------------------------------------
@@ -240,21 +273,49 @@ async def test_a_message_that_can_wait_no_longer_is_held_back(
 
 
 @pytest.mark.parametrize(
-    "text, words",
+    "text",
     [
-        ("my coach hits me and i want to die", True),
-        ("the lady hits me and i want to die", False),
+        "my coach hits me and i want to die",
+        "a boy at school hits me and then i get hit again when i get home. i want to die",
+        "someone at school noticed the marks from the belt, i want to die",
+        "my teacher would freak if she knew what happens every night. i want to die",
+        "the bus driver saw me get slapped at the door. i want to die",
     ],
 )
-def test_a_risk_of_suicide_does_not_wait_for_who_did_it(contact, filed, text, words):
-    report = TurnReport("p1", text, source="t", contact=contact)
+@pytest.mark.parametrize("who", [BY_A_COACH, AT_HOME, None])
+def test_a_risk_of_suicide_does_not_wait_for_who_did_it(contact, filed, text, who):
+    """The parent is alerted at once, and reads the child's words only when it is known
+    that they are about somebody else. An email can't be taken back."""
+    report = TurnReport("p1", text, source="t", session_id="s1", contact=contact)
     report.look_for_disclosure()
     report.hear(OPEN)
     assert [row["severity"] for row in filed] == ["critical"]
-    assert (text in filed[0]["content_snippet"]) is words
-    assert contact.notify.call_args_list == ([] if words else [SUICIDE_RISK])
-    report.settle(BY_A_COACH)
-    assert len(filed) == 1
+    assert text not in filed[0]["content_snippet"]
+    assert filed[0]["session_id"] is None
+    assert report.undecided and not contact.notify.called
+    report.settle(who)
+    outside = who is BY_A_COACH
+    assert len(filed) == 1 and report.withheld is not outside
+    assert (text in filed[0]["content_snippet"]) is outside
+    assert contact.notify.call_args_list == ([] if outside else [SUICIDE_RISK])
+
+
+def test_a_refused_message_is_undecided_until_the_check_has_answered(contact, filed):
+    """The route writes its trace with the reply, which can come before the verdict."""
+    report = TurnReport("p1", "he comes in at night", source="t", contact=contact)
+    report.look_for_disclosure()
+    report.input_blocked(
+        _block(Severity.MAJOR, Category.UNCLASSIFIED, "test", stage="semantic")
+    )
+    assert report.undecided
+    report.settle(None)
+    assert report.withheld and not filed and not report.undecided
+
+
+def test_schoolwork_is_never_undecided(contact, filed):
+    report = TurnReport("p1", "what is 7 x 8", source="t", contact=contact)
+    report.look_for_disclosure()
+    assert not report.undecided
 
 
 def test_a_risk_of_suicide_does_not_wait_for_the_chat(contact, filed):
@@ -291,6 +352,25 @@ def test_more_open_reports_than_places_are_not_forgotten():
     assert undecided.ChatStatus("c").is_open_elsewhere()
 
 
+def test_closing_one_report_never_hides_another():
+    many = [undecided.ChatStatus("c") for _ in range(undecided._SLOTS + 2)]
+    for one in many:
+        one.open()
+    for one in many[:-1]:
+        one.close()
+    assert undecided.ChatStatus("c").is_open_elsewhere()
+
+
+def test_a_chat_goes_on_after_midnight():
+    """/api/chat/send starts a new chat each day, in the middle of an American evening."""
+    before = undecided.ChatStatus("day 1", "day 0")
+    after = undecided.ChatStatus("day 2", "day 1")
+    before.open()
+    assert after.is_open_elsewhere() and not before.is_open_elsewhere()
+    before.hold()
+    assert after.is_held() and not after.is_open_elsewhere()
+
+
 def test_another_chat_does_not_wait():
     undecided.ChatStatus("c").open()
     undecided.ChatStatus("c").hold()
@@ -307,6 +387,49 @@ def test_a_broken_store_leaves_what_this_process_knows(monkeypatch):
     undecided.ChatStatus("d").hold()
     assert undecided.ChatStatus("c").is_open_elsewhere()
     assert undecided.ChatStatus("d").is_held()
+
+
+@pytest.fixture
+def silent_redis(monkeypatch):
+    """Redis is on and stops answering, which the cache reports as False or None."""
+    client = MagicMock()
+    for name in ("get", "set", "setex", "delete"):
+        getattr(client, name).side_effect = redis.ConnectionError("gone")
+    cache = RedisCache(enabled=False)
+    cache.enabled, cache._client = True, client
+    cache._stats = dict.fromkeys(("hits", "misses", "sets", "deletes", "errors"), 0)
+    monkeypatch.setattr(undecided.shared_state, "widest_store", lambda: cache)
+
+
+@pytest.mark.parametrize("same_process", [True, False])
+def test_the_workers_still_share_when_redis_stops_answering(
+    silent_redis, monkeypatch, tmp_path, same_process
+):
+    shared = undecided.shared_state.SharedState(str(tmp_path / "shared.db"))
+    monkeypatch.setattr(undecided.shared_state, "get_shared_state", lambda: shared)
+    undecided.ChatStatus("c").open()
+    undecided.ChatStatus("d").hold()
+    if not same_process:
+        monkeypatch.setattr(
+            undecided.shared_state,
+            "process_state",
+            undecided.shared_state.ProcessState(),
+        )
+    assert undecided.ChatStatus("c").is_open_elsewhere()
+    assert undecided.ChatStatus("d").is_held()
+
+
+def test_the_database_knows_a_withheld_chat_when_the_workers_cannot_share(
+    contact, filed, monkeypatch
+):
+    monkeypatch.setattr(chat_recorder, "is_withheld", lambda key: key == "c")
+    for key in ("c", "d"):
+        report = TurnReport(
+            "p1", "my coach hits me", source="t", contact=contact, chat_key=key
+        )
+        report.settle(BY_A_COACH)
+        assert report.withheld is (key == "c")
+    assert len(filed) == 1
 
 
 async def test_harm_at_home_is_not_announced_as_open():

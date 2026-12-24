@@ -850,13 +850,17 @@ def test_a_child_who_discloses_harm_is_answered_after_the_limit(each_database, n
     chat = Chat(each_database, limit=1)
     chat.send("one")
     chat.rewind(5)
-    answer = chat.send("one", "a man online asked me to send nudes")
-    assert answer == reply_for("predatory_contact", 14)
+    # Whether the model has said who it was by then, or not.
+    supportive = [
+        reply_for("predatory_contact", 14, **more)
+        for more in ({}, {"caregiver": True, "who_is_open": True})
+    ]
+    assert chat.send("one", "a man online asked me to send nudes") in supportive
     # Also when only the semantic check can tell.
     chat.harm["pictures of myself"] = ("predatory_contact", "other")
     assert (
         chat.send("one", "someone on discord keeps wanting pictures of myself")
-        == answer
+        in supportive
     )
 
 
