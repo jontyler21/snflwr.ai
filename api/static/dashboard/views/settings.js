@@ -102,11 +102,17 @@ export async function render(container) {
     autocomplete: 'email',
     value: currentNotif,
   });
+  emailFld.group.appendChild(
+    el('p', {
+      class: 'settings-hint',
+      text: 'We send a code to a new address. It is used only after you type the code here.',
+    })
+  );
   const emailMsg = statusLine();
   const emailBtn = el('button', {
     class: 'btn btn-primary',
     type: 'submit',
-    text: 'Update email',
+    text: 'Send code',
   });
   emailForm.appendChild(emailFld.group);
   emailForm.appendChild(emailBtn);
@@ -123,11 +129,15 @@ export async function render(container) {
       return;
     }
     emailBtn.disabled = true;
-    setStatus(emailMsg, 'Saving…');
+    setStatus(emailMsg, 'Sending…');
     apiRequest('POST', '/api/auth/change-email', { new_email: next })
-      .then((data) => {
-        currentNotif = (data && data.email) || next;
-        setStatus(emailMsg, 'Notification email updated.', 'is-success');
+      .then(() => {
+        askedFor = next;
+        codeForm.hidden = false;
+        codeFld.input.value = '';
+        setStatus(codeMsg, '');
+        setStatus(emailMsg, 'We sent a code to ' + next + '. Alerts go to the old address until you type it.');
+        codeFld.input.focus();
       })
       .catch((err) => {
         setStatus(
@@ -141,6 +151,52 @@ export async function render(container) {
       });
   });
   emailBody.appendChild(emailForm);
+
+  let askedFor = '';
+  const codeForm = el('form', { class: 'settings-form', novalidate: '' });
+  codeForm.hidden = true;
+  const codeFld = field({
+    id: 'settings-email-code',
+    label: 'Code from the email',
+    autocomplete: 'one-time-code',
+  });
+  codeFld.input.maxLength = 40;
+  codeFld.input.placeholder = 'ABCD-2345';
+  codeFld.input.setAttribute('autocapitalize', 'characters');
+  codeFld.input.spellcheck = false;
+  const codeMsg = statusLine();
+  const codeBtn = el('button', { class: 'btn btn-primary', type: 'submit', text: 'Confirm address' });
+  codeForm.appendChild(codeFld.group);
+  codeForm.appendChild(codeBtn);
+  codeForm.appendChild(codeMsg);
+  codeForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const code = codeFld.input.value.trim();
+    if (!code) {
+      setStatus(codeMsg, 'Please type the code from the email.', 'is-error');
+      return;
+    }
+    codeBtn.disabled = true;
+    setStatus(codeMsg, 'Checking…');
+    apiRequest('POST', '/api/auth/change-email/confirm', { new_email: askedFor, code })
+      .then((data) => {
+        currentNotif = data.email;
+        emailFld.input.value = data.email;
+        codeForm.hidden = true;
+        setStatus(emailMsg, 'Notification email updated.', 'is-success');
+      })
+      .catch((err) => {
+        setStatus(
+          codeMsg,
+          (err && err.detail) || 'Could not check the code. Please try again.',
+          'is-error'
+        );
+      })
+      .finally(() => {
+        codeBtn.disabled = false;
+      });
+  });
+  emailBody.appendChild(codeForm);
   container.appendChild(card({ title: 'Notification Email', body: emailBody }));
 
   // --- Password card (semantic <form> so Enter submits) ---

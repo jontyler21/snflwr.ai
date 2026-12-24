@@ -433,7 +433,13 @@ def test_an_address_whose_check_fails_is_not_saved(env, typed, monkeypatch, caps
 
 
 @pytest.mark.parametrize(
-    "code, says", [(0, ""), (4, "HAS AN ACCOUNT HERE"), (1, "COULD NOT BE CHECKED")]
+    "code, says",
+    [
+        (0, ""),
+        (4, "HAS AN ACCOUNT HERE"),
+        (6, "HAS NOT CONFIRMED YET"),
+        (1, "COULD NOT BE CHECKED"),
+    ],
 )
 def test_status_says_when_the_named_adult_is_no_good(tmp_path, code, says):
     root = Path(__file__).resolve().parents[1]
@@ -452,6 +458,55 @@ def test_status_says_when_the_named_adult_is_no_good(tmp_path, code, says):
     )  # fmt: skip
     assert result.stderr == ""
     assert (says in result.stdout) if says else result.stdout == ""
+
+
+def test_naming_somebody_says_that_a_code_comes(env, typed, capsys):
+    env.update({"SMTP_ENABLED": "true"})
+    typed(["nurse@school.org"] * 2)
+    assert hs.configure_contact(env, force=True) == hs.EXIT_OK
+    assert "--confirm-safety-contact" in capsys.readouterr().out
+
+
+def test_the_code_is_typed_until_it_is_right(typed, monkeypatch, capsys):
+    answers = {"": 6, "ABCD-2345": 7, "WXYZ-6789": 0}
+    commands = _docker(monkeypatch, 0, answers.__getitem__)
+    typed(["ABCD-2345", "WXYZ-6789"])
+    assert hs.confirm_contact("api") == hs.EXIT_OK
+    assert "not the code" in capsys.readouterr().out
+    # Others on the computer can see the list of processes. The API keeps the state as
+    # its own user, so a file it writes stays readable for it.
+    assert "WXYZ" not in str(commands)
+    assert ["exec", "-i", "-u", "snflwr", "api"] == commands[-1][1:6]
+
+
+def test_giving_up_on_the_code_confirms_nothing(typed, monkeypatch):
+    _docker(monkeypatch, 0, {"": 6}.__getitem__)
+    typed([""])
+    assert hs.confirm_contact("api") == hs.EXIT_FAILED
+
+
+@pytest.mark.parametrize(
+    "code, result, says",
+    [
+        (0, hs.EXIT_OK, "confirmed already"),
+        (4, hs.EXIT_FAILED, "has an account here"),
+        (5, hs.EXIT_FAILED, "Nobody is named"),
+        (1, hs.EXIT_FAILED, "has to be running"),
+    ],
+)
+def test_no_code_is_asked_for_when_there_is_nothing_to_confirm(
+    typed, monkeypatch, capsys, code, result, says
+):
+    _docker(monkeypatch, 0, lambda _typed: code)
+    typed()  # no question: a prompt would raise StopIteration
+    assert hs.confirm_contact("api") == result
+    assert says in capsys.readouterr().out
+
+
+def test_confirming_needs_a_terminal(monkeypatch, capsys):
+    monkeypatch.setattr(hs, "interactive", lambda: False)
+    assert hs.main(["confirm-contact"]) == hs.EXIT_FAILED
+    assert "terminal" in capsys.readouterr().out
 
 
 def test_both_copies_agree_on_what_one_mailbox_is():

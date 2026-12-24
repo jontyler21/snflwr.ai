@@ -313,15 +313,15 @@ class TestValidateSessionTokenExpiryError:
 
 class TestUpdateParentEmailDBError:
 
-    def test_db_error_returns_false(self, auth_manager):
-        """DB error during email update returns False (lines 641-643)."""
+    def test_db_error_is_not_taken_for_a_refused_address(self, auth_manager):
+        """The route answers 503 for it, and not that the address is in use."""
         with patch("core.authentication.get_email_crypto") as mock_crypto, \
              patch.object(auth_manager.db, "execute_query", return_value=[]), \
              patch.object(auth_manager.db, "execute_write",
                           side_effect=sqlite3.Error("write fail")):
             mock_crypto.return_value.prepare_email_for_storage.return_value = ("hash", "enc")
-            result = auth_manager.update_parent_email("p1", "new@example.com")
-        assert result is False
+            with pytest.raises(sqlite3.Error):
+                auth_manager.update_parent_email("p1", "new@example.com")
 
 
 # =========================================================================

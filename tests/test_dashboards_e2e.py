@@ -826,6 +826,43 @@ def test_a_failed_check_for_deletions_is_not_shown_as_nothing(parent_page):
     page.wait_for_selector("text=Could not check whether anything will be deleted soon")
 
 
+def test_a_new_address_is_used_after_its_code(parent_page):
+    page = parent_page
+    asked, typed = [], []
+
+    def ask(route):
+        asked.append(route.request.post_data_json)
+        route.fulfill(json={"status": "code_sent"})
+
+    def confirm(route):
+        typed.append(route.request.post_data_json)
+        if len(typed) == 1:
+            route.fulfill(status=400, json={"detail": "That code is wrong"})
+        else:
+            route.fulfill(json={"status": "success", "email": "new@family.example"})
+
+    page.route("**/api/auth/change-email", ask)
+    page.route("**/api/auth/change-email/confirm", confirm)
+    page.goto(page.url.split("#")[0] + "#/overview")
+    page.goto(page.url.split("#")[0] + "#/settings")
+    code = page.locator("#settings-email-code")
+    expect(code).to_be_hidden()
+
+    page.fill("#settings-notif-email", "New@family.example")
+    page.click('button:text-is("Send code")')
+    expect(page.get_by_text("We sent a code to New@family.example")).to_be_visible()
+    expect(code).to_be_focused()
+    code.fill("ABCD-2345")
+    page.click('button:text-is("Confirm address")')
+    expect(page.get_by_text("That code is wrong")).to_be_visible()
+    code.press("Enter")
+    expect(page.get_by_text("Notification email updated.")).to_be_visible()
+    expect(code).to_be_hidden()
+    expect(page.locator("#settings-notif-email")).to_have_value("new@family.example")
+    assert asked == [{"new_email": "New@family.example"}]
+    assert typed == [{"new_email": "New@family.example", "code": "ABCD-2345"}] * 2
+
+
 def test_slow_admin_page_never_replaces_the_next_one(admin_page):
     page = admin_page
     slow = _HeldAnswer(page, "**/api/admin/stats")
@@ -860,6 +897,46 @@ def test_admin_sees_and_retries_unfinished_chat_deletions(admin_page):
     _answer(page, "**/api/admin/chat-deletions/retry", done)
     banner.locator('button:text-is("Try again")').click()
     expect(banner).to_have_count(0)
+
+
+def test_admin_types_the_code_of_the_outside_adult(admin_page):
+    page = admin_page
+    state = {
+        "problem": "unconfirmed",
+        "address": "nurse@school.example",
+        "sent_at": "2026-12-24T15:00:00+00:00",
+        "tutor_open": False,
+    }
+    _answer(page, "**/api/admin/safety-contact", state)
+    _answer(page, "**/api/admin/safety-contact/send-again", state)
+    page.route(
+        "**/api/admin/safety-contact/confirm",
+        lambda route: route.fulfill(status=400, json={"detail": "Not the code"}),
+    )
+    page.click('[data-v="audit"]')
+    page.click('[data-v="overview"]')
+    banner = page.locator("#main .msg-warning")
+    expect(banner).to_contain_text("nurse@school.example")
+    expect(banner).to_contain_text("Students can't use the tutor")
+
+    banner.locator('button:text-is("Send again")').click()
+    expect(page.locator(".toast-success").last).to_contain_text("on its way")
+
+    banner.get_by_label("Code from the email").fill("ABCD-2345")
+    banner.locator('button:text-is("Confirm")').click()
+    expect(page.locator(".toast-error").last).to_contain_text("Not the code")
+    expect(banner.get_by_label("Code from the email")).to_have_value("ABCD-2345")
+
+    typed = []
+
+    def confirmed(route):
+        typed.append(route.request.post_data_json)
+        route.fulfill(json={**state, "problem": None, "tutor_open": True})
+
+    page.route("**/api/admin/safety-contact/confirm", confirmed)
+    banner.get_by_label("Code from the email").press("Enter")
+    expect(banner).to_have_count(0)
+    assert typed == [{"code": "ABCD-2345"}]
 
 
 def test_admin_is_told_when_unfinished_deletions_cannot_be_checked(admin_page):

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from api.middleware.auth import require_admin
 from core import child_deletion
+from core.auth_email_change import end_mailed_links
 from core.authentication import AuthSession
 from core.contact_address import ADDRESS_NOT_ALLOWED_ADMIN, is_contact_address
 from storage.database import DatabaseManager
@@ -196,6 +197,12 @@ async def update_account(
             params.append(email_hash)
             updates.append("encrypted_email = ?")
             params.append(encrypted_email)
+            # The form sends the address with every change. Nobody has shown that they
+            # read mail at a new one.
+            if email_hash != _to_dict(existing[0]).get("email_hash"):
+                updates.append("email_verified = ?")
+                params.append(False)
+                end_mailed_links(db, parent_id)
 
         if request.is_active is not None:
             if not request.is_active:

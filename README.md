@@ -272,7 +272,7 @@ Or use `START_SNFLWR.bat` instead.
 |----------|---------|--------------|
 | **Family / USB** | `./setup.sh && ./start_snflwr.sh` | SQLite, AES-256 encryption, tutoring works offline |
 | **Home Server** | `./deploy.sh` | Docker, auto GPU detection, persistent services |
-| **School / Enterprise** | `enterprise/build.sh` | PostgreSQL, Redis, Celery, Prometheus, Grafana, COPPA/FERPA audit |
+| **School / Enterprise** | `enterprise/build.sh` | PostgreSQL, Redis, Celery, Prometheus, Grafana |
 
 <details>
 <summary><strong>Home Server details</strong></summary>
@@ -281,6 +281,7 @@ Or use `START_SNFLWR.bat` instead.
 ./deploy.sh                          # handles secrets, GPU, images, model, browser
 ./deploy.sh --setup-email            # turn on safety alert emails to parents
 ./deploy.sh --setup-safety-contact   # name an adult who is told about harm at home
+./deploy.sh --confirm-safety-contact # type the code that this adult got by email
 ./deploy.sh --stop                   # stop all services
 ./deploy.sh --update                 # pull latest updates
 ./deploy.sh --logs                   # tail logs

@@ -209,7 +209,7 @@ def test_an_indirect_report_replaces_the_tutors_answer(send, stream):
     """The check reads the child's words while the tutor answers, and wins."""
     model = Model("predatory_contact", "other", slow=0.05)
     turn = send(INDIRECT, model, stream=stream)
-    assert turn.reply == reply_for("predatory_contact", AGE, **OPEN)
+    assert turn.reply in _for_an_outsider("predatory_contact")
     assert INDIRECT in model.asked[0]
     assert turn.filed == [("disclosure_predatory_contact", "major")]
 
@@ -471,7 +471,7 @@ def send_native(monkeypatch):
 
 def test_native_route_gives_the_supportive_reply(send_native):
     turn = send_native(INDIRECT, Model("predatory_contact", "other", slow=0.05))
-    assert turn.reply == reply_for("predatory_contact", AGE, **OPEN)
+    assert turn.reply in _for_an_outsider("predatory_contact")
     assert turn.filed == [("disclosure_predatory_contact", "major")]
 
 
