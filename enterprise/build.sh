@@ -27,6 +27,9 @@ COMPOSE_FILE=docker/compose/docker-compose.yml
 # The model the app asks by default (safety/disclosure_semantic.py).
 DEFAULT_DISCLOSURE_MODEL=gemma4:e4b
 
+# shellcheck source=scripts/lib/gpu_check.sh
+source scripts/lib/gpu_check.sh
+
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 GREEN='\033[0;32m'
@@ -126,7 +129,9 @@ USE_GPU=false
 VRAM_GB=0
 if command -v nvidia-smi &>/dev/null && nvidia-smi &>/dev/null; then
     GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 || echo "NVIDIA GPU")
-    if docker run --rm --gpus all nvidia/cuda:12.0-base-ubuntu20.04 nvidia-smi &>/dev/null 2>&1; then
+    GPU_RC=0
+    gpu_check || GPU_RC=$?
+    if [ "$GPU_RC" -eq 0 ]; then
         USE_GPU=true
         # Capture VRAM, not just the name. Until 2026-09-10 this block detected a
         # GPU purely to print it and to set --gpus, then sized the models on RAM
@@ -136,8 +141,15 @@ if command -v nvidia-smi &>/dev/null && nvidia-smi &>/dev/null; then
                   | head -1 | awk '{printf "%d", $1/1024}')
         VRAM_GB=${VRAM_GB:-0}
         info "GPU detected: ${GPU_NAME} (${VRAM_GB} GB VRAM, nvidia-container-toolkit confirmed)"
+    elif [ "$GPU_RC" -eq 2 ]; then
+        # The card may be fine. Going on would size the build for a server without one.
+        error "Found ${GPU_NAME}, but could not download the image that tests it (${GPU_CHECK_IMAGE})."
+        echo "   Docker said: ${GPU_CHECK_ERROR}"
+        echo "   Check the internet connection and run this again. Nothing has been built."
+        exit 1
     else
         warn "GPU detected (${GPU_NAME}) but nvidia-container-toolkit not configured — using CPU."
+        warn "Docker said: ${GPU_CHECK_ERROR}"
         warn "To enable: sudo apt install nvidia-container-toolkit && sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker"
     fi
 else

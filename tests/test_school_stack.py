@@ -309,6 +309,13 @@ def test_first_admin_insert_uses_real_booleans(monkeypatch):
 FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "$*" >> "$DOCKER_LOG"
 case "$*" in
+    "image inspect "*) exit 1 ;;
+    "pull --quiet "*)
+        [ "$GPU_CHECK" != no-image ] || { echo "no such manifest" >&2; exit 1; }
+        ;;
+    "run --rm --gpus all "*)
+        [ "$GPU_CHECK" != no-toolkit ] || { echo "unknown device driver" >&2; exit 125; }
+        ;;
     *certified_tutor.py*)
         vram=$(sed -E 's/.*--vram-gb ([0-9]+).*/\1/' <<<"$*")
         if [ "$vram" -lt "$CERTIFIED_VRAM_GB" ]; then
@@ -346,6 +353,8 @@ def build(tmp_path):
     """Run enterprise/build.sh in a copy, with a fake Docker and maybe a GPU."""
     root = tmp_path / "repo"
     (root / "enterprise").mkdir(parents=True)
+    (root / "scripts" / "lib").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts" / "lib" / "gpu_check.sh", root / "scripts" / "lib")
     shutil.copy(ROOT / "enterprise" / "build.sh", root / "enterprise")
     env_file = root / ".env.production"
     env_file.write_text("JWT_SECRET_KEY=keep-me\nCHAT_MODEL=gemma4:e4b\n")
@@ -360,7 +369,7 @@ def build(tmp_path):
         path.write_text(text)
         path.chmod(0o755)
 
-    def run(*args, gpu, ram_gb=32):
+    def run(*args, gpu, ram_gb=32, gpu_check="works"):
         add("docker", FAKE_DOCKER)
         add("awk", FAKE_AWK.format(awk=shutil.which("awk")))
         # Shadow a real nvidia-smi on the developer's machine either way.
@@ -372,6 +381,7 @@ def build(tmp_path):
                 **os.environ,
                 "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                 "DOCKER_LOG": str(log),
+                "GPU_CHECK": gpu_check,
                 "SERVER_RAM_KB": str(ram_gb * 1024 * 1024),
                 "CERTIFIED_MODEL": CERTIFIED.model,
                 "CERTIFIED_BASE": CERTIFIED.base,
@@ -413,6 +423,31 @@ def test_build_stops_when_no_certified_tutor_fits(build):
     assert "no certified tutor fits" in result.stdout
     assert image == []
     assert "OLLAMA_DEFAULT_MODEL" not in settings
+
+
+def test_build_does_not_mistake_a_failed_download_for_a_missing_card(build):
+    result, settings, image = build(gpu=True, gpu_check="no-image")
+    assert result.returncode == 1
+    assert "could not download the image" in result.stdout
+    assert "no such manifest" in result.stdout
+    assert "toolkit" not in result.stdout
+    assert image == []
+    assert "OLLAMA_DEFAULT_MODEL" not in settings
+
+
+def test_build_names_the_toolkit_when_docker_cannot_use_the_card(build):
+    result, _, image = build(gpu=True, gpu_check="no-toolkit")
+    assert result.returncode == 1
+    assert "nvidia-container-toolkit not configured" in result.stdout
+    assert "unknown device driver" in result.stdout
+    assert image == []
+
+
+def test_both_installers_share_one_graphics_card_check():
+    for script in ("deploy.sh", "enterprise/build.sh"):
+        text = (ROOT / script).read_text()
+        assert "source scripts/lib/gpu_check.sh" in text
+        assert "nvidia/cuda" not in text
 
 
 def test_build_counts_the_disclosure_model_in_the_memory_it_needs(build):

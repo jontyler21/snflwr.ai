@@ -20,6 +20,7 @@ on:
       - "enterprise/*.sh"
       - "enterprise/nginx/**"
       - "!enterprise/nginx/**/*.md"
+      - "scripts/lib/gpu_check.sh"
       - "scripts/setup_production.py"
       - "scripts/certified_tutor.py"
       - "scripts/bootstrap_admin.py"

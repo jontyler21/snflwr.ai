@@ -58,6 +58,9 @@ warn()    { echo "  $(_yellow '[!]') $*"; }
 error()   { echo "  $(_red '[x]') $*" >&2; }
 section() { echo ""; echo "  $(_bold "$*")"; echo "  $(printf '%0.s-' $(seq 1 ${#1}))"; }
 
+# shellcheck source=scripts/lib/gpu_check.sh
+source scripts/lib/gpu_check.sh
+
 # --- Port availability check -------------------------------------------------
 # check_port PORT LABEL
 #   Exits with a clear error if PORT is already bound on the host AND the
@@ -260,9 +263,17 @@ fi
 
 # Verify NVIDIA Container Toolkit if GPU mode enabled
 if [[ "$USE_GPU" == "true" ]]; then
-    if ! docker run --rm --gpus all nvidia/cuda:12.4.0-base-ubuntu22.04 \
-            nvidia-smi &>/dev/null 2>&1; then
+    GPU_RC=0
+    gpu_check || GPU_RC=$?
+    if [[ "$GPU_RC" -eq 2 ]]; then
+        # The card may be fine. Going on would install as if there were none.
+        error "Could not download the image that tests the graphics card ($GPU_CHECK_IMAGE)."
+        error "Docker said: $GPU_CHECK_ERROR"
+        error "Check the internet connection and run this again, or use --no-gpu. Nothing has been installed."
+        exit 1
+    elif [[ "$GPU_RC" -ne 0 ]]; then
         warn "GPU mode requested but NVIDIA Container Toolkit may not be configured."
+        warn "Docker said: $GPU_CHECK_ERROR"
         warn "Install: sudo apt install nvidia-container-toolkit"
         warn "Configure: sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker"
         warn "Falling back to CPU mode."
