@@ -11,6 +11,8 @@ on:
       - 'requirements.txt'
       - 'start_snflwr.ps1'
       - 'storage/encrypted_db_adapter.py'
+      - 'storage/encryption.py'
+      - 'utils/private_files.py'
       - 'scripts/ci/home_install_check.py'
       - '.github/workflows/home-install-ci.yml'
   pull_request:
@@ -19,6 +21,8 @@ on:
       - 'requirements.txt'
       - 'start_snflwr.ps1'
       - 'storage/encrypted_db_adapter.py'
+      - 'storage/encryption.py'
+      - 'utils/private_files.py'
       - 'scripts/ci/home_install_check.py'
       - '.github/workflows/home-install-ci.yml'
   workflow_dispatch:

@@ -3,10 +3,11 @@
 
 Run after ``pip install -r requirements.txt``. Windows and Mac have their own
 encryption driver, and no other job installs it. This starts the API with an empty
-data folder, waits until it answers, and checks that the database it made is
-encrypted, opens with its key and stays closed with another one. Windows also reads
-text in its own encoding unless told otherwise, so it checks that the parent
-dashboard arrives as it was written and that the tutor's instructions can be read.
+data folder, waits until it answers, and starts it again with what the first start
+made. It checks that the database is encrypted, opens with its key and stays closed
+with another one. Windows also reads text in its own encoding unless told otherwise,
+so it checks that the parent dashboard arrives as it was written and that the
+tutor's instructions can be read.
 """
 
 import json
@@ -91,6 +92,23 @@ def _check_database(path: Path, key: str) -> None:
         raise SystemExit("The database opens with a wrong key.")
 
 
+def _start_and_stop(port: int, settings: dict[str, str]) -> dict:
+    server = subprocess.Popen(  # nosec B603
+        [sys.executable, "-m", "api.server"], cwd=ROOT, env=settings
+    )
+    try:
+        health = _wait_until_it_answers(server, port)
+        _check_dashboard(port)
+        return health
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
+
+
 def main() -> int:
     # Windows can't delete a log file that is still being closed.
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -98,24 +116,16 @@ def main() -> int:
         data.mkdir()
         port = _free_port()
         settings = _settings(data, port)
-        server = subprocess.Popen(  # nosec B603
-            [sys.executable, "-m", "api.server"], cwd=ROOT, env=settings
-        )
-        try:
-            health = _wait_until_it_answers(server, port)
-            _check_dashboard(port)
-        finally:
-            server.terminate()
-            try:
-                server.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait()
+        _start_and_stop(port, settings)
+        # Again, with the database and the key file that the first start made.
+        health = _start_and_stop(port, settings)
         os.environ.update(settings)
         sys.path.insert(0, str(ROOT))
         _check_instructions()
         _check_database(data / "snflwr.db", settings["DB_ENCRYPTION_KEY"])
-    print(f"The API started ({health.get('status')}), with an encrypted database.")
+    print(
+        f"The API started twice ({health.get('status')}), with an encrypted database."
+    )
     return 0
 
 

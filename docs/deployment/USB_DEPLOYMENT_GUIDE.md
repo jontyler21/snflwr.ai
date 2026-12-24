@@ -23,7 +23,9 @@ The computer needs what every install needs: for tutoring, an NVIDIA card with 2
 
 1. Use a stick that holds nothing else, and turn on encryption for the whole stick:
    **BitLocker To Go** (Windows Pro), **LUKS** (Linux, in the Disks program) or an encrypted
-   **APFS** volume (Mac). See below for why.
+   **APFS** volume (Mac). See below for why. Format it as **NTFS** on Windows and as **Ext4** on
+   Linux: a FAT or exFAT stick can't limit who reads a file, and snflwr.ai doesn't start with its
+   key on one.
 2. Unlock it and plug it in. Run `python install.py`, choose **1**, and answer **yes** when it
    asks about the USB drive.
 3. **Copy the file `.env`** from the snflwr.ai folder to a password manager or another safe place.
