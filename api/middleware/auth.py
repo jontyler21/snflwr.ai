@@ -230,14 +230,16 @@ class ResourceAuthorization:
         # may bypass ownership only while RELAYING chat (see is_genuine_admin), it
         # must never wield admin authority over resource read/export/delete.
         if is_genuine_admin(session):
-            logger.info(f"Admin {session.user_id} accessing parent {parent_id}")
+            logger.info(
+                f"Admin {session.user_id} accessing parent {sanitize_log_value(parent_id)}"
+            )
             return session
 
         # Parents can only access their own data
         if session.user_id != parent_id:
             logger.warning(
                 f"Access denied: User {session.user_id} attempted to access "
-                f"parent {parent_id}'s data"
+                f"parent {sanitize_log_value(parent_id)}'s data"
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -271,7 +273,9 @@ class ResourceAuthorization:
         # may bypass ownership only while RELAYING chat (see is_genuine_admin), it
         # must never wield admin authority over resource read/export/delete.
         if is_genuine_admin(session):
-            logger.info(f"Admin {session.user_id} accessing profile {profile_id}")
+            logger.info(
+                f"Admin {session.user_id} accessing profile {sanitize_log_value(profile_id)}"
+            )
             return session
 
         # Get profile to check ownership
@@ -279,7 +283,7 @@ class ResourceAuthorization:
         profile = profile_mgr.get_profile(profile_id)
 
         if not profile:
-            logger.warning(f"Profile not found: {profile_id}")
+            logger.warning(f"Profile not found: {sanitize_log_value(profile_id)}")
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Profile not found"
             )
@@ -288,7 +292,7 @@ class ResourceAuthorization:
         if profile.parent_id != session.user_id:
             logger.warning(
                 f"Access denied: User {session.user_id} attempted to access "
-                f"profile {profile_id} (belongs to {profile.parent_id})"
+                f"profile {sanitize_log_value(profile_id)} (belongs to {profile.parent_id})"
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -296,7 +300,7 @@ class ResourceAuthorization:
             )
 
         logger.info(
-            f"Parent {session.user_id} accessing own child's profile {profile_id}"
+            f"Parent {session.user_id} accessing own child's profile {sanitize_log_value(profile_id)}"
         )
         return session
 
@@ -321,7 +325,9 @@ class ResourceAuthorization:
         # may bypass ownership only while RELAYING chat (see is_genuine_admin), it
         # must never wield admin authority over resource read/export/delete.
         if is_genuine_admin(session):
-            logger.info(f"Admin {session.user_id} accessing session {session_id}")
+            logger.info(
+                f"Admin {session.user_id} accessing session {sanitize_log_value(session_id)}"
+            )
             return session
 
         # Get session to check which profile it belongs to
@@ -330,7 +336,7 @@ class ResourceAuthorization:
         conv_session = session_manager.get_session(session_id)
 
         if not conv_session:
-            logger.warning(f"Session not found: {session_id}")
+            logger.warning(f"Session not found: {sanitize_log_value(session_id)}")
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
             )
@@ -340,7 +346,9 @@ class ResourceAuthorization:
         profile = profile_mgr.get_profile(conv_session.profile_id)
 
         if not profile:
-            logger.warning(f"Profile not found for session: {session_id}")
+            logger.warning(
+                f"Profile not found for session: {sanitize_log_value(session_id)}"
+            )
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Profile not found"
             )
@@ -349,7 +357,7 @@ class ResourceAuthorization:
         if profile.parent_id != session.user_id:
             logger.warning(
                 f"Access denied: User {session.user_id} attempted to access "
-                f"session {session_id} (belongs to {profile.parent_id})"
+                f"session {sanitize_log_value(session_id)} (belongs to {profile.parent_id})"
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -357,7 +365,7 @@ class ResourceAuthorization:
             )
 
         logger.info(
-            f"Parent {session.user_id} accessing own child's session {session_id}"
+            f"Parent {session.user_id} accessing own child's session {sanitize_log_value(session_id)}"
         )
         return session
 
@@ -382,7 +390,9 @@ class ResourceAuthorization:
         # may bypass ownership only while RELAYING chat (see is_genuine_admin), it
         # must never wield admin authority over resource read/export/delete.
         if is_genuine_admin(session):
-            logger.info(f"Admin {session.user_id} accessing alert {alert_id}")
+            logger.info(
+                f"Admin {session.user_id} accessing alert {sanitize_log_value(alert_id)}"
+            )
             return session
 
         # Get alert to check which parent it belongs to
@@ -391,7 +401,7 @@ class ResourceAuthorization:
         alert = safety_monitor.get_alert(alert_id)
 
         if not alert:
-            logger.warning(f"Alert not found: {alert_id}")
+            logger.warning(f"Alert not found: {sanitize_log_value(alert_id)}")
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found"
             )
@@ -400,14 +410,16 @@ class ResourceAuthorization:
         if alert.parent_id != session.user_id:
             logger.warning(
                 f"Access denied: User {session.user_id} attempted to access "
-                f"alert {alert_id} (belongs to {alert.parent_id})"
+                f"alert {sanitize_log_value(alert_id)} (belongs to {alert.parent_id})"
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You can only access your own alerts",
             )
 
-        logger.info(f"Parent {session.user_id} accessing own alert {alert_id}")
+        logger.info(
+            f"Parent {session.user_id} accessing own alert {sanitize_log_value(alert_id)}"
+        )
         return session
 
 
