@@ -447,6 +447,35 @@ if ! $COMPOSE --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config --quiet; then
     error "keys, and the data can't be opened with them."
     exit 1
 fi
+
+# Compose can only see that a setting is missing. With email off or half set up the
+# API stops right after its start, and says why only in its log.
+EMAIL_PROBLEM=""
+if command -v python3 >/dev/null 2>&1; then
+    EMAIL_PROBLEM=$($COMPOSE --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config --format json |
+        python3 -c '
+import json, sys
+api = json.load(sys.stdin)["services"]["snflwr-api"]["environment"]
+def value(name):
+    return str(api.get(name) or "").strip()
+if value("SMTP_ENABLED").lower() != "true":
+    print("SMTP_ENABLED is not true")
+else:
+    needed = "SMTP_HOST SMTP_USERNAME SMTP_PASSWORD SMTP_FROM_EMAIL ADMIN_EMAIL".split()
+    empty = [name for name in needed if not value(name)]
+    if empty:
+        print("nothing is set for " + ", ".join(empty))
+') || { error "Could not read the email settings from $ENV_FILE."; exit 1; }
+else
+    warn "Could not check the email settings, because python3 is not installed here."
+fi
+if [ -n "$EMAIL_PROBLEM" ]; then
+    error "The school version doesn't start without email: ${EMAIL_PROBLEM}."
+    error "Without email nobody is told when a child is at risk. Set SMTP_ENABLED=true and"
+    error "the other SMTP_ settings in $ENV_FILE, then run this again. See \"Name the Safety"
+    error "Contact\" in enterprise/README.md."
+    exit 1
+fi
 info "Configuration complete"
 
 # ── Build Ollama image ───────────────────────────────────────────────────────

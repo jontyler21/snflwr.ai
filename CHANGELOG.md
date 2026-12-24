@@ -77,6 +77,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **A child who writes about hurting themselves is recognised more often.** The parent is alerted at once, and the child gets the reply with the 988 help line.
 - **A whole school can open the chat page at once.** A few hundred students behind one address can open it and sign in together. Before, 8 at once were refused, and 3 on Kubernetes.
+- **The first install on an empty computer finishes.** `./deploy.sh` checked the safety models while they were still loading, called them faulty and advised going back to an older version. It now waits, shows progress, and tells a slow model from a wrong one. `scripts/guarded_upgrade.sh` waits in the same way.
+- **`./deploy.sh` works right after the computer starts.** It took the tutor that was still loading for another program on the graphics card, and stopped. The tutor now pauses for the few seconds in which the free memory is measured.
+- School: `enterprise/build.sh` stops before the long build and names the email settings that are missing. Before, the school version didn't start, and only the log of the API said why. A new setup without email now gets the same answer from Docker Compose.
+- The guide for moving from home to a school says that `MASTER_KEY_PASSPHRASE` must be copied too.
 - School: `enterprise/build.sh` no longer suggests rerunning the setup wizard on a server that already has data.
 - **Parents see their child's chats in the dashboard, and the daily limit applies on the chat page.** Neither worked for the page families really use.
 - Withdrawing consent works on PostgreSQL.

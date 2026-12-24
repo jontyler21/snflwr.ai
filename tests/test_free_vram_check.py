@@ -6,6 +6,7 @@ the card's total had been checked. FREE_IDLE_GB is what that machine had free.
 """
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -125,3 +126,47 @@ def test_importing_the_script_leaves_logging_on():
 
     assert certified_tutor.__name__ != "__main__"
     assert logging.root.manager.disable == logging.NOTSET
+
+
+# --- what an earlier install holds on the card is not another program -----------
+
+
+def _measure(rc, running="true", env=""):
+    """Run the part of deploy.sh that measures, and return what it did in order."""
+    text = (ROOT / "deploy.sh").read_text()
+    part = text[text.index("CERT_ARGS=(--vram-gb") : text.index('CERT_MODEL=""\n')]
+    script = "\n".join(
+        [
+            "set -euo pipefail",
+            "exec 3>&2",
+            'info() { echo "info"; }; warn() { echo "warn $*"; }; sleep() { :; }',
+            f'docker() {{ echo "$1" >&3; [ "$1" != inspect ] || echo {running}; }}',
+            f"python3() {{ echo measure >&3; {'kill -TERM $$' if rc is None else f'return {rc}'}; }}",
+            f"DETECTED_VRAM_GB=24; SCRIPT_DIR=.; ENV_FILE={env or '/nonexistent'}",
+            part,
+            'echo "rc $CERT_RC" >&3',
+        ]
+    )
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    return [line for line in out.stderr.splitlines() if line]
+
+
+@pytest.mark.parametrize("rc", [0, 3, 4])
+def test_deploy_measures_without_its_own_tutor_on_the_card(rc):
+    """Measured 2026-12-24: right after a start of the computer the tutor was still
+    loading, and ./deploy.sh told the family to close other programs."""
+    assert _measure(rc) == ["inspect", "stop", "measure", "start", f"rc {rc}"]
+
+
+def test_a_deploy_that_is_stopped_while_measuring_starts_the_tutor_again():
+    assert _measure(None) == ["inspect", "stop", "measure", "start"]
+
+
+def test_a_first_install_has_nothing_to_pause():
+    assert _measure(0, running="false") == ["inspect", "measure", "rc 0"]
+
+
+def test_a_card_that_an_arbiter_empties_is_not_measured(tmp_path):
+    env = tmp_path / "env"
+    env.write_text("SNFLWR_GPU_ARBITER_URL=http://arbiter:11460\n")
+    assert _measure(0, env=env) == ["measure", "rc 0"]

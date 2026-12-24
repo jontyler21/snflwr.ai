@@ -9,6 +9,7 @@ These tests compare the parts with each other. They need no Docker, so they run
 in the ordinary suite. scripts/ci/school_stack_smoke.sh boots the real stack.
 """
 
+import json
 import importlib.util
 import os
 import re
@@ -373,6 +374,25 @@ def test_wizard_writes_every_setting_the_stack_requires(wizard_output):
     assert values["POSTGRES_PASSWORD"] != values["OWUI_DB_PASSWORD"]
 
 
+def test_a_school_without_email_is_stopped_by_compose_and_told_why(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(ROOT / "scripts" / "setup_production.py", tmp_path / "scripts")
+    answers = ["2", "y", "school.example.org", "admin@example.org", "1", "y", "n"]
+    result = subprocess.run(
+        [sys.executable, "scripts/setup_production.py"],
+        cwd=tmp_path,
+        input="\n".join([*answers, "y"]) + "\n",
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    values = dotenv_values(tmp_path / ".env.production", interpolate=False)
+    empty = {name for name in required_settings() if not values.get(name)}
+    assert empty == {"SMTP_ENABLED", "SAFETY_CONTACT_EMAIL"}
+
+
 def test_wizard_points_at_the_services_in_the_stack(wizard_output):
     values = dotenv_values(wizard_output, interpolate=False)
     assert values["POSTGRES_HOST"] in SERVICES
@@ -460,6 +480,9 @@ case "$*" in
     *recommend_num_gpu*)
         case "$*" in *" 0") echo 0 ;; *) echo 99 ;; esac
         ;;
+    *"config --format json")
+        printf '{"services": {"snflwr-api": {"environment": %s}}}' "$API_SETTINGS"
+        ;;
     images*)
         echo "snflwr-ollama:latest"
         ;;
@@ -479,6 +502,15 @@ FAKE_AWK = """#!/bin/sh
 case "$*" in *MemTotal*) echo "$SERVER_RAM_KB"; exit 0 ;; esac
 exec {awk} "$@"
 """
+
+EMAIL_IS_ON = {
+    "SMTP_ENABLED": "true",
+    "SMTP_HOST": "smtp.example.org",
+    "SMTP_USERNAME": "mailer",
+    "SMTP_PASSWORD": "x",
+    "SMTP_FROM_EMAIL": "alerts@example.org",
+    "ADMIN_EMAIL": "admin@example.org",
+}
 
 # The server's routes. Like the real one, "root" lists routes inside a range and
 # "match" lists the wider ones that contain it, the default route among them.
@@ -511,7 +543,7 @@ def build(tmp_path):
         path.write_text(text)
         path.chmod(0o755)
 
-    def run(*args, gpu, ram_gb=32, gpu_check="works", **network):
+    def run(*args, gpu, ram_gb=32, gpu_check="works", email=None, **network):
         add("docker", FAKE_DOCKER)
         add("ip", FAKE_IP)
         add("awk", FAKE_AWK.format(awk=shutil.which("awk")))
@@ -524,6 +556,7 @@ def build(tmp_path):
                 **os.environ,
                 "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                 "DOCKER_LOG": str(log),
+                "API_SETTINGS": json.dumps({**EMAIL_IS_ON, **(email or {})}),
                 "GPU_CHECK": gpu_check,
                 "TAKEN_PREFIXES": network.get("taken", ""),
                 "ROUTED_PREFIX": network.get("routed", "none"),
@@ -570,6 +603,31 @@ def test_build_stops_when_no_certified_tutor_fits(build):
     assert "no certified tutor fits" in result.stdout
     assert image == []
     assert "OLLAMA_DEFAULT_MODEL" not in settings
+
+
+@pytest.mark.parametrize(
+    "email, reason",
+    [
+        ({"SMTP_ENABLED": "false"}, "SMTP_ENABLED is not true"),
+        ({"SMTP_USERNAME": "", "ADMIN_EMAIL": None}, "for SMTP_USERNAME, ADMIN_EMAIL"),
+    ],
+)
+def test_build_says_that_a_school_needs_email(build, email, reason):
+    """The API refuses to start without it, and only its log said why."""
+    result, _, image = build(gpu=True, email=email)
+    assert result.returncode == 1
+    assert "doesn't start without email" in result.stdout and reason in result.stdout
+    assert image == []
+
+
+def test_what_the_build_asks_of_email_is_what_the_api_asks():
+    """Otherwise a build passes and the API still stops after its start."""
+    asked = re.search(r'needed = "([^"]+)"', (ROOT / "enterprise/build.sh").read_text())
+    source = (ROOT / "config.py").read_text()
+    required = source[source.index("SMTP \"on\" is not enough") :]
+    names = re.findall(r'\("([A-Z_]+)", self\.', required.split("missing:", 1)[0])
+    assert len(names) == 4
+    assert set(names) <= set(asked.group(1).split())
 
 
 def test_build_does_not_mistake_a_failed_download_for_a_missing_card(build):

@@ -448,6 +448,14 @@ fi
 # 24 GB card that drives a desktop: the tutor left 42 MiB, ran out of memory on
 # its first load, and worked only because Ollama tried again.
 CERT_ARGS=(--vram-gb "$DETECTED_VRAM_GB" --format tsv)
+_OLLAMA_PAUSED=false
+_resume_ollama() {
+    [[ "$_OLLAMA_PAUSED" == "true" ]] || return 0
+    _OLLAMA_PAUSED=false
+    trap - EXIT
+    docker start snflwr-ollama >/dev/null 2>&1 \
+        || warn "Could not start the tutor again. Run:  docker start snflwr-ollama"
+}
 _cur_num_ctx=""
 if [[ -f "$ENV_FILE" ]]; then
     _cur_num_ctx=$(sed -n 's/^INFERENCE_NUM_CTX=\([0-9][0-9]*\)$/\1/p' "$ENV_FILE" | head -1)
@@ -458,22 +466,22 @@ if [[ -f "$ENV_FILE" ]] && grep -q "^SNFLWR_GPU_ARBITER_URL=." "$ENV_FILE"; then
     info "A GPU arbiter shares this card; not checking free graphics memory."
 else
     CERT_ARGS+=(--check-free --current-num-ctx "${_cur_num_ctx:-0}")
-    # Models an earlier install left loaded are ours to replace. Unload them, or
-    # an update would count its own tutor as another program using the card.
-    if docker exec snflwr-ollama ollama ps >/dev/null 2>&1; then
-        for _attempt in 1 2 3 4 5 6 7 8 9 10; do
-            _loaded=$(docker exec snflwr-ollama ollama ps 2>/dev/null | awk 'NR>1 {print $1}') || _loaded=""
-            [[ -z "$_loaded" ]] && break
-            while IFS= read -r _model; do
-                docker exec snflwr-ollama ollama stop "$_model" </dev/null >/dev/null 2>&1 || true
-            done <<< "$_loaded"
-            sleep 2
-        done
+    # What an earlier install holds on the card is ours to replace, so stop its
+    # Ollama while measuring. Unloading the models is not enough: after a start of
+    # the computer the API loads them again, and a tutor that is still loading was
+    # counted as another program using the card (measured 2026-12-24).
+    if [[ "$(docker inspect -f '{{.State.Running}}' snflwr-ollama 2>/dev/null)" == "true" ]]; then
+        info "Pausing the running tutor to measure the free graphics memory..."
+        _OLLAMA_PAUSED=true
+        trap _resume_ollama EXIT
+        docker stop snflwr-ollama >/dev/null 2>&1 || warn "Could not pause the running tutor."
+        sleep 2  # the driver frees the memory a moment later
     fi
 fi
 CERT_OUT=""
 CERT_RC=0
 CERT_OUT=$(cd "$SCRIPT_DIR" && python3 scripts/certified_tutor.py "${CERT_ARGS[@]}" 2>/dev/null) || CERT_RC=$?
+_resume_ollama
 CERT_MODEL=""
 CERT_BASE=""
 CERT_CTX=""
