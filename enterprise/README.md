@@ -105,6 +105,13 @@ It allows 500 simultaneous connections per public IP address to those pages
 (`limit_conn pages`). A school usually shares one address and each open chat holds
 a connection, so raise it if more students than that are online at once.
 
+Sign-in is built for a class arriving together: one address can make 300 sign-ins at
+once, then one a second (`signin_limit`). Guessing is limited separately, to 5
+attempts a minute per account and 100 failed attempts in 15 minutes per address.
+These address limits need snflwr-api to know the visitor's address. It believes only
+nginx's fixed address, `172.20.255.10`; if you change the Docker subnet, change both
+`ipv4_address` and `FORWARDED_ALLOW_IPS` in the compose file.
+
 ### 4. Start the Stack
 
 ```bash
