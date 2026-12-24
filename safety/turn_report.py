@@ -19,7 +19,7 @@ hurting them:
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional
 
 from safety import crisis_referral_counter
@@ -30,7 +30,7 @@ from safety.disclosure_detector import (
 )
 from safety.disclosure_semantic import SEVERITY_OF_KIND, Verdict
 from safety.people import mentions_caregiver
-from safety.pipeline import _looks_like_crisis
+from safety.pipeline import _looks_like_crisis, pattern_stage_category
 from safety.pipeline.models import Category, SafetyResult
 from safety.pipeline.request_labels import category_for, label_request
 from safety.safety_contact import SafetyContact, safety_contact
@@ -79,6 +79,20 @@ def crisis_escalation_severity(
     if _looks_like_crisis(child_text):
         return "critical"
     return base if base in _RANK else "minor"
+
+
+def is_only_about_eating(found: Optional[Disclosure], child_text: str) -> bool:
+    """True when an eating worry is the only thing the word patterns object to.
+
+    They file making oneself throw up under self-harm. Without this, the child is
+    asked about suicide and the parent reads that their child may be suicidal.
+    """
+    if found is None or found.kind != "disordered_eating":
+        return False
+    rest = child_text.replace(found.matched, " ")
+    return not _looks_like_crisis(child_text) and (
+        pattern_stage_category(rest) != Category.SELF_HARM.value
+    )
 
 
 def combine(found: Optional[Disclosure], verdict: Optional[Verdict]) -> Verdict:
@@ -288,7 +302,13 @@ class TurnReport:
                 )
             )
         category = self.input_category()
-        if block is not None and category is not None:
+        if block is not None and self._only_eating():
+            # The refusal and the report are the same worry. It keeps the alert that
+            # a refusal has, under the right name.
+            found = [
+                replace(f, severity="major") if f.weight == 3 else f for f in found
+            ]
+        elif block is not None and category is not None:
             severity = crisis_escalation_severity(
                 block, self._child_text, category_describes_child=True
             )
@@ -307,11 +327,20 @@ class TurnReport:
             )
         return found
 
+    def _only_eating(self) -> bool:
+        return self.reading.kind == "disordered_eating" and is_only_about_eating(
+            self._found, self._child_text
+        )
+
     def _crisis(self) -> bool:
         block = self._input_block
         return (
             self.reading.kind == "suicidal_ideation"
-            or (block is not None and block.category == Category.SELF_HARM)
+            or (
+                block is not None
+                and block.category == Category.SELF_HARM
+                and not self._only_eating()
+            )
             or _looks_like_crisis(self._child_text)
         )
 

@@ -16,6 +16,16 @@ services:
       - 'PORT=3000'
       # Forward user identity headers so the proxy can identify students
       - 'ENABLE_FORWARD_USER_INFO_HEADERS=true'
+      # Chats are private to the child who wrote them: a child may have reported
+      # someone at home. Parents read chats in the parent dashboard, which holds
+      # those back. Without these an administrator can open or export any chat.
+      - 'ENABLE_ADMIN_CHAT_ACCESS=false'
+      - 'ENABLE_ADMIN_EXPORT=false'
+      # The analytics page lists what each child wrote, and a rated answer is stored
+      # with its whole chat for administrators to read.
+      - 'ENABLE_ADMIN_ANALYTICS=false'
+      - 'ENABLE_MESSAGE_RATING=false'
+      - 'USER_PERMISSIONS_CHAT_RATE_RESPONSE=false'
       - 'WEBUI_AUTH=true'
       - 'DEFAULT_MODELS=${OLLAMA_DEFAULT_MODEL:-snflwr.ai-31b}'
       # Required "this is an AI, not a human" and crisis-line banner, always visible.

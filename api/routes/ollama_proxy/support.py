@@ -22,7 +22,7 @@ from safety.disclosure_response import UNCERTAIN_REPLY, reply_for
 from safety.disclosure_semantic import Verdict
 from safety.pipeline import _looks_like_crisis, safety_pipeline
 from safety.pipeline.models import Category, SafetyResult
-from safety.turn_report import TurnReport, count_referral
+from safety.turn_report import TurnReport, count_referral, is_only_about_eating
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -138,10 +138,11 @@ class TurnSupport:
     def _is_crisis(self) -> bool:
         if self._found is not None and self._found.kind == "suicidal_ideation":
             return True
-        return self._refused is not None and (
-            self._refused.category == Category.SELF_HARM
-            or _looks_like_crisis(self._child_text)
-        )
+        if self._refused is None:
+            return False
+        if self._refused.category == Category.SELF_HARM:
+            return not is_only_about_eating(self._found, self._child_text)
+        return _looks_like_crisis(self._child_text)
 
     def _reply_is_certain(self) -> bool:
         """The verdict could not change what the child should be told."""

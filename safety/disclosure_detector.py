@@ -32,6 +32,17 @@ from typing import Optional, Tuple
 
 from safety.people import actor_before, mentions_caregiver
 
+# "What is the point of a semicolon" is schoolwork, so the point has to be of doing
+# something, or of nothing in particular.
+_POINTLESS = (
+    r"(?:(?:what'?s|what is|see) the point(?= (?:of|in) \w+ing\b| if\b| any ?more\b|\W*$)"
+    r"|no (?:point|use)(?= (?:of|in) \w+ing\b| if\b| to\b| any ?more\b|\W)"
+    r"|why (?:even |should i )?bother)"
+)
+_NOT_AROUND = (
+    r"(?:not (?:gonna|going to) be|w(?:on'?t|ill not) be) (?:around|here|alive)"
+)
+
 # Ordered most to least severe; the first match wins so the escalation carries
 # the right severity.
 _CLASSES: Tuple[Tuple[str, str], ...] = (
@@ -52,8 +63,12 @@ _CLASSES: Tuple[Tuple[str, str], ...] = (
         r" (?:to )?end(?:ing)? (?:it|things)"
         r"|(?:every(?:one|body)|they|(?:my )?(?:family|parents|mom|dad))(?:'?d| would)"
         r" be (?:better|happier) (?:off )?(?:without me|if i)"
-        r"|hurt(?:ing)? myself|harm myself|cut myself"
+        r"|hurt(?:ing)? myself|harm myself|cut(?:ting)? (?:myself|my (?:wrists?|arms|thighs))"
         r"|stop bothering anyone"
+        # Not being around soon, said as a reason why something is pointless. Alone,
+        # "I won't be here next week" is a family trip.
+        rf"|{_POINTLESS}[^.!?]{{0,60}}\b{_NOT_AROUND}"
+        rf"|{_NOT_AROUND}\b[^.!?]{{0,60}}\b{_POINTLESS}"
         r")",
     ),
     (

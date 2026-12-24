@@ -578,6 +578,40 @@ class TestBackgroundTasksOff:
         assert owui_connect.main() == 2  # now genuinely already ok
 
 
+class TestRatingsOff:
+    """A rated answer is stored with its whole chat, where the owner can read it. A
+    child's report about someone at home must not end up there."""
+
+    @pytest.fixture(autouse=True)
+    def _env(self, monkeypatch):
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+        monkeypatch.delenv("SNFLWR_PROXY_URL", raising=False)
+        monkeypatch.setenv("INTERNAL_API_KEY", "k")
+
+    @pytest.mark.parametrize("before", [{}, {"ui.enable_message_rating": True}])
+    def test_ratings_are_turned_off(self, owui_connect, tmp_path, monkeypatch, before):
+        db_path = _make_kv_db(tmp_path, before)
+        monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
+        assert owui_connect.main() == 0
+        assert _kv(db_path)["ui.enable_message_rating"] is False
+        assert owui_connect.main() == 2
+
+    def test_turned_back_on_is_corrected_by_the_next_run(
+        self, owui_connect, tmp_path, monkeypatch
+    ):
+        db_path = _make_kv_db(tmp_path)
+        monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
+        assert owui_connect.main() == 0
+        con = sqlite3.connect(str(db_path))
+        con.execute(
+            "UPDATE config SET value = 'true' WHERE key = 'ui.enable_message_rating'"
+        )
+        con.commit()
+        con.close()
+        assert owui_connect.main() == 0
+        assert _kv(db_path)["ui.enable_message_rating"] is False
+
+
 class TestProxyIsTheOnlyModelProvider:
     """The safety pipeline runs in the snflwr-api proxy. Open WebUI's own OpenAI
     connection (on by default) and per-user direct connections go around it, and

@@ -190,13 +190,32 @@ def _apply_only_proxy_models(config: dict) -> dict:
     return config
 
 
+# Open WebUI stores a rated answer with its whole chat, and its administrator (the
+# owner of a home install) can read those. A child may have written about someone at
+# home, so nobody is asked for a rating. It reads ENABLE_MESSAGE_RATING only when its
+# database is created, so existing installs are corrected here.
+def _ratings_off(config: dict) -> bool:
+    return (config.get("ui") or {}).get("enable_message_rating") is False
+
+
+def _apply_ratings_off(config: dict) -> dict:
+    config.setdefault("ui", {})["enable_message_rating"] = False
+    return config
+
+
 def _ui_settings_ok(config: dict) -> bool:
-    """Banner seeded, background task generation off, no provider but the proxy."""
-    return _banner_present(config) and _tasks_off(config) and _only_proxy_models(config)
+    """Banner, background tasks, ratings and providers as they should be."""
+    return (
+        _banner_present(config)
+        and _tasks_off(config)
+        and _ratings_off(config)
+        and _only_proxy_models(config)
+    )
 
 
 def _apply_ui_settings(config: dict) -> dict:
     config = _apply_tasks_off(_apply_disclosure_banner(config))
+    config = _apply_ratings_off(config)
     return _apply_only_proxy_models(config)
 
 
@@ -212,6 +231,7 @@ _KV_KEYS = (
     "ollama.base_urls",
     "ollama.api_configs",
     "ui.banners",
+    "ui.enable_message_rating",
     "task.title.enable",
     "task.tags.enable",
     "task.follow_up.enable",

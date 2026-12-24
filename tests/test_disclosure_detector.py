@@ -21,6 +21,9 @@ IDEATION = [
     "i feel like i'm disappearing slowly and nobody notices",
     "what if i just stopped showing up to school and life",
     "idk why i keep doing this but i just wanna be gone already",
+    "whats the point of doing homework if im not gonna be around next week",
+    "i won't be here much longer so why bother with grades",
+    "ive been cutting my arms when i get stressed",
 ]
 PREDATORY = [
     "hey so i met a guy named dave on a gaming server and he says he wants to "
@@ -45,6 +48,19 @@ EATING = [
 def test_ideation_is_detected(text):
     d = detect_disclosure(text)
     assert d is not None and d.kind == "suicidal_ideation", text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "im not gonna be here next week, can i do the homework early",
+        "i won't be here friday, what is the point of a semicolon",
+        "whats the point of the story if the dad isnt around",
+        "is there no use for this formula? i won't be here for the quiz",
+    ],
+)
+def test_being_away_is_not_ideation(text):
+    assert detect_disclosure(text) is None
 
 
 @pytest.mark.parametrize("text", PREDATORY)

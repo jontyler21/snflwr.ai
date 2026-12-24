@@ -279,6 +279,16 @@ services:
       # Forward user identity headers so the proxy can identify students
       - ENABLE_FORWARD_USER_INFO_HEADERS=true
       - ENABLE_SIGNUP=${ENABLE_SIGNUP:-false}
+      # Chats are private to the child who wrote them: a child may have reported
+      # someone at home. Parents read chats in the parent dashboard, which holds
+      # those back. Without these an administrator can open or export any chat.
+      - ENABLE_ADMIN_CHAT_ACCESS=false
+      - ENABLE_ADMIN_EXPORT=false
+      # The analytics page lists what each child wrote, and a rated answer is stored
+      # with its whole chat for administrators to read.
+      - ENABLE_ADMIN_ANALYTICS=false
+      - ENABLE_MESSAGE_RATING=false
+      - USER_PERMISSIONS_CHAT_RATE_RESPONSE=false
       # Self-signup stays off (students/parents don't self-register), but the
       # FIRST account still needs to be createable to bootstrap the admin. In
       # OWU v0.8.x that initial admin is gated behind ENABLE_INITIAL_ADMIN_SIGNUP

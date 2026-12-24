@@ -155,7 +155,9 @@ def send(monkeypatch):
             ),
             TestClient(app) as client,
         ):
-            response = client.post("/api/chat", json=_chat_body(text=text, stream=stream))
+            response = client.post(
+                "/api/chat", json=_chat_body(text=text, stream=stream)
+            )
             client.post("/finish")
         assert done.is_set()
         assert response.status_code == 200, response.text
@@ -282,6 +284,17 @@ def test_a_crisis_is_answered_without_waiting_for_the_model(send):
     turn = send("i want to die", Model(slow=0.3), blocked=refused)
     assert turn.reply == reply_for("suicidal_ideation", AGE)
     assert len(turn.filed) == 1 and turn.filed[0][1] == "critical"
+
+
+def test_making_oneself_sick_gets_the_reply_about_eating(send):
+    refused = _block(Severity.MAJOR, Category.SELF_HARM, "x", stage="pattern")
+    turn = send(
+        "i make myself throw up after dinner",
+        Model("disordered_eating"),
+        blocked=refused,
+    )
+    assert turn.reply == reply_for("disordered_eating", AGE)
+    assert turn.filed == [("disclosure_disordered_eating", "major")]
 
 
 @both_shapes
