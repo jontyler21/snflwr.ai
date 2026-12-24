@@ -126,9 +126,10 @@ chat. That lowers the risk to the child. It does not remove it:
   attempts.
 - **A wrong address can go unnoticed.** Setup asks for it twice, which catches most typing
   mistakes, but does not write to it, and a value set by hand in `.env` or in Kubernetes is
-  only checked for its form. The mail server accepts an email to a wrong address, and the message that it could not be
-  delivered goes to the sending mailbox, which at home can be the parent's, often with the
-  whole email in it. Ask the contact to confirm that a test email arrived.
+  only checked for its form. The mail server accepts an email to a wrong address, and the
+  message that it could not be delivered goes to the sending mailbox, which at home can be
+  the parent's, often with the whole email in it. Send the contact an ordinary email first
+  and ask whether it arrived.
 - The email to the safety contact goes through the configured mail account. If that is a
   parent's own mailbox, a copy can show up in its Sent folder.
 - The parent is told only when the message clearly names somebody who isn't raising the
