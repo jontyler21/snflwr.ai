@@ -81,6 +81,12 @@ function mountShell(initialView) {
     href: '#main-content',
     text: 'Skip to main content',
   });
+  // The page address is the router's, so following the link natively would load
+  // Overview. Move focus instead.
+  skipLink.addEventListener('click', (e) => {
+    e.preventDefault();
+    mainEl.focus();
+  });
   appEl.appendChild(skipLink);
 
   const layout = el('div', { class: 'layout' });
@@ -176,7 +182,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // Views update the live pending-alerts count in the sidebar/mobile nav.
-  document.addEventListener('sf:alerts-count', (e) => {
+  // They dispatch it on window, and window events never reach document listeners.
+  window.addEventListener('sf:alerts-count', (e) => {
     if (e && e.detail && typeof e.detail.count === 'number') {
       setNavSafetyBadge(currentNavWrapper, e.detail.count);
     }
