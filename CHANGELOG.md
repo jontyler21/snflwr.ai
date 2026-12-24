@@ -23,15 +23,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Consent emails go only to the parent's own account address.** A request naming another address is refused. The email also lists what is collected, who receives it, how long it is kept and how to withdraw.
 - **Website, README, installers and docs describe what the code does.** Removed or corrected: "no data leaving your network" (alert emails carry the child's name through a mail provider), "100% offline", "encrypted Study Vault" (notes are plain Markdown), "zero bypass surface" (admin accounts chat unfiltered), "tamper-evident" audit logs, and statements that the product is COPPA or FERPA compliant.
 
+### Security
+- **nginx no longer serves one person's data to another** — the production gateway
+  cached `/api/` and `/parent/` replies without checking who was asking, so a
+  signed-out visitor could receive the account details of a parent who had just
+  loaded the same URL. Response caching is removed, and snflwr-api now sends
+  `Cache-Control: no-store` on every `/api/` reply. **Upgrading:** delete the old
+  cache, which can still hold personal data. After recreating the nginx container,
+  find the volume with `docker volume ls -q | grep nginx-cache` and remove it with
+  `docker volume rm <name>`.
+- **The safety service is Open WebUI's only model provider** — the production
+  compose file and the Kubernetes manifest now switch off Open WebUI's built-in
+  OpenAI connection, which is on by default. Installs whose Open WebUI database
+  already exists keep their stored setting; check Admin Panel > Settings >
+  Connections.
+- A failed background task no longer logs its arguments, which could include parents' email addresses and children's names.
+
 ### Fixed
+- **nginx routing** — Open WebUI's own `/api/` calls reach Open WebUI instead of
+  returning 404 from snflwr-api, and `/dashboard`, `/admin` and the pages linked
+  from emails reach snflwr-api. Pages are no longer refused with 503 when a browser
+  opens more than 10 requests at once, and the safety-monitoring WebSocket connects.
+  nginx also starts on hosts with IPv6 turned off.
 - Bulk student import wrote each student's email address to the log in clear text. It is now masked.
 - **Scheduled data deletion on PostgreSQL** - the cleanup jobs used SQLite-only SQL, so expired data was kept, in some cases while the job reported success.
 - **Parent digests and queued emails** - both called an email method that did not exist. At home, where there is no Redis, the digest is now sent directly.
 - **Failed jobs are reported as failed** - a scheduled job that fails after its retries is recorded as failed and emails `ADMIN_EMAIL` when SMTP is configured.
 - **Transactions roll back on any error**, including SQLCipher errors, which previously left a transaction open.
-
-### Security
-- A failed background task no longer logs its arguments, which could include parents' email addresses and children's names.
 
 ## [1.1.0] - 2026-12-20
 
