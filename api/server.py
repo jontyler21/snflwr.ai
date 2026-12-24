@@ -216,7 +216,14 @@ register_exception_handlers(app)
 
 
 def _needs_first_run_setup() -> bool:
-    """Check if this is a first run with no production config."""
+    """Check if this is a first run with no production config.
+
+    The settings may come from a .env.production file or straight from the
+    process environment. Containers use the second: the image never holds the
+    file (.dockerignore), so its absence alone must not block startup. Whether
+    the values are safe is decided by validate_production_security(), which has
+    already run by the time this is called.
+    """
     from pathlib import Path
 
     project_root = Path(__file__).parent.parent
@@ -226,12 +233,9 @@ def _needs_first_run_setup() -> bool:
     if env_production.exists():
         return False
 
-    # In production mode without a config file, setup is needed
     environment = os.getenv("ENVIRONMENT", "development").lower()
-    if environment in ("production", "prod", "staging"):
-        return True
 
-    # If JWT is still the default placeholder, setup hasn't been done
+    # If JWT is missing or still the default placeholder, setup hasn't been done
     jwt = os.getenv("JWT_SECRET_KEY", "")
     if not jwt or jwt == "change-this-secret-key-in-production":
         # Only trigger for production — dev is fine with defaults

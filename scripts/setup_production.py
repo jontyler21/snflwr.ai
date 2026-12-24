@@ -13,6 +13,7 @@ No technical knowledge required. Just answer the prompts.
 """
 
 import os
+import re
 import secrets
 import string
 import sys
@@ -21,6 +22,29 @@ from pathlib import Path
 
 # Add parent directory so we can import project modules
 sys.path.insert(0, str(Path(__file__).parent.parent))
+
+# ---------------------------------------------------------------------------
+# Values the school Docker stack is built around
+# (docker/compose/docker-compose.yml; kept in step by tests/test_school_stack.py)
+# ---------------------------------------------------------------------------
+
+STACK_POSTGRES = {
+    "pg_host": "postgres",
+    "pg_port": "5432",
+    "pg_database": "snflwr_db",
+    "pg_user": "snflwr",
+}
+STACK_REDIS = {"redis_host": "redis", "redis_port": "6379"}
+
+# The certified tutor and the base model it is built on, from
+# core/serving_plan.CERTIFIED_BACKBONES. Written out here because this script
+# runs before the app's dependencies are installed. enterprise/build.sh asks the
+# registry itself and corrects these lines if they ever differ.
+TUTOR_MODEL = "snflwr.ai-31b"
+TUTOR_BASE_MODEL = "gemma4:31b"
+SAFETY_MODEL = "granite4.1-guardian:8b-q4_K_M"
+# Reads messages for signs of abuse, grooming or self-harm.
+DISCLOSURE_MODEL = "gemma4:e4b"
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -133,9 +157,43 @@ def generate_secret(length=32):
 
 
 def generate_password(length=24):
-    """Generate a strong random password."""
-    chars = string.ascii_letters + string.digits + "!@#$%^&*"
-    return "".join(secrets.choice(chars) for _ in range(length))
+    """Generate a strong random password for a person to type.
+
+    Leaves out ``$``, ``#`` and ``&``: Docker Compose, dotenv and the shell each
+    give at least one of them a meaning, which would silently change the value.
+    Always contains every character class that bootstrap_admin.py demands.
+    """
+    classes = (string.ascii_uppercase, string.ascii_lowercase, string.digits, "!@%^*")
+    chars = "".join(classes)
+    while True:
+        password = "".join(secrets.choice(chars) for _ in range(length))
+        if all(any(c in group for c in password) for group in classes):
+            return password
+
+
+# Characters that mean the same to every reader of the env file.
+_PLAIN_ENV_VALUE = re.compile(r"[A-Za-z0-9_@%+=:,./^*!~-]*")
+
+
+def env_value(value):
+    """Return ``value`` written so that env-file readers give it back unchanged.
+
+    Docker Compose expands ``$NAME`` in an unquoted value, so an SMTP password
+    containing a dollar sign would reach the app altered. Single quotes switch
+    that off, in Compose and in every other reader.
+    """
+    value = str(value)
+    if _PLAIN_ENV_VALUE.fullmatch(value):
+        return value
+    return "'" + value + "'"
+
+
+def validate_env_text(value):
+    """Reject the characters that no quoting carries through every reader."""
+    if any(c in value for c in "'\\\n\r") or "${" in value:
+        # python-dotenv expands ${NAME} even inside single quotes.
+        return "Single quotes, backslashes and ${ are not supported here."
+    return None
 
 
 def generate_fernet_key():
@@ -222,29 +280,29 @@ def step_database():
     db_type = ask_choice(
         "Which database will you use?",
         [
-            ("SQLite (simpler, good for small deployments)", "sqlite"),
-            ("PostgreSQL (recommended for schools with many students)", "postgresql"),
+            ("PostgreSQL (recommended; the school Docker stack uses it)", "postgresql"),
+            ("SQLite (only without the school Docker stack)", "sqlite"),
         ],
     )
 
     config = {"db_type": db_type}
 
     if db_type == "postgresql":
-        print(
-            _yellow(
-                "\n  You'll need a PostgreSQL server running. If you don't have one yet,"
-            )
-        )
-        print(
-            _yellow(
-                "  the Docker setup (docker-compose.yml) includes one automatically.\n"
-            )
-        )
-        config["pg_host"] = ask("PostgreSQL host", default="localhost")
-        config["pg_port"] = ask("PostgreSQL port", default="5432")
-        config["pg_database"] = ask("Database name", default="snflwr_production")
-        config["pg_user"] = ask("Database username", default="snflwr_app")
-        config["pg_password"] = generate_password()
+        print()
+        if ask_yes_no(
+            "Use the PostgreSQL included in the Docker stack (docker-compose.yml)?",
+            default=True,
+        ):
+            config.update(STACK_POSTGRES)
+        else:
+            config["pg_host"] = ask("PostgreSQL host", default="localhost")
+            config["pg_port"] = ask("PostgreSQL port", default="5432")
+            config["pg_database"] = ask("Database name", default="snflwr_production")
+            config["pg_user"] = ask("Database username", default="snflwr_app")
+        # Hex, because Open WebUI receives its password inside a database URL,
+        # where characters such as @ or / would end the password early.
+        config["pg_password"] = generate_secret()
+        config["owui_db_password"] = generate_secret()
         print(
             _green(f"\n  A secure database password has been generated automatically.")
         )
@@ -316,9 +374,9 @@ def step_email():
         smtp_username = "apikey"
         print(f"  SMTP username: apikey (this is correct for SendGrid)")
     else:
-        smtp_username = ask("SMTP username")
+        smtp_username = ask("SMTP username", validator=validate_env_text)
 
-    smtp_password = ask(f"{d['user_prompt']}")
+    smtp_password = ask(f"{d['user_prompt']}", validator=validate_env_text)
     from_email = ask("Send emails from this address", default="noreply@snflwr.ai")
 
     return {
@@ -332,17 +390,24 @@ def step_email():
 
 
 def step_redis():
-    """Configure Redis (optional)."""
+    """Configure Redis."""
     print(_bold(_blue("\n--- Step 4 of 5: Performance & Rate Limiting ---\n")))
     print("  Redis improves performance and prevents abuse (rate limiting).")
-    print("  It's recommended for production but not strictly required.\n")
+    print("  The app will not start in production without it.\n")
 
-    use_redis = ask_yes_no("Will you be using Redis?", default=True)
+    if ask_yes_no("Use the Redis included in the Docker stack?", default=True):
+        return {
+            "redis_enabled": True,
+            **STACK_REDIS,
+            "redis_password": generate_secret(),
+        }
+
+    use_redis = ask_yes_no("Will you be using your own Redis server?", default=True)
 
     if not use_redis:
         print(
             _yellow(
-                "  Redis disabled. Rate limiting will use in-memory storage (single server only)."
+                "  Redis disabled. Set REDIS_ENABLED=true and its connection before you start."
             )
         )
         return {"redis_enabled": False}
@@ -353,7 +418,9 @@ def step_redis():
     use_redis_password = ask_yes_no(
         "Does your Redis server require a password?", default=False
     )
-    redis_password = ask("Redis password") if use_redis_password else ""
+    redis_password = (
+        ask("Redis password", validator=validate_env_text) if use_redis_password else ""
+    )
 
     return {
         "redis_enabled": True,
@@ -405,6 +472,9 @@ def step_review_and_write(basics, database, email, redis):
     lines.append(f"CORS_ORIGINS={cors_origins}")
     lines.append(f"ADMIN_EMAIL={basics['admin_email']}")
     lines.append(f"PRIVACY_POLICY_URL={basics['base_url'].rstrip('/')}/privacy")
+    if not is_local:
+        lines.append("# Send the CSRF cookie over HTTPS only (required in production)")
+        lines.append("CSRF_COOKIE_SECURE=true")
     lines.append("")
 
     # Authentication (auto-generated — do not change unless rotating)
@@ -425,7 +495,21 @@ def step_review_and_write(basics, database, email, redis):
         lines.append(f"POSTGRES_DATABASE={database['pg_database']}")
         lines.append(f"POSTGRES_USER={database['pg_user']}")
         lines.append(f"POSTGRES_PASSWORD={database['pg_password']}")
+        lines.append("# Encrypt database connections (required in production)")
+        lines.append("POSTGRES_SSLMODE=require")
+        lines.append("# Open WebUI's own database role, kept apart from student data")
+        lines.append(f"OWUI_DB_PASSWORD={database['owui_db_password']}")
     lines.append("")
+
+    # Models
+    if not is_local:
+        lines.append("# AI models (enterprise/build.sh keeps these in step with the")
+        lines.append("# certified registry; the app refuses to serve any other tutor)")
+        lines.append(f"OLLAMA_DEFAULT_MODEL={TUTOR_MODEL}")
+        lines.append(f"CHAT_MODEL={TUTOR_BASE_MODEL}")
+        lines.append(f"SAFETY_MODEL={SAFETY_MODEL}")
+        lines.append(f"DISCLOSURE_MODEL={DISCLOSURE_MODEL}")
+        lines.append("")
 
     # Encryption
     lines.append("# Encryption (auto-generated — BACK THESE UP to a password manager)")
@@ -441,8 +525,8 @@ def step_review_and_write(basics, database, email, redis):
     if email.get("smtp_enabled"):
         lines.append(f"SMTP_HOST={email['smtp_host']}")
         lines.append(f"SMTP_PORT={email['smtp_port']}")
-        lines.append(f"SMTP_USERNAME={email['smtp_username']}")
-        lines.append(f"SMTP_PASSWORD={email['smtp_password']}")
+        lines.append(f"SMTP_USERNAME={env_value(email['smtp_username'])}")
+        lines.append(f"SMTP_PASSWORD={env_value(email['smtp_password'])}")
         lines.append(f"SMTP_FROM_EMAIL={email['smtp_from_email']}")
         lines.append("SMTP_USE_TLS=true")
     lines.append("")
@@ -454,7 +538,7 @@ def step_review_and_write(basics, database, email, redis):
         lines.append(f"REDIS_HOST={redis['redis_host']}")
         lines.append(f"REDIS_PORT={redis['redis_port']}")
         if redis.get("redis_password"):
-            lines.append(f"REDIS_PASSWORD={redis['redis_password']}")
+            lines.append(f"REDIS_PASSWORD={env_value(redis['redis_password'])}")
     lines.append("")
 
     # Safety (always on)
@@ -560,29 +644,29 @@ def print_next_steps(env_path, is_local=False):
     DB Encryption Key:  (saved in {env_path})
     PII Encryption Key: (saved in {env_path})
 
-  {_bold("Your first admin account:")}
-    Email:    (the admin email you entered above)
-    Password: (saved in {env_path})
-    {_yellow("Change this password after your first login!")}
-
   {_bold("What to do next:")}
 
     1. Save the encryption keys from {env_path} to a password manager (1Password, Bitwarden, etc.)
 
-    2. Start the application:
-       {_blue("docker compose up -d")}
-       or
-       {_blue(f"export $(cat {env_path} | grep -v '^#' | xargs) && python -m api.server")}
+    2. Build the Docker images (downloads the AI models):
+       {_blue("enterprise/build.sh")}
 
-    3. Open your browser and go to your domain
+    3. Set up the HTTPS certificate:
+       {_blue("sudo enterprise/setup-letsencrypt.sh")}
 
-    4. Log in with the admin credentials above and change your password
+    4. Start the application:
+       {_blue("docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d")}
+       (with an NVIDIA GPU, use the longer command that enterprise/build.sh prints)
 
-    5. Start creating student profiles!
+    5. Create the first admin account:
+       {_blue("docker exec -it -u snflwr snflwr-api python scripts/bootstrap_admin.py")}
+       (a strong password you can use for it is saved in {env_path})
+
+  The full guide is enterprise/README.md
 
   {_bold("Need help?")}
     Run the configuration checker anytime:
-      {_blue("python scripts/validate_env.py")}
+      {_blue("docker exec -u snflwr snflwr-api python scripts/validate_env.py")}
 """)
 
 

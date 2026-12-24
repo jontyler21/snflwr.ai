@@ -90,3 +90,7 @@ legal/
 
 # CodeQL SARIF output (written by security-scan.yml / local codeql runs)
 codeql-results/
+
+# Off-host backup credentials (enterprise/rclone/README.md)
+/enterprise/rclone/*
+!/enterprise/rclone/README.md

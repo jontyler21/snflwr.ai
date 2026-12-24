@@ -295,8 +295,10 @@ alerted when a child may be at risk, and children under 13 cannot chat. See
 <summary><strong>Enterprise details</strong></summary>
 
 ```bash
-enterprise/build.sh
-docker compose -f docker/compose/docker-compose.yml up -d
+python3 scripts/setup_production.py   # writes .env.production
+enterprise/build.sh                   # builds the images; prints the start command
+sudo enterprise/setup-letsencrypt.sh  # HTTPS certificate
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 ```
 
 See **[enterprise/README.md](enterprise/README.md)** for the full guide.
@@ -386,7 +388,7 @@ make test-cov      # full suite with >=85% coverage gate
 make test-js       # Parent & Admin Dashboard JS tests + syntax checks
 ```
 
-**5,650+ tests** across Python 3.11/3.12, Dashboard JS unit tests, Playwright E2E, and PostgreSQL 17 + Redis integration at **85%+ coverage** — authentication, profiles, safety pipeline, Study Vault, encryption, database, API routes, middleware, WebSockets, caching, and model management.
+**5,650+ tests** across Python 3.11/3.12, Dashboard JS unit tests, Playwright E2E, and PostgreSQL 16 + Redis integration at **85%+ coverage** — authentication, profiles, safety pipeline, Study Vault, encryption, database, API routes, middleware, WebSockets, caching, and model management.
 
 <br>
 

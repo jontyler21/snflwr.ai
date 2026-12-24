@@ -14,6 +14,8 @@ from unittest.mock import patch, MagicMock, call
 # Celery is optional in dev — skip if not installed
 pytest.importorskip("celery")
 
+from celery.schedules import crontab
+
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -247,8 +249,18 @@ class TestBackupScheduled:
         ]
         assert entries, "backup_database must be registered in beat_schedule"
         entry = entries[0]
-        assert entry["schedule"] == timedelta(days=1), "backup should run daily"
+        # A fixed time of day, not timedelta(days=1): beat counts an interval from
+        # its own start and its state file does not survive a redeploy, so frequent
+        # redeploys would postpone the backup for ever.
+        assert entry["schedule"] == crontab(hour=3, minute=0)
         assert entry.get("options", {}).get("queue") == "maintenance"
+
+    def test_backup_has_time_to_finish_but_not_to_be_run_twice(self):
+        """The app-wide 5-minute limit kills a school-sized dump unreported; past
+        the broker's one-hour visibility timeout a second worker gets the task."""
+        from tasks.background_tasks import backup_database
+
+        assert 600 < backup_database.soft_time_limit < backup_database.time_limit < 3600
 
 
 # ---------------------------------------------------------------------------
