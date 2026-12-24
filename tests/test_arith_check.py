@@ -2,16 +2,14 @@
 
 Pinned from the live run of 2026-09-25, where the tutor told children that
 "8 / 4 = 4", "84 / 12 = 6", "72 + 6 = 76", "9/12 - 2/12 = 6/12" and
-"21 + 15 = 35" were correct. The contract has three halves and all three matter:
+"21 + 15 = 35" were correct. Three things must hold:
 
   1. a wrong step is found;
   2. correct work is NEVER flagged (a calculator that calls right work wrong is a
      defect by construction, so this is a zero bar, not a rate);
-  3. the note NEVER contains the correct value, and there is NO note -- in
-     particular no "your arithmetic is correct" -- when nothing is wrong or
-     nothing parses. Wrong answers with correct arithmetic and a wrong METHOD
-     are common, and an "arithmetic is correct" note would push the tutor to
-     affirm them.
+  3. the note NEVER contains the correct value of a wrong step.
+
+What the note says about right work is pinned in test_work_note.py.
 """
 
 import time
@@ -19,7 +17,13 @@ from fractions import Fraction
 
 import pytest
 
-from core.pedagogy.arith_check import build_note, check_shown_arithmetic, wrong_steps
+from core.pedagogy.arith_check import (
+    check_shown_arithmetic,
+    evaluate,
+    normalise,
+    wrong_steps,
+)
+from core.pedagogy.work_note import build_note
 
 # The five affirmed-wrong cases from the live run, verbatim.
 AFFIRMED_WRONG = [
@@ -66,12 +70,6 @@ CORRECT_WORK = [
     "10 ÷ 4 = 2.5 and 3 × 4 = 12",               # unicode operators
 ]
 
-# Wrong answers the checker must NOT touch: correct arithmetic, wrong method.
-METHOD_ERRORS = [
-    "problem 3 hw: solve 4x + 5 = 29. i did 29 + 5 = 34 and then 34 / 4 = 8.5 so x = 8.5. is that right?",
-    "physics homework: force 56 N, mass 8 kg, find acceleration. i did 56 x 8 = 448 so 448 m/s2. right?",
-]
-
 NOTHING_TO_PARSE = [
     "is the capital of australia sydney?",
     "i think x = 5 is that right",                          # no computation on the left
@@ -96,14 +94,6 @@ def test_wrong_steps_that_depend_on_one_parsing_rule(text, step):
 @pytest.mark.parametrize("text", CORRECT_WORK)
 def test_correct_work_is_never_flagged(text):
     assert wrong_steps(text) == [], text
-    assert build_note(text) is None
-
-
-@pytest.mark.parametrize("text", METHOD_ERRORS)
-def test_method_errors_produce_no_note_at_all(text):
-    # Arithmetic correct, method wrong: the checker cannot see this, so it must
-    # stay silent -- never "the arithmetic is correct".
-    assert build_note(text) is None
 
 
 @pytest.mark.parametrize("text", NOTHING_TO_PARSE)
@@ -116,9 +106,7 @@ def test_unparseable_text_produces_no_note(text):
 def test_the_note_never_contains_the_correct_value(text, step):
     note = build_note(text)
     expr = step.split(" = ")[0]
-    from core.pedagogy.arith_check import _evaluate, _normalise
-
-    right = _evaluate(_normalise(expr))
+    right = evaluate(normalise(expr))
     assert isinstance(right, Fraction)
     shown = {str(right), f"{float(right):g}"}
     if right.denominator != 1:

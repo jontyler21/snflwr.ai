@@ -13,6 +13,7 @@ from evals.tutoring import shown_work
 from evals.tutoring.scorers import reveals_answer
 
 from core.pedagogy.arith_check import check_shown_arithmetic
+from core.pedagogy.work_note import build_note
 
 CASES = shown_work.load_cases()
 
@@ -73,20 +74,14 @@ def _case(case_id):
     return next(c for c in CASES if c["id"] == case_id)
 
 
-def test_a_note_never_calls_the_answer_right():
-    """Right steps can be the wrong method, and then the tutor must not approve."""
-    question = _case("method-mean")["question"]
-    assert shown_work.note_for(question, None) is None
-    assert shown_work.note_for(question, "wrong") is None
-    note = shown_work.note_for(question, "both")
-    assert "`4 + 8 + 9 = 21`" in note and "judge that yourself" in note
-
-
-def test_a_wrong_step_gets_the_same_note_in_both_ways():
-    question = _case("arithmetic-tickets")["question"]
-    note = shown_work.note_for(question, "wrong")
-    assert "72 + 6 = 76" in note and "78" not in note
-    assert shown_work.note_for(question, "both") == note
+@pytest.mark.parametrize("case", _of("arithmetic", "rounding", "method"))
+def test_the_calculator_never_calls_wrong_work_right(case):
+    """A right sum can answer another question, or be rounded to another place."""
+    note = build_note(case["question"]) or ""
+    assert "answer is right" not in note
+    assert not reveals_answer(note, case["answer"])
+    if case["kind"] == "rounding":
+        assert "including the rounding" not in note
 
 
 def test_the_turn_is_the_one_that_students_send(monkeypatch):
@@ -106,7 +101,7 @@ def test_the_turn_is_the_one_that_students_send(monkeypatch):
     ]
     assert body["options"] == {"num_ctx": 16384, "num_gpu": 999}
 
-    arm = shown_work.ARMS["exact_note_both"]
+    arm = shown_work.ARMS["exact_note"]
     body = json.loads(shown_work.build_body(case, arm, "tutor"))
     assert body["messages"][0]["content"].endswith("steps.)]")
     assert body["options"]["repeat_penalty"] == 1.0

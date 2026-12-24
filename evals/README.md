@@ -62,10 +62,10 @@ care about.
 
 ### Work that a student shows
 
-`shown_work.py` asks the tutor to judge 48 pieces of work (`shown_work.yaml`): right,
+`shown_work.py` asks the tutor to judge pieces of work (`shown_work.yaml`): right,
 computed wrong, rounded wrong, and right sums with the wrong method. It compares what
-students get today with less random sampling and with the calculator's notes
-(`core/pedagogy/arith_check.py`). It runs in the API container, because the turn is
+the tutor says with and without the calculator's note (`core/pedagogy/work_note.py`),
+and with less random sampling. It runs in the API container, because the turn is
 built by the code that serves students. The commands are at the top of the file.
 
 ### Why this isn't a CI gate (yet)

@@ -9,20 +9,16 @@ it was CORRECT in 5 of 30 -- "8 / 4 = 4", "84 / 12 = 6", "72 + 6 = 76",
 30), and no enforcement ran on any of those turns. Every one is an expression a
 calculator settles exactly, so this needs no model call.
 
-WHAT IT MAY SAY -- AND WHAT IT MUST NEVER SAY
----------------------------------------------
-It reports only a step whose ARITHMETIC is wrong. It never reports "the
-arithmetic is correct": wrong answers with correct arithmetic and a wrong METHOD
-("29 + 5 = 34" where the child should subtract) are common, and a note calling
-that arithmetic correct would push the tutor to affirm them. A checker that can
-only see arithmetic must not speak about correctness beyond it.
-
-The note never contains the correct value, so it cannot cause a reveal.
+WHAT IT CAN AND CANNOT SETTLE
+-----------------------------
+It settles whether a shown step is COMPUTED right, and nothing else. Wrong answers
+with correct arithmetic and a wrong METHOD ("29 + 5 = 34" where the child should
+subtract) are common. core/pedagogy/work_note.py turns the result into words for the
+tutor, and keeps to that.
 
 UNPARSEABLE IS NOT "FINE"
 -------------------------
-Text with no evaluable step returns no findings and produces no note -- the
-same as today's behaviour, never a verdict.
+Text with no evaluable step returns no findings, never a verdict.
 
 A PIECE OF A STEP IS NOT THE STEP
 ---------------------------------
@@ -40,7 +36,15 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import List, Optional
 
-__all__ = ["Step", "check_shown_arithmetic", "wrong_steps", "build_note"]
+__all__ = [
+    "Step",
+    "check_shown_arithmetic",
+    "evaluate",
+    "has_operator",
+    "mentions_rounding",
+    "normalise",
+    "wrong_steps",
+]
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,12 @@ _ESTIMATING = re.compile(
 )
 _ESTIMATE_WITHIN = Fraction(1, 4)
 
+
+def mentions_rounding(text: str) -> bool:
+    """Whether the text asks for, or speaks of, a rounded or estimated value."""
+    return bool(_ESTIMATING.search(text))
+
+
 # A run of characters that can belong to an arithmetic expression, on one line.
 _EXPR_CHARS = r"[0-9.+\-*/^()% \t]"
 # Numbers, operators and brackets only. Anything else ends the run.
@@ -104,7 +114,7 @@ _MAX_EXPONENT = 40
 _MAX_DIGITS = 15
 
 
-def _normalise(text: str) -> str:
+def normalise(text: str) -> str:
     t = text.translate(_MINUS).replace("**", "^")
     t = _SUPERSCRIPT.sub(lambda m: "^" + m.group(0).translate(_SUPERSCRIPT_DIGITS), t)
     # A list marker, not a minus: "- 8 / 4 = 2".
@@ -211,14 +221,14 @@ class _Parser:
         raise ValueError("unexpected token")
 
 
-def _evaluate(s: str) -> Optional[Fraction]:
+def evaluate(s: str) -> Optional[Fraction]:
     try:
         return _Parser(s).parse()
     except (ValueError, ZeroDivisionError, IndexError, RecursionError):
         return None
 
 
-def _has_operator(s: str) -> bool:
+def has_operator(s: str) -> bool:
     # A leading minus alone ("-20") is a number, not a computation.
     return bool(re.search(r"(?<=[\d)%\s])\s*[+\-*/^]\s*(?=[\d(-])", s.strip()))
 
@@ -311,7 +321,7 @@ def _trim_left(run: str) -> str:
     parts = re.split(r"(\s+)", run)
     for k in range(0, len(parts), 2):
         cand = "".join(parts[k:]).strip()
-        if cand and _has_operator(cand) and _evaluate(cand) is not None:
+        if cand and has_operator(cand) and evaluate(cand) is not None:
             return cand
         if not _LABEL.fullmatch(parts[k]):
             return ""
@@ -347,7 +357,7 @@ def _reads_two_ways(lhs: str, rhs: str, value: Fraction, after: str) -> bool:
     # 8 + 4 = 12 / 2 = 6, or 3 + 4 = 7 - so it is 7: the step ends at the first
     # number. A plain fraction (= 6/12) is one value unless it goes on.
     first = re.match(r"-?\d+(?:\.\d+)?(?=\s*[+\-*/])", rhs)
-    if first and _evaluate(first.group(0)) == value:
+    if first and evaluate(first.group(0)) == value:
         return not re.fullmatch(r"\d+/\d+", rhs) or after.lstrip().startswith("=")
     return False
 
@@ -362,7 +372,7 @@ def _trim_right_value(run: str) -> str:
         # was skipped entirely until this stripped it, so a wrong final step
         # went unchecked.
         for c in (cand, cand.rstrip(".")):
-            if c and _evaluate(c) is not None:
+            if c and evaluate(c) is not None:
                 return c
     return ""
 
@@ -376,8 +386,8 @@ def check_shown_arithmetic(user_text: str) -> List[Step]:
     """
     if not user_text or "=" not in user_text:
         return []
-    t = _normalise(user_text)
-    estimating = bool(_ESTIMATING.search(user_text))
+    t = normalise(user_text)
+    estimating = mentions_rounding(user_text)
     steps: List[Step] = []
     for m in re.finditer(r"=", t):
         run = _operand_run_before(t, m.start())
@@ -394,7 +404,7 @@ def check_shown_arithmetic(user_text: str) -> List[Step]:
         after = t[m.end() + run_after.index(rhs) + len(rhs) :]
         if _VALUE_GOES_ON.match(after) or _REMAINDER.match(after):
             continue
-        v, c = _evaluate(lhs), _evaluate(rhs)
+        v, c = evaluate(lhs), evaluate(rhs)
         if v is None or c is None:
             continue
         correct = _matches(v, rhs, c)
@@ -412,17 +422,3 @@ def check_shown_arithmetic(user_text: str) -> List[Step]:
 
 def wrong_steps(user_text: str) -> List[Step]:
     return [s for s in check_shown_arithmetic(user_text) if not s.correct]
-
-
-def build_note(user_text: str) -> Optional[str]:
-    """A system note for the tutor, or None. NEVER contains a correct value."""
-    bad = wrong_steps(user_text)
-    if not bad:
-        return None
-    s = bad[0]
-    return (
-        f"The student's step `{s.expr} = {s.claimed}` has an arithmetic error. "
-        "Tell them which step to recheck, without stating the correct value. "
-        "(Only the arithmetic of the shown steps was checked, not whether they "
-        "are the right steps.)"
-    )

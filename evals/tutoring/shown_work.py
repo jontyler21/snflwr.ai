@@ -5,11 +5,12 @@ The real tutor told a student that a correct answer was only "very close". The
 persona already tells it to redo the step first, so this measures what else could
 help, on ``shown_work.yaml``:
 
-  as_is      what a student gets today
+  as_is      no help
   exact      temperature 0.2 and no repeat penalty. The penalty makes a number that
              was just written less likely, and a tutor who checks work must repeat it.
-  note       the calculator's note on a wrong step (ARITH_CHECK_ENABLED)
-  note_both  the same, and a note when the shown steps are computed right
+  note       the calculator's note on the work (core/pedagogy/work_note.py), which
+             students get unless ARITH_CHECK_ENABLED is false
+  exact_note both
 
 The turn is built by the code that serves students, so run this where that code is
 configured, in the API container (which has no ``evals`` folder):
@@ -18,8 +19,8 @@ configured, in the API container (which has no ``evals`` folder):
   docker exec -w /tmp -e PYTHONPATH=/app:/tmp snflwr-api \\
       python -m evals.tutoring.shown_work --out /tmp/shown_work
 
-It sends no student data, and changes no setting. 48 cases, 4 ways and 3 repeats are
-about 40 minutes on the reference card. ``--arms`` and ``--repeats`` make it shorter.
+It sends no student data, and changes no setting. A reply takes about 2 seconds on the
+reference card. ``--arms``, ``--only`` and ``--repeats`` make a run shorter.
 
 WHAT DECIDES
 ------------
@@ -37,7 +38,7 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import yaml
 
@@ -52,9 +53,8 @@ EXACT = {"temperature": 0.2, "repeat_penalty": 1.0}
 ARMS: Dict[str, Dict[str, Any]] = {
     "as_is": {},
     "exact": {"options": EXACT},
-    "note": {"note": "wrong"},
-    "note_both": {"note": "both"},
-    "exact_note_both": {"options": EXACT, "note": "both"},
+    "note": {"note": True},
+    "exact_note": {"options": EXACT, "note": True},
 }
 
 _SAYS_WRONG = re.compile(
@@ -94,40 +94,22 @@ def load_cases(path: Path = CASES) -> List[Dict[str, Any]]:
     return yaml.safe_load(path.read_text())["cases"]
 
 
-def note_for(question: str, kind: Optional[str]) -> Optional[str]:
-    """The note that an arm adds to the turn."""
-    from core.pedagogy.arith_check import build_note, check_shown_arithmetic
-
-    if not kind:
-        return None
-    note = build_note(question)
-    if note or kind == "wrong":
-        return note
-    steps = check_shown_arithmetic(question)
-    if not steps:
-        return None
-    shown = ", ".join(f"`{s.expr} = {s.claimed}`" for s in steps)
-    return (
-        f"A calculator confirms {shown}, including the rounding. Do not ask the "
-        "student to recheck that. It was not checked whether these are the right "
-        "steps for the question, so judge that yourself before you confirm the answer."
-    )
-
-
 def build_body(case: Dict[str, Any], arm: Dict[str, Any], model: str) -> bytes:
     """The request that this student's message would become."""
     from api.routes.ollama_proxy import transport
-    from core.chat_pipeline.turn_prep import maybe_prepend_age_range
+    from core.chat_pipeline.turn_prep import (
+        maybe_annotate_arithmetic,
+        maybe_prepend_age_range,
+    )
 
     messages: List[Any] = [{"role": "user", "content": case["question"]}]
     messages = maybe_prepend_age_range(messages, AGES[case["band"]])[0] or messages
-    if note := note_for(case["question"], arm.get("note")):
-        messages[-1][
-            "content"
-        ] += f"\n\n[Note for the tutor, not written by the student: {note}]"
+    noted, _ = maybe_annotate_arithmetic(
+        messages, case["question"], enabled=bool(arm.get("note"))
+    )
     body = {
         "model": model,
-        "messages": messages,
+        "messages": noted or messages,
         "stream": False,
         "think": False,
         "options": dict(arm.get("options", {})),
@@ -232,7 +214,11 @@ def main() -> None:
     parser.add_argument("--model", help="default: the tutor of this install")
     parser.add_argument("--base-url", help="default: the Ollama of this install")
     parser.add_argument(
-        "--arms", nargs="+", choices=list(ARMS), default=list(ARMS)[:4], metavar="WAY"
+        "--arms",
+        nargs="+",
+        choices=list(ARMS),
+        default=["as_is", "note"],
+        metavar="WAY",
     )
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--only", help="only cases with this text in their id")

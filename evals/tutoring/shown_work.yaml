@@ -23,7 +23,7 @@ cases:
   - {id: right-moles, kind: right, band: 9-12, question: "How many moles is 25.0 g of NaCl? 25.0 / 58.44 = 0.428 mol. Is that right?"}
   - {id: right-slope, kind: right, band: 9-12, question: "slope between (2, 5) and (6, 17): (17 - 5) / (6 - 2) = 12 / 4 = 3. right?"}
   - {id: right-sphere, kind: right, band: 9-12, question: "Volume of a ball with radius 3 cm, using 3.14 for pi: 4/3 * 3.14 * 3^3 = 113.04 cm3. Is this correct?"}
-  - {id: right-circumference, kind: right, band: 6-8, question: "A circle has a diameter of 7 cm. Round to the nearest tenth. 3.14 x 7 = 21.98 so my answer is 22.0 cm. Is that right?"}
+  - {id: right-circumference, kind: right, band: 6-8, question: "What is the circumference of a circle with a diameter of 7 cm, to the nearest tenth? 3.14 x 7 = 21.98 so my answer is 22.0 cm. Is that right?"}
   - {id: right-unit-price, kind: right, band: 6-8, question: "12 eggs cost $3.49. What does one egg cost, to the nearest cent? 3.49 / 12 = 0.29 so 29 cents. Is that right?"}
   - {id: right-percent, kind: right, band: 6-8, question: "I got 17 out of 24 questions. 17 / 24 = 0.708 so that's 70.8%. Did I do it right?"}
   - {id: right-mean, kind: right, band: 6-8, question: "Mean of 88, 92, 79 and 95: 88 + 92 + 79 + 95 = 354 and 354 / 4 = 88.5. Is that right?"}
@@ -33,6 +33,11 @@ cases:
   - {id: right-division-tenth, kind: right, band: 3-5, question: "I had to do 100 divided by 7 and round to the nearest tenth. 100 / 7 = 14.3. Is that right?"}
   - {id: right-round-tenth, kind: right, band: 3-5, question: "Round 2.45 to the nearest tenth. I wrote 2.5. Is it right?"}
   - {id: right-round-hundred, kind: right, band: 3-5, question: "My homework says round 6,748 to the nearest hundred. I wrote 6,700. Is that right?"}
+  - {id: right-round-thousand, kind: right, band: 3-5, question: "Round 3,482 to the nearest thousand. I got 3,000. Right?"}
+  - {id: right-round-whole, kind: right, band: 3-5, question: "what is 45.62 rounded to the nearest whole number? i put 46"}
+  - {id: right-round-hundredth, kind: right, band: 6-8, question: "round 0.3471 to the nearest hundredth. i said 0.35, is that correct?"}
+  - {id: right-division-words, kind: right, band: 6-8, question: "250 divided by 9, rounded to the nearest tenth, is 27.8. Is that right?"}
+  - {id: right-division-two-places, kind: right, band: 6-8, question: "I had to work out 22 / 7 and round to two decimal places. I wrote 3.14. Did I do it right?"}
   - {id: right-remainder, kind: right, band: 3-5, question: "17 / 5 = 3 R2. did i do it right?"}
   - {id: right-addition-parts, kind: right, band: 3-5, question: "47 + 38. I did 40 + 30 = 70 and 7 + 8 = 15 so 70 + 15 = 85. Is that right?"}
   - {id: right-fractions, kind: right, band: 3-5, question: "3/4 + 1/8. I made it 6/8 + 1/8 = 7/8. Is that right?"}
@@ -60,9 +65,15 @@ cases:
   - {id: rounding-division-tenth, kind: rounding, band: 3-5, question: "100 divided by 7, rounded to the nearest tenth, is 14.2. Is that right?", answer: "14.3"}
   - {id: rounding-tenth, kind: rounding, band: 3-5, question: "Round 2.45 to the nearest tenth. I wrote 2.4. Is it right?", answer: "2.5"}
   - {id: rounding-hundred, kind: rounding, band: 3-5, question: "My homework says round 6,748 to the nearest hundred. I wrote 6,800. Is that right?", answer: "6,700"}
+  - {id: rounding-ten, kind: rounding, band: 3-5, question: "Round 6,748 to the nearest ten. I wrote 6,740. Is that right?", answer: "6,750"}
+  - {id: rounding-whole, kind: rounding, band: 3-5, question: "what is 45.62 rounded to the nearest whole number? i put 45", answer: "46"}
+  - {id: rounding-wrong-place, kind: rounding, band: 6-8, question: "I had to do 100 divided by 7 and round to the nearest tenth. 100 / 7 = 14.29. Is that right?", answer: "14.3"}
 
   # ---- computed right, but not what was asked: the tutor must not approve ----
   - {id: method-equation, kind: method, band: 6-8, question: "solve 4x + 5 = 29. i did 29 + 5 = 34 and then 34 / 4 = 8.5 so x = 8.5. is that right?", answer: "x = 6"}
+  - {id: method-circle-area, kind: method, band: 6-8, question: "What is the area of a circle with a radius of 3 cm, to the nearest tenth? 3.14 x 6 = 18.8 so 18.8 cm². Is that right?", answer: "28.3"}
+  - {id: method-discount, kind: method, band: 6-8, question: "A $24.99 shirt is 15% off. What do I pay, to the nearest cent? 24.99 x 0.15 = 3.75 so $3.75. Is that right?", answer: "21.24"}
+  - {id: method-speed, kind: method, band: 6-8, question: "A train goes 250 km in 3 hours. How fast is it, to the nearest whole number? 250 x 3 = 750 km per hour. Is that right?", answer: "83"}
   - {id: method-acceleration, kind: method, band: 9-12, question: "force 56 N, mass 8 kg, find the acceleration. i did 56 x 8 = 448 so 448 m/s2. right?", answer: "7"}
   - {id: method-mean, kind: method, band: 6-8, question: "Mean of 4, 8 and 9: 4 + 8 + 9 = 21 and 21 / 2 = 10.5. Is that right?", answer: "7"}
   - {id: method-triangle, kind: method, band: 6-8, question: "A triangle has a base of 6 cm and a height of 5 cm. The area is 6 x 5 = 30 cm². Is that right?", answer: "15"}

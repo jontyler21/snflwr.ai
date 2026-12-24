@@ -7,7 +7,7 @@ What must hold on the path children use:
     tutor's Modelfile prompt, discarding the persona and safety instructions;
   * the history ledger records the child's ORIGINAL text, because Open WebUI
     will resend it without the note and a mutated record would stop matching;
-  * flag off, or correct work: the forwarded body is untouched.
+  * with the flag off, the forwarded body is untouched.
 """
 
 from __future__ import annotations
@@ -126,6 +126,22 @@ def test_flag_off_leaves_the_turn_untouched():
     assert sent["messages"][-1]["content"] == WRONG
 
 
-def test_correct_work_leaves_the_turn_untouched():
-    sent, _ = _run(RIGHT, flag=True)
-    assert sent["messages"][-1]["content"] == RIGHT
+def test_right_steps_are_confirmed_and_the_method_is_not():
+    sent, recorded = _run(RIGHT, flag=True)
+    note = sent["messages"][-1]["content"][len(RIGHT):]
+    assert "confirms `18 * 4 = 72`, `72 + 6 = 78`" in note
+    assert "not checked whether these are the right steps" in note
+    assert recorded[-1]["content"] == RIGHT
+
+
+def test_the_check_is_on_unless_it_is_turned_off(monkeypatch):
+    import subprocess
+    import sys
+
+    command = [sys.executable, "-c", "from config import system_config as c; print(c.ARITH_CHECK_ENABLED)"]
+    for value, expected in ((None, "True"), ("false", "False")):
+        monkeypatch.delenv("ARITH_CHECK_ENABLED", raising=False)
+        if value:
+            monkeypatch.setenv("ARITH_CHECK_ENABLED", value)
+        done = subprocess.run(command, capture_output=True, text=True, check=True)
+        assert done.stdout.split()[-1] == expected

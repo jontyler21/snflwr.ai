@@ -274,6 +274,8 @@ services:
       # 0/27 with every verdict unparseable (fail-open) until the persona
       # override landed. Name a small base model here, not the tutor.
       - GUIDANCE_ENFORCEMENT_ENABLED=${GUIDANCE_ENFORCEMENT_ENABLED:-false}
+      # A calculator checks the sums a child shows, and tells the tutor what is right.
+      - ARITH_CHECK_ENABLED=${ARITH_CHECK_ENABLED:-true}
       - GUIDANCE_GATE_MODEL=${GUIDANCE_GATE_MODEL:-}
       - GUIDANCE_GATE_TIMEOUT_S=${GUIDANCE_GATE_TIMEOUT_S:-6}
       - GUIDANCE_ENFORCER_CONFIRM_MODEL=${GUIDANCE_ENFORCER_CONFIRM_MODEL:-}
