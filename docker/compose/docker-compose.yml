@@ -188,6 +188,13 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD}
+      # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
+      - LOG_PATH=/app/logs
+      - SERVICE_NAME=snflwr-api
+      # Optional error reports to a Sentry server you choose. Off by default.
+      - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
       - ENCRYPT_CONVERSATIONS=true
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
       - DB_ENCRYPTION_KEY=${DB_ENCRYPTION_KEY:-}
@@ -249,6 +256,9 @@ services:
       ollama:
         condition: service_started
     restart: unless-stopped
+    # Up to 20 seconds for requests in progress (API_SHUTDOWN_TIMEOUT_SECONDS) and
+    # 8 for cleanup. Docker's default of 10 would cut off children's answers.
+    stop_grace_period: 40s
     networks:
       - snflwr-net
       # snflwr-api bridges to Ollama's isolated net so it can proxy, while OWUI
@@ -376,6 +386,13 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD}
+      # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
+      - LOG_PATH=/app/logs
+      - SERVICE_NAME=snflwr-worker
+      # Optional error reports to a Sentry server you choose. Off by default.
+      - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
       - DB_TYPE=postgresql
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
@@ -401,6 +418,9 @@ services:
       postgres:
         condition: service_healthy
     restart: unless-stopped
+    # A stopping worker finishes the jobs it has started. The limit for one job is
+    # 5 minutes (task_time_limit); a job killed earlier only runs again an hour later.
+    stop_grace_period: 5m30s
     volumes:
       - snflwr-logs:/app/logs
     networks:
@@ -421,6 +441,13 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD}
+      # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
+      - LOG_PATH=/app/logs
+      - SERVICE_NAME=snflwr-beat
+      # Optional error reports to a Sentry server you choose. Off by default.
+      - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
       - DB_TYPE=postgresql
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432

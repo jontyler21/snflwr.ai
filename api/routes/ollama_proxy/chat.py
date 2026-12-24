@@ -228,6 +228,12 @@ def _disclosure_queue():
     return _DISCLOSURE_QUEUE
 
 
+async def stop_disclosure_queue(drain_timeout: float) -> None:
+    """Finish queued disclosure checks before this process exits."""
+    if _DISCLOSURE_QUEUE is not None:
+        await _DISCLOSURE_QUEUE.stop(drain_timeout)
+
+
 def _make_disclosure_generate(fwd_headers: dict, tutor_model: str):
     """One-shot call for the disclosure classifier.
 

@@ -1,23 +1,22 @@
-"""Application lifecycle: startup/shutdown (lifespan), setup rate limiting,
-key-rotation age check, graceful shutdown, and signal handlers.
+"""Application lifecycle: startup/shutdown (lifespan), setup rate limiting and
+the key-rotation age check.
 
-Extracted verbatim from api/server.py (no logic change).
+Stopping: uvicorn owns SIGTERM and SIGINT. It stops accepting connections, waits
+up to API_SHUTDOWN_TIMEOUT_SECONDS for requests in progress, and then runs the
+part of `lifespan` after the yield. Do not install signal handlers here: they
+replace uvicorn's, and the process then never exits.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
-import signal
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request
 
-from api.connection_tracking import connection_tracker
 from config import system_config
-from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger
 from utils.rate_limiter import RateLimiter
 
@@ -31,12 +30,16 @@ except ImportError:
 # Rate limiter for unauthenticated endpoints
 _setup_rate_limiter = RateLimiter()
 
-# Global shutdown flag
-_shutdown_event: Optional[asyncio.Event] = None
-
 # Maximum time (in seconds) allowed for startup before the server aborts.
 # Override with the STARTUP_TIMEOUT_SECONDS environment variable.
 STARTUP_TIMEOUT_SECONDS = int(os.getenv("STARTUP_TIMEOUT_SECONDS", "60"))
+
+# Limit for the work after the last request: disclosure checks and parent emails
+# held in memory, then connections. With the default API_SHUTDOWN_TIMEOUT_SECONDS
+# of 20 the API stops within the 30 seconds that Kubernetes allows.
+_CLEANUP_SECONDS = 8.0
+# The disclosure checks go first and can queue emails, so they leave time to send.
+_DISCLOSURE_DRAIN_SECONDS = 5.0
 
 
 def check_setup_rate_limit(request: Request):
@@ -108,22 +111,12 @@ async def check_key_rotation_age() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifespan context manager for startup and shutdown logic."""
-    global _shutdown_event
-    _shutdown_event = asyncio.Event()
-
     startup_start = asyncio.get_event_loop().time()
 
     logger.info("=" * 60)
     logger.info("snflwr.ai API Server Starting")
     logger.info(f"Startup timeout: {STARTUP_TIMEOUT_SECONDS}s")
     logger.info("=" * 60)
-
-    # Set up graceful shutdown handlers
-    try:
-        setup_signal_handlers()
-        logger.info("Graceful shutdown handlers registered")
-    except Exception as e:
-        logger.warning(f"Could not register signal handlers: {e}")
 
     # Initialize Prometheus metrics
     try:
@@ -318,28 +311,61 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    # Stop license refresh task
-    _lic_stop = getattr(app.state, "license_stop", None)
-    if _lic_stop is not None:
-        _lic_stop.set()
-        _lic_task = getattr(app.state, "license_task", None)
-        if _lic_task is not None:
-            try:
-                await asyncio.wait_for(_lic_task, timeout=5)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
-                pass
-        logger.info("License refresh task stopped")
+    await _shut_down(app, classifier_probe_task)
 
-    # Cancel classifier probe
+
+async def _shut_down(app: FastAPI, classifier_probe_task: Optional[asyncio.Task]):
+    """Finish work held only in memory, then close connections.
+
+    Every step has a limit and a failure in one does not skip the rest, because
+    whatever is still running when the grace period ends is killed.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _CLEANUP_SECONDS
+
+    def remaining() -> float:
+        return max(0.0, deadline - loop.time())
+
+    # Told to stop first, so that they wind down while the queues drain.
+    license_stop = getattr(app.state, "license_stop", None)
+    license_task = getattr(app.state, "license_task", None)
+    if license_stop is not None:
+        license_stop.set()
     if classifier_probe_task:
         classifier_probe_task.cancel()
+
+    try:
+        from api.routes.ollama_proxy.chat import stop_disclosure_queue
+
+        await stop_disclosure_queue(min(_DISCLOSURE_DRAIN_SECONDS, remaining()))
+    except Exception as e:
+        logger.error(f"Disclosure queue could not stop cleanly: {e}")
+
+    try:
+        from utils.email_alerts import email_alert_system
+
+        await asyncio.to_thread(email_alert_system.stop_worker, remaining())
+        logger.info("Email alert worker stopped")
+    except Exception as e:
+        logger.warning(f"Email alert worker could not stop cleanly: {e}")
+
+    if license_task is not None:
+        try:
+            await asyncio.wait_for(license_task, timeout=remaining())
+        except (Exception, asyncio.CancelledError) as e:
+            logger.warning(f"License refresh task did not stop cleanly: {e!r}")
+        else:
+            logger.info("License refresh task stopped")
+
+    if classifier_probe_task:
         try:
             await classifier_probe_task
         except asyncio.CancelledError:
             pass
+        except Exception as e:
+            logger.warning(f"Classifier health probe had failed: {e}")
         logger.info("Classifier health probe stopped")
 
-    # Stop WebSocket Redis Pub/Sub
     try:
         from api.websocket_server import websocket_manager
 
@@ -348,16 +374,6 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"WebSocket Pub/Sub could not stop cleanly: {e}")
 
-    # Stop email alert worker thread
-    try:
-        from utils.email_alerts import email_alert_system
-
-        email_alert_system.stop_worker()
-        logger.info("Email alert worker stopped")
-    except Exception as e:
-        logger.warning(f"Email alert worker could not stop cleanly: {e}")
-
-    # Shutdown
     # Close PostgreSQL connection pool if active
     try:
         from storage.database import db_manager
@@ -370,137 +386,3 @@ async def lifespan(app: FastAPI):
         logger.warning(f"Could not close database connection pool: {e}")
 
     logger.info("snflwr.ai API Server Shutdown Complete")
-
-
-async def graceful_shutdown(sig: signal.Signals):
-    """
-    Handle graceful shutdown on SIGTERM/SIGINT.
-
-    Shutdown sequence:
-    1. Stop accepting new connections
-    2. Wait for in-flight requests to complete (max 30s)
-    3. Close all WebSocket connections gracefully
-    4. Close database connections
-    5. Close Redis connections
-    6. Exit
-    """
-    global _shutdown_event
-
-    logger.info(f"Received shutdown signal: {sig.name}")
-    logger.info("=" * 60)
-    logger.info("GRACEFUL SHUTDOWN INITIATED")
-    logger.info("=" * 60)
-
-    # Set shutdown event
-    if _shutdown_event:
-        _shutdown_event.set()
-
-    # Step 1: Wait for in-flight requests (max 30 seconds)
-    shutdown_timeout = 30.0
-    start_time = asyncio.get_event_loop().time()
-
-    logger.info(
-        f"Waiting for {connection_tracker.count} in-flight requests to complete..."
-    )
-
-    while connection_tracker.count > 0:
-        elapsed = asyncio.get_event_loop().time() - start_time
-        if elapsed > shutdown_timeout:
-            logger.warning(
-                f"Shutdown timeout exceeded. {connection_tracker.count} requests still active. "
-                "Forcing shutdown."
-            )
-            break
-        await asyncio.sleep(0.1)
-
-    # Step 2: Close WebSocket connections gracefully
-    try:
-        from api.websocket_server import websocket_manager
-
-        connection_count = websocket_manager.get_active_connections()
-
-        if connection_count > 0:
-            logger.info(f"Closing {connection_count} WebSocket connections...")
-
-            # Notify all connected clients about shutdown
-            await websocket_manager.broadcast_all(
-                {
-                    "type": "server_shutdown",
-                    "message": "Server is shutting down for maintenance",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                }
-            )
-
-            # Give clients a moment to receive the message
-            await asyncio.sleep(0.5)
-
-            # Close all connections (with per-connection timeout to avoid stalling shutdown)
-            for connections in list(websocket_manager.parent_connections.values()):
-                for ws in list(connections):
-                    try:
-                        await asyncio.wait_for(
-                            ws.close(code=1001, reason="Server shutdown"), timeout=2.0
-                        )
-                    except (asyncio.TimeoutError, Exception):
-                        pass
-
-            logger.info("WebSocket connections closed")
-
-        # Stop Redis Pub/Sub listener
-        await websocket_manager.stop_pubsub()
-        logger.info("WebSocket Pub/Sub stopped")
-    except (ConnectionError, OSError, RuntimeError) as e:
-        logger.error(f"Connection error closing WebSocket: {e}")
-    except Exception as e:
-        logger.exception(f"Unexpected error closing WebSocket connections: {e}")
-
-    # Step 3: Close Redis connections
-    try:
-        from utils.cache import cache
-
-        if cache.enabled and cache._client:
-            cache._client.close()
-            logger.info("Redis connection closed")
-    except (ConnectionError, OSError, RuntimeError) as e:
-        logger.error(f"Connection error closing Redis: {e}")
-    except Exception as e:
-        logger.exception(f"Unexpected error closing Redis: {e}")
-
-    # Step 4: Close database connections
-    try:
-        from storage.database import db_manager
-
-        if hasattr(db_manager.adapter, "close"):
-            db_manager.adapter.close()
-        elif hasattr(db_manager.adapter, "disconnect"):
-            db_manager.adapter.disconnect()
-        logger.info("Database connection closed")
-    except DB_ERRORS as e:
-        logger.error(f"Database error during shutdown: {e}")
-    except Exception as e:
-        logger.exception(f"Unexpected error closing database: {e}")
-
-    logger.info("=" * 60)
-    logger.info("GRACEFUL SHUTDOWN COMPLETE")
-    logger.info("=" * 60)
-
-
-def setup_signal_handlers():
-    """Set up signal handlers for graceful shutdown"""
-    loop = asyncio.get_event_loop()
-
-    def _make_shutdown_handler(s: signal.Signals):
-        # Factory closure captures ``s`` per signal (avoids late-binding) and
-        # keeps the handler a plain no-arg lambda the type checker can infer.
-        return lambda: asyncio.create_task(graceful_shutdown(s))
-
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        try:
-            loop.add_signal_handler(sig, _make_shutdown_handler(sig))
-            logger.debug(f"Signal handler registered for {sig.name}")
-        except NotImplementedError:
-            # Windows doesn't support add_signal_handler
-            signal.signal(
-                sig,
-                lambda s, f: asyncio.create_task(graceful_shutdown(signal.Signals(s))),
-            )
