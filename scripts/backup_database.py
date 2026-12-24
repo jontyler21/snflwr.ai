@@ -973,4 +973,7 @@ def main():
 
 
 if __name__ == "__main__":
+    from utils.sentry_config import init_sentry
+
+    init_sentry("backup")
     main()

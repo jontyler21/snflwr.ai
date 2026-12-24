@@ -30,6 +30,7 @@ This guide covers monitoring, observability, error tracking, email alerting, loa
 14. [Error / Email / Load-Test Troubleshooting](#error--email--load-test-troubleshooting)
 15. [Integration Example](#integration-example)
 16. [API Reference](#api-reference)
+17. [Finding Production Errors](#finding-production-errors)
 
 ---
 
@@ -43,7 +44,7 @@ This guide covers monitoring, observability, error tracking, email alerting, loa
 | **Grafana** | Visualization dashboards | Port 3000 (external) |
 | **Health Check** | Service availability | `/health`, `/api/health/detailed` |
 | **Application Logs** | Event logging | `logs/snflwr.log` |
-| **Error Logs** | Error tracking | `logs/errors.log` |
+| **Error Logs** | Every error, from every process ([how to read it](#finding-production-errors)) | `logs/errors.log` |
 | **Safety Logs** | Child safety incidents | `logs/safety_incidents.log` |
 | **Audit Logs** | Security events | Database: `audit_log` table |
 
@@ -1296,3 +1297,70 @@ tester.export_results(results, filename)
 **Document Version:** 1.0
 **Last Updated:** 2025-12-25
 **Maintained By:** snflwr.ai Operations Team
+
+---
+
+## Finding Production Errors
+
+Every process writes its errors to `errors.log`, whether or not Sentry is set up. This
+includes errors logged by libraries, such as a crashed background job. The file has one
+JSON object per line and rotates at 10 MB, keeping five older files.
+
+| Install | Location | Read it with |
+|---------|----------|--------------|
+| Docker Compose (home or school) | `/app/logs/errors.log` on the log volume, shared by all snflwr containers | `docker exec snflwr-api tail -n 50 /app/logs/errors.log` |
+| Kubernetes | `/app/logs/errors.log` in each pod, lost when the pod is replaced | `kubectl logs` for the API, worker and beat pods |
+| Without Docker | `$LOG_PATH/errors.log`, or `data/logs/errors.log` if `LOG_PATH` is not set | `tail -n 50 data/logs/errors.log` |
+
+Compose installs updated from an earlier version keep their older log files in
+`/app/data/logs`.
+
+In each entry, `service.name` says which process failed (`snflwr-api`, `snflwr-worker`,
+`snflwr-beat` or `snflwr-backup`) and `error.stack_trace` shows where.
+
+**When a user reports an error:** a failed request returns a `request_id`, also sent as the
+`X-Request-ID` header. Search for it:
+
+```bash
+docker exec snflwr-api grep '<request_id>' /app/logs/errors.log
+```
+
+**To check from the admin account:** `GET /health/detailed` lists `error_reporting` with the
+log's location and whether remote reports are on.
+
+Treat these files as private. Email addresses, tokens and IP addresses are redacted, but an
+error's text can still quote other data, such as a name.
+
+### Optional: Error Reports to Sentry
+
+Remote reports are off by default, and nothing is sent while they are off. To turn them on,
+set these for every snflwr process and restart:
+
+```bash
+SENTRY_ENABLED=true
+SENTRY_DSN=<your project's address>
+```
+
+The address can be sentry.io or a Sentry-compatible server you host yourself. With your own
+server, reports stay on your network. With sentry.io they leave it, so check that your
+privacy notice and agreements allow that.
+
+| A report contains | A report never contains |
+|-------------------|-------------------------|
+| Error type, and the file, function and line it passed through | The error's text, or any logged message |
+| Which process failed, and the background job's name | Names, email addresses, chat text, or job arguments |
+| A random request or job id, which finds the full entry in `errors.log` | URLs, headers, cookies, request bodies, or IP addresses |
+| snflwr and Python versions, environment name, time | User, profile or session ids, the computer's name, or install paths |
+
+Only errors are sent. There are no performance traces, sessions or usage data.
+
+`/health/detailed` shows one of these under `error_reporting.remote`:
+
+| Value | Meaning |
+|-------|---------|
+| `disabled` | Not switched on |
+| `active` | Errors are being reported |
+| `misconfigured` | `SENTRY_DSN` is empty or still the example value |
+| `not_production` | `ENVIRONMENT` is not `production`, `prod` or `staging`. Set `SENTRY_SEND_IN_DEV=true` to send anyway. The home Compose file already does |
+| `dependency_missing` | The `sentry-sdk` package is not installed |
+| `init_failed` | Sentry rejected the settings. Check `SENTRY_DSN` |

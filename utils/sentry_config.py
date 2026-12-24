@@ -1,413 +1,317 @@
-"""
-Sentry Error Tracking Configuration
-Production-grade error monitoring and performance tracking
-Helps identify and diagnose issues in production
+"""Optional error reports to a Sentry server the operator chooses.
+
+Off unless SENTRY_ENABLED=true and SENTRY_DSN is set. This product holds
+children's conversations, so a report is built from an allowlist: build_report()
+copies the few fields known to be free of personal data into a new event, and
+anything it does not name is never sent. That includes fields added by a later
+SDK or integration. Error text is always withheld, because database, email and
+validation errors quote the values they failed on. What remains is the error
+type, where in the code it happened, and the request or job id, which leads the
+operator to the full detail in the local log (see docs/deployment/
+MONITORING_GUIDE.md, "Finding Production Errors").
+
+Only errors are reported: no performance traces, sessions, breadcrumbs or logs.
 """
 
 import logging
 import os
+import re
+from typing import Any, Dict, Optional
 
 from config import system_config
-from utils.logger import get_logger
+from utils.logger import get_correlation_id, get_logger
 
 logger = get_logger(__name__)
 
 try:
     import sentry_sdk
-    from sentry_sdk.integrations.celery import CeleryIntegration
-    from sentry_sdk.integrations.logging import LoggingIntegration
-    from sentry_sdk.integrations.redis import RedisIntegration
 
     _SENTRY_AVAILABLE = True
-except ImportError:
+except ImportError:  # optional: the USB build does not ship it
     _SENTRY_AVAILABLE = False
-    logger.info("sentry-sdk not installed, error tracking unavailable")
 
-# SQLAlchemy integration is optional — only available if sqlalchemy is installed
-_SqlalchemyIntegration: type = type(None)
-if _SENTRY_AVAILABLE:
-    try:
-        from sentry_sdk.integrations.sqlalchemy import (  # type: ignore[no-redef]
-            SqlalchemyIntegration as _SqlalchemyIntegration,
+FILTERED = "[Filtered]"
+
+# The address in Sentry's documentation, which earlier .env.example files shipped.
+_PLACEHOLDER_KEY = "examplePublicKey"
+
+_state = "disabled"
+_component = "unknown"
+
+
+def _is_true(name: str) -> bool:
+    return os.getenv(name, "false").strip().lower() in ("1", "true", "yes")
+
+
+def _environment_may_send() -> bool:
+    return system_config.is_production() or _is_true("SENTRY_SEND_IN_DEV")
+
+
+def reporting_status() -> str:
+    """Whether reports are being sent, for /health/detailed.
+
+    disabled            not switched on
+    misconfigured       switched on, but SENTRY_DSN is empty or the example value
+    not_production      configured, but ENVIRONMENT is not a production one
+    dependency_missing  configured, but sentry-sdk is not installed
+    init_failed         configured, but the SDK refused the settings
+    active              errors are being reported
+    """
+    return _state
+
+
+def init_sentry(component: str) -> None:
+    """Start error reporting in this process if the operator configured it.
+
+    Call once at the start of each process, naming the part of the product it
+    runs (api, worker, beat, maintenance, backup). Later calls do nothing. Never
+    raises: a reporting problem must not stop the product.
+    """
+    global _state, _component
+    if _state == "active":
+        return
+    _component = component
+
+    if not _is_true("SENTRY_ENABLED"):
+        _state = "disabled"
+        return
+
+    dsn = os.getenv("SENTRY_DSN", "").strip()
+    if not dsn or _PLACEHOLDER_KEY in dsn:
+        _state = "misconfigured"
+        logger.error(
+            "SENTRY_ENABLED is true but SENTRY_DSN is not set to your project's "
+            "address, so no error reports are sent"
         )
-    except Exception:
-        pass
-
-
-def init_sentry():
-    """
-    Initialize Sentry SDK for error tracking
-
-    Configuration via environment variables:
-    - SENTRY_DSN: Sentry project DSN
-    - SENTRY_ENVIRONMENT: Environment name (production, staging, development)
-    - SENTRY_TRACES_SAMPLE_RATE: Performance monitoring sample rate (0.0-1.0)
-    - SENTRY_PROFILES_SAMPLE_RATE: Profiling sample rate (0.0-1.0)
-    """
-    sentry_dsn = os.getenv("SENTRY_DSN")
-    sentry_enabled = os.getenv("SENTRY_ENABLED", "false").lower() == "true"
-
+        return
+    if not _environment_may_send():
+        _state = "not_production"
+        logger.warning(
+            "Sentry is configured but ENVIRONMENT is not production, so no error "
+            "reports are sent. Set SENTRY_SEND_IN_DEV=true to send them"
+        )
+        return
     if not _SENTRY_AVAILABLE:
-        logger.warning("Sentry SDK not installed, skipping initialization")
-        return
-
-    if not sentry_enabled or not sentry_dsn:
-        logger.info(
-            "Sentry error tracking disabled (set SENTRY_ENABLED=true and SENTRY_DSN to enable)"
+        _state = "dependency_missing"
+        logger.error(
+            "SENTRY_ENABLED is true but the sentry-sdk package is not installed, "
+            "so no error reports are sent"
         )
         return
 
-    environment = os.getenv(
-        "SENTRY_ENVIRONMENT", os.getenv("ENVIRONMENT", "development")
-    )
-    traces_sample_rate = float(
-        os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.1")
-    )  # 10% of transactions
-    profiles_sample_rate = float(
-        os.getenv("SENTRY_PROFILES_SAMPLE_RATE", "0.1")
-    )  # 10% profiling
-
-    # Logging integration (capture log messages as breadcrumbs)
-    logging_integration = LoggingIntegration(
-        level=logging.INFO,  # Capture info and above as breadcrumbs
-        event_level=logging.ERROR,  # Send errors and above as events
-    )
-
-    # Build integrations list (SQLAlchemy is optional)
-    integrations = [
-        logging_integration,
-        RedisIntegration(),
-        CeleryIntegration(),
-    ]
-    if _SqlalchemyIntegration is not None:
-        integrations.append(_SqlalchemyIntegration())
-
-    # Initialize Sentry SDK
-    sentry_sdk.init(
-        dsn=sentry_dsn,
-        environment=environment,
-        release=f"snflwr-ai@{system_config.VERSION}",
-        # Integrations
-        integrations=integrations,
-        # Performance Monitoring
-        traces_sample_rate=traces_sample_rate,
-        profiles_sample_rate=profiles_sample_rate,
-        # Additional Options
-        send_default_pii=False,  # COPPA compliance: Don't send PII
-        attach_stacktrace=True,  # Always attach stack traces
-        include_local_variables=False,  # never capture frame locals (PII)
-        max_breadcrumbs=50,  # Number of breadcrumbs to keep
-        # Filtering
-        before_send=before_send_filter,
-        before_breadcrumb=before_breadcrumb_filter,
-        # Performance
-        enable_tracing=True,
-    )
-
-    logger.info(
-        f"Sentry initialized: environment={environment}, "
-        f"traces_sample_rate={traces_sample_rate}, "
-        f"profiles_sample_rate={profiles_sample_rate}"
-    )
-
-
-def _scrub_freetext(event):
-    """Wholesale-redact free-text that can carry children's PII (COPPA):
-    exception value strings, the top-level message/logentry, and breadcrumb
-    messages. Keeps exception ``type`` and stacktrace frames (file/func/line —
-    PII-free). Never raises: on any error, coarse-redact and return the event
-    rather than dropping it."""
-    FILTERED = "[Filtered]"
     try:
-        exc = event.get("exception")
-        if isinstance(exc, dict):
-            for v in exc.get("values") or []:
-                if isinstance(v, dict) and v.get("value") is not None:
-                    v["value"] = FILTERED
-        if event.get("message") is not None:
-            event["message"] = FILTERED
-        logentry = event.get("logentry")
-        if isinstance(logentry, dict):
-            for k in ("message", "formatted"):
-                if logentry.get(k) is not None:
-                    logentry[k] = FILTERED
-        bc = event.get("breadcrumbs")
-        bc_values = bc.get("values") if isinstance(bc, dict) else bc
-        if isinstance(bc_values, list):
-            for crumb in bc_values:
-                if isinstance(crumb, dict) and crumb.get("message") is not None:
-                    crumb["message"] = FILTERED
-    except Exception:
-        # Never drop an event over a scrub bug; never leak a partially-scrubbed
-        # exception. Remove the exception node and blank the message.
-        event.pop("exception", None)
-        event["message"] = FILTERED
-    return event
-
-
-def before_send_filter(event, hint):
-    """
-    Filter events before sending to Sentry
-    Prevents PII from being sent (COPPA compliance)
-
-    Args:
-        event: Sentry event dict
-        hint: Additional context
-
-    Returns:
-        Modified event or None to drop
-    """
-    # Drop events from non-production environments if desired
-    if os.getenv("SENTRY_SEND_IN_DEV", "false").lower() != "true":
-        if os.getenv("ENVIRONMENT", "development").lower() != "production":
-            return None
-
-    # Scrub PII from event data
-    if "request" in event:
-        # Remove sensitive headers
-        if "headers" in event["request"]:
-            sensitive_headers = ["Authorization", "Cookie", "X-CSRF-Token"]
-            for header in sensitive_headers:
-                if header in event["request"]["headers"]:
-                    event["request"]["headers"][header] = "[Filtered]"
-
-        # Remove query parameters that might contain PII
-        if "query_string" in event["request"]:
-            event["request"]["query_string"] = "[Filtered]"
-
-        # Wholesale-filter the request body — a POST to a chat/profile route can
-        # carry a child's message text, name, or age. We never need it for
-        # debugging, so drop it entirely rather than risk leaking child PII.
-        if "data" in event["request"]:
-            event["request"]["data"] = "[Filtered]"
-
-    # Scrub user data (only keep non-PII identifiers)
-    if "user" in event:
-        # Keep user_id but remove email, name, etc.
-        user_data = event.get("user", {})
-        filtered_user = {}
-        if "id" in user_data:
-            filtered_user["id"] = user_data["id"]
-        if "role" in user_data:
-            filtered_user["role"] = user_data["role"]
-        event["user"] = filtered_user
-
-    # Scrub extra context
-    if "extra" in event:
-        sensitive_keys = ["email", "password", "token", "secret", "api_key"]
-        for key in list(event["extra"].keys()):
-            if any(sensitive in key.lower() for sensitive in sensitive_keys):
-                event["extra"][key] = "[Filtered]"
-
-    # Scrub tags — filter values whose key suggests PII. Tags are meant to be
-    # low-cardinality labels, so a child's name/age/message in a tag is a misuse;
-    # drop it rather than risk it.
-    if isinstance(event.get("tags"), dict):
-        pii_tag_keys = (
-            "email",
-            "name",
-            "child",
-            "student",
-            "profile",
-            "message",
-            "age",
-            "phone",
-            "address",
-            "user",
-            "password",
-            "token",
-            "secret",
+        _start_sdk(dsn)
+    except Exception as exc:
+        # The message can quote the DSN, which holds the project's key.
+        _state = "init_failed"
+        logger.error(
+            "Sentry could not start (%s), so no error reports are sent. "
+            "Check SENTRY_DSN",
+            type(exc).__name__,
         )
-        for key in list(event["tags"].keys()):
-            if any(p in key.lower() for p in pii_tag_keys):
-                event["tags"][key] = "[Filtered]"
-
-    # Scrub contexts — keep the standard SDK blocks (os/runtime/etc., which are
-    # PII-free) and wholesale-filter any custom context block, which is where an
-    # app could stash child data.
-    if isinstance(event.get("contexts"), dict):
-        std_contexts = {
-            "trace",
-            "os",
-            "runtime",
-            "device",
-            "app",
-            "browser",
-            "gpu",
-            "culture",
-            "response",
-            "cloud_resource",
-            "replay",
-        }
-        for name in list(event["contexts"].keys()):
-            if name.lower() not in std_contexts:
-                event["contexts"][name] = "[Filtered]"
-
-    return _scrub_freetext(event)
+        return
+    _state = "active"
+    logger.info("Sentry error reporting started (component=%s)", component)
 
 
-def before_breadcrumb_filter(crumb, hint):
-    """
-    Filter breadcrumbs before adding to event
-    Prevents PII in breadcrumbs
+def _start_sdk(dsn: str) -> None:
+    from sentry_sdk.integrations.argv import ArgvIntegration
+    from sentry_sdk.integrations.celery import CeleryIntegration
+    from sentry_sdk.integrations.fastapi import FastApiIntegration
+    from sentry_sdk.integrations.logging import LoggingIntegration
+    from sentry_sdk.integrations.modules import ModulesIntegration
+    from sentry_sdk.integrations.starlette import StarletteIntegration
+    from sentry_sdk.integrations.stdlib import StdlibIntegration
 
-    Args:
-        crumb: Breadcrumb dict
-        hint: Additional context
+    from api import __version__
 
-    Returns:
-        Modified breadcrumb or None to drop
-    """
-    # Filter SQL queries that might contain PII
-    if crumb.get("category") == "query":
-        if "data" in crumb and "query" in crumb["data"]:
-            # Only log query type, not the actual query
-            query = crumb["data"]["query"]
-            if query.strip().upper().startswith("SELECT"):
-                crumb["data"]["query"] = "SELECT [filtered]"
-            elif query.strip().upper().startswith("INSERT"):
-                crumb["data"]["query"] = "INSERT [filtered]"
-            elif query.strip().upper().startswith("UPDATE"):
-                crumb["data"]["query"] = "UPDATE [filtered]"
-
-    # Filter HTTP request data
-    if crumb.get("category") == "httplib":
-        if "data" in crumb:
-            # Remove sensitive data from HTTP requests
-            if "url" in crumb["data"]:
-                # Keep only the path, remove query params
-                crumb["data"]["url"] = crumb["data"]["url"].split("?")[0]
-
-    return crumb
-
-
-def set_user_context(user_id: str, role: str = None):
-    """
-    Set user context for Sentry events
-    Only sets non-PII identifiers (COPPA compliant)
-
-    Args:
-        user_id: User ID (non-PII identifier)
-        role: User role (admin, parent, etc.)
-    """
-    user_data = {"id": user_id}
-    if role:
-        user_data["role"] = role
-
-    sentry_sdk.set_user(user_data)
-
-
-def set_context(context_name: str, context_data: dict):
-    """
-    Set custom context for Sentry events
-
-    Args:
-        context_name: Name of the context
-        context_data: Context data dict
-    """
-    sentry_sdk.set_context(context_name, context_data)
-
-
-def capture_exception(exception: Exception, **kwargs):
-    """
-    Manually capture an exception
-
-    Args:
-        exception: Exception to capture
-        **kwargs: Additional context (tags, extras, etc.)
-    """
-    with sentry_sdk.push_scope() as scope:
-        # Add tags
-        if "tags" in kwargs:
-            for key, value in kwargs["tags"].items():
-                scope.set_tag(key, value)
-
-        # Add extra context
-        if "extra" in kwargs:
-            for key, value in kwargs["extra"].items():
-                scope.set_extra(key, value)
-
-        # Capture exception
-        sentry_sdk.capture_exception(exception)
-
-
-def capture_message(message: str, level: str = "info", **kwargs):
-    """
-    Capture a message event
-
-    Args:
-        message: Message to capture
-        level: Log level (debug, info, warning, error, fatal)
-        **kwargs: Additional context
-    """
-    with sentry_sdk.push_scope() as scope:
-        # Add tags
-        if "tags" in kwargs:
-            for key, value in kwargs["tags"].items():
-                scope.set_tag(key, value)
-
-        # Add extra context
-        if "extra" in kwargs:
-            for key, value in kwargs["extra"].items():
-                scope.set_extra(key, value)
-
-        # Capture message
-        sentry_sdk.capture_message(message, level=level)  # type: ignore[arg-type]
-
-
-def add_breadcrumb(
-    message: str, category: str = "default", level: str = "info", **kwargs
-):
-    """
-    Add a breadcrumb for debugging context
-
-    Args:
-        message: Breadcrumb message
-        category: Breadcrumb category
-        level: Log level
-        **kwargs: Additional data
-    """
-    sentry_sdk.add_breadcrumb(
-        message=message, category=category, level=level, data=kwargs.get("data", {})
+    # Routes that answer 5xx on purpose log the cause themselves, so only
+    # unhandled errors are taken from the web framework.
+    web: Dict[str, Any] = {
+        "transaction_style": "endpoint",
+        "failed_request_status_codes": set(),
+    }
+    sentry_sdk.init(
+        dsn=dsn,
+        environment=os.getenv("SENTRY_ENVIRONMENT")
+        or os.getenv("ENVIRONMENT", "development"),
+        release=f"snflwr-ai@{os.getenv('SNFLWR_VERSION') or __version__}",
+        integrations=[
+            LoggingIntegration(level=None, event_level=logging.ERROR),
+            StarletteIntegration(**web),
+            FastApiIntegration(**web),
+            CeleryIntegration(propagate_traces=False),
+        ],
+        # Nothing the SDK detects by itself, and no patching of outgoing requests
+        # (which would add trace headers to them).
+        auto_enabling_integrations=False,
+        disabled_integrations=[
+            ArgvIntegration(),
+            ModulesIntegration(),
+            StdlibIntegration(),
+        ],
+        before_send=before_send_filter,
+        # Do not collect what the allowlist would discard.
+        send_default_pii=False,
+        include_local_variables=False,
+        include_source_context=False,
+        max_request_body_size="never",
+        max_breadcrumbs=0,
+        attach_stacktrace=True,
+        # Errors only.
+        auto_session_tracking=False,
+        send_client_reports=False,
+        spotlight=False,
     )
 
 
-def start_transaction(name: str, op: str = "http.server"):
-    """
-    Start a performance transaction
+# ---------------------------------------------------------------------------
+# Building a report
+# ---------------------------------------------------------------------------
 
-    Args:
-        name: Transaction name
-        op: Operation type
-
-    Returns:
-        Transaction context manager
-    """
-    return sentry_sdk.start_transaction(name=name, op=op)
+_IDENTIFIER = re.compile(r"[\w.<>-]{1,200}", re.ASCII)
+_OPAQUE_ID = re.compile(
+    r"[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE
+)
+_LEVELS = {"debug", "info", "warning", "error", "critical", "fatal"}
 
 
-def start_span(description: str, op: str = "function"):
-    """
-    Start a performance span
+def before_send_filter(event: Any, hint: Any) -> Any:
+    """SDK hook: replace every event with its allowlisted copy, or drop it."""
+    if not _environment_may_send():
+        return None
+    hint = hint if hint is not None else {}
+    hint.pop("attachments", None)
+    try:
+        return build_report(event, hint)
+    except Exception:
+        # Still tell the operator that something failed, with nothing copied.
+        return {
+            "level": "error",
+            "platform": "python",
+            "message": FILTERED,
+            "tags": {"component": _component},
+            **({"event_id": event["event_id"]} if "event_id" in event else {}),
+        }
 
-    Args:
-        description: Span description
-        op: Operation type
 
-    Returns:
-        Span context manager
-    """
-    return sentry_sdk.start_span(description=description, op=op)
+def build_report(event: Dict[str, Any], hint: Dict[str, Any]) -> Dict[str, Any]:
+    """Copy the fields that cannot hold personal data into a new event."""
+    report: Dict[str, Any] = {
+        key: event[key]
+        for key in ("event_id", "timestamp", "platform", "release", "environment")
+        if event.get(key) is not None
+    }
+    if isinstance(event.get("sdk"), dict):
+        report["sdk"] = {k: event["sdk"].get(k) for k in ("name", "version")}
+    report["level"] = event.get("level") if event.get("level") in _LEVELS else "error"
+    if _identifier(event.get("logger")):
+        report["logger"] = event["logger"]
+
+    if event.get("exception"):
+        report["exception"] = {
+            "values": [_exception(v) for v in event["exception"]["values"]]
+        }
+    else:
+        report["message"] = _log_location(hint.get("log_record"))
+    if event.get("threads"):
+        report["threads"] = {
+            "values": [
+                {
+                    "stacktrace": _stacktrace(t.get("stacktrace")),
+                    "crashed": bool(t.get("crashed")),
+                    "current": bool(t.get("current")),
+                }
+                for t in event["threads"]["values"]
+            ]
+        }
+
+    # The route's function name. Before routing the SDK uses the raw URL here,
+    # which can hold an id or an email address.
+    source = (event.get("transaction_info") or {}).get("source")
+    if source == "component" and _identifier(event.get("transaction")):
+        report["transaction"] = event["transaction"]
+
+    report["tags"] = _tags(event)
+    runtime = (event.get("contexts") or {}).get("runtime")
+    if isinstance(runtime, dict):
+        report["contexts"] = {
+            "runtime": {k: runtime.get(k) for k in ("name", "version")}
+        }
+    return report
 
 
-# Export public interface
-__all__ = [
-    "init_sentry",
-    "set_user_context",
-    "set_context",
-    "capture_exception",
-    "capture_message",
-    "add_breadcrumb",
-    "start_transaction",
-    "start_span",
-]
+def _identifier(value: Any) -> Optional[str]:
+    """The value, if it is a plain code name such as a module or function."""
+    if isinstance(value, str) and _IDENTIFIER.fullmatch(value):
+        return value
+    return None
+
+
+def _tags(event: Dict[str, Any]) -> Dict[str, str]:
+    tags = {"component": _component}
+    # A client can choose its X-Request-ID, so only a random-looking one is sent.
+    request_id = get_correlation_id()
+    if request_id and _OPAQUE_ID.fullmatch(request_id):
+        tags["correlation_id"] = request_id
+    task_id = (event.get("tags") or {}).get("celery_task_id")
+    if isinstance(task_id, str) and _OPAQUE_ID.fullmatch(task_id):
+        tags["celery_task_id"] = task_id
+    job = ((event.get("extra") or {}).get("celery-job") or {}).get("task_name")
+    if _identifier(job):
+        tags["job"] = job
+    return tags
+
+
+def _exception(value: Dict[str, Any]) -> Dict[str, Any]:
+    mechanism = value.get("mechanism") or {}
+    return {
+        "type": _identifier(value.get("type")) or FILTERED,
+        "module": _identifier(value.get("module")),
+        "value": FILTERED,
+        "stacktrace": _stacktrace(value.get("stacktrace")),
+        "mechanism": {
+            "type": _identifier(mechanism.get("type")) or "generic",
+            "handled": bool(mechanism.get("handled", True)),
+        },
+    }
+
+
+def _stacktrace(stacktrace: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not stacktrace:
+        return None
+    return {
+        "frames": [
+            {
+                "filename": _code_path(frame.get("filename")),
+                "function": _identifier(frame.get("function")),
+                "module": _identifier(frame.get("module")),
+                "lineno": frame.get("lineno"),
+                "in_app": bool(frame.get("in_app")),
+            }
+            for frame in stacktrace.get("frames") or []
+        ]
+    }
+
+
+def _code_path(filename: Any) -> Optional[str]:
+    """A source path without the install directory, which can name a person."""
+    if not isinstance(filename, str):
+        return None
+    path = filename.replace("\\", "/")
+    if path.startswith("/") or re.match(r"[A-Za-z]:", path):
+        return path.rsplit("/", 1)[-1]
+    return path
+
+
+def _log_location(record: Optional[logging.LogRecord]) -> str:
+    """Name the line that logged the error, in place of the text it logged."""
+    if record is None:
+        return FILTERED
+    return (
+        f"Error logged by {record.name} in {record.funcName} "
+        f"({_code_path(record.pathname)}:{record.lineno})"
+    )
+
+
+__all__ = ["init_sentry", "reporting_status"]

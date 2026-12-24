@@ -155,7 +155,25 @@ class PIISanitizer(logging.Filter):
         return text
 
 
-class SnflwrFormatter(logging.Formatter):
+class _RedactingFormatter(logging.Formatter):
+    """Applies the PIISanitizer patterns to exception text and tracebacks.
+
+    The filter covers only the log message. A traceback ends with the error's own
+    text, and database and email errors quote the values they failed on.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._sanitizer = PIISanitizer()
+
+    def redact(self, text: str) -> str:
+        return self._sanitizer._sanitize(text) if self._sanitizer.enabled else text
+
+    def formatException(self, ei) -> str:
+        return self.redact(super().formatException(ei))
+
+
+class SnflwrFormatter(_RedactingFormatter):
     """
     Custom formatter with correlation ID support and structured output.
 
@@ -248,7 +266,9 @@ class SnflwrFormatter(logging.Formatter):
         if record.exc_info:
             log_data["error"] = {
                 "type": record.exc_info[0].__name__ if record.exc_info[0] else None,
-                "message": str(record.exc_info[1]) if record.exc_info[1] else None,
+                "message": (
+                    self.redact(str(record.exc_info[1])) if record.exc_info[1] else None
+                ),
                 "stack_trace": self.formatException(record.exc_info),
             }
 
@@ -305,7 +325,7 @@ class SnflwrFormatter(logging.Formatter):
 
     def _format_standard(self, record: logging.LogRecord) -> str:
         """Format as standard text log with correlation ID"""
-        formatter = logging.Formatter(self.fmt, self.datefmt)
+        formatter = _RedactingFormatter(self.fmt, self.datefmt)
         formatted = formatter.format(record)
 
         if self.use_color and sys.stdout.isatty():
@@ -485,11 +505,8 @@ class LoggerManager:
             return
 
         self._initialized = True
-        self.log_dir = system_config.LOG_DIR
         self.log_level = getattr(logging, system_config.LOG_LEVEL.upper())
-
-        # Create log directory
-        self.log_dir.mkdir(parents=True, exist_ok=True)
+        self.log_dir = self._usable_log_dir()
 
         # Initialize loggers
         self._setup_root_logger()
@@ -498,6 +515,30 @@ class LoggerManager:
         # Special loggers
         self.safety_logger = SafetyLogger(self.log_dir)
         self.performance_logger = PerformanceLogger()
+
+        if self.log_dir != system_config.LOG_DIR:
+            self.get_logger("logger").error(
+                "Cannot write to LOG_PATH %s; logging to %s instead",
+                system_config.LOG_DIR,
+                self.log_dir,
+            )
+
+    @staticmethod
+    def _usable_log_dir() -> Path:
+        """LOG_DIR, or the data directory's logs if LOG_PATH cannot be written.
+
+        A wrong LOG_PATH must not stop the app, and it must not hide errors.
+        """
+        log_dir = system_config.LOG_DIR
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            if os.access(log_dir, os.W_OK | os.X_OK):
+                return log_dir
+        except OSError:
+            pass
+        fallback = system_config.APP_DATA_DIR / "logs"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
 
     def _setup_root_logger(self):
         """Setup root logger configuration"""
@@ -582,6 +623,25 @@ class LoggerManager:
         error_handler.addFilter(correlation_filter)
         error_handler.addFilter(pii_sanitizer)
         app_logger.addHandler(error_handler)
+
+        # Errors logged by libraries (a crashed Celery job, an asyncio task nobody
+        # awaited) belong in the same file. Their extra fields are left out: Celery
+        # attaches the job's arguments, such as a parent's address. Kept on self
+        # because a Celery worker replaces the root logger's handlers and has to
+        # add this one back (utils/celery_config.py).
+        self.library_error_handler = library_handler = ProcessSafeRotatingFileHandler(
+            self.log_dir / "errors.log",
+            maxBytes=max_bytes,
+            backupCount=system_config.LOG_BACKUP_COUNT,
+            encoding="utf-8",
+        )
+        library_handler.setLevel(logging.ERROR)
+        library_handler.setFormatter(
+            SnflwrFormatter(structured=True, include_extras=False)
+        )
+        library_handler.addFilter(correlation_filter)
+        library_handler.addFilter(pii_sanitizer)
+        logging.getLogger().addHandler(library_handler)
 
     def get_logger(self, name: str) -> logging.Logger:
         """Get a logger instance"""

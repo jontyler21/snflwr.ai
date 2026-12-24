@@ -2,12 +2,13 @@
 snflwr.ai API Server
 FastAPI backend for safety monitoring and profile management
 
-Composition root: creates and wires ``app``.  Lifecycle/shutdown logic lives
+Composition root: creates and wires ``app``.  Startup/shutdown logic lives
 in api/lifecycle.py; re-exports listed in ``__all__`` keep existing callers
 (api.routes.system, tests) working without changes.
 """
 
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -23,9 +24,7 @@ from api.exception_handlers import register_exception_handlers
 from api.lifecycle import (  # re-exported for api.routes.system + tests
     check_key_rotation_age,
     check_setup_rate_limit,
-    graceful_shutdown,
     lifespan,
-    setup_signal_handlers,
 )
 from api.middleware.correlation import CorrelationIDMiddleware
 from api.middleware.csrf import CSRFMiddleware
@@ -35,18 +34,22 @@ from api.middleware.timeout import RequestTimeoutMiddleware
 from config import system_config
 from storage.encryption import is_encryption_available
 from utils.logger import get_logger
+from utils.sentry_config import init_sentry
 
 logger = get_logger(__name__)
 
 __all__ = [
     "app",
     "check_setup_rate_limit",
-    "graceful_shutdown",
     "check_key_rotation_age",
-    "setup_signal_handlers",
     "lifespan",
     "_needs_first_run_setup",
 ]
+
+
+# Off unless the operator configured it. Runs in every uvicorn worker, before the
+# checks below so that a blocked startup is reported too.
+init_sentry("api")
 
 
 # ===========================================================================
@@ -287,6 +290,12 @@ def main():
             )
             sys.exit(1)
 
+    # When uvicorn has shut down it restores this handler and raises the signal
+    # again. The default action would end the process, but not in a container: the
+    # API is process 1 there, for which the kernel ignores it, and a thread still
+    # waiting for the model would keep the container running until it is killed.
+    signal.signal(signal.SIGTERM, lambda _signum, _frame: os._exit(0))
+
     uvicorn.run(
         "api.server:app",
         host=system_config.API_HOST,
@@ -294,6 +303,7 @@ def main():
         reload=system_config.API_RELOAD,
         workers=1 if system_config.API_RELOAD else system_config.API_WORKERS,
         log_level=system_config.LOG_LEVEL.lower(),
+        timeout_graceful_shutdown=system_config.API_SHUTDOWN_TIMEOUT_SECONDS,
     )
 
 

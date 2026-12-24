@@ -128,13 +128,14 @@ FLOWER_PASSWORD=change-this-to-secure-password  # ❗ CHANGE THIS
 **File:** `.env.production`
 ```bash
 SENTRY_ENABLED=true  # If using Sentry
-SENTRY_DSN=https://examplePublicKey@o0.ingest.sentry.io/0  # ❗ REPLACE
+SENTRY_DSN=<your project's address>  # ❗ REPLACE
 SENTRY_ENVIRONMENT=production
 ```
 
 **How to get:** Sign up at sentry.io → Create project → Get DSN
 
-**Impact if not changed:** Error tracking won't work (not critical).
+**Impact if not changed:** No remote error reports. Errors are still recorded locally; see
+[Finding Production Errors](MONITORING_GUIDE.md#finding-production-errors).
 
 ---
 
