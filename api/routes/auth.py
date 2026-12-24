@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from api.middleware.auth import audit_log, get_current_session, is_genuine_admin
 from api.middleware.csrf_protection import set_csrf_cookie
+from api.middleware.login_throttle import login_rate_limit
 from config import system_config
 from core.authentication import (
     AccountLockedError,
@@ -30,11 +31,10 @@ router = APIRouter()
 
 def check_auth_rate_limit(request: Request):
     """
-    Rate limiting dependency for auth endpoints
+    Rate limiting dependency for registration and password reset
 
-    Limits:
-    - 5 requests per minute per IP for login/register
-    - 3 requests per minute for password reset
+    Limit: 5 requests per minute per IP, shared by these endpoints.
+    Login has its own limits; see api/middleware/login_throttle.py.
     """
     # Get client IP
     client_ip = request.client.host if request.client else "unknown"
@@ -147,7 +147,7 @@ class ChangePasswordRequest(BaseModel):
 def login(
     request: LoginRequest,
     response: Response,
-    rate_limit_info: dict = Depends(check_auth_rate_limit),
+    rate_limit_info: dict = Depends(login_rate_limit),
 ):
     """Parent/admin login"""
     try:

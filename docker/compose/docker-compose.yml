@@ -25,7 +25,10 @@ services:
         condition: service_healthy
     restart: unless-stopped
     networks:
-      - snflwr-net
+      snflwr-net:
+        # Fixed so snflwr-api can trust exactly this address (FORWARDED_ALLOW_IPS).
+        # High in the subnet, away from the addresses Docker hands out.
+        ipv4_address: ${SNFLWR_NETWORK_PREFIX:-172.20}.255.10
     healthcheck:
       # -k: the certificate names the public domain, not the loopback address.
       test: ["CMD", "curl", "-fsSk", "-o", "/dev/null", "https://127.0.0.1/health"]
@@ -248,6 +251,10 @@ services:
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
       - DB_ENCRYPTION_KEY=${DB_ENCRYPTION_KEY:-}
       - API_PORT=8000
+      # Believe nginx, and only nginx, about the visitor's address. Without this
+      # every visitor looks like nginx, so all address-based limits are shared by
+      # everyone and consent records store the wrong address.
+      - FORWARDED_ALLOW_IPS=${SNFLWR_NETWORK_PREFIX:-172.20}.255.10
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - SMTP_ENABLED=${SMTP_ENABLED:-false}
       - SMTP_HOST=${SMTP_HOST}

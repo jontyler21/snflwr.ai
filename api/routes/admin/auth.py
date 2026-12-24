@@ -8,6 +8,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from api.middleware.auth import require_admin
+from api.middleware.login_throttle import login_rate_limit
 from config import system_config
 from core.authentication import AuthSession, hash_session_token
 from storage.db_adapters import DB_ERRORS
@@ -17,7 +18,6 @@ from ._common import (
     AdminLoginRequest,
     AdminSyncRequest,
     _pkg,
-    check_auth_rate_limit,
     logger,
 )
 
@@ -146,7 +146,7 @@ async def admin_login(
     request: AdminLoginRequest,
     response: Response,
     req: Request,
-    rate_limit_info: dict = Depends(check_auth_rate_limit),
+    rate_limit_info: dict = Depends(login_rate_limit),
 ):
     """
     Admin login endpoint that bridges Open WebUI and Snflwr auth.

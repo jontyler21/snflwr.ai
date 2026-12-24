@@ -20,7 +20,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, Field
 
 from api.middleware.auth import audit_log, require_admin
@@ -34,7 +34,7 @@ from storage.database import DatabaseManager
 from storage.db_adapters import DB_ERRORS
 from storage.encryption import encryption_manager
 from utils.logger import get_logger, sanitize_log_value
-from utils.rate_limiter import RateLimiter, rate_limiter
+from utils.rate_limiter import RateLimiter
 
 logger = get_logger(__name__)
 
@@ -261,29 +261,6 @@ def _owui_create_user(
         return None, "Open WebUI unreachable"
     except http_client.exceptions.Timeout:
         return None, "Open WebUI signup timed out"
-
-
-def check_auth_rate_limit(request: Request):
-    """
-    Rate limiting dependency for admin auth endpoints.
-
-    Limits: 5 requests per minute per IP for admin login.
-    """
-    client_ip = request.client.host if request.client else "unknown"
-
-    allowed, info = _pkg().rate_limiter.check_rate_limit(
-        identifier=client_ip, max_requests=5, window_seconds=60, limit_type="auth"
-    )
-
-    if not allowed:
-        logger.warning(f"Rate limit exceeded for IP {client_ip}: {info}")
-        raise HTTPException(
-            status_code=429,
-            detail=f"Too many requests. Retry after {info.get('retry_after', 60)} seconds.",
-            headers={"Retry-After": str(info.get("retry_after", 60))},
-        )
-
-    return info
 
 
 # Allowed columns for dynamic UPDATE queries (defense in depth).
