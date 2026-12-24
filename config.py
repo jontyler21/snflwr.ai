@@ -567,7 +567,7 @@ class _SystemConfig:
         # Check if .env already has a JWT secret (not loaded into process env)
         try:
             if env_path.exists():
-                for line in env_path.read_text().splitlines():
+                for line in env_path.read_text(encoding="utf-8").splitlines():
                     stripped = line.strip()
                     if stripped.startswith(
                         "JWT_SECRET_KEY="
@@ -586,7 +586,7 @@ class _SystemConfig:
         generated_secret = secrets.token_hex(32)
         try:
             fd = os.open(str(env_path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-            with os.fdopen(fd, "a") as f:
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
                 f.write("\n# Auto-generated JWT secret for session persistence\n")
                 f.write(f"JWT_SECRET_KEY={generated_secret}\n")
             warnings.warn(
@@ -631,7 +631,7 @@ class _SystemConfig:
         # yet if the dotenv shim ran before this key was added).
         try:
             if env_path.exists():
-                for line in env_path.read_text().splitlines():
+                for line in env_path.read_text(encoding="utf-8").splitlines():
                     stripped = line.strip()
                     if stripped.startswith(
                         "DB_ENCRYPTION_KEY="
@@ -645,7 +645,7 @@ class _SystemConfig:
         generated = secrets.token_urlsafe(32)
         try:
             fd = os.open(str(env_path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-            with os.fdopen(fd, "a") as f:
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
                 f.write("\n# Auto-generated DB encryption key (dev only)\n")
                 f.write(f"DB_ENCRYPTION_KEY={generated}\n")
             warnings.warn(
@@ -1000,7 +1000,6 @@ def _retention_days(name: str, default: int, minimum: int = 1) -> int:
             f"{name} must be a whole number of days from {minimum} to 3650, not {raw!r}"
         )
     return int(raw)
-
 
 
 @dataclass

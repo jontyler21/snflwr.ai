@@ -12,6 +12,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# .env, the tutor's instructions and what Python prints are all UTF-8
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }  # no console
+$env:PYTHONUTF8 = "1"
+
 # Resolve script directory so paths work regardless of cwd
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 Set-Location $ScriptDir
@@ -20,19 +24,19 @@ Write-Host "==========================================" -ForegroundColor Cyan
 Write-Host "  snflwr.ai - Startup Script (Windows)" -ForegroundColor Cyan
 Write-Host "==========================================" -ForegroundColor Cyan
 
-# Check for Python 3.10+
+# Check for Python 3.11+
 $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
 if (-not $pythonCmd) {
     Write-Host "ERROR: Python is not installed" -ForegroundColor Red
-    Write-Host "Run .\setup.bat first, or install Python 3.10+ from https://www.python.org/downloads/"
+    Write-Host "Run .\setup.bat first, or install Python 3.11+ from https://www.python.org/downloads/"
     Write-Host "IMPORTANT: Check 'Add Python to PATH' during installation."
     exit 1
 }
 
-$pyVersionOk = python -c "import sys; exit(0 if sys.version_info >= (3, 10) else 1)" 2>$null
+$pyVersionOk = python -c "import sys; exit(0 if sys.version_info >= (3, 11) else 1)" 2>$null
 if ($LASTEXITCODE -ne 0) {
     $currentVer = python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
-    Write-Host "ERROR: Python 3.10+ is required (found $currentVer)" -ForegroundColor Red
+    Write-Host "ERROR: Python 3.11+ is required (found $currentVer)" -ForegroundColor Red
     Write-Host "Run .\setup.bat to install a supported version."
     exit 1
 }
@@ -69,7 +73,7 @@ if (-not (Test-Path $DB_PATH)) {
 
 # Load .env file if it exists
 if (Test-Path ".env") {
-    Get-Content ".env" | ForEach-Object {
+    Get-Content ".env" -Encoding UTF8 | ForEach-Object {
         if ($_ -and -not $_.StartsWith("#")) {
             $parts = $_ -split "=", 2
             if ($parts.Count -eq 2) {
@@ -168,7 +172,7 @@ if (-not $ollamaRunning) {
 # chat model is always 'snflwr.ai', built locally below as a wrapper around
 # this base.
 # Detect VRAM up front so it is in scope for BOTH the ladder below and the
-# num_gpu override at the wrapper build — an explicit BASE_MODEL skips the
+# num_gpu override at the wrapper build - an explicit BASE_MODEL skips the
 # detection branch, and the tutor still has to be placed on the right device.
 $vramGB = 0
 try {
@@ -182,7 +186,7 @@ if ($env:BASE_MODEL) {
     # Legacy: env held a raw base-model tag directly
     $chatModel = $env:OLLAMA_DEFAULT_MODEL
 } else {
-    # Ask resource_detection for the backbone — the SAME ladder deploy.sh and
+    # Ask resource_detection for the backbone - the SAME ladder deploy.sh and
     # start_snflwr.sh use. Until 2026-09-10 this file had its own hardcoded
     # tiers from another model family and never selected gemma4 at all, so
     # DIFFERENT tutor from every other platform: none of the persona, pedagogy
@@ -258,7 +262,7 @@ if (Test-Path $modelfileSrc) {
 
     # gemma4 ships `PARAMETER num_gpu 0` in its OWN manifest and `FROM` inherits
     # it, so without this the tutor runs on CPU even on a machine with a large
-    # idle GPU — roughly 20x slower, and silent. deploy.sh and start_snflwr.sh
+    # idle GPU - roughly 20x slower, and silent. deploy.sh and start_snflwr.sh
     # have overridden it since 2026-09-09; this path did NOT, so Windows users
     # got a CPU-pinned tutor on a perfectly good card. Fixed 2026-09-10.
     #
@@ -284,13 +288,13 @@ print(recommend_num_gpu(sys.argv[1], vram_gb=float(sys.argv[2])))
         Write-Host "'$tutorModel' built successfully." -ForegroundColor Green
     } else {
         Write-Host "WARNING: Failed to build '$tutorModel' wrapper." -ForegroundColor Yellow
-        Write-Host "Falling back to base model — kids will see '$chatModel' in the dropdown."
+        Write-Host "Falling back to base model - kids will see '$chatModel' in the dropdown."
         $env:OLLAMA_DEFAULT_MODEL = $chatModel
     }
     Remove-Item $tmpModelfile -Force -ErrorAction SilentlyContinue
 } else {
     Write-Host "WARNING: Modelfile not found at $modelfileSrc" -ForegroundColor Yellow
-    Write-Host "Falling back to base model — kids will see '$chatModel' in the dropdown."
+    Write-Host "Falling back to base model - kids will see '$chatModel' in the dropdown."
     $env:OLLAMA_DEFAULT_MODEL = $chatModel
 }
 

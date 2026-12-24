@@ -59,8 +59,12 @@ wheel==0.48.0                 # Wheel package format (includes fix for CVE-2026-
 jaraco-context==6.1.2         # Transitive dep — pin for CVE-2026-23949
 
 # Database encryption at rest (AES-256 via SQLCipher) — REQUIRED for K-12 data.
-# sqlcipher3-binary ships prebuilt manylinux wheels with SQLCipher statically
-# linked, so no system libsqlcipher / compiler is needed. The encrypted adapter
+# Both ship prebuilt wheels with SQLCipher statically linked, so no system
+# libsqlcipher / compiler is needed, and both are imported as sqlcipher3.
+# sqlcipher3-binary has wheels for Linux on x86-64 and nothing else: as the only
+# pin it stopped every install on Windows and Mac. The Docker image is Linux on
+# x86-64, so requirements.lock holds the first of the two. The encrypted adapter
 # (storage/encrypted_db_adapter.py) imports pysqlcipher3 first, then sqlcipher3.
-sqlcipher3-binary==0.6.0
+sqlcipher3-binary==0.6.0; sys_platform == "linux" and platform_machine == "x86_64"
+sqlcipher3==0.7.0; sys_platform != "linux" or platform_machine != "x86_64"
 # Alternative (compiled): pysqlcipher3==1.2.0 + apt install libsqlcipher-dev

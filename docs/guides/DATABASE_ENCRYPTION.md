@@ -35,7 +35,7 @@ chat page keeps, see [Where Children's Chats Are Stored](CHAT_STORAGE.md).
 
 - **Data Protection:** Protects sensitive user data if database file is accessed
 - **Compliance:** Is one of the measures that COPPA and FERPA expect. It does not make an installation compliant by itself
-- **USB Security:** Prevents data theft if USB drive is lost or stolen
+- **Lost disks and sticks:** A finder can't read the database without its key. Study Vault notes [stay readable](../deployment/USB_DEPLOYMENT_GUIDE.md)
 - **Enterprise Requirements:** Many organizations require encryption at rest
 
 ### Encryption Specifications

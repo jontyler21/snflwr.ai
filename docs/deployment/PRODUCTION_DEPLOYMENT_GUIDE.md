@@ -162,25 +162,10 @@ Complete guide for deploying snflwr.ai in production environments (schools, home
 - ❌ Network configuration needed
 - ❌ Server/dedicated PC required
 
-### Option 3: USB/Portable Deployment
+### Option 3: USB stick
 
-**Use Case**: Traveling, field trips, or no-install environments
-
-**Setup**:
-- Docker Desktop Portable + Models on USB drive
-- Plug into any Windows PC
-- Run from USB (no installation on host)
-
-**Pros**:
-- ✅ Truly portable
-- ✅ No host installation
-- ✅ Works offline
-- ✅ Data stays on USB
-
-**Cons**:
-- ❌ Slower (USB read speeds)
-- ❌ Requires USB 3.0+
-- ❌ Windows only
+Running snflwr.ai from a stick doesn't work yet. It can keep its data on one:
+[snflwr.ai and USB sticks](USB_DEPLOYMENT_GUIDE.md).
 
 ### Option 4: Cloud Deployment (Advanced)
 

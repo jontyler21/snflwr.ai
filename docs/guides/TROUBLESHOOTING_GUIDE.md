@@ -35,8 +35,8 @@ ERROR: Could not find a version that satisfies the requirement...
 
 **Solution:**
 ```bash
-# Verify Python version (requires 3.10+)
-python --version  # Should be 3.10 or higher
+# Verify Python version (requires 3.11+)
+python --version  # Should be 3.11 or higher
 
 # Upgrade pip
 python -m pip install --upgrade pip

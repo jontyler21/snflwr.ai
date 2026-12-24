@@ -109,7 +109,7 @@ def _acquire_lock(conn, cursor, dialect, db_path=None):
             import fcntl
 
             lock_path = f"{db_path}.migrate.lock"
-            fh = open(lock_path, "a+")
+            fh = open(lock_path, "a+", encoding="utf-8")
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
             return fh
         except (ImportError, OSError) as exc:

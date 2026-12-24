@@ -61,7 +61,15 @@ def show_next_steps(config):
         if "SnflwrAI" in data_dir:
             print("4. Your data is stored at:")
             print(f"   {data_dir}")
-            print("   Keep this USB drive safe — it contains all your data!\n")
+            print(
+                "   The key that opens it is in the .env file. Without that key nobody"
+            )
+            print("   can open your data, so keep a copy of .env somewhere else.")
+            if config.get("USB_STORAGE"):
+                print("   Don't put that copy on the USB drive, and encrypt the drive:")
+                print("   study notes on it are plain text files. Read")
+                print("   docs/deployment/USB_DEPLOYMENT_GUIDE.md")
+            print()
 
     else:
         _pg_db = os.environ.get("POSTGRES_DATABASE", "snflwr_ai")
@@ -92,22 +100,19 @@ def show_next_steps(config):
     print("Security Reminders:")
     print("  Keep your .env file secure (contains secrets)")
     print("  Back up your database regularly")
-    if _db_type == "sqlite":
-        print("  Keep your USB drive in a safe place\n")
+    print("  Keep a copy of .env somewhere else: it holds the key to your data\n")
 
 
 def main():
     """Main installer flow"""
     print_header("snflwr.ai Interactive Installer")
 
-    print(
-        """
+    print("""
 Welcome to snflwr.ai - K-12 Safe AI Learning Platform
 
 This installer will guide you through setting up snflwr.ai
 for your specific needs. The process takes about 2 minutes.
-    """
-    )
+    """)
 
     # Pre-flight checks
     if not check_python_version():
@@ -144,10 +149,12 @@ for your specific needs. The process takes about 2 minutes.
     # Choose deployment type
     print_header("Choose Your Deployment Type")
 
-    print("1. Family/USB Deployment (Privacy-First)")
-    print("   → Data stored on USB drive or local computer")
+    print("1. Family Deployment (Privacy-First)")
+    print("   → Data stored on this computer, or on a USB drive")
     print("   → Perfect for families and homeschools")
-    print("   → Tutoring works offline; email alerts and under-13 consent need internet")
+    print(
+        "   → Tutoring works offline; email alerts and under-13 consent need internet"
+    )
     print("   → Simple plug-and-play setup\n")
 
     print("2. Enterprise/Server Deployment (Scale)")

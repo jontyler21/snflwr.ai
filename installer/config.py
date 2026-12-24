@@ -22,7 +22,7 @@ def create_env_file(config):
 
     # Write new .env with secure permissions from creation
     fd = os.open(str(env_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write("# snflwr.ai Configuration\n")
         f.write(
             f"# Generated on {platform.node()} at {os.path.basename(os.getcwd())}\n\n"
@@ -115,7 +115,7 @@ def save_credentials_file(config):
 
     creds_path = Path("CREDENTIALS.md")
 
-    with open(creds_path, "w") as f:
+    with open(creds_path, "w", encoding="utf-8") as f:
         f.write("# snflwr.ai — Generated Credentials\n\n")
         f.write(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
         f.write(f"Host: {platform.node()}\n\n")
@@ -178,7 +178,10 @@ def save_credentials_file(config):
 
         f.write("---\n\n")
         f.write("All of these values are also stored in the `.env` file in your\n")
-        f.write("installation directory. This document is a backup reference.\n")
+        f.write(
+            "installation directory. This document doesn't hold them: keep a copy\n"
+        )
+        f.write("of .env somewhere safe. Without it nobody can open your data.\n")
 
     os.chmod(str(creds_path), 0o600)  # Restrict to owner-only access
     print_success(f"Credentials saved to {creds_path}")
@@ -197,9 +200,7 @@ def save_credentials_file(config):
                 print_warning(f"Could not copy credentials to USB drive: {e}")
                 print_info(f"  You can manually copy CREDENTIALS.md to {usb_creds_dir}")
 
-    print_warning(
-        "Store CREDENTIALS.md somewhere safe — it contains all your passwords!"
-    )
+    print_warning("Keep a copy of .env somewhere safe — it holds the key to your data!")
 
 
 def initialize_database():

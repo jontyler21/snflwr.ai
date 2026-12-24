@@ -111,14 +111,14 @@ async def serve_crisis_protocol():
 async def serve_dashboard():
     """Serve the parent/admin dashboard SPA"""
     html_path = DASHBOARD_DIR / "index.html"
-    return HTMLResponse(content=html_path.read_text())
+    return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
 
 
 @router.get("/dashboard/", response_class=HTMLResponse)
 async def serve_dashboard_trailing():
     """Handle trailing slash"""
     html_path = DASHBOARD_DIR / "index.html"
-    return HTMLResponse(content=html_path.read_text())
+    return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
 
 
 @router.get("/verify-email", response_class=HTMLResponse)

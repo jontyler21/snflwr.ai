@@ -11,7 +11,7 @@ const features = [
       </svg>
     ),
     title: 'Runs on Your Hardware',
-    desc: 'No cloud accounts, no telemetry. Ollama runs US-origin Gemma 4 and IBM Granite Guardian locally, even from a USB drive. Email alerts, which name your child, go through the mail provider you choose.',
+    desc: 'No cloud accounts, no telemetry. Ollama runs US-origin Gemma 4 and IBM Granite Guardian locally. Email alerts, which name your child, go through the mail provider you choose.',
     accent: false,
   },
   {

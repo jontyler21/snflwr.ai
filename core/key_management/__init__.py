@@ -90,7 +90,7 @@ class KeyAuditLogger:
             fd = os.open(
                 str(self.audit_file), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600
             )
-            with os.fdopen(fd, "a") as f:
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry) + "\n")
         except IOError as e:
             logger.error(f"Failed to write audit log: {e}")
@@ -103,7 +103,7 @@ class KeyAuditLogger:
             return operations
 
         try:
-            with open(self.audit_file, "r") as f:
+            with open(self.audit_file, "r", encoding="utf-8") as f:
                 lines = f.readlines()
                 for line in lines[-limit:]:
                     try:
@@ -197,7 +197,7 @@ class KeyManager:
         }
 
         if save_backup:
-            with open(self.metadata_file, "w") as f:
+            with open(self.metadata_file, "w", encoding="utf-8") as f:
                 json.dump(metadata, f, indent=2)
 
             logger.info(f"Key metadata saved to {self.metadata_file}")
@@ -206,7 +206,7 @@ class KeyManager:
             if backup_location:
                 backup_path = Path(backup_location) / "encryption.meta.json"
                 backup_path.parent.mkdir(parents=True, exist_ok=True)
-                with open(backup_path, "w") as f:
+                with open(backup_path, "w", encoding="utf-8") as f:
                     json.dump(metadata, f, indent=2)
                 logger.info(f"Key metadata backed up to {backup_path}")
 
@@ -239,7 +239,7 @@ class KeyManager:
             )
 
         try:
-            with open(self.metadata_file, "r") as f:
+            with open(self.metadata_file, "r", encoding="utf-8") as f:
                 metadata = json.load(f)
 
             if metadata.get("method") != "pbkdf2_passphrase":
@@ -301,7 +301,7 @@ class KeyManager:
         }
 
         if save_backup:
-            with open(self.metadata_file, "w") as f:
+            with open(self.metadata_file, "w", encoding="utf-8") as f:
                 json.dump(metadata, f, indent=2)
 
             logger.warning(
@@ -365,7 +365,7 @@ class KeyManager:
             }
 
         # Save new metadata
-        with open(self.metadata_file, "w") as f:
+        with open(self.metadata_file, "w", encoding="utf-8") as f:
             json.dump(metadata, f, indent=2)
 
         # Audit log
@@ -421,7 +421,7 @@ class KeyManager:
             return 1
 
         try:
-            with open(self.metadata_file, "r") as f:
+            with open(self.metadata_file, "r", encoding="utf-8") as f:
                 metadata = json.load(f)
             return metadata.get("key_version", 0) + 1
         except (IOError, json.JSONDecodeError, KeyError):
@@ -433,7 +433,7 @@ class KeyManager:
             return []
 
         try:
-            with open(self.metadata_file, "r") as f:
+            with open(self.metadata_file, "r", encoding="utf-8") as f:
                 metadata = json.load(f)
 
             history = metadata.get("rotation_history", [])

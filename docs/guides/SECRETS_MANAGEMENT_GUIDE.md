@@ -40,13 +40,6 @@
 - ✅ `enterprise/k8s/secrets.yaml.example` contains only placeholders ("CHANGE-THIS" markers)
 - ✅ Documentation shows examples only (no real keys)
 
-### ⚠️ **ATTENTION REQUIRED**
-
-**dist/SnflwrAI/.env**
-- Contains auto-generated secrets for USB deployment
-- **Status:** Protected by `.gitignore` (dist/ excluded)
-- **Action:** Regenerate these on first deployment (don't reuse)
-
 ---
 
 ## Secrets Inventory

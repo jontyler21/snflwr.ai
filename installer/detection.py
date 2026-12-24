@@ -74,9 +74,9 @@ def detect_usb_drives():
 
 
 def check_python_version():
-    """Ensure Python 3.10+ (the lockfile cannot install on older: aiohttp needs 3.10)"""
-    if sys.version_info < (3, 10):
-        print_error(f"Python 3.10+ required. You have {sys.version}")
+    """Ensure Python 3.11+ (the lockfile cannot install on older: FastAPI needs 3.11)"""
+    if sys.version_info < (3, 11):
+        print_error(f"Python 3.11+ required. You have {sys.version}")
         return False
     print_success(f"Python {sys.version.split()[0]} detected")
     return True
@@ -100,7 +100,7 @@ def check_system_requirements():
             )
             total_ram_gb = int(result.stdout.strip()) / (1024**3)
         elif system == "Linux":
-            with open("/proc/meminfo") as f:
+            with open("/proc/meminfo", encoding="utf-8") as f:
                 for line in f:
                     if line.startswith("MemTotal"):
                         kb = int(line.split()[1])
@@ -492,6 +492,8 @@ def detect_existing_model() -> str:
             ["ollama", "list"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         )
         for line in result.stdout.splitlines()[1:]:  # skip header row

@@ -106,6 +106,7 @@ def is_encryption_available() -> bool:
 
 
 from config import system_config
+from utils import private_files
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -335,27 +336,24 @@ class EncryptionManager:
             path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)
         ) as f:
             try:
-                f.write(payload)
-                f.flush()
-                os.fsync(f.fileno())
-
-                # Set restrictive permissions (owner read/write only)
-                os.chmod(path, 0o600)
-
-                # Verify permissions were actually applied (can silently fail in containers)
-                actual_mode = os.stat(path).st_mode & 0o777
-                if actual_mode & _LOCAL_KEY_FORBIDDEN_MODE:
-                    # Fail closed: refuse to leave a world/group-readable key on disk
+                # Before the key is in it. Fail closed: a key that others on this
+                # computer can read must not stay on the disk.
+                try:
+                    private_files.make_private(path)
+                except private_files.NotPrivateError as exc:
                     raise RuntimeError(
-                        f"CRITICAL: Key file permissions are {oct(actual_mode)} (group/other readable). "
-                        f"File removed. Fix filesystem permissions or mount volume with proper mode."
-                    )
-                if actual_mode != 0o600:
+                        f"CRITICAL: The key file {path} was removed again: {exc}."
+                    ) from exc
+                unusual_mode = private_files.others_may_access(path, 0o177)
+                if unusual_mode:
                     logger.warning(
                         "Key file permissions are %s, expected 0o600. "
                         "Verify file is not accessible to other users.",
-                        oct(actual_mode),
+                        unusual_mode,
                     )
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
             except BaseException:
                 f.close()  # Windows cannot remove an open file
                 path.unlink(missing_ok=True)
@@ -377,12 +375,12 @@ class EncryptionManager:
                 if self._key_is_provided
                 else (_LOCAL_KEY_FORBIDDEN_MODE, "600")
             )
-            actual_mode = os.stat(self._key_file).st_mode & 0o777
-            if actual_mode & forbidden_mode:
+            open_mode = private_files.others_may_access(self._key_file, forbidden_mode)
+            if open_mode:
                 self._master_key = None
                 raise RuntimeError(
                     f"CRITICAL: Key file {self._key_file} has overly permissive permissions "
-                    f"({oct(actual_mode)}, group/other accessible). "
+                    f"({open_mode}, group/other accessible). "
                     f"Refusing to use potentially compromised key. "
                     f"Fix with: chmod {suggested_mode} {self._key_file}"
                 )
@@ -818,7 +816,7 @@ class SecureStorage:
                 )
                 return False
 
-            with open(file_path, "w") as f:
+            with open(file_path, "w", encoding="utf-8") as f:
                 f.write(encrypted_data)
 
             logger.debug(f"Secure storage: {key} saved")
@@ -844,7 +842,7 @@ class SecureStorage:
             if not file_path.exists():
                 return None
 
-            with open(file_path, "r") as f:
+            with open(file_path, "r", encoding="utf-8") as f:
                 encrypted_data = f.read()
 
             # Try to decrypt as string first
