@@ -89,9 +89,17 @@ def test_no_key_is_left_when_windows_refuses(on_windows, tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_the_administrators_group_may_stay_on_the_list(on_windows, tmp_path):
-    """They can take over any file anyway, as root can on Linux."""
-    on_windows(f"D:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{ME})")
+@pytest.mark.parametrize(
+    "access_list",
+    [
+        f"D:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{ME})",
+        # Seen on GitHub's machine: LA is the account itself, OW whoever owns the file.
+        "D:PAI(A;;FA;;;LA)(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;OW)",
+    ],
+)
+def test_administrators_and_the_owner_may_be_listed(on_windows, tmp_path, access_list):
+    """Administrators can take over any file anyway, as root can on Linux."""
+    on_windows(access_list)
     encryption.EncryptionManager(key_dir=tmp_path)
 
 

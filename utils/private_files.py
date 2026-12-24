@@ -15,9 +15,9 @@ ON_WINDOWS = os.name == "nt"
 
 _SECONDS = 30
 _SYSTEM = "S-1-5-18"
-# Windows itself and its administrators, in the short form of an access list. They
-# can open every file anyway, like root elsewhere.
-_CAN_ALWAYS_READ = {"SY", "BA"}
+# The short names of an access list for Windows itself, its administrators, who can open
+# every file anyway, like root elsewhere, and whoever owns the file.
+_EXPECTED = {"SY", "BA", "OW"}
 
 
 class NotPrivateError(RuntimeError):
@@ -110,4 +110,4 @@ def _only_the_owner_is_listed(access_list: str) -> bool:
     accounts = {
         entry.split(";")[-1] for entry in re.findall(r"\(([^()]*)\)", access_list)
     }
-    return len(accounts - _CAN_ALWAYS_READ) == 1
+    return len(accounts - _EXPECTED) == 1
