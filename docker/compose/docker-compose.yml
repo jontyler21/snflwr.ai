@@ -52,6 +52,8 @@ services:
       # non-superuser Postgres database (vector_db/ + uploads/ stay on the volume).
       # OWUI rewrites postgres:// -> postgresql:// automatically (env.py).
       - DATABASE_URL=postgresql://openwebui:${OWUI_DB_PASSWORD}@postgres:5432/openwebui?sslmode=${POSTGRES_SSLMODE:-require}
+      # It keeps two pools of this size, and may not go over it.
+      - DATABASE_POOL_SIZE=10
       # OWU talks to snflwr-api's Ollama proxy — NOT directly to Ollama.
       # Safety pipeline is enforced at the proxy layer.
       - OLLAMA_BASE_URL=http://snflwr-api:8000
@@ -224,6 +226,12 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB=snflwr_db
       - POSTGRES_SSLMODE=${POSTGRES_SSLMODE:-require}
+      # Each API worker process has its own pool of this size. The total for the
+      # whole stack must stay under max_connections of the postgres service, and
+      # without these settings it would grow with the server's processors.
+      - API_WORKERS=${API_WORKERS:-4}
+      - POSTGRES_MIN_CONNECTIONS=1
+      - POSTGRES_MAX_CONNECTIONS=${POSTGRES_MAX_CONNECTIONS:-8}
       - REDIS_ENABLED=true
       - REDIS_HOST=redis
       - REDIS_PORT=6379
@@ -393,6 +401,9 @@ services:
       - ssl_cert_file=/etc/postgresql/tls/server.crt
       - -c
       - ssl_key_file=/etc/postgresql/tls/server.key
+      # Above what all the services' pools can open together, which a test adds up.
+      - -c
+      - max_connections=200
     depends_on:
       postgres-tls:
         condition: service_completed_successfully
@@ -450,7 +461,7 @@ services:
     container_name: snflwr-langfuse
     profiles: ["observability"]
     environment:
-      - DATABASE_URL=postgresql://langfuse:${LANGFUSE_DB_PASSWORD:-}@postgres:5432/langfuse
+      - DATABASE_URL=postgresql://langfuse:${LANGFUSE_DB_PASSWORD:-}@postgres:5432/langfuse?connection_limit=5
       - NEXTAUTH_URL=${LANGFUSE_NEXTAUTH_URL:-http://localhost:3000}
       - NEXTAUTH_SECRET=${LANGFUSE_NEXTAUTH_SECRET:-}
       - SALT=${LANGFUSE_SALT:-}
@@ -498,6 +509,9 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB=snflwr_db
       - POSTGRES_SSLMODE=${POSTGRES_SSLMODE:-require}
+      # For each of the --concurrency processes above. Each runs one task at a time.
+      - POSTGRES_MIN_CONNECTIONS=1
+      - POSTGRES_MAX_CONNECTIONS=3
       - OLLAMA_BASE_URL=http://ollama:11434
       - INTERNAL_API_KEY=${INTERNAL_API_KEY}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
@@ -585,6 +599,8 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB=snflwr_db
       - POSTGRES_SSLMODE=${POSTGRES_SSLMODE:-require}
+      - POSTGRES_MIN_CONNECTIONS=1
+      - POSTGRES_MAX_CONNECTIONS=2
       - INTERNAL_API_KEY=${INTERNAL_API_KEY}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
     depends_on:

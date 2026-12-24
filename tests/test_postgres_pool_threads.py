@@ -105,3 +105,21 @@ def test_an_explicit_transaction_uses_one_connection_from_the_start(manager):
     assert transaction_id() == first
     manager.commit_transaction()
     assert transaction_id()["t"] != first["t"]
+
+
+def test_the_app_keeps_one_pool_after_the_startup_migration(monkeypatch):
+    """Migrating closes the shared manager, which the app goes on using.
+
+    A second manager would come with a second pool, and each API process could then
+    open twice the connections it is meant to.
+    """
+    monkeypatch.setattr(system_config, "DB_TYPE", "postgresql")
+    monkeypatch.setattr(DatabaseManager, "_instances", {})
+    shared = DatabaseManager()
+    try:
+        shared.initialize_database()
+
+        assert DatabaseManager() is shared
+        assert shared.execute_query("SELECT 1 AS one")[0]["one"] == 1
+    finally:
+        shared.adapter.shutdown_pool()

@@ -130,23 +130,21 @@ class TestRecommendApiWorkers:
 class TestRecommendPostgresConnections:
     """Tests for Postgres pool sizing."""
 
-    def test_min_connections_scales_with_cpu(self):
-        assert recommend_postgres_min_connections(4) == 4
-        assert recommend_postgres_min_connections(1) == 2  # minimum 2
+    def test_min_connections_do_not_grow_with_the_machine(self):
+        assert recommend_postgres_min_connections() == 1
 
     def test_max_connections_balanced(self):
-        # 4 cpus, 8 GiB: by_cpu=20, by_mem=24 -> min(20,24,100)=20
+        # 4 cpus, 8 GiB: by_cpu=20, by_mem=24 -> min(20,24,10)=10
         result = recommend_postgres_max_connections(4, 8.0)
-        assert result == 20
+        assert result == 10
 
     def test_max_connections_memory_constrained(self):
-        # 8 cpus, 2 GiB: by_cpu=40, by_mem=6 -> min(40,6,100)=6
+        # 8 cpus, 2 GiB: by_cpu=40, by_mem=6 -> min(40,6,10)=6
         result = recommend_postgres_max_connections(8, 2.0)
         assert result == 6
 
-    def test_max_connections_capped_at_100(self):
-        result = recommend_postgres_max_connections(64, 512.0)
-        assert result <= 100
+    def test_max_connections_do_not_grow_with_the_machine(self):
+        assert recommend_postgres_max_connections(64, 512.0) == 10
 
     def test_max_connections_minimum_5(self):
         result = recommend_postgres_max_connections(1, 0.5)
