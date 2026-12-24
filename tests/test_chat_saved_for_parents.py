@@ -546,6 +546,18 @@ def test_naming_a_chat_saves_nothing(chat, words):
     assert not chat.contacted and not chat.emails.mock_calls
 
 
+def test_a_parent_account_is_recognised_under_every_address_it_had(chat, monkeypatch):
+    """So that it can't be the outside adult, who hears about harm at home."""
+    from safety import safety_contact
+
+    monkeypatch.setattr(safety_contact, "db_manager", chat.db)
+    assert safety_contact.belongs_to_an_account("Parent+me@example.com")
+    assert not safety_contact.belongs_to_an_account("nurse@example.com")
+    assert chat.auth.update_parent_email(chat.parent_id, "nurse@example.com")
+    assert safety_contact.belongs_to_an_account("nurse@example.com")
+    assert safety_contact.belongs_to_an_account("parent@example.com")  # signs in with it
+
+
 def test_a_report_about_someone_else_reaches_the_parent_once(chat):
     """Only reports about home are held back. The page's own requests repeat the
     child's words, and must not repeat the alert."""
