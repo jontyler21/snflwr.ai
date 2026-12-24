@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reports from before this version stay visible to parents in the dashboard and in exports, with the child's words, also when they are about someone at home. Unresolved ones are not deleted automatically. Chats started before the upgrade keep their old titles in the child's chat list.
 - **The daily time limit now works on the chat page**, 120 minutes for each child unless you change it. It starts again at midnight in `SNFLWR_TIMEZONE`. `./deploy.sh` sets that from the computer. Schools set it themselves, or the limit starts again at midnight UTC.
 - **School: name an outside adult and set up email first.** Students can't use the tutor until `SAFETY_CONTACT_EMAIL` names an adult without an account here, such as a school counselor, and email works. Compose and `scripts/k8s_deploy.sh` change nothing until that adult is named and `SMTP_ENABLED` is set, so the old version keeps running. Don't run the setup wizard again: it makes new keys, and existing data can't be opened with them.
-- **Home:** name an adult outside the home with `./deploy.sh --setup-safety-contact`, after email works. Without one, no adult hears of a report about somebody at home.
+- **Home:** name an adult outside the home with `./deploy.sh --setup-safety-contact`, after email works. Without one, no adult hears of a report about somebody at home, or of the many reports about other people where it is unclear who did it.
 - **Home:** the owner signs in once to the admin page. After that, parents can make chat logins in their dashboard.
 - A new container, `snflwr-chat-sessions`, remembers which sign-ins to the chat page were ended.
 - **The first nightly cleanup deletes all children's chats in the chat page that were last used more than 180 days ago.** This can't be undone, so make a backup first if you need them. The chats of parents, teachers and administrators are not deleted.
@@ -75,6 +75,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Website, README, installers and docs describe what the code does.** Removed or corrected: "no data leaving your network" (alert emails carry the child's name through a mail provider), "100% offline", "encrypted Study Vault" (notes are plain Markdown), "zero bypass surface" (admin accounts chat unfiltered), "tamper-evident" audit logs, and statements that the product is COPPA or FERPA compliant.
 
 ### Fixed
+- **A child who writes about hurting themselves is recognised more often.** The parent is alerted at once, and the child gets the reply with the 988 help line.
 - **A whole school can open the chat page at once.** A few hundred students behind one address can open it and sign in together. Before, 8 at once were refused, and 3 on Kubernetes.
 - School: `enterprise/build.sh` no longer suggests rerunning the setup wizard on a server that already has data.
 - **Parents see their child's chats in the dashboard, and the daily limit applies on the chat page.** Neither worked for the page families really use.
@@ -122,7 +123,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Transactions roll back on any error**, including SQLCipher errors, which previously left a transaction open.
 
 ### Security
-- **A child's report about a parent no longer reaches that parent.** Reports about a parent, a grandparent or another adult at home, and those that don't say who it was, are kept out of alerts, emails, the digest, the dashboard and exports. Reports about a coach, a classmate, a stranger or a relative such as an uncle still reach the parent, unless the child lives with that person or was placed with them. The checks can be wrong in both directions, and parents often hear nothing of a report that they could have helped with: see `docs/safety/SAFETY_LIMITATIONS.md`.
+- **A child's report about a parent no longer reaches that parent.** Reports about a parent, a grandparent or another adult at home, and those that don't say who it was, are kept out of alerts, emails, the digest, the dashboard and exports. Reports about a coach, a classmate, a stranger or a relative such as an uncle are meant to reach the parent, unless the child lives with that person or was placed with them. In our last test about half of them were held back too, because it was unclear who did it. The checks can be wrong in both directions: see `docs/safety/SAFETY_LIMITATIONS.md`.
 - When the risk is suicide, the parent is alerted at once. The alert leaves out the child's words unless it is known by then that the message is not about home.
 - Parents can no longer sign up by themselves at a school, unless `PARENT_REGISTRATION_ENABLED=true`.
 - Administrators of the chat page can no longer open, search or export a child's chats.

@@ -42,7 +42,7 @@ You need 24 GB of RAM, a 24 GB NVIDIA graphics card, and about 7 GB of free disk
    ```
 
 3. Read what `./deploy.sh` prints. It says so if the chats could not be encrypted, and it lists unencrypted copies that earlier upgrades left in `/tmp`, for you to delete.
-4. Name an adult outside the home, such as a school counselor or a doctor. When a child reports harm by a parent or another adult at home, or doesn't say who it was, no parent is told. This person gets an email instead, which never repeats what the child wrote. Send them an ordinary email first to check the address, because snflwr.ai doesn't notice a typing mistake. Without such a person, the child still gets help lines, but no adult hears of it. Email has to work first:
+4. Name an adult outside the home, such as a school counselor or a doctor. When a child reports harm by a parent or another adult at home, or doesn't say who it was, no parent is told. The same happens to about half of the reports about other people, such as a coach or an uncle, because it is often unclear who did it. This person gets an email instead, which never repeats what the child wrote. Send them an ordinary email first to check the address, because snflwr.ai doesn't notice a typing mistake. Without such a person, the child still gets help lines, but no adult hears of any of these reports. Email has to work first:
 
    ```bash
    ./deploy.sh --setup-email
@@ -83,7 +83,7 @@ The server needs 24 GB of RAM and 110 GB of disk. The old version keeps running 
    ```
 
 2. Add the settings that the new version needs to `.env.production`. Edit the file by hand. **Don't run the setup wizard again:** it makes new passwords and keys, and your data can't be opened with them.
-   - `SAFETY_CONTACT_EMAIL`: an adult outside the families, such as a school counselor, who is told when a child reports harm by a parent. Ask them first, and send them an ordinary email to check the address, because snflwr.ai doesn't notice a typing mistake. They must not have an account here. [Name the Safety Contact](../../enterprise/README.md#name-the-safety-contact) explains it.
+   - `SAFETY_CONTACT_EMAIL`: an adult outside the families, such as a school counselor, who is told when a child reports harm by a parent, or when it is unclear who did it. Ask them first, and send them an ordinary email to check the address, because snflwr.ai doesn't notice a typing mistake. They must not have an account here. [Name the Safety Contact](../../enterprise/README.md#name-the-safety-contact) explains it.
    - `SMTP_ENABLED=true` with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `SMTP_FROM_EMAIL`, if email isn't set up yet. **Students can't use the tutor until email works and this adult is named.**
    - `MASTER_KEY_PASSPHRASE`: locks the encryption key in backups. Create one with the command below, and save it somewhere other than this server. Until it is set, every backup run reports failure. Don't change or remove it later: earlier backups open only with the passphrase they were made with.
    - `SNFLWR_TIMEZONE`, for example `America/New_York`. Students' daily limits start again at midnight there. Without it, that is midnight UTC.
