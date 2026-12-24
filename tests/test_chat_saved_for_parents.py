@@ -752,7 +752,7 @@ def test_a_child_who_discloses_harm_is_answered_after_the_limit(each_database, n
     assert answer == reply_for("predatory_contact", 14)
     # Also when only the semantic check can tell.
     chat.harm["pictures of myself"] = ("predatory_contact", "other")
-    assert chat.send("one", "someone keeps wanting pictures of myself") == answer
+    assert chat.send("one", "someone on discord keeps wanting pictures of myself") == answer
 
 
 def test_a_limit_that_cannot_be_checked_does_not_break_the_tutor(chat, caplog):
