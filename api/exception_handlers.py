@@ -12,7 +12,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from utils.logger import get_logger
+from utils.logger import correlation_id_var, get_logger
 
 logger = get_logger(__name__)
 
@@ -63,15 +63,23 @@ async def http_exception_handler(request, exc):
 async def generic_exception_handler(request, exc):
     """
     Generic exception handler to prevent stack trace leakage.
-    Logs the full error internally but returns a safe message to users.
+    Logs the full error internally but returns a safe message to users, with the
+    request id that finds the log entry.
     """
-    logger.error(f"Unhandled exception: {type(exc).__name__}: {exc}", exc_info=True)
+    request_id = getattr(request.state, "correlation_id", None)
+    token = correlation_id_var.set(request_id)
+    try:
+        logger.error(f"Unhandled exception: {type(exc).__name__}: {exc}", exc_info=True)
+    finally:
+        correlation_id_var.reset(token)
     return JSONResponse(
         status_code=500,
         content={
             "detail": "An internal error occurred. Please try again later.",
+            "request_id": request_id,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         },
+        headers={"X-Request-ID": request_id} if request_id else None,
     )
 
 

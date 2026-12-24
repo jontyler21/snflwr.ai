@@ -471,27 +471,8 @@ locust -f tests/load_testing.py --headless -u 1000 -r 100 -t 600s
 
 ### Application Performance Monitoring (APM)
 
-**Sentry Integration (Already Configured):**
-```python
-# utils/sentry_config.py
-import sentry_sdk
-from sentry_sdk.integrations.celery import CeleryIntegration
-
-sentry_sdk.init(
-    dsn=system_config.SENTRY_DSN,
-    traces_sample_rate=0.1,  # Sample 10% of transactions
-    profiles_sample_rate=0.1,  # Profile 10% of transactions
-    integrations=[CeleryIntegration()]
-)
-```
-
-**Metrics Tracked:**
-- Request latency (p50, p95, p99)
-- Error rates by endpoint
-- Database query performance
-- Celery task duration
-- Memory usage
-- CPU utilization
+Use Prometheus and Grafana, below. The Sentry integration reports errors only and sends no
+performance data. See [Finding Production Errors](MONITORING_GUIDE.md#finding-production-errors).
 
 ### Prometheus + Grafana (Enterprise)
 
@@ -602,7 +583,7 @@ Performance optimizations you can implement immediately:
 - [ ] **Database indexes** - Verify all indexes exist
 - [ ] **Query profiling** - Run EXPLAIN ANALYZE on slow queries
 - [ ] **Load testing** - Run locust tests before launch
-- [ ] **APM monitoring** - Configure Sentry in production
+- [ ] **APM monitoring** - Set up Prometheus in production
 - [ ] **Grafana dashboards** - Set up for enterprise
 
 ---
@@ -692,7 +673,7 @@ celery -A utils.celery_config inspect active_queues
 - Redis caching layer
 - Database query profiling
 - Load testing with target metrics
-- APM monitoring (Sentry/Prometheus)
+- APM monitoring (Prometheus)
 
 ### Phase 3: Long-term (Enterprise Scale)
 - PgBouncer for PostgreSQL
@@ -710,7 +691,6 @@ celery -A utils.celery_config inspect active_queues
 - **PostgreSQL Performance**: https://www.postgresql.org/docs/current/performance-tips.html
 - **Redis Caching**: https://redis.io/docs/manual/patterns/
 - **Locust Load Testing**: https://docs.locust.io/
-- **Sentry APM**: https://docs.sentry.io/product/performance/
 
 ---
 
