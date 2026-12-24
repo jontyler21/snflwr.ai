@@ -7,7 +7,7 @@ title: Upgrading to 1.2.0
 Read this before you start.
 
 > **1. Back up first. The first cleanup after this upgrade deletes overdue data for good.**
-> Earlier versions often failed to delete expired data, so there can be a large backlog. The cleanup deletes chat messages and ended sessions older than 180 days, resolved safety incidents older than 90 days, learning analytics older than 730 days, and audit log entries older than 365 days. On the chat page, it deletes all children's chats that were last used more than 180 days ago. The chats of parents, teachers and administrators stay there. The periods are in `SafetyConfig` in `config.py`.
+> Earlier versions often failed to delete expired data, so there can be a large backlog. The cleanup deletes chat messages and ended sessions older than 180 days, resolved safety incidents older than 90 days, learning analytics older than 730 days, and audit log entries older than 365 days. On the chat page, it deletes the chats of every child in the admin dashboard that were last used more than 180 days ago. The chats of parents, teachers and administrators stay there. The periods are in `SafetyConfig` in `config.py`.
 >
 > **2. Schools: delete the old nginx cache.** It can hold account details of the people who used the server. The steps are below.
 >
@@ -53,7 +53,7 @@ You need 24 GB of RAM, a 24 GB NVIDIA graphics card, and about 7 GB of free disk
 5. The owner signs in once at `http://localhost:39150/admin`. After that, parents can make a chat login, or a new password, for each child in the parent dashboard under **Children**. A new password signs the child out on every device. If a child gets a new sign-in name, the old one was never connected to this child. Their earlier chats stay under the old name.
 6. Copy `.env.home` again. `./deploy.sh` adds a passphrase that the backups need and the key to the chats. From now on, that file and one night's backup are all you need to bring everything back on a new computer. `docs/guides/DR_RUNBOOK.md` has the steps.
 
-7. Compare **Admin Panel > Users** in the chat page with the children in the admin dashboard. A child who was deleted earlier can still have an account and chats there. Delete only accounts that you are sure belonged to a deleted child: that also deletes their chats.
+7. Compare **Admin Panel > Users** in the chat page with the children in the admin dashboard. Chats under an account that isn't connected to a child are not cleaned up, and a child who was deleted earlier can still have one. Delete only accounts that you are sure belonged to a deleted child: that also deletes their chats.
 
 The first cleanup runs the next night at 03:00 (`BACKUP_HOUR`), right after that night's backup. Unresolved safety incidents are kept, however old they are.
 
@@ -136,7 +136,7 @@ The server needs 24 GB of RAM and 110 GB of disk. The old version keeps running 
    - If a student is listed, do **not** delete them. Follow "If a student became an administrator" in the same guide. It keeps their chats. Then change the roster password, look through the settings and users of the chat page and the System Log in `/admin`, and decide whether the chats and email addresses must be treated as seen.
 10. **Give students passwords of their own.** Until now, everyone on an imported roster had the same first password. **New Passwords** on the Students page of `/admin` makes one for each student, shown once, with slips to print. The shared password then stops working.
 11. Backups made before this version hold readable chats. They expire after 30 days. Delete copies that others can read.
-12. Compare **Admin Panel > Users** in the chat page with the students in `/admin`. A student who was deleted earlier can still have an account and chats there. Delete only accounts that you are sure belonged to a deleted student: that also deletes their chats.
+12. Compare **Admin Panel > Users** in the chat page with the students in `/admin`. Chats under an account that isn't connected to a student are not cleaned up, and a student who was deleted earlier can still have one. Delete only accounts that you are sure belonged to a deleted student: that also deletes their chats.
 13. Children under 13 who were added before this version may have no saved consent record and can't chat. Record consent for them again.
 
 What you will notice:
