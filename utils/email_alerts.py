@@ -245,35 +245,64 @@ class EmailTemplate:
         return subject, body
 
     @staticmethod
-    def safety_contact(child_name: str, timestamp: str) -> tuple:
+    def safety_contact(
+        child_name: str,
+        timestamp: str,
+        *,
+        suicide_risk: bool = False,
+        parent_alerted: bool = False,
+    ) -> tuple:
         """For the adult named at setup, when a report is held back from the parent.
 
-        Says what kind of help the child needs and never repeats their words.
+        Says what kind of help the child needs and what the parent knows, and never
+        repeats the child's words.
         """
         safe_child = html.escape(str(child_name))
         safe_time = html.escape(str(timestamp))
         subject = f"Please read: {child_name} may need your help"
+        if suicide_risk:
+            what = f"""<strong>On {safe_time} (UTC), {safe_child} wrote something that may
+        mean they are thinking about suicide.</strong> They may also have written about
+        somebody in the family or at home. A computer flagged this and it can be wrong."""
+            told = f"""The parent account gets an alert that {safe_child} may be thinking
+        about suicide. It does not show what {safe_child} wrote, and it does not say that
+        you were told."""
+            first = f"""<li>You can call or text 988, the Suicide &amp; Crisis Lifeline, any
+            time, for advice on how to help {safe_child}.</li>
+            <li>If you learn that somebody at home is hurting {safe_child}, call the
+            Childhelp National Child Abuse Hotline at 1-800-422-4453."""
+        else:
+            what = f"""<strong>On {safe_time} (UTC), {safe_child} wrote something that may
+        mean somebody in the family or at home is hurting them or not taking care of
+        them.</strong> They may not have said who it is. A computer flagged this and it
+        can be wrong."""
+            told = (
+                f"""The parent account got an alert before this was clear, so a parent may
+        know that {safe_child} wrote something."""
+                if parent_alerted
+                else f"""We have not told a parent, because that could put {safe_child} at
+        risk."""
+            )
+            first = """<li>Call the Childhelp National Child Abuse Hotline at 1-800-422-4453,
+            any time, for advice and for the number to report to in your state."""
         body = f"""
 <html>
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
         <p>Hello,</p>
 
-        <p>You were named as the adult to contact if {safe_child} may be unsafe at
-        home. {safe_child} uses the snflwr.ai tutor.</p>
+        <p>You were named as the adult to contact if {safe_child} may be unsafe.
+        {safe_child} uses the snflwr.ai tutor.</p>
 
-        <p><strong>On {safe_time} (UTC), {safe_child} wrote something that may mean
-        somebody in the family or at home is hurting them or not taking care of
-        them.</strong> They may not have said who it is. A computer flagged this and it
-        can be wrong. No parent has been told, because that could put {safe_child} at
-        risk.</p>
+        <p>{what}</p>
+
+        <p>{told}</p>
 
         <p><strong>What to do:</strong></p>
         <ul>
             <li>If you think {safe_child} is in danger now, call 911.</li>
-            <li>Call the Childhelp National Child Abuse Hotline at 1-800-422-4453, any
-            time, for advice and for the number to report to in your state. If your
-            job makes you a mandated reporter, follow your state's rules.</li>
+            {first} If your job makes you a mandated reporter, follow your state's
+            rules.</li>
             <li>Don't tell the parents about this message, and don't ask them about
             it.</li>
             <li>If you can see {safe_child} alone, stay calm and let them talk. Tell
@@ -511,15 +540,25 @@ class EmailAlertSystem:
             f"Safety alert queued for {_mask_email(parent_email)} (incident #{incident_id})"
         )
 
-    def send_safety_contact_alert(self, contact_email: str, child_name: str) -> bool:
-        """Tell the outside adult that a child reported harm by a caregiver.
+    def send_safety_contact_alert(
+        self,
+        contact_email: str,
+        child_name: str,
+        *,
+        suicide_risk: bool = False,
+        parent_alerted: bool = False,
+    ) -> bool:
+        """Tell the outside adult that a report was held back from the parent.
 
         Returns False when email is off, so the caller knows nobody was told.
         """
         if not self.config.ENABLE_EMAIL_ALERTS:
             return False
         subject, body = EmailTemplate.safety_contact(
-            child_name, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+            child_name,
+            datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
+            suicide_risk=suicide_risk,
+            parent_alerted=parent_alerted,
         )
         self.email_queue.put(
             {

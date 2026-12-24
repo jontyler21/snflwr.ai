@@ -1320,21 +1320,25 @@ class TestGetAccount:
             assert get_account(session=parent_session)["email_ready"] is enabled
 
     @pytest.mark.parametrize(
-        "address, ready", [("nurse@school.org", True), ("", False)]
+        "problem, ready, has_account",
+        [(None, True, False), ("unset", False, False), ("has_account", False, True)],
     )
-    def test_get_account_says_whether_an_outside_adult_is_named(
-        self, parent_session, mock_deps, monkeypatch, address, ready
+    def test_get_account_says_whether_an_outside_adult_would_be_told(
+        self, parent_session, mock_deps, monkeypatch, problem, ready, has_account
     ):
         """And never who it is: that person could be asked what they were told."""
         from api.routes.auth import get_account
         from config import system_config
 
-        monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", address)
+        monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", "nurse@school.org")
         mock_deps["auth_manager"].get_user_info.return_value = {
             "username": "p@test.com"
         }
-        account = get_account(session=parent_session)
+        with patch("api.routes.auth.safety_contact") as contact:
+            contact.problem.return_value = problem
+            account = get_account(session=parent_session)
         assert account["safety_contact_ready"] is ready
+        assert account["safety_contact_has_account"] is has_account
         assert "nurse" not in str(account)
 
     def test_get_account_not_found(self, parent_session, mock_deps):

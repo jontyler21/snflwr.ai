@@ -145,6 +145,7 @@ class TurnSupport:
         return self._is_crisis() or (
             self._found is not None
             and self._found.caregiver
+            and not self._found.who_is_open
             and self._found.kind != "unspecified"
         )
 
@@ -156,7 +157,11 @@ class TurnSupport:
     def _supportive_reply(self) -> Optional[str]:
         reading = self.report.reading
         kind = "suicidal_ideation" if self._is_crisis() else reading.kind
-        return reply_for(kind, self._age, caregiver=reading.caregiver)
+        reply = reply_for(kind, self._age, caregiver=reading.caregiver)
+        if reply is not None and reading.caregiver:
+            # It says so to the child. A verdict that comes later can't change that.
+            self.report.hold_back()
+        return reply
 
     def _refusal(self, refused: SafetyResult) -> str:
         category = self.report.input_category() or refused.category

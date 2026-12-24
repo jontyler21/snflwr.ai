@@ -116,7 +116,7 @@ export async function render(container) {
   });
 
   if (emailAlertsOff(account)) container.appendChild(emailAlertsNotice());
-  if (safetyContactMissing(account)) container.appendChild(safetyContactNotice());
+  if (safetyContactMissing(account)) container.appendChild(safetyContactNotice(account));
 
   if (profilesError) {
     container.appendChild(

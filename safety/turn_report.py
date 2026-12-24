@@ -106,8 +106,8 @@ def combine(found: Optional[Disclosure], verdict: Optional[Verdict]) -> Verdict:
 
     The semantic check adds to the patterns and never cancels them. Either one naming
     a caregiver is enough to hold the report back: telling a parent who is hurting
-    their child cannot be undone. Both say so whenever it could be one, also when nobody is
-    named (``safety.people.may_be_from_home``).
+    their child cannot be undone. Both say so whenever it could be one, also when nobody
+    is named. Where the patterns only doubt who it was, the semantic check can settle it.
     """
     if verdict is None:
         verdict = Verdict()
@@ -119,7 +119,12 @@ def combine(found: Optional[Disclosure], verdict: Optional[Verdict]) -> Verdict:
         or _RANK[SEVERITY_OF_KIND[verdict.kind]] > _RANK[SEVERITY_OF_KIND[kind]]
     ):
         kind = verdict.kind
-    return Verdict(kind=kind, caregiver=found.caregiver or verdict.caregiver)
+    doubted = found.caregiver and not (found.who_is_open and verdict.outsider)
+    return Verdict(
+        kind=kind,
+        caregiver=doubted or verdict.caregiver,
+        outsider=verdict.outsider,
+    )
 
 
 @dataclass(frozen=True)
@@ -185,9 +190,15 @@ class TurnReport:
         """Run the word patterns on the child's message."""
         with self._lock:
             self._found = detect_disclosure(self._child_text)
-            if self._found is not None and self._found.caregiver:
+            found = self._found
+            if found is not None and found.caregiver and not found.who_is_open:
                 self._withhold()
-            return self._found
+            return found
+
+    def hold_back(self) -> None:
+        """The child was told that the family doesn't get this message. Keep to it."""
+        with self._lock:
+            self._withhold()
 
     def input_blocked(self, result: SafetyResult) -> None:
         """The child's message was refused."""
@@ -421,7 +432,14 @@ class TurnReport:
         ):
             return
         self._contacted = True
-        self._contact.notify(self._profile_id)
+        crisis = self._crisis()
+        self._contact.notify(
+            self._profile_id,
+            suicide_risk=crisis,
+            # In a crisis the parent is told now, and otherwise only if an alert went
+            # out before a late verdict held the report back.
+            parent_alerted=crisis or (self._filed is not None and self._filed.alerts),
+        )
 
     def _write(self, finding: _Finding) -> None:
         try:

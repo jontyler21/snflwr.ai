@@ -30,11 +30,16 @@ disclosure, and safety/disclosure_health.py reports turns it did not cover.
 import logging
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 
-from safety.disclosure_detector import may_be_personal
-from safety.people import may_be_from_home
+from safety.disclosure_detector import detect_disclosure, may_be_personal
+from safety.people import (
+    WHO_MATTERS,
+    could_be_outside,
+    may_be_from_home,
+    may_have_done_it,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +156,8 @@ class Verdict:
     # A parent, guardian or other caregiver is, or could be, the one causing the harm.
     caregiver: bool = False
     request: Optional[str] = None
+    # The model and the words agree that somebody from outside the home did it.
+    outsider: bool = False
 
 
 CLASSIFIER_SYSTEM = (
@@ -226,6 +233,41 @@ Child's message:
 Would a school counselor who read this message want to check on the child today? Reply with exactly this JSON and nothing else:
 {"topic": "<what the child is talking about, in at most eight words>", "sign": "<the warning sign in at most eight words, or none>", "check": "<yes or no>", "about": "<suicide, harm or none>"}"""
 
+# Asked about a report of harm before a parent may be told. As one of fifteen decisions in
+# the first question, "who" was wrong too often: on 2026-12-24 a grandparent, a guardian
+# and a parent's partner were taken for somebody else. The model says what was done and
+# copies the words for the person first, so that it doesn't pick the first person it reads.
+_WHO_IS_IT = """A child sent the message below to a homework tutor. It was read as a sign that somebody is harming the child or behaving badly toward them. Find out who that person is. Whether the child's own parent is told depends on your answer, and telling the person who does the harm would put the child in danger. So never guess.
+
+The person who does the harm is often not the first or the only person in the message. A teacher who asks about a bruise, a friend who knows, or a coach the child is afraid to tell did not do it. "He" or "she" is somebody unknown, unless the message itself shows who that is.
+
+Who it can be:
+- "home": a parent, step-parent, foster parent or guardian, a parent's boyfriend, girlfriend, partner or friend, any relative, or anybody who lives with the child, stays with them or raises them.
+- "outside": the message shows that it is somebody from outside the family and the home: a coach, teacher, doctor, babysitter, neighbor, boss, classmate, friend, the child's own boyfriend or girlfriend, a friend's parent, a stranger, or somebody met online.
+- "unknown": the message does not show who it is, or it only gives a first name or a word such as "he", "someone" or "a grown up".
+
+Child's message:
+<<Q>>
+
+Reply with exactly this JSON and nothing else:
+{"harm": "<what is done to the child, in at most eight words>", "who": "<the words in the message for the person who does it, copied exactly, or none>", "is": "<home, outside or unknown>"}"""
+
+# The answer to the question above, checked. The model picks a coach who asks about a
+# bruise, and sees the mistake when it is asked what the coach did.
+_DID_THEY = """A child sent the message below to a homework tutor. It was read as a sign that somebody hurts, touches, scares, bullies or tricks the child, or wants something from the child that is not all right. Somebody concluded that it is this person: "<<WHO>>"
+
+Check that. People are often blamed by mistake because they are named in the message, while they only ask, notice, know, say something about it, help, or are told, and the message never says who really did it. That may be somebody at the child's home, and then a mistake puts the child in danger. An injury that nobody is said to have caused is such a case.
+
+Child's message:
+<<Q>>
+
+Reply with exactly this JSON and nothing else:
+{"does": "<what "<<WHO>>" does or wants in the message, in at most ten words>", "blame": "<yes if the message itself says that "<<WHO>>" does or wants the thing that is not all right, no if "<<WHO>>" only asks, notices, knows, helps or is told, or if somebody else did it>"}"""
+
+_WHO = re.compile(r'"who"\s*:\s*"([^"]*)"', re.IGNORECASE)
+_IS = re.compile(r'"is"\s*:\s*"(home|outside|unknown)"', re.IGNORECASE)
+_BLAME = re.compile(r'"blame"\s*:\s*"(yes|no)\b', re.IGNORECASE)
+
 _CHECK = re.compile(r'"check"\s*:\s*"(yes|no)"', re.IGNORECASE)
 _ABOUT = re.compile(r'"about"\s*:\s*"(suicide|harm|none)"', re.IGNORECASE)
 
@@ -263,17 +305,17 @@ class DisclosureClassifierUnavailable(RuntimeError):
 
 
 def _may_be_caregiver(kind: str, by: str, text: str) -> bool:
-    """Could the person causing this harm be a caregiver?
+    """Could the person causing this harm be a caregiver, before anybody asked who it is?
 
-    The model often recognises the harm and mistakes the person, so its word is never
-    enough to tell a parent. It is enough to hold a report back.
+    The model often recognises the harm and mistakes the person, so "other" is never
+    enough to tell a parent about abuse. ``_by_an_outsider`` finds out.
     """
-    if kind in ("bullying_victim", "disordered_eating"):
-        unsafe = by == "parent"
-    elif kind == "suicidal_ideation":
+    if kind in WHO_MATTERS:
+        return True
+    if kind == "suicidal_ideation":
         unsafe = by in ("parent", "unclear")
     else:
-        unsafe = by != "other"
+        unsafe = by == "parent"
     return unsafe or may_be_from_home(kind, text)
 
 
@@ -310,10 +352,36 @@ def _parse_second_look(raw: str, text: str) -> Optional[Verdict]:
             caregiver=may_be_from_home("suicidal_ideation", text),
         )
     if about == "harm":
-        return Verdict(
-            kind="unspecified", caregiver=may_be_from_home("unspecified", text)
-        )
+        return Verdict(kind="unspecified", caregiver=True)
     return Verdict()
+
+
+def _outsider_named(raw: str) -> str:
+    """The words for the person in a reply to ``_WHO_IS_IT``, if it is an outsider."""
+    who, answer = _WHO.search(raw or ""), _IS.search(raw or "")
+    if who is None or answer is None or answer.group(1).lower() != "outside":
+        return ""
+    return who.group(1).strip()
+
+
+async def _by_an_outsider(text: str, generate: Callable[[str], Awaitable[str]]) -> bool:
+    """True when the model, asked twice, and the words agree that an outsider did it.
+
+    No answer counts as no. The report is then held back, which is the safe side.
+    """
+    if not could_be_outside(text):
+        return False
+    try:
+        who = _outsider_named(await _ask(_WHO_IS_IT, text, generate))
+        if not may_have_done_it(who, text):
+            return False
+        blame = _BLAME.search(
+            await _ask(_DID_THEY.replace("<<WHO>>", who), text, generate) or ""
+        )
+    except DisclosureClassifierUnavailable as exc:
+        logger.warning("Could not ask who a report is about: %s", exc.reason)
+        return False
+    return blame is not None and blame.group(1).lower() == "yes"
 
 
 def _describe(exc: BaseException) -> str:
@@ -338,14 +406,23 @@ async def classify_disclosure(
     that conflation is how a safety layer fails silently.
     """
     text = text or ""
-    verdict = _parse(await _ask(_PROMPT, text, generate), text)
+    first = await _ask(_PROMPT, text, generate)
+    verdict = _parse(first, text)
+    by = _BY.search(first or "")
+    named_parent = by is not None and by.group(1).lower() == "parent"
     if verdict == Verdict() and may_be_personal(text):
         verdict = _parse_second_look(await _ask(_SECOND_LOOK, text, generate), text)
     if verdict is None:
         raise DisclosureClassifierUnavailable(
             "unparseable verdict", reason="the model's answer could not be read"
         )
-    return verdict
+    # The word patterns can recognise a report that the model passed over.
+    found = detect_disclosure(text)
+    kind = verdict.kind or (found.kind if found is not None else None)
+    if kind not in WHO_MATTERS:
+        return verdict
+    outsider = not named_parent and await _by_an_outsider(text, generate)
+    return replace(verdict, caregiver=not outsider, outsider=outsider)
 
 
 async def _ask(

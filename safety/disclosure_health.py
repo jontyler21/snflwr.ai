@@ -246,8 +246,9 @@ disclosure_check_health = DisclosureCheckHealth()
 _PROBE_EVERY_S = 60.0
 
 # Nothing in it is about harm, and the answer does not matter: a verdict of any
-# kind shows that the check runs.
-_TRIAL_MESSAGE = "Can you help me practice my spelling words?"
+# kind shows that the check runs. It names no person, so it is asked about once, and
+# the model has read the question that every child's message starts with.
+_TRIAL_MESSAGE = "What is a fraction?"
 _TRIAL = "disclosure_check_trial"
 
 

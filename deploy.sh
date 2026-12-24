@@ -82,6 +82,18 @@ contact_warning() {
     echo "  Name someone:  $(_bold './deploy.sh --setup-safety-contact')"
 }
 
+# A parent can sign up with the address that was named, or change theirs to it.
+contact_has_account() {
+    local rc=0
+    docker exec snflwr-api python scripts/check_safety_contact.py >/dev/null 2>&1 || rc=$?
+    [[ $rc -eq 4 ]]
+}
+contact_account_warning() {
+    echo "  $(_bold "$(_yellow 'THE ADULT YOU NAMED HAS AN ACCOUNT HERE')")"
+    echo "  Nobody who can sign in here is told about harm at home, so no adult is told."
+    echo "  Name someone else:  $(_bold './deploy.sh --setup-safety-contact')"
+}
+
 # --- Port availability check -------------------------------------------------
 # check_port PORT LABEL
 #   Exits with a clear error if PORT is already bound on the host AND the
@@ -239,6 +251,9 @@ if [[ "$ACTION" == "status" ]]; then
     elif ! grep -Eq '^SAFETY_CONTACT_EMAIL=["'"'"']?[^"'"'"'[:space:]]' "$ENV_FILE" 2>/dev/null; then
         echo ""
         contact_warning
+    elif contact_has_account; then
+        echo ""
+        contact_account_warning
     fi
     exit 0
 fi
@@ -570,8 +585,8 @@ SMTP_ENABLED=false
 # An adult outside the family and the home, such as a school counselor. If a child says
 # that someone in the family or at home is hurting them, or does not say who it was,
 # this person gets an email and the parent account is told nothing. Left empty, no adult
-# is told. Mail sent from a parent's own mailbox can show up in its Sent folder, so use
-# a separate one.
+# is told. They must not have an account here: nobody who can sign in is told. Mail sent
+# from a parent's own mailbox can show up in its Sent folder, so use a separate one.
 # SAFETY_CONTACT_EMAIL=
 EOF
     info "Created $ENV_FILE"
@@ -1303,6 +1318,9 @@ if [[ "${SMTP_ENABLED:-false}" != "true" ]]; then
     echo ""
 elif [[ -z "${SAFETY_CONTACT_EMAIL:-}" ]]; then
     contact_warning
+    echo ""
+elif contact_has_account; then
+    contact_account_warning
     echo ""
 fi
 if [[ "$KEYS_ADDED" == "true" ]]; then

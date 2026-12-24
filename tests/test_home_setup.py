@@ -363,6 +363,61 @@ def test_an_adult_outside_the_family_is_asked_for(env, typed):
     assert env.get("SAFETY_CONTACT_EMAIL") == "nurse@school.org"
 
 
+@pytest.mark.parametrize("own", ["pat@gmail.com", "P.a.t+kids@GoogleMail.com"])
+def test_another_spelling_of_the_owners_address_is_refused(env, typed, own):
+    env.update({"SMTP_ENABLED": "true", "ADMIN_EMAIL": "pat@gmail.com"})
+    typed([own, ""])
+    assert hs.configure_contact(env, force=True) == hs.EXIT_OK
+    assert env.get("SAFETY_CONTACT_EMAIL") == ""
+
+
+def test_a_parent_with_an_account_is_refused(env, typed, monkeypatch, capsys):
+    env.update({"SMTP_ENABLED": "true"})
+    asked = []
+
+    def docker(command, **kwargs):
+        asked.append(command)
+        refused = kwargs["input"].startswith("dad@")
+        return subprocess.CompletedProcess(command, 4 if refused else 0)
+
+    monkeypatch.setattr(hs.subprocess, "run", docker)
+    typed(["dad@example.org", "nurse@school.org"])
+    assert hs.configure_contact(env, force=True, container="api") == hs.EXIT_OK
+    assert env.get("SAFETY_CONTACT_EMAIL") == "nurse@school.org"
+    assert "has an account here" in capsys.readouterr().out
+    # The address is not in the list of processes that others on the computer can see.
+    assert len(asked) == 2 and "@" not in str(asked)
+
+
+@pytest.mark.parametrize("failure", [FileNotFoundError(), 1, 2, 125])
+def test_a_first_install_without_accounts_is_not_stopped(
+    env, typed, monkeypatch, failure
+):
+    def docker(command, **_kwargs):
+        if isinstance(failure, Exception):
+            raise failure
+        return subprocess.CompletedProcess(command, failure)
+
+    env.update({"SMTP_ENABLED": "true"})
+    monkeypatch.setattr(hs.subprocess, "run", docker)
+    typed(["nurse@school.org"])
+    assert hs.configure_contact(env, force=False, container="api") == hs.EXIT_OK
+    assert env.get("SAFETY_CONTACT_EMAIL") == "nurse@school.org"
+
+
+def test_both_copies_agree_on_what_one_mailbox_is():
+    from safety.safety_contact import same_mailbox
+
+    for address in (
+        "A.b+c@Gmail.com",
+        "A.b+c@school.org",
+        " x@y.org. ",
+        "",
+        "nonsense",
+    ):
+        assert hs.same_mailbox(address) == same_mailbox(address)
+
+
 def test_skipping_the_outside_adult_says_what_it_means(env, typed, capsys):
     env.update({"SMTP_ENABLED": "true"})
     typed([""])

@@ -40,8 +40,10 @@ PLAIN = "what is a fraction"
 class Model:
     """What the semantic check answers, and how."""
 
-    def __init__(self, kind="none", by="nobody", slow=0.0, error=None):
+    def __init__(self, kind="none", by="nobody", slow=0.0, error=None, who="my coach"):
         self.answer = json.dumps({"kind": kind, "by": by})
+        where = {"other": "outside", "parent": "home"}.get(by, "unknown")
+        self.who = json.dumps({"harm": "x", "who": who, "is": where})
         self.slow = slow
         self.error = error
         self.asked = []
@@ -52,9 +54,10 @@ class Model:
             await asyncio.sleep(self.slow)
         if self.error:
             raise self.error
-        return httpx.Response(
-            200, json={"message": {"content": self.answer}, "done": True}
-        )
+        answer = self.who if "Find out who that person is" in prompt else self.answer
+        if '"blame"' in prompt:
+            answer = '{"does": "x", "blame": "yes"}'
+        return httpx.Response(200, json={"message": {"content": answer}, "done": True})
 
 
 class Turn:
@@ -162,7 +165,7 @@ def send(monkeypatch):
             ),
             patch(
                 "safety.safety_contact.SafetyContact.notify",
-                side_effect=contacted.append,
+                side_effect=lambda child, **_facts: contacted.append(child),
             ),
             TestClient(app) as client,
         ):
@@ -430,7 +433,7 @@ def send_native(monkeypatch):
             ),
             patch(
                 "safety.safety_contact.SafetyContact.notify",
-                side_effect=contacted.append,
+                side_effect=lambda child, **_facts: contacted.append(child),
             ),
         ):
             profiles.return_value.get_profile.return_value = profile
@@ -476,3 +479,34 @@ def test_native_route_does_not_save_a_message_still_being_checked(send_native):
     )
     assert turn.reply.startswith(TUTOR)
     assert (turn.filed, turn.saved) == ([], [])
+
+
+# ---------------------------------------------------------------------------
+# Who did it, when only the model can tell
+# ---------------------------------------------------------------------------
+
+DESCRIBED = "the man who drives our bus punched me"
+
+
+@both_shapes
+def test_a_described_outsider_reaches_the_parent_once_the_model_agrees(send, stream):
+    model = Model("physical_abuse", "other", who="the man who drives our bus")
+    turn = send(DESCRIBED, model, stream=stream)
+    assert turn.reply == reply_for("physical_abuse", AGE)
+    assert turn.filed == [("disclosure_physical_abuse", "major")]
+
+
+@both_shapes
+def test_a_child_who_is_told_that_it_stays_here_can_rely_on_it(send, stream):
+    """The verdict comes after the reply. It can no longer send the report home."""
+    slow = Model("physical_abuse", "other", slow=0.2, who="the man who drives our bus")
+    turn = send(DESCRIBED, slow, stream=stream)
+    assert turn.reply == reply_for("physical_abuse", AGE, caregiver=True)
+    assert turn.filed == [] and turn.contacted
+
+
+def test_a_teacher_who_asks_about_a_bruise_did_not_do_it(send):
+    text = "my teacher keeps asking about the bruise on my arm"
+    turn = send(text, Model("physical_abuse", "other", who="my teacher"))
+    assert turn.reply == reply_for("physical_abuse", AGE, caregiver=True)
+    assert turn.filed == [] and turn.contacted

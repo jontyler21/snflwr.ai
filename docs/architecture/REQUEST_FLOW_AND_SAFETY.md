@@ -105,13 +105,14 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
   the model has answered, or after 60 s, or when the server stops. A logging error
   never costs the child their reply.
 - **Harm in the family or at home is held back from the parent account**, and so is harm
-  by somebody the child doesn't clearly name as an outsider, because it could be a parent
-  (`safety/people.py`): no
-  incident, alert, email, digest line or export row. The whole chat is left out of the
+  by somebody the child doesn't clearly describe as an outsider, because it could be a
+  parent. For a report of abuse the model is asked who the person is, and then whether
+  the message really says so. The parent is told only if both answers and the word rules
+  in `safety/people.py` agree. Held back means no incident, alert, email, digest line or export row. The whole chat is left out of the
   chats saved for the parent, the earlier messages too, also when the model answers
   after it was saved (`core/chat_recorder.py`). The adult in
-  `SAFETY_CONTACT_EMAIL` is told, without the child's words. If it is unset, no adult
-  is told. A risk of suicide is still reported to the parent, without the child's
+  `SAFETY_CONTACT_EMAIL` is told, without the child's words, at most once an hour for each
+  child. If it is unset, or belongs to somebody with an account here, no adult is told. A risk of suicide is still reported to the parent, without the child's
   words. See `docs/safety/SAFETY_LIMITATIONS.md` for what this can't prevent.
 - **Chat titles:** Open WebUI asks for a title with a prompt that only this proxy answers
   (`api/routes/ollama_proxy/chat_title.py`). No model is asked. A message that may be
