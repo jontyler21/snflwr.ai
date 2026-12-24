@@ -267,12 +267,42 @@ class TestConnectWithSqlcipher:
             # Should have set encryption key
             mock_conn.execute.assert_any_call(f"PRAGMA key = '{LONG_KEY}'")
 
-    def test_connect_invalid_key_characters(self, tmp_db):
-        """Key with SQL injection characters should be rejected."""
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "Zk3--" + "a" * 38,  # one in 100 keys from secrets.token_urlsafe(32)
+            "a" * 32 + "'; DROP TABLE t; --",
+            "a" * 32 + "/* ; */",
+        ],
+    )
+    def test_any_printable_key_opens_its_own_database_and_no_other_does(
+        self, tmp_db, key
+    ):
+        """The key is a quoted string, so only its quotes need escaping."""
+        pytest.importorskip("sqlcipher3")
+        from storage.encrypted_db_adapter import EncryptedSQLiteAdapter
+
+        def opened(with_key):
+            return EncryptedSQLiteAdapter(
+                tmp_db, encryption_key=with_key, require_encryption=True
+            )
+
+        first = opened(key)
+        first.connect().execute("CREATE TABLE t (word TEXT)")
+        first.connect().execute("INSERT INTO t VALUES ('kept')")
+        first.connect().commit()
+        first.close()
+
+        again = opened(key)
+        assert again.connect().execute("SELECT word FROM t").fetchone()[0] == "kept"
+        again.close()
+        with pytest.raises(ValueError, match="Unable to decrypt"):
+            opened(key[:-1] + "!").connect()
+
+    def test_connect_refuses_a_key_with_a_nul(self, tmp_db):
+        """SQLite stops reading at a NUL, so the key would be cut short there."""
         with patch("storage.encrypted_db_adapter.SQLCIPHER_AVAILABLE", True):
             mock_sqlcipher = MagicMock()
-            mock_conn = MagicMock()
-            mock_sqlcipher.connect.return_value = mock_conn
             with patch(
                 "storage.encrypted_db_adapter.sqlcipher", mock_sqlcipher, create=True
             ):
@@ -280,10 +310,9 @@ class TestConnectWithSqlcipher:
 
                 adapter = EncryptedSQLiteAdapter(
                     tmp_db,
-                    encryption_key=LONG_KEY + ";DROP TABLE",
+                    encryption_key=LONG_KEY + "\x00",
                     require_encryption=False,
                 )
-                adapter.is_encrypted = True
                 with pytest.raises(ValueError, match="invalid characters"):
                     adapter.connect()
 

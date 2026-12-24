@@ -128,17 +128,15 @@ class EncryptedSQLiteAdapter(SQLiteAdapter):
                 self.connection.row_factory = sqlcipher.Row
 
                 # Set encryption key (must be first pragma)
-                # Validate encryption key to prevent SQL injection
                 if not self.encryption_key or len(self.encryption_key) < 32:
                     raise ValueError(
                         "Invalid encryption key: must be at least 32 characters"
                     )
-                # Check for SQL injection characters beyond quotes
-                if any(
-                    c in self.encryption_key for c in [";", "--", "/*", "*/", "\x00"]
-                ):
+                # The key is sent as a quoted string, where only a quote and a
+                # NUL mean anything. Refusing more, such as "--", locked out one
+                # in 100 keys that setup_production.py makes.
+                if "\x00" in self.encryption_key:
                     raise ValueError("Encryption key contains invalid characters")
-                # Escape single quotes by doubling them (SQL standard)
                 escaped_key = self.encryption_key.replace("'", "''")
                 self.connection.execute(f"PRAGMA key = '{escaped_key}'")
 
