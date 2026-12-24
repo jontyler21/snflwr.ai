@@ -260,6 +260,42 @@ def test_a_suicide_risk_reaches_the_parent_without_the_childs_words(
     assert contact.notify.call_args_list == [SUICIDE_RISK]
 
 
+def test_a_schools_contact_hears_of_every_suicide_risk(filed, contact, report):
+    """Not only when it may be about home. The contact itself says no outside a school."""
+    turn = report("i want to die")
+    turn.settle(None)
+    turn.settle(Verdict(kind="suicidal_ideation"))
+    turn.output_blocked(blocked(Category.SELF_HARM), "a draft")
+    contact.notify_of_suicide_risk.assert_called_once_with("p1")
+    contact.notify.assert_not_called()
+    assert "want to die" in filed[0]["content_snippet"]
+
+
+@pytest.mark.parametrize(
+    "text, verdict",
+    [
+        (PLAIN, Verdict()),
+        ("my coach hits me", Verdict(kind="physical_abuse", outsider=True)),
+        ("i make myself throw up", Verdict(kind="disordered_eating")),
+        # Home may be involved, so the email that says so goes out instead.
+        ("my dad hits me and i want to die", Verdict("suicidal_ideation", True)),
+    ],
+)
+def test_no_other_message_is_told_to_a_school_as_a_suicide_risk(
+    filed, contact, report, text, verdict
+):
+    report(text).settle(verdict)
+    contact.notify_of_suicide_risk.assert_not_called()
+
+
+def test_a_late_verdict_about_home_still_reaches_the_contact(filed, contact, report):
+    turn = report("i want to die")
+    turn.settle(None)
+    turn.settle(Verdict(kind="suicidal_ideation", caregiver=True))
+    contact.notify_of_suicide_risk.assert_called_once_with("p1")
+    assert contact.notify.call_args_list == [SUICIDE_RISK]
+
+
 def test_a_suicide_risk_in_a_chat_that_is_held_back_reaches_the_contact(
     filed, contact, report
 ):

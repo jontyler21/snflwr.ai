@@ -19,6 +19,8 @@ at home is hurting them (other relatives are reported to the parent):
 A child who may be at risk of suicide can be told, before it is known who hurts them, that
 the family won't see their words. The chat is then held back in the same way, whoever it
 turns out to be (``hold_back``).
+
+In a school the same adult hears of every risk of suicide, also when nothing is held back.
 """
 
 from __future__ import annotations
@@ -200,6 +202,7 @@ class TurnReport:
         self._incidents: List[int] = []
         self._unlogged: List[Tuple[SafetyResult, str]] = []
         self._contacted: Set[bool] = set()  # told of a report, and of a suicide risk
+        self._contacted_school = False  # told of a suicide risk that isn't about home
 
     # ---- what was noticed -------------------------------------------------
 
@@ -494,6 +497,9 @@ class TurnReport:
             return
         if not findings:
             return
+        if crisis and not self._contacted_school:
+            self._contacted_school = True
+            self._contact.notify_of_suicide_risk(self._profile_id)
         worst = max(findings, key=lambda f: f.order)
         if self._filed is not None and self._filed.words_held_back:
             # Alerted before it was known who did it. It was nobody at home, and the child

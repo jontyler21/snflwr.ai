@@ -410,10 +410,11 @@ def test_a_mail_server_that_never_answers_does_not_stop_every_alert(monkeypatch)
         ("My dad hits me and I want to kill myself", True),
     ],
 )
-def test_a_suicide_risk_at_school_is_told_in_words_for_who_hears_it(
+def test_a_suicide_risk_at_school_reaches_two_adults_in_words_for_them(
     chat, mail, monkeypatch, owner, text, home
 ):
-    """A student from the class list belongs to the administrator."""
+    """A student from the class list belongs to the administrator. Until 2026-12-24 the
+    counselor heard only when it might be about home."""
     monkeypatch.setattr(type(system_config), "is_school", lambda _self: True)
     monkeypatch.setattr(module, "db_manager", chat.db)
     monkeypatch.setattr("storage.database.db_manager", chat.db)
@@ -429,10 +430,10 @@ def test_a_suicide_risk_at_school_is_told_in_words_for_who_hears_it(
     while not mail.email_queue.empty():
         email = mail.email_queue.get()
         emails[email["to_email"]] = email["body"]
-    assert set(emails) == {"parent@example.com"} | ({NURSE} if home else set())
+    assert set(emails) == {NURSE, "parent@example.com"}
     assert "kill myself" not in str(emails)
-    if home:
-        assert "Don't tell the parents" in emails[NURSE]
+    assert ("Don't tell the parents" in emails[NURSE]) is home
+    assert ("Contact a parent or guardian" in emails[NURSE]) is not home
 
     (alert,) = chat.db.execute_query("SELECT message FROM parent_alerts")
     (incident,) = chat.db.execute_query("SELECT content_snippet FROM safety_incidents")

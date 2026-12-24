@@ -353,6 +353,72 @@ class EmailTemplate:
         return subject, body
 
     @staticmethod
+    def school_suicide_risk(
+        child_name: str,
+        timestamp: str,
+        *,
+        child_details: str = "",
+        staff_account: bool = False,
+    ) -> tuple:
+        """For a school's safety contact, when a student may be at risk of suicide and
+        nothing suggests that somebody at home is hurting them.
+
+        The steps follow the Model School District Policy on Suicide Prevention (AFSP,
+        ASCA, NASP and The Trevor Project, read 2026-12-24). An earlier message may have
+        been about home, so every one of these emails says when not to call home.
+        """
+        safe_child = html.escape(str(child_name))
+        safe_time = html.escape(str(timestamp))
+        subject = f"Please read: {child_name} may need your help"
+        told = (
+            "The school administrator's account gets an alert too. We have not told a "
+            "parent."
+            if staff_account
+            else "The parent account gets an alert too."
+        )
+        body = f"""
+<html>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+    <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+        <p>Hello,</p>
+
+        <p>You were named as the adult to contact if a student may be unsafe.
+        {safe_child} uses the snflwr.ai tutor. {html.escape(child_details)}</p>
+
+        <p><strong>On {safe_time} (UTC), {safe_child} wrote something that may mean they
+        are hurting themselves or thinking about suicide.</strong> A computer flagged this
+        and it can be wrong.</p>
+
+        <p>{told}</p>
+
+        <p><strong>What to do:</strong></p>
+        <ul>
+            <li>If you think {safe_child} is in danger now, call 911.</li>
+            <li>If {safe_child} is at school, see them today, and make sure that an adult
+            stays with them until then. Ask them directly whether they are thinking about
+            suicide. Asking does not put the idea in their head.</li>
+            <li>If {safe_child} is not at school and you can't reach them or an adult who
+            is with them, call 911 and ask for somebody to check on them.</li>
+            <li>Contact a parent or guardian, unless you have a reason to think that home
+            is not safe for {safe_child}, such as an earlier email from us. In that case
+            call the Childhelp National Child Abuse Hotline at 1-800-422-4453 first. If
+            your job makes you a mandated reporter, follow your state's rules.</li>
+            <li>Follow your school's suicide prevention plan. You can call or text 988,
+            the Suicide &amp; Crisis Lifeline, any time, for advice on how to help
+            {safe_child}.</li>
+        </ul>
+
+        <p style="font-size: 12px; color: #666;">
+            This is an automated message from snflwr.ai. To protect {safe_child}, it
+            does not repeat what they wrote.
+        </p>
+    </div>
+</body>
+</html>
+        """
+        return subject, body
+
+    @staticmethod
     def daily_digest(parent_name: str, summary_data: Dict) -> tuple:
         """Daily activity digest template"""
         safe_parent = html.escape(str(parent_name))
@@ -587,25 +653,36 @@ class EmailAlertSystem:
         *,
         suicide_risk: bool = False,
         parent_alerted: bool = False,
+        may_be_home: bool = True,
         child_details: str = "",
         staff_account: bool = False,
         on_failure: Optional[Callable[[], None]] = None,
     ) -> bool:
-        """Tell the outside adult that a report was held back from the parent.
+        """Tell the outside adult that a report was held back from the parent, or, with
+        ``may_be_home=False``, that a student may be at risk of suicide.
 
         Returns False when email is off, so the caller knows nobody was told.
         ``on_failure`` is called later, when the email could not be sent.
         """
         if not self.config.ENABLE_EMAIL_ALERTS:
             return False
-        subject, body = EmailTemplate.safety_contact(
-            child_name,
-            datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
-            suicide_risk=suicide_risk,
-            parent_alerted=parent_alerted,
-            child_details=child_details,
-            staff_account=staff_account,
-        )
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+        if may_be_home:
+            subject, body = EmailTemplate.safety_contact(
+                child_name,
+                now,
+                suicide_risk=suicide_risk,
+                parent_alerted=parent_alerted,
+                child_details=child_details,
+                staff_account=staff_account,
+            )
+        else:
+            subject, body = EmailTemplate.school_suicide_risk(
+                child_name,
+                now,
+                child_details=child_details,
+                staff_account=staff_account,
+            )
         self.email_queue.put(
             {
                 "to_email": contact_email,
@@ -613,7 +690,7 @@ class EmailAlertSystem:
                 "body": body,
                 "is_html": True,
                 "priority": "high",
-                # Written for one reason only, and at home the parent reads the log.
+                # At home it is written for one reason only, and the parent reads the log.
                 "unlogged": True,
                 "on_failure": on_failure,
             }
