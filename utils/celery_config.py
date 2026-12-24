@@ -19,6 +19,7 @@ from typing import Dict, Optional
 import redis
 from celery import Celery, signals
 from celery.exceptions import MaxRetriesExceededError
+from celery.schedules import crontab
 from kombu import Exchange, Queue
 from kombu.exceptions import OperationalError as BrokerOperationalError
 
@@ -170,7 +171,10 @@ celery_app.conf.update(
         },
         "backup-database": {
             "task": "tasks.background_tasks.backup_database",
-            "schedule": timedelta(days=1),  # Daily — actually run the backups
+            # A fixed time, not timedelta(days=1): beat counts an interval from
+            # its own start, and its schedule file does not survive a redeploy, so
+            # a stack redeployed more often than daily would never be backed up.
+            "schedule": crontab(hour=3, minute=0),  # Daily, 03:00 UTC
             "options": {"queue": "maintenance"},
         },
     },

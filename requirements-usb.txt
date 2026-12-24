@@ -34,7 +34,7 @@ python-multipart==0.0.37      # Form data parsing (CVE fixes through 0.0.32)
 # neither package.
 
 # Redis (needed for rate limiter imports even when disabled)
-redis==5.3.1                  # Redis client
+redis==6.4.0                  # Redis client
 
 # AI/ML Integration
 ollama==0.6.5                 # Ollama Python client

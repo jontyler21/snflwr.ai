@@ -511,16 +511,10 @@ Open browser to: `https://your-domain.com`
 
 ### Container Maintenance
 
-**Backups:**
-
-```bash
-# Backup database
-docker exec snflwr-db pg_dump -U snflwr snflwr_db > backup_$(date +%Y%m%d).sql
-
-# Backup volumes
-docker run --rm -v snflwr_postgres-data:/data -v $(pwd):/backup \
-  alpine tar czf /backup/postgres-backup.tar.gz -C /data .
-```
+**Backups:** both databases are backed up daily by `celery-worker`. Two steps are
+yours: set up the off-host copy, and save the encryption key, without which a
+restored backup cannot be read. Both are in
+[DR_RUNBOOK.md](../guides/DR_RUNBOOK.md), with the restore steps.
 
 **Updates:**
 

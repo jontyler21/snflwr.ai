@@ -194,6 +194,8 @@ services:
       # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
       - LOG_PATH=/app/logs
       - SERVICE_NAME=snflwr-api
+      # A reply from the tutor can take most of a minute; let it finish on a restart.
+      - API_SHUTDOWN_TIMEOUT_SECONDS=60
       # Optional error reports to a Sentry server you choose. Off by default.
       - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
       - SENTRY_DSN=${SENTRY_DSN:-}
@@ -259,9 +261,9 @@ services:
       ollama:
         condition: service_started
     restart: unless-stopped
-    # Up to 20 seconds for requests in progress (API_SHUTDOWN_TIMEOUT_SECONDS) and
-    # 8 for cleanup. Docker's default of 10 would cut off children's answers.
-    stop_grace_period: 40s
+    # API_SHUTDOWN_TIMEOUT_SECONDS, then up to 8 seconds of cleanup. Docker's
+    # default of 10 would cut off children's answers.
+    stop_grace_period: 75s
     networks:
       - snflwr-net
       # snflwr-api bridges to Ollama's isolated net so it can proxy, while OWUI
@@ -415,6 +417,21 @@ services:
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
       - ADMIN_EMAIL=${ADMIN_EMAIL}
+      # Backups run here, on celery-beat's daily schedule. BACKUP_PATH is fixed to
+      # the mounted volume below: any other path is lost with the container.
+      - BACKUP_PATH=/app/data/backups
+      - BACKUP_ENABLED=${BACKUP_ENABLED:-true}
+      - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-30}
+      - BACKUP_HEARTBEAT_URL=${BACKUP_HEARTBEAT_URL:-}
+      # Open WebUI's database holds the student accounts and chat history, and it
+      # is separate from snflwr_db, so it needs its own dump.
+      - OWUI_PG_BACKUP_ENABLED=${OWUI_PG_BACKUP_ENABLED:-true}
+      - OWUI_DB_PASSWORD=${OWUI_DB_PASSWORD}
+      # Off-host copy. The remote is defined in enterprise/rclone/rclone.conf.
+      - OFFHOST_BACKUP_ENABLED=${OFFHOST_BACKUP_ENABLED:-false}
+      - OFFHOST_RETENTION_DAYS=${OFFHOST_RETENTION_DAYS:-}
+      - RCLONE_REMOTE=${RCLONE_REMOTE:-}
+      - RCLONE_CONFIG=/etc/rclone/rclone.conf
     depends_on:
       redis:
         condition: service_healthy
@@ -423,9 +440,13 @@ services:
     restart: unless-stopped
     # A stopping worker finishes the jobs it has started. The limit for one job is
     # 5 minutes (task_time_limit); a job killed earlier only runs again an hour later.
+    # Only the backup may take longer. Cutting it off leaves no file that looks like a
+    # finished backup, so it is not worth holding up every restart for.
     stop_grace_period: 5m30s
     volumes:
       - snflwr-logs:/app/logs
+      - snflwr-backups:/app/data/backups
+      - ../../enterprise/rclone:/etc/rclone:ro
     networks:
       - snflwr-net
       - snflwr-ollama-net
@@ -506,6 +527,8 @@ volumes:
   snflwr-vault-data:
     driver: local
   snflwr-logs:
+    driver: local
+  snflwr-backups:
     driver: local
 
 networks:

@@ -26,9 +26,21 @@ Wired by the `scripts/backup_database.py backup` CLI. The script:
 - Writes to `$BACKUP_PATH` (defaults to `$APP_DATA_DIR/backups`).
 - Names files `snflwr_<engine>_<UTC-timestamp>.{db,sql}[.gz]` so they sort chronologically.
 - Compresses by default (`COMPRESS_BACKUPS=true`); writes a `.json` sidecar with size, type, timestamp.
-- Retains for `BACKUP_RETENTION_DAYS` (default 30) and prunes older files.
+- Retains for `BACKUP_RETENTION_DAYS` (default 30) and prunes older files, but only after a new database backup succeeded.
+- Reads each PostgreSQL dump back in full before it counts as a backup. A failed or unreadable dump leaves no `snflwr_*` file behind.
+- Reports any failure the same way: exit code 1 (a failed Celery task in Compose), an email to `ADMIN_EMAIL` when SMTP is on, and a ping to `<BACKUP_HEARTBEAT_URL>/fail`.
 
 **SQLite backups copy the encrypted file as-is.** The encryption key is *not* in the backup. Restoring a SQLite backup on a host that does not have the same `DB_ENCRYPTION_KEY` (or operator passphrase + `encryption.meta.json`) will produce a file the app cannot open. See `ENCRYPTION_KEY_RECOVERY.md` before you find this out at 3am.
+
+**PostgreSQL backups do not contain the encryption key either.** Names, birthdates, emails, chats and incident text are encrypted inside the database with the key in `$APP_DATA_DIR/.encryption_key`. A dump restored without that file has every row, but those columns cannot be read, by anyone. Copy the file once, after the first start, and keep it away from the backups:
+
+```bash
+docker cp snflwr-api:/app/data/.encryption_key ./snflwr-encryption-key
+```
+
+Store it like a master password: whoever holds this file and a backup can read everything. If `MASTER_KEY_PASSPHRASE` was set when the file was created, the file is useless without that passphrase, so store both, separately. Copy it again if the key is ever replaced.
+
+**Use PostgreSQL client tools of the server's major version (16).** The API image has them. On bare metal, install `postgresql-client-16`: older clients refuse to dump, and dumps from 17 or later make a restore into 16 report `unrecognized configuration parameter "transaction_timeout"`.
 
 ### Schedule it
 
@@ -63,6 +75,19 @@ WantedBy=timers.target
 ```
 
 `systemctl enable --now snflwr-backup.timer`
+
+**School — Docker Compose (nothing to add)**
+
+`celery-worker` in `docker/compose/docker-compose.yml` runs the backup every day at 03:00 UTC, on `celery-beat`'s schedule. It dumps both databases, `snflwr_db` and `openwebui` (student accounts and chat history), into the `snflwr-backups` volume. That volume is on the same machine as the database, so set up the off-host copy below too. Open WebUI's uploaded files and search index (the `open-webui-data` volume) are not included.
+
+```bash
+# Run one now, check the newest one, and list them
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml exec -u snflwr celery-worker python scripts/backup_database.py backup
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml exec -u snflwr celery-worker python scripts/backup_database.py verify
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml exec -u snflwr celery-worker python scripts/backup_database.py list
+```
+
+The default gives an RPO of one day, not the 15 minutes in the table above. For less, run the first command from cron as often as you need.
 
 **Enterprise — bare-metal (cron)**
 
@@ -107,6 +132,8 @@ rclone config            # creates ~/.config/rclone/rclone.conf
 # 3. The scheduled `backup_database.py backup` run now copies off-host
 #    automatically and prunes remote backups older than the retention window.
 ```
+
+With Docker Compose, put the finished `rclone.conf` in `enterprise/rclone/` (see the README there) and set the same variables in `.env.production`.
 
 `RCLONE_REMOTE` must be of the form `remote:path` (validated before rclone is invoked). Remote retention is enforced with `rclone delete <remote> --min-age <N>d` after each successful upload; a prune failure is logged but does not fail the backup (mirroring local cleanup).
 
@@ -160,12 +187,34 @@ If the restore succeeds but the app cannot read the DB on startup, the most like
 
 ## Restore — PostgreSQL
 
+With Docker Compose, everything runs from the shipped image. `DC` keeps the commands short:
+
 ```bash
-docker compose -f docker/compose/docker-compose.enterprise.yml stop snflwr-api
-python scripts/backup_database.py restore --file $BACKUP_PATH/snflwr_postgres_<TIMESTAMP>.sql.gz
-docker compose -f docker/compose/docker-compose.enterprise.yml up -d snflwr-api
-curl -fsS http://localhost:39150/health
+DC="docker compose --env-file .env.production -f docker/compose/docker-compose.yml"
+
+# 1. Stop everything that writes to the databases. Leave postgres running.
+$DC stop snflwr-api open-webui celery-worker celery-beat
+$DC up -d --wait postgres
+
+# 2. Only on a new server: bring the backups back from off-host. Pull both files.
+$DC run --rm --no-deps celery-worker python scripts/backup_database.py pull --file snflwr_postgres_<TIMESTAMP>.sql.gz
+$DC run --rm --no-deps celery-worker python scripts/backup_database.py pull --file snflwr_owui_postgres_<TIMESTAMP>.sql.gz
+
+# 3. Restore both databases. The file name decides which database is restored.
+$DC run --rm --no-deps celery-worker python scripts/backup_database.py restore --file /app/data/backups/snflwr_postgres_<TIMESTAMP>.sql.gz
+$DC run --rm --no-deps celery-worker python scripts/backup_database.py restore --file /app/data/backups/snflwr_owui_postgres_<TIMESTAMP>.sql.gz
+
+# 4. Only on a new server: put the saved encryption key back BEFORE the API starts.
+#    An API that starts without it creates a new key, which opens none of the data.
+$DC up --no-start --no-deps snflwr-api
+docker cp ./snflwr-encryption-key snflwr-api:/app/data/.encryption_key
+
+# 5. Start again.
+$DC up -d
+$DC exec snflwr-api python -c "import urllib.request as u; print(u.urlopen('http://localhost:8000/health').status)"
 ```
+
+A restore that exits with code 1 did not complete; the reason is in the last lines of its output. On bare metal, run the same `restore --file` commands with the PostgreSQL 16 client tools installed.
 
 `pg_restore --clean --if-exists` drops tables before recreating them. There is no `.pre-restore` safety copy on the Postgres side — take a `pg_dump` of the current state *before* running restore if you are not 100% sure of the source backup.
 
@@ -190,7 +239,9 @@ It does **not** prove:
 
 - Encryption key recovery works (separate document, separate concern).
 - An off-host backup destination is reachable (depends on your rclone / rsync config).
-- Postgres restore works (needs a live container; runs nightly, not on every PR).
+- Postgres restore works (see below).
 - The full app can serve user traffic against the restored DB (the test imports the schema; it does not run the FastAPI lifespan).
+
+`scripts/ci/backup_restore_drill.sh <api-image>` proves the PostgreSQL side, and runs every Monday in `.github/workflows/dr-drill.yml`. The shipped image backs up both databases, the server and its data are destroyed, the same image restores into an empty PostgreSQL 16, and every row, sequence and definition is compared. It also checks that a failed backup and a truncated dump are reported. Run it yourself after changing the image, the backup script or the PostgreSQL version.
 
 Schedule a quarterly *live* drill where you restore last week's backup into a staging environment, point a TestClient at it, and run the smoke suite. The engineering test catches regressions; the live drill catches everything the test can't simulate (disk-full conditions, off-host copy lag, key-vault outages, the cron timer never having fired).
