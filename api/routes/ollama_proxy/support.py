@@ -3,7 +3,8 @@
 A disclosure gets a fixed, reviewed reply (safety/disclosure_response.py) in place of
 the tutor's. The word patterns decide at once. The semantic check runs beside the
 tutor, and the first words of a reply wait for it only when the message may be about
-the child's own life, so ordinary schoolwork is never slowed down.
+the child's own life, so ordinary schoolwork is never slowed down. Nor does the child wait
+until the check knows who did it: only what the parent can see waits for that.
 
 What adults are told is decided in safety/turn_report.py.
 """
@@ -88,6 +89,8 @@ class TurnSupport:
         self._refused: Optional[SafetyResult] = None
         self._found: Optional[Disclosure] = None
         self._deadline: Optional[float] = None
+        # What the child waits for, and what everything a parent may see waits for.
+        self.first_look: Optional["asyncio.Future[Optional[Verdict]]"] = None
         self.verdict: Optional["asyncio.Future[Optional[Verdict]]"] = None
         self.report = TurnReport(
             profile_id,
@@ -113,6 +116,7 @@ class TurnSupport:
         if not result.is_safe:
             self._refused = result
             self.report.input_blocked(result)
+        self.first_look = queue.new_verdict_future()
         self.verdict = queue.new_verdict_future()
         queue.submit(
             _Job(
@@ -121,6 +125,9 @@ class TurnSupport:
                 generate=generate,
                 verdict=self.verdict,
                 on_verdict=self.report.settle,
+                first_look=self.first_look,
+                on_harm=self.report.hear,
+                may_settle=self.report.may_settle,
                 held_back=lambda: self.report.withheld,
             )
         )
@@ -159,8 +166,8 @@ class TurnSupport:
 
     async def _wait(self, seconds: float) -> None:
         # Not wait_for, which would cancel a future the queue still has to set.
-        if self.verdict is not None and not self.verdict.done():
-            await asyncio.wait({self.verdict}, timeout=max(0.0, seconds))
+        if self.first_look is not None and not self.first_look.done():
+            await asyncio.wait({self.first_look}, timeout=max(0.0, seconds))
 
     def _is_crisis(self) -> bool:
         if self._found is not None and self._found.kind == "suicidal_ideation":
@@ -188,8 +195,11 @@ class TurnSupport:
     def _supportive_reply(self) -> Optional[str]:
         reading = self.report.reading
         kind = "suicidal_ideation" if self._is_crisis() else reading.kind
-        reply = reply_for(kind, self._age, caregiver=reading.caregiver)
-        if reply is not None and reading.caregiver:
+        who_is_open = self.report.who_is_open
+        reply = reply_for(
+            kind, self._age, caregiver=reading.caregiver, who_is_open=who_is_open
+        )
+        if reply is not None and reading.caregiver and not who_is_open:
             # It says so to the child. A verdict that comes later can't change that.
             self.report.hold_back()
         return reply

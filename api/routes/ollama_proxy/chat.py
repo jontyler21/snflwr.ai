@@ -367,7 +367,9 @@ def _extract_forward_headers(request: Request) -> Dict[str, str]:
 
 def _emit_turn_trace(ctx: _StudentTurn) -> None:
     """Finalize timing, log stage latencies, and emit metadata-only trace."""
-    if ctx.withhold_from_parent:
+    if ctx.withhold_from_parent or (
+        ctx.support is not None and ctx.support.report.undecided
+    ):
         # On a home server the parent can read the traces.
         ctx.tracer.data.pop("safety", None)
         ctx.tracer.data.pop("escalation", None)

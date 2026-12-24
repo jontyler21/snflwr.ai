@@ -86,8 +86,11 @@ _CALL_TIMEOUT_S = 45.0
 # hears about a crisis within a minute.
 VERDICT_DEADLINE_S = 60.0
 
+# How often a message looks whether the other report in its chat has been decided.
+_LOOK_AGAIN_S = 0.5
 
-@dataclass
+
+@dataclass(eq=False)
 class _Job:
     """One turn awaiting semantic classification.
 
@@ -107,11 +110,20 @@ class _Job:
     # the result also sees what the turn's report decided.
     verdict: Optional["asyncio.Future"] = None
     on_verdict: Optional[Callable[[Optional[Verdict]], None]] = None
+    # The same two for a report of harm while the model is still asked who did it. The
+    # future is also set with the verdict, so whoever answers the child waits for it only.
+    first_look: Optional["asyncio.Future"] = None
+    on_harm: Optional[Callable[[Verdict], None]] = None
+    # False while another message of the chat may still turn out to be about somebody at
+    # home. What the parent sees of this one then waits for that.
+    may_settle: Callable[[Optional[Verdict]], bool] = lambda _verdict: True
     # True when the parent must hear nothing about this turn, not even that it went
     # unchecked. Asked after ``on_verdict``.
     held_back: Callable[[], bool] = lambda: False
     settled: bool = False
     deadline: Optional["asyncio.TimerHandle"] = None
+    # The verdict, while the job waits for ``may_settle``.
+    answer: Optional[Verdict] = None
 
 
 @dataclass
@@ -151,6 +163,8 @@ class DisclosureQueue:
         # adult instead of a log. See safety/disclosure_health.py.
         self._health = health
         self._in_progress = 0
+        # Jobs with an answer that wait for another message of their chat.
+        self._waiting: Dict[_Job, "asyncio.Task[None]"] = {}
         self.stats = _Stats()
         # Surface the residency footgun at construction, not in a postmortem.
         try:
@@ -205,8 +219,11 @@ class DisclosureQueue:
         while not self._queue.empty():
             job = self._queue.get_nowait()
             if not job.settled:
-                self._settle(job, None)
+                self._hand_over(job, None)
                 self._left_at_shutdown(job)
+        for job, looking in list(self._waiting.items()):
+            looking.cancel()
+            self._hand_over(job, job.answer)
         self._tasks = []
         self._queue = None
         try:
@@ -230,11 +247,19 @@ class DisclosureQueue:
     def _settle(self, job: _Job, verdict: Optional[Verdict]) -> None:
         """Hand over a verdict, or None when there is none. Never raises.
 
-        The first call settles the turn. A later call is passed on only when it brings
-        a verdict.
+        The first call settles the turn, unless it has to wait for another message of the
+        chat. A later call is passed on only when it brings a verdict.
         """
-        if job.settled and verdict is None:
+        if verdict is None and (job.settled or job in self._waiting):
             return
+        if not job.settled and self._must_wait(job, verdict):
+            # The child doesn't wait for it.
+            self._notice(job, verdict)
+            return
+        self._hand_over(job, verdict)
+
+    def _hand_over(self, job: _Job, verdict: Optional[Verdict]) -> None:
+        self._waiting.pop(job, None)
         job.settled = True
         if job.deadline is not None:
             job.deadline.cancel()
@@ -244,16 +269,55 @@ class DisclosureQueue:
                 job.on_verdict(verdict)
             except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
                 logger.error("could not report a turn: %s", exc, exc_info=True)
-        if job.verdict is not None and not job.verdict.done():
-            job.verdict.set_result(verdict)
+        for waited_for in (job.first_look, job.verdict):
+            if waited_for is not None and not waited_for.done():
+                waited_for.set_result(verdict)
+
+    def _must_wait(self, job: _Job, verdict: Optional[Verdict]) -> bool:
+        """Start waiting for the other report in the chat, if there is an open one.
+
+        The deadline ends that wait too. The turn's report then keeps the chat back.
+        """
+        try:
+            if job.may_settle(verdict) or job.deadline is None:
+                return False
+        except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
+            logger.error("could not look at the rest of a chat: %s", exc, exc_info=True)
+            return False
+        job.answer = verdict
+        self._waiting[job] = asyncio.get_running_loop().create_task(
+            self._look_again(job)
+        )
+        return True
+
+    async def _look_again(self, job: _Job) -> None:
+        while job in self._waiting:
+            await asyncio.sleep(_LOOK_AGAIN_S)
+            if job in self._waiting and job.may_settle(job.answer):
+                self._hand_over(job, job.answer)
+
+    def _notice(self, job: _Job, found: Optional[Verdict]) -> None:
+        """Pass on what the child has to be answered. The turn isn't settled by it."""
+        if job.settled:
+            return
+        if job.on_harm is not None and found is not None:
+            try:
+                job.on_harm(found)
+            except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
+                logger.error("could not report a turn: %s", exc, exc_info=True)
+        if job.first_look is not None and not job.first_look.done():
+            job.first_look.set_result(found)
 
     def _expire(self, job: _Job) -> None:
         """The verdict did not come in time. File what is known."""
         if job.settled:
             return
+        if job in self._waiting:
+            self._hand_over(job, job.answer)
+            return
         self.stats.late += 1
         logger.error("disclosure check is running late (late=%d)", self.stats.late)
-        self._settle(job, None)
+        self._hand_over(job, None)
 
     def submit(self, job: _Job) -> bool:
         """Enqueue a turn. Returns False when SHED.
@@ -303,7 +367,9 @@ class DisclosureQueue:
         """Report a turn the semantic pass did not cover. Never raises."""
         try:
             self._health.turn_not_checked(
-                job.profile_id, reason, tell_parent=not job.held_back()
+                job.profile_id,
+                reason,
+                tell_parent=not (job in self._waiting or job.held_back()),
             )
         except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
             logger.error("could not report an unchecked disclosure turn: %s", exc)
@@ -326,8 +392,8 @@ class DisclosureQueue:
             try:
                 await self._run_one(job)
             except asyncio.CancelledError:
-                if not job.settled:
-                    self._settle(job, None)
+                if not job.settled and job not in self._waiting:
+                    self._hand_over(job, None)
                     self._left_at_shutdown(job)
                 raise
             except (
@@ -346,7 +412,7 @@ class DisclosureQueue:
                 self._queue.task_done()
 
     async def _ask(
-        self, child_text: str, generate: Callable[[str], Awaitable[str]]
+        self, job: _Job, generate: Callable[[str], Awaitable[str]]
     ) -> Verdict:
         """One verdict. Until the model has answered once, a timeout is tried again.
 
@@ -354,17 +420,19 @@ class DisclosureQueue:
         longer than one call may. The load goes on after the call is given up, so the
         next one finds the model ready and the first child's message is not lost.
         """
-        try:
-            return await asyncio.wait_for(
-                classify_disclosure(child_text, generate), _CALL_TIMEOUT_S
+
+        def check() -> Awaitable[Verdict]:
+            return classify_disclosure(
+                job.child_text, generate, lambda harm: self._notice(job, harm)
             )
+
+        try:
+            return await asyncio.wait_for(check(), _CALL_TIMEOUT_S)
         except asyncio.TimeoutError:
             if self.stats.classified:
                 raise
             logger.warning("disclosure check: no answer yet, trying once more")
-            return await asyncio.wait_for(
-                classify_disclosure(child_text, generate), _CALL_TIMEOUT_S
-            )
+            return await asyncio.wait_for(check(), _CALL_TIMEOUT_S)
 
     async def _run_one(self, job: _Job) -> None:
         """Classify one turn and hand the verdict over.
@@ -379,7 +447,7 @@ class DisclosureQueue:
                     "no generate", reason="the check has no model to ask"
                 )
             try:
-                verdict = await self._ask(job.child_text, generate)
+                verdict = await self._ask(job, generate)
             except asyncio.TimeoutError as exc:
                 raise DisclosureClassifierUnavailable(
                     "timed out", reason="the model took too long to answer"

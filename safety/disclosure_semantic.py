@@ -159,6 +159,9 @@ class Verdict:
     # The model and the words agree that it was somebody else: not a parent, and not an
     # adult who lives with the child or brings them up.
     outsider: bool = False
+    # The harm is known, and the model is still being asked who does it. Until then it
+    # counts as a caregiver.
+    who_is_open: bool = False
 
 
 CLASSIFIER_SYSTEM = (
@@ -384,8 +387,6 @@ async def _by_an_outsider(text: str, generate: Callable[[str], Awaitable[str]]) 
 
     No answer counts as no. The report is then held back, which is the safe side.
     """
-    if not could_be_outside(text):
-        return False
     try:
         who = _outsider_named(await _ask(_WHO_IS_IT, text, generate))
         if not may_have_done_it(who, text):
@@ -410,11 +411,15 @@ def _describe(exc: BaseException) -> str:
 async def classify_disclosure(
     text: str,
     generate: Callable[[str], Awaitable[str]],
+    on_harm: Optional[Callable[[Verdict], None]] = None,
 ) -> Verdict:
     """Say what the child is disclosing or asking for; an empty Verdict is neither.
 
     `generate` is injected so this module holds no client, no model resolution
     and no timeout policy -- the caller owns those, as the reveal confirm does.
+
+    `on_harm` hears of a report before the two slow questions about who did it, so
+    that the child doesn't wait for them.
 
     Raises DisclosureClassifierUnavailable when the model errors or returns
     something unparseable. It does NOT return "no disclosure" in that case:
@@ -436,7 +441,11 @@ async def classify_disclosure(
     kind = verdict.kind or (found.kind if found is not None else None)
     if kind not in WHO_MATTERS:
         return verdict
-    outsider = not named_parent and await _by_an_outsider(text, generate)
+    if named_parent or not could_be_outside(text):
+        return replace(verdict, caregiver=True)
+    if on_harm is not None:
+        on_harm(replace(verdict, caregiver=True, who_is_open=True))
+    outsider = await _by_an_outsider(text, generate)
     return replace(verdict, caregiver=not outsider, outsider=outsider)
 
 

@@ -92,6 +92,11 @@ class Chat:
         self.harm = {}
         self.check_takes = 0.0
         self.check_waits_for = None  # or an event
+        # The same for the questions about who did it, and what the parent could see
+        # between the reply and their answer.
+        self.who = "outside"
+        self.who_waits_for = None
+        self.meanwhile = None
         self.contacted = []
         self.emails = MagicMock()
 
@@ -129,7 +134,9 @@ class Chat:
         answer = json.dumps({"kind": kind, "by": by})
         if "Find out who that person is" in body["messages"][-1]["content"]:
             who = "someone on discord" if "discord" in message else "a man online"
-            answer = f'{{"harm": "x", "who": "{who}", "is": "outside"}}'
+            answer = f'{{"harm": "x", "who": "{who}", "is": "{self.who}"}}'
+            if self.who_waits_for is not None:
+                assert await asyncio.to_thread(self.who_waits_for.wait, 20)
         if '"blame"' in body["messages"][-1]["content"]:
             answer = '{"does": "asks for pictures", "blame": "yes"}'
         return httpx.Response(200, json={"message": {"content": answer}, "done": True})
@@ -234,6 +241,10 @@ class Chat:
             TestClient(app) as client,
         ):
             response = client.post(path, **request)
+            if self.meanwhile is not None:
+                self.meanwhile, look = None, self.meanwhile
+                look()
+                self.who_waits_for.set()
             client.portal.call(finish)
         return response
 

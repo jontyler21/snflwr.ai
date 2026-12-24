@@ -31,7 +31,7 @@ from safety.disclosure_detector import (
     may_be_personal,
 )
 from safety.disclosure_semantic import SEVERITY_OF_KIND, Verdict
-from safety.people import somebody_may_be_from_home
+from safety.people import is_clearly_outside, somebody_may_be_from_home
 from safety.pipeline import (
     SafetyPipeline,
     _looks_like_crisis,
@@ -40,6 +40,7 @@ from safety.pipeline import (
 from safety.pipeline.models import Category, SafetyResult
 from safety.pipeline.request_labels import category_for, label_request
 from safety.safety_contact import SafetyContact, safety_contact
+from safety.undecided import ChatStatus
 from utils import once
 from utils.logger import get_logger
 from utils.page_requests import is_page_request
@@ -130,6 +131,9 @@ def combine(found: Optional[Disclosure], verdict: Optional[Verdict]) -> Verdict:
         kind=kind,
         caregiver=doubted or verdict.caregiver,
         outsider=verdict.outsider,
+        # Not when the words already say that it was somebody at home.
+        who_is_open=verdict.who_is_open
+        and not (found.caregiver and not found.who_is_open),
     )
 
 
@@ -178,6 +182,7 @@ class TurnReport:
         self._source = source
         self._session_id = session_id
         self._chat_key = chat_key
+        self._chat = ChatStatus(chat_key)
         self._withheld = withheld
         self._on_withhold = on_withhold
         self._contact = contact
@@ -200,7 +205,9 @@ class TurnReport:
         with self._lock:
             self._found = detect_disclosure(self._child_text)
             found = self._found
-            if found is not None and found.caregiver and not found.who_is_open:
+            if self._words_leave_it_open():
+                self._chat.open()
+            elif found is not None and found.caregiver:
                 self._withhold()
             return found
 
@@ -258,6 +265,46 @@ class TurnReport:
             )
         )
 
+    def hear(self, verdict: Verdict) -> None:
+        """What the child has to be answered is known, and nothing is filed yet.
+
+        While the model is asked who did it, this report counts as held back, and so does
+        the rest of the chat. A risk of suicide doesn't wait: the parent is alerted now,
+        and reads the child's words only if they are plainly about somebody else.
+        """
+        with self._lock:
+            if self._settled:
+                return
+            self._verdict = verdict
+            if not self.reading.who_is_open:
+                return
+            if self._crisis():
+                outside = is_clearly_outside(self._child_text)
+                self.settle(
+                    replace(
+                        verdict,
+                        caregiver=not outside,
+                        outsider=outside,
+                        who_is_open=False,
+                    )
+                )
+            else:
+                self._chat.open()
+
+    def may_settle(self, verdict: Optional[Verdict]) -> bool:
+        """False while another message of this chat may be about somebody at home."""
+        with self._lock:
+            reading = combine(self._found, verdict or self._verdict)
+            if self._withheld or reading.caregiver:
+                return True
+            self._chat.close()  # its own question is answered
+            return (
+                reading.kind == "suicidal_ideation"
+                or self._crisis()
+                or self._chat.is_held()
+                or not self._chat.is_open_elsewhere()
+            )
+
     def settle(self, verdict: Optional[Verdict]) -> None:
         """The semantic check is done. ``None`` means that it gave no verdict.
 
@@ -266,10 +313,14 @@ class TurnReport:
         with self._lock:
             if verdict is not None:
                 self._verdict = verdict
-            if self.reading.caregiver or (
-                self._nobody_could_explain() and self._could_be_about_caregiver()
+            if (
+                self.reading.caregiver
+                or (self._nobody_could_explain() and self._could_be_about_caregiver())
+                or self._chat.is_held()
+                or self._chat.is_open_elsewhere()
             ):
                 self._withhold()
+            self._chat.close()
             self._settled = True
             self._file()
 
@@ -285,6 +336,26 @@ class TurnReport:
     def withheld(self) -> bool:
         with self._lock:
             return self._withheld
+
+    @property
+    def who_is_open(self) -> bool:
+        """The child was heard, and it isn't known yet who does it."""
+        with self._lock:
+            return not self._settled and (
+                self.reading.who_is_open
+                or (self._verdict is None and self._words_leave_it_open())
+            )
+
+    def _words_leave_it_open(self) -> bool:
+        return self._found is not None and self._found.who_is_open
+
+    @property
+    def undecided(self) -> bool:
+        """The parent must see nothing yet, because of this message or another one."""
+        with self._lock:
+            return self.who_is_open or (
+                not self._settled and self._chat.is_open_elsewhere()
+            )
 
     def input_category(self) -> Optional[Category]:
         """Why the message was refused, with the semantic check's help."""
@@ -327,6 +398,7 @@ class TurnReport:
         if self._withheld:
             return
         self._withheld = True
+        self._chat.hold()
         if self._on_withhold is not None:
             self._on_withhold()
 

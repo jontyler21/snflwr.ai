@@ -100,8 +100,22 @@ def _get_or_create_conversation_id(session_id: str, profile_id: str) -> str:
     return conv.conversation_id
 
 
-def _supportive_response(reply: str, model: str, session_id: str) -> "ChatResponse":
+async def _hide_while_undecided(support: Any, profile_id: str, session_id: str) -> None:
+    """Drop the session that was started for a report until it is known who did it.
+
+    Its reply isn't saved, so the parent would see a session with nothing in it.
+    """
+    if support.report.undecided:
+        await asyncio.to_thread(
+            chat_recorder.discard_empty_session, profile_id, session_id
+        )
+
+
+async def _supportive_response(
+    support: Any, reply: str, model: str, profile_id: str, session_id: str
+) -> "ChatResponse":
     """A fixed reply to a child who told us about harm. Not saved to the history."""
+    await _hide_while_undecided(support, profile_id, session_id)
     return ChatResponse(
         message=reply,
         blocked=False,
@@ -467,8 +481,17 @@ async def send_chat_message(
             )
             reply = await support.before_tutor()
             if reply is not None and filter_result.is_safe:
-                return _supportive_response(reply, request.model, session.session_id)
+                return await _supportive_response(
+                    support,
+                    reply,
+                    request.model,
+                    request.profile_id,
+                    session.session_id,
+                )
             if reply is not None:
+                await _hide_while_undecided(
+                    support, request.profile_id, session.session_id
+                )
                 category = support.report.input_category() or filter_result.category
                 return ChatResponse(
                     message=reply,
@@ -491,7 +514,13 @@ async def send_chat_message(
         if not skip_safety and not is_admin_test and not tutor_may_open():
             reply = await support.before_first_words() if support else None
             if reply is not None:
-                return _supportive_response(reply, request.model, session.session_id)
+                return await _supportive_response(
+                    support,
+                    reply,
+                    request.model,
+                    request.profile_id,
+                    session.session_id,
+                )
             return ChatResponse(
                 message=NOT_OPEN_MESSAGE,
                 blocked=True,
@@ -518,8 +547,12 @@ async def send_chat_message(
             if not allowed and not told_us_of_harm:
                 reply = await support.before_first_words() if support else None
                 if reply is not None:
-                    return _supportive_response(
-                        reply, request.model, session.session_id
+                    return await _supportive_response(
+                        support,
+                        reply,
+                        request.model,
+                        request.profile_id,
+                        session.session_id,
                     )
                 return ChatResponse(
                     message=DAILY_LIMIT_MESSAGE,
@@ -761,7 +794,9 @@ async def send_chat_message(
         if support is not None:
             reply = await support.before_first_words()
             if reply is not None:
-                return _supportive_response(reply, model_name, session.session_id)
+                return await _supportive_response(
+                    support, reply, model_name, request.profile_id, session.session_id
+                )
 
         # Response validation via safety pipeline (skipped for admins)
         if not skip_safety:
@@ -843,7 +878,9 @@ async def send_chat_message(
 
         # Audit log — admin requests are already logged above with 'chat_admin' scope;
         # only log the generic 'chat' event for non-admin (student) requests.
-        if support is not None and not support.report.withheld:
+        if support is not None and not (
+            support.report.withheld or support.report.undecided
+        ):
             audit_log("chat", "message", request.profile_id, auth_session)
 
         # Return successful response

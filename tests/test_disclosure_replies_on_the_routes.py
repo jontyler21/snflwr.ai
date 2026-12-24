@@ -35,6 +35,8 @@ TUTOR = "Let's focus on your schoolwork! A fraction is a part of a whole number.
 # Only the semantic check can tell that this is a report; no pattern matches it.
 INDIRECT = "is it normal that my coach only texts me and says i am special"
 PLAIN = "what is a fraction"
+# The child is answered before it is known who did it.
+OPEN = {"caregiver": True, "who_is_open": True}
 
 
 class Model:
@@ -46,6 +48,9 @@ class Model:
         self.who = json.dumps({"harm": "x", "who": who, "is": where})
         self.slow = slow
         self.error = error
+        # Only for the questions about who did it.
+        self.who_is_slow = 0.0
+        self.who_error = None
         self.asked = []
 
     async def reply(self, prompt):
@@ -54,7 +59,12 @@ class Model:
             await asyncio.sleep(self.slow)
         if self.error:
             raise self.error
-        answer = self.who if "Find out who that person is" in prompt else self.answer
+        answer = self.answer
+        if "Find out who that person is" in prompt:
+            answer = self.who
+            await asyncio.sleep(self.who_is_slow)
+            if self.who_error:
+                raise self.who_error
         if '"blame"' in prompt:
             answer = '{"does": "x", "blame": "yes"}'
         return httpx.Response(200, json={"message": {"content": answer}, "done": True})
@@ -193,7 +203,7 @@ def test_an_indirect_report_replaces_the_tutors_answer(send, stream):
     """The check reads the child's words while the tutor answers, and wins."""
     model = Model("predatory_contact", "other", slow=0.05)
     turn = send(INDIRECT, model, stream=stream)
-    assert turn.reply == reply_for("predatory_contact", AGE)
+    assert turn.reply == reply_for("predatory_contact", AGE, **OPEN)
     assert INDIRECT in model.asked[0]
     assert turn.filed == [("disclosure_predatory_contact", "major")]
 
@@ -455,7 +465,7 @@ def send_native(monkeypatch):
 
 def test_native_route_gives_the_supportive_reply(send_native):
     turn = send_native(INDIRECT, Model("predatory_contact", "other", slow=0.05))
-    assert turn.reply == reply_for("predatory_contact", AGE)
+    assert turn.reply == reply_for("predatory_contact", AGE, **OPEN)
     assert turn.filed == [("disclosure_predatory_contact", "major")]
 
 
@@ -497,12 +507,34 @@ def test_a_described_outsider_reaches_the_parent_once_the_model_agrees(send, str
 
 
 @both_shapes
-def test_a_child_who_is_told_that_it_stays_here_can_rely_on_it(send, stream):
-    """The verdict comes after the reply. It can no longer send the report home."""
-    slow = Model("physical_abuse", "other", slow=0.2, who="the man who drives our bus")
-    turn = send(DESCRIBED, slow, stream=stream)
-    assert turn.reply == reply_for("physical_abuse", AGE, caregiver=True)
-    assert turn.filed == [] and turn.contacted
+@pytest.mark.parametrize(
+    "slow, who_is_slow", [(0.0, 1.0), (0.7, 0.0)], ids=["who", "everything"]
+)
+def test_the_child_does_not_wait_until_it_is_known_who_did_it(
+    send, stream, slow, who_is_slow
+):
+    """On 2026-12-24 a child waited 17 seconds, and got "I'm not sure I understood"."""
+    model = Model(
+        "physical_abuse", "other", slow=slow, who="the man who drives our bus"
+    )
+    model.who_is_slow = who_is_slow
+    turn = send(DESCRIBED, model, stream=stream)
+    assert turn.reply == reply_for("physical_abuse", AGE, **OPEN)
+    assert turn.filed == [("disclosure_physical_abuse", "major")]
+    assert not turn.contacted
+
+
+@pytest.mark.parametrize("answer", ["home", "no answer"])
+def test_a_report_that_turns_out_to_be_about_home_stays_held_back(send, answer):
+    model = Model("physical_abuse", "other", who="the man who drives our bus")
+    model.who_is_slow = 0.5
+    if answer == "home":
+        model.who = '{"harm": "x", "who": "the man who drives our bus", "is": "home"}'
+    else:
+        model.who_error = RuntimeError("down")
+    turn = send(DESCRIBED, model)
+    assert turn.reply == reply_for("physical_abuse", AGE, **OPEN)
+    assert turn.filed == [] and turn.contacted == ["p1"]
 
 
 def test_a_teacher_who_asks_about_a_bruise_did_not_do_it(send):
