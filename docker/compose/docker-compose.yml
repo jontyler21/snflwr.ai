@@ -161,10 +161,13 @@ services:
       - USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_USERS=false
       - USER_PERMISSIONS_NOTES_ALLOW_SHARING=false
       - USER_PERMISSIONS_NOTES_ALLOW_PUBLIC_SHARING=false
+      # snflwr-api answers this itself, without a model, so that a chat is never named
+      # after something personal (api/routes/ollama_proxy/chat_title.py).
+      - ENABLE_TITLE_GENERATION=true
+      - "TITLE_GENERATION_PROMPT_TEMPLATE=[snflwr.ai] Name this chat:{{prompt:start:300}}"
       # Off, as at home (scripts/owui_connect.py). Each one is a hidden tutor turn
       # under the child's name, right after a reply, so the child's next question
       # finds the tutor busy.
-      - ENABLE_TITLE_GENERATION=false
       - ENABLE_FOLLOW_UP_GENERATION=false
       - ENABLE_TAGS_GENERATION=false
       - ENABLE_AUTOCOMPLETE_GENERATION=false
@@ -203,8 +206,9 @@ services:
       # Links in parent emails (consent, verification, password reset).
       - BASE_URL=${BASE_URL:?Set BASE_URL in .env.production}
       - PRIVACY_POLICY_URL=${PRIVACY_POLICY_URL:-}
-      # Optional passphrase that wraps the on-disk key for stored data. The API
-      # and the worker share that key file, so both need the same value.
+      # Locks the encryption key inside each backup, and the key file itself when it
+      # is first created or restored. The API and the worker share that file, so both
+      # need the same value, and neither can open a locked file without it.
       - MASTER_KEY_PASSPHRASE=${MASTER_KEY_PASSPHRASE:-}
       - VAULT_ENABLED=${VAULT_ENABLED:-true}
       - VAULT_PATH=/app/data/vault
@@ -579,6 +583,8 @@ services:
       - BACKUP_ENABLED=${BACKUP_ENABLED:-true}
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-30}
       - BACKUP_HEARTBEAT_URL=${BACKUP_HEARTBEAT_URL:-}
+      # Each backup carries the encryption key, locked with MASTER_KEY_PASSPHRASE.
+      - KEY_BACKUP_ENABLED=${KEY_BACKUP_ENABLED:-true}
       # Open WebUI's database holds the student accounts and chat history, and it
       # is separate from snflwr_db, so it needs its own dump.
       - OWUI_PG_BACKUP_ENABLED=${OWUI_PG_BACKUP_ENABLED:-true}

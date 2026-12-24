@@ -2,6 +2,8 @@
 
 If you cannot read the encrypted SQLite database after a restore, container migration, or laptop replacement, this document is your recovery path. Read it *before* you need it.
 
+This is about the key of the SQLite file itself. The separate key for names, emails and chats (`.encryption_key`) is restored from the backup with `MASTER_KEY_PASSPHRASE`; see [DR_RUNBOOK.md](DR_RUNBOOK.md).
+
 The current encryption design (see `storage/encryption.py` and `core/key_management.py`) layers two protections on the database key:
 
 1. The DB encryption key is stored *wrapped* — encrypted with a second key derived from an **operator passphrase** via PBKDF2-HMAC-SHA512 (600,000 iterations). The wrap is broken into salt + ciphertext stored alongside the app, but unwrapping requires the passphrase.

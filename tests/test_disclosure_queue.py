@@ -151,9 +151,47 @@ async def test_a_stuck_call_does_not_hold_up_the_next_message(make_queue, monkey
     monkeypatch.setattr(queue_module, "_CALL_TIMEOUT_S", 0.05)
     queue = make_queue(None)
     stuck = Turn(queue, generate=never)
-    after = Turn(queue, generate=answering("neglect"))
+    after = Turn(queue, generate=answering("bullying_victim"))
     assert await stuck.answer() is None
-    assert await after.answer() == Verdict(kind="neglect")
+    assert await after.answer() == Verdict(kind="bullying_victim")
+
+
+async def test_a_message_that_meets_a_loading_model_is_asked_again(
+    make_queue, monkeypatch
+):
+    """The first call after a start waits for the model to load. The load goes on when
+    a call is given up, so the second one gets an answer and the report isn't lost."""
+    monkeypatch.setattr(queue_module, "_CALL_TIMEOUT_S", 0.05)
+    calls = []
+
+    async def loading(prompt):
+        calls.append(prompt)
+        if len(calls) == 1:
+            await asyncio.sleep(30)
+        return '{"kind": "bullying_victim", "by": "other"}'
+
+    queue = make_queue(None)
+    assert await Turn(queue, generate=loading).answer() == Verdict(
+        kind="bullying_victim"
+    )
+    assert len(calls) == 2
+
+
+async def test_a_timeout_is_not_tried_again_once_the_model_has_answered(
+    make_queue, monkeypatch
+):
+    """Later a timeout means a busy machine, and a second call would add to it."""
+    monkeypatch.setattr(queue_module, "_CALL_TIMEOUT_S", 0.05)
+    queue = make_queue(None)
+    assert await Turn(queue, generate=answering("neglect")).answer() is not None
+    calls = []
+
+    async def slow(prompt):
+        calls.append(prompt)
+        await asyncio.sleep(30)
+
+    assert await Turn(queue, generate=slow).answer() is None
+    assert len(calls) == 1
 
 
 async def test_one_bad_report_does_not_stop_the_pool(make_queue):

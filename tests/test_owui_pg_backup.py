@@ -5,6 +5,12 @@ from unittest.mock import patch, MagicMock
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _without_key_backup(monkeypatch):
+    """The locked key copy has its own tests, in test_key_backup.py."""
+    monkeypatch.setenv("KEY_BACKUP_ENABLED", "false")
+
+
 @pytest.fixture
 def backup_obj(tmp_path, monkeypatch):
     monkeypatch.setenv("BACKUP_PATH", str(tmp_path))

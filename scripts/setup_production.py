@@ -455,6 +455,7 @@ def step_review_and_write(basics, database, email, redis):
     webui_secret_key = secrets.token_hex(32)
     db_encryption_key = secrets.token_urlsafe(32)
     pii_encryption_key = generate_fernet_key()
+    master_key_passphrase = secrets.token_urlsafe(32)
     admin_password = generate_password(16)
 
     print(_green("  All security keys generated.\n"))
@@ -527,6 +528,13 @@ def step_review_and_write(basics, database, email, redis):
     lines.append(f"DB_ENCRYPTION_KEY={db_encryption_key}")
     lines.append("DB_KDF_ITERATIONS=256000")
     lines.append(f"ENCRYPTION_KEY={pii_encryption_key}")
+    lines.append(
+        "# Unlocks the encryption key inside every backup. Backups do not contain it:"
+    )
+    lines.append(
+        "# keep a copy away from this server, or they cannot be read elsewhere."
+    )
+    lines.append(f"MASTER_KEY_PASSPHRASE={master_key_passphrase}")
     lines.append("")
 
     # Email
@@ -654,6 +662,7 @@ def print_next_steps(env_path, is_local=False):
 
     DB Encryption Key:  (saved in {env_path})
     PII Encryption Key: (saved in {env_path})
+    Master Key Passphrase: (saved in {env_path}; unlocks your backups)
 
   {_bold("What to do next:")}
 

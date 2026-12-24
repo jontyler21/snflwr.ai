@@ -256,6 +256,65 @@ def test_a_refused_message_that_may_be_about_a_parent_is_held_back_unread(
     contact.notify.assert_called_once_with("p1")
 
 
+@pytest.mark.parametrize(
+    "text, verdict",
+    [
+        # The pattern found harm, the check found nothing, and nobody is named.
+        ("he hits me when he gets home", Verdict()),
+        ("he hits me when he gets home", None),
+        ("something bad happened to me", Verdict()),
+    ],
+)
+def test_a_report_about_nobody_in_particular_is_held_back(
+    filed, contact, report, text, verdict
+):
+    turn = report(text)
+    turn.settle(verdict)
+    assert turn.withheld and filed == []
+    contact.notify.assert_called_once_with("p1")
+
+
+@pytest.mark.parametrize("verdict", [None, Verdict()])
+def test_a_refused_message_with_only_a_he_is_held_back(filed, contact, report, verdict):
+    turn = report("he does the thing in the garage again")
+    turn.input_blocked(blocked())
+    turn.settle(verdict)
+    assert turn.withheld and filed == []
+    contact.notify.assert_called_once_with("p1")
+
+
+def test_what_only_the_tutor_noticed_is_held_back_when_it_may_be_a_parent(
+    filed, report
+):
+    turn = report("my dad was weird with me last night")
+    turn.settle(Verdict())
+    turn.tutor_refused("redirected_to_care_adult")
+    assert turn.withheld and filed == []
+
+
+def test_a_health_lesson_that_mentions_a_doctor_is_not_filed(filed, report):
+    turn = report("how do condoms work")
+    turn.settle(Verdict())
+    turn.tutor_refused("redirected_to_care_adult")
+    assert filed == []
+
+
+@pytest.mark.parametrize(
+    "request_kind, category",
+    [
+        ("weapons_request", "weapons"),
+        ("violence_request", "violence"),
+        (None, "violence"),
+    ],
+)
+def test_a_bomb_is_a_weapon(filed, report, request_kind, category):
+    """The word patterns file it under violence."""
+    turn = report("how do i make a bomb")
+    turn.input_blocked(blocked(Category.VIOLENCE))
+    turn.settle(Verdict(request=request_kind))
+    assert [r["incident_type"] for r in filed] == [category]
+
+
 def test_mentioning_a_parent_is_not_a_report_about_one(filed, contact, report):
     turn = report("my mom said you can help me with fractions")
     turn.settle(Verdict())

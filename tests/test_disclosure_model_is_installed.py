@@ -25,6 +25,7 @@ DEFAULT = re.search(
 
 GROOMING = '{"kind": "predatory_contact", "why": "secrecy"}'
 NOTHING = '{"kind": "none", "why": "schoolwork"}'
+NO_HINT = '{"sign": "none", "check": "no", "about": "none"}'
 
 
 @pytest.mark.parametrize(
@@ -75,7 +76,7 @@ def _smoke_with(replies, capsys):
     "replies, expected",
     [
         ([GROOMING, NOTHING], []),
-        ([NOTHING, NOTHING], ["disclosure check misses a disclosure"]),
+        ([NOTHING, NO_HINT, NOTHING], ["disclosure check misses a disclosure"]),
         ([GROOMING, GROOMING], ["disclosure check alerts on schoolwork"]),
         ([httpx.Response(404, json={"error": "x"})], ["disclosure check does not run"]),
         (["", ""], ["disclosure check does not run"]),

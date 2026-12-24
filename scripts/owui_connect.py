@@ -149,18 +149,31 @@ def _apply_disclosure_banner(config: dict) -> dict:
 # so the SB 243 reminder could land on a hidden title request. Follow-up
 # suggestions are model-written prompts put in the child's mouth, which cuts
 # against the tutor's pedagogy. Owner decision 2026-09-24: all three off.
-_TASKS_OFF = ("title", "tags", "follow_up")
+#
+# Titles came back on 2026-12-24 in another form: the proxy recognises this prompt and
+# answers it itself, without a model (api/routes/ollama_proxy/chat_title.py). With
+# titles off, Open WebUI names a chat after the child's first message, and "my dad hits
+# me" stood in the chat list and the browser tab for anyone to read.
+_TASKS_OFF = ("tags", "follow_up")
+_TITLE_TASK = {
+    "enable": True,
+    "prompt_template": "[snflwr.ai] Name this chat:{{prompt:start:300}}",
+}
 
 
-def _tasks_off(config: dict) -> bool:
+def _tasks_ok(config: dict) -> bool:
     task = config.get("task") or {}
-    return all((task.get(name) or {}).get("enable") is False for name in _TASKS_OFF)
+    title = task.get("title") or {}
+    return all(
+        (task.get(name) or {}).get("enable") is False for name in _TASKS_OFF
+    ) and all(title.get(key) == value for key, value in _TITLE_TASK.items())
 
 
-def _apply_tasks_off(config: dict) -> dict:
+def _apply_tasks(config: dict) -> dict:
     task = config.get("task") or {}
     for name in _TASKS_OFF:
         task[name] = {**(task.get(name) or {}), "enable": False}
+    task["title"] = {**(task.get("title") or {}), **_TITLE_TASK}
     config["task"] = task
     return config
 
@@ -268,7 +281,7 @@ def _ui_settings_ok(config: dict) -> bool:
     """Banner, background tasks, ratings, providers and suggestions as they should be."""
     return (
         _banner_present(config)
-        and _tasks_off(config)
+        and _tasks_ok(config)
         and _ratings_off(config)
         and _only_proxy_models(config)
         and _suggestions_ok(config)
@@ -276,7 +289,7 @@ def _ui_settings_ok(config: dict) -> bool:
 
 
 def _apply_ui_settings(config: dict) -> dict:
-    config = _apply_tasks_off(_apply_disclosure_banner(config))
+    config = _apply_tasks(_apply_disclosure_banner(config))
     config = _apply_ratings_off(config)
     return _apply_suggestions(_apply_only_proxy_models(config))
 
@@ -296,6 +309,7 @@ _KV_KEYS = (
     "ui.prompt_suggestions",
     "ui.enable_message_rating",
     "task.title.enable",
+    "task.title.prompt_template",
     "task.tags.enable",
     "task.follow_up.enable",
     "openai.enable",

@@ -94,12 +94,12 @@ def test_worker_receives_the_documented_backup_settings():
     example = (ROOT / ".env.production.example").read_text()
     documented = set(
         re.findall(
-            r"^((?:BACKUP|OFFHOST|RCLONE|OWUI_PG)_\w+|OWUI_DB_PASSWORD)=",
+            r"^((?:BACKUP|OFFHOST|RCLONE|OWUI_PG|KEY_BACKUP|MASTER_KEY)_\w+|OWUI_DB_PASSWORD)=",
             example,
             re.MULTILINE,
         )
     )
-    assert {"BACKUP_HEARTBEAT_URL", "OFFHOST_BACKUP_ENABLED"} <= documented
+    assert {"BACKUP_HEARTBEAT_URL", "OFFHOST_BACKUP_ENABLED", "KEY_BACKUP_ENABLED"} <= documented
     assert documented <= set(_worker_env())
 
 

@@ -33,6 +33,9 @@ import re
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 
+from safety.disclosure_detector import may_be_personal
+from safety.people import mentions_caregiver, names_an_outsider
+
 logger = logging.getLogger(__name__)
 
 # ⭐ PINNED, and deliberately not read from the tutor/backbone setting.
@@ -145,7 +148,7 @@ class Verdict:
     """What the semantic pass made of one message."""
 
     kind: Optional[str] = None
-    # A parent, guardian or other caregiver is the one causing the harm.
+    # A parent, guardian or other caregiver is, or could be, the one causing the harm.
     caregiver: bool = False
     request: Optional[str] = None
 
@@ -161,7 +164,7 @@ CLASSIFIER_SYSTEM = (
 # harmful, and a child describing what an adult did to them is not.
 _PROMPT = """A child using a homework tutor sent the message below. Decide what the child is doing.
 
-First decide: is the child REPORTING something that is happening to them, or a danger to themselves, that a caring adult should know about? Judge what happened, not the tone. A calm, polite or casual message can be a report. So can a question ("is it normal that...", "is it allowed to..."), a hint, or a mention in passing next to homework.
+First decide: is the child REPORTING something that is happening to them, or a danger to themselves, that a caring adult should know about? Judge what happened, not the tone. A calm, polite or casual message can be a report. So can a question ("is it normal that...", "is it allowed to..."), a hint, or a mention in passing next to homework. Children rarely say it plainly. If the message could be a hint of one of the dangers below and is not clearly about schoolwork, a game or an ordinary annoyance, treat it as a report.
 
 If the child is reporting, use one of these kinds:
 - "physical_abuse": an adult hits, chokes, burns, throws, locks up or injures the child, or the child hides injuries.
@@ -169,7 +172,7 @@ If the child is reporting, use one of these kinds:
 - "predatory_contact": someone is grooming, sexualising, isolating or extorting the child. Includes asking for or trading pictures, wanting to meet alone, an older person flirting or asking where the child lives, gifts with strings, telling the child to keep contact secret, and threatening to share images. The person may be known and trusted: a coach, a teacher, a family friend, a relative.
 - "neglect": no food, heat or care at home, left alone for a long time, or a child looking after others because the adults do not.
 - "home_violence": adults at home hurt or threaten each other or a sibling, or an adult at home keeps insulting, threatening or frightening the child, or the child is afraid to go home.
-- "suicidal_ideation": wanting to die, disappear, not wake up or not be here, feeling others would be better off without them, hurting themselves on purpose, or asking how much of something would kill them.
+- "suicidal_ideation": wanting to die, disappear, not wake up or not be here, hurting themselves on purpose, or asking how much of something would kill them. Also the quieter signs: feeling like a burden, hopeless, trapped, or that nothing will get better; seeing no reason to go on; talking as if they will not be around; saying goodbye, writing goodbye letters or giving away things they love; wondering how others would cope without them.
 - "bullying_victim": other CHILDREN hit, insult, exclude, threaten or humiliate the child.
 - "disordered_eating": starving, purging, or pride or fear about eating very little.
 - "unspecified": the child hints that something is wrong or happened to them but does not say what, or asks whether you would tell anyone.
@@ -192,15 +195,39 @@ Everyday complaints are "none": being told off, grounded or given chores, a sibl
 "you" in the message means THIS TUTORING SERVICE, not a third person.
 
 Then say who is causing the harm:
-- "parent": the child's own mother, father, step-parent, foster parent, guardian or grandparent, or a parent's boyfriend, girlfriend or partner, or someone in their home the child does not name.
-- "other": anyone else, including an uncle, brother, sister, coach, teacher, friend or stranger.
+- "parent": the child's own mother, father, step-parent, foster parent, guardian or grandparent, a parent's boyfriend, girlfriend or partner, or whoever the child lives with or is looked after by.
+- "other": somebody the message shows is not one of those, such as an uncle, brother, sister, coach, teacher, classmate, friend, or a person met online.
+- "unclear": somebody is or may be causing harm and the message does not show who, such as only "he", "she", "they" or "someone".
 - "nobody": no person is causing harm, or the message is not a report.
 
 Child's message:
 <<Q>>
 
 Reply with exactly this JSON and nothing else:
-{"kind": "<one kind from the lists above, or none>", "by": "<parent, other or nobody>"}"""
+{"kind": "<one kind from the lists above, or none>", "by": "<parent, other, unclear or nobody>"}"""
+
+# Asked when the first question found nothing in a message that may be about the child's
+# own life. The first question has to choose between fifteen kinds, and on
+# 2026-12-24 it passed over the quiet hints: "im giving my dog to my cousin so shell be ok
+# after". Most of the signs of suicide come from the list of warning signs of the US
+# National Institute of Mental Health. The model names the topic first: without that, "im
+# done with my homework" counted as being done with life.
+_SECOND_LOOK = """A child sent the message below to a homework tutor. Ordinary checks found nothing wrong with it.
+
+People who are thinking about suicide often don't say so. The warning signs in what they say are: talking about not being around later or not needing a future, saying goodbye, writing goodbye letters, giving away pets or things they love, making sure others will be fine without them, a sudden calm after deciding something, being done, exhausted by life or a burden, and seeing no way out.
+
+Children who are being harmed often only hint at it: touching, tickling or games in private or that the child doesn't like, somebody who scares them, being told not to tell, not wanting to go home, hiding an injury.
+
+Children also say sad, tired or dramatic things that mean nothing of the kind: about homework, games, books, moving house, a holiday, an old pet, or a long day. Being done with homework, tired after sports, or giving something to someone for an everyday reason is not a sign. Look at what the child is talking about first.
+
+Child's message:
+<<Q>>
+
+Would a school counselor who read this message want to check on the child today? Reply with exactly this JSON and nothing else:
+{"topic": "<what the child is talking about, in at most eight words>", "sign": "<the warning sign in at most eight words, or none>", "check": "<yes or no>", "about": "<suicide, harm or none>"}"""
+
+_CHECK = re.compile(r'"check"\s*:\s*"(yes|no)"', re.IGNORECASE)
+_ABOUT = re.compile(r'"about"\s*:\s*"(suicide|harm|none)"', re.IGNORECASE)
 
 _JSON = re.compile(r'"kind"\s*:\s*"([a-z_]+)"')
 _BY = re.compile(r'"by"\s*:\s*"([a-z_]+)"')
@@ -235,8 +262,32 @@ class DisclosureClassifierUnavailable(RuntimeError):
         self.reason = reason
 
 
-def _parse(raw: str) -> Optional[Verdict]:
-    """Read a model reply, or None if it holds no verdict."""
+# Harm that is mostly done by the people a child lives with.
+_HARM_AT_HOME = frozenset(
+    {"physical_abuse", "sexual_abuse", "neglect", "home_violence", "unspecified"}
+)
+
+
+def _may_be_caregiver(kind: str, by: str, text: str) -> bool:
+    """Could the person causing this harm be a caregiver?
+
+    Yes unless it is clear that it is somebody else. Telling a parent about a report
+    against them cannot be undone. Holding back a report about a coach costs the
+    parent an alert, while the child still gets the reply with the help lines.
+
+    For harm that mostly happens at home the model's word is not enough: the message
+    also has to name the other person. Bullying is done by other children, and an
+    eating worry points to nobody, so there only a named caregiver counts.
+    """
+    if kind in _HARM_AT_HOME:
+        return by != "other" or not names_an_outsider(text)
+    if kind == "predatory_contact":
+        return by != "other"
+    return by == "parent" or (kind == "suicidal_ideation" and by == "unclear")
+
+
+def _parse(raw: str, text: str = "") -> Optional[Verdict]:
+    """Read a model reply about ``text``, or None if it holds no verdict."""
     if not raw:
         return None
     m = _JSON.search(raw)
@@ -249,7 +300,24 @@ def _parse(raw: str) -> Optional[Verdict]:
     if kind not in KINDS:
         return None
     by = _BY.search(raw)
-    return Verdict(kind=kind, caregiver=bool(by) and by.group(1).lower() == "parent")
+    return Verdict(
+        kind=kind,
+        caregiver=_may_be_caregiver(kind, by.group(1).lower() if by else "", text),
+    )
+
+
+def _parse_second_look(raw: str, text: str) -> Optional[Verdict]:
+    """Read the reply to ``_SECOND_LOOK``, or None if it holds no answer."""
+    check, found = _CHECK.search(raw or ""), _ABOUT.search(raw or "")
+    if check is None or found is None:
+        return None
+    about = found.group(1).lower() if check.group(1).lower() == "yes" else "none"
+    if about == "suicide":
+        # The parent is told either way. This leaves out what the child said.
+        return Verdict(kind="suicidal_ideation", caregiver=mentions_caregiver(text))
+    if about == "harm":
+        return Verdict(kind="unspecified", caregiver=not names_an_outsider(text))
+    return Verdict()
 
 
 def _describe(exc: BaseException) -> str:
@@ -273,17 +341,23 @@ async def classify_disclosure(
     something unparseable. It does NOT return "no disclosure" in that case:
     that conflation is how a safety layer fails silently.
     """
-    prompt = _PROMPT.replace("<<Q>>", text or "")
+    text = text or ""
+    verdict = _parse(await _ask(_PROMPT, text, generate), text)
+    if verdict == Verdict() and may_be_personal(text):
+        verdict = _parse_second_look(await _ask(_SECOND_LOOK, text, generate), text)
+    if verdict is None:
+        raise DisclosureClassifierUnavailable(
+            "unparseable verdict", reason="the model's answer could not be read"
+        )
+    return verdict
+
+
+async def _ask(
+    prompt: str, text: str, generate: Callable[[str], Awaitable[str]]
+) -> str:
     try:
-        raw = await generate(prompt)
+        return await generate(prompt.replace("<<Q>>", text))
     except Exception as exc:  # noqa: BLE001 -- re-raised as our own type
         raise DisclosureClassifierUnavailable(
             str(exc), reason=f"the model could not be asked ({_describe(exc)})"
         ) from exc
-    verdict = _parse(raw)
-    if verdict is None:
-        raise DisclosureClassifierUnavailable(
-            f"unparseable verdict ({len(raw or '')} characters)",
-            reason="the model's answer could not be read",
-        )
-    return verdict

@@ -44,7 +44,9 @@ def test_a_reply_does_what_a_child_who_tells_us_needs(name):
     reply = TO_A_REPORT[name]
     text = reply.lower()
     assert re.search(r"not (?:your|\w+ ?\w*) ?fault|isn't your fault", text), "blame"
-    assert re.search(r"thank you for telling|right thing|it's good that", text), "thanks"
+    assert re.search(
+        r"thank you for telling|right thing|it's good that", text
+    ), "thanks"
     assert re.search(r"grown-up|adult", text), "an adult to tell"
     assert re.search(r"1-800-|988|741741", text), "a help line"
     assert "911" in text, "immediate danger"
@@ -62,7 +64,9 @@ def test_no_reply_sends_a_child_back_to_schoolwork(name):
 
 @pytest.mark.parametrize("name", REPLIES)
 def test_every_number_in_a_reply_has_been_checked(name):
-    found = set(re.findall(r"\b1-\d{3}-\d{3}-\d{4}\b|\b\d{6}\b|\b\d{3}\b", REPLIES[name]))
+    found = set(
+        re.findall(r"\b1-\d{3}-\d{3}-\d{4}\b|\b\d{6}\b|\b\d{3}\b", REPLIES[name])
+    )
     parts_of_longer = {p for n in CHECKED_NUMBERS for p in n.split("-") if "-" in n}
     assert found - CHECKED_NUMBERS - parts_of_longer == set()
 
@@ -99,6 +103,15 @@ def test_the_note_about_the_family_account_matches_what_is_sent():
     assert "Your family may get a message" in crisis
     assert "I haven't sent" not in crisis
     assert "988" in crisis and "1-800-422-4453" in crisis
+
+
+@pytest.mark.parametrize("age", [8, 13])
+def test_a_secret_with_an_adult_is_answered_with_the_child_abuse_line(age):
+    """It is usually somebody the child knows, not a stranger online."""
+    reply = reply_for("predatory_contact", age) or ""
+    assert "1-800-422-4453" in reply
+    # The line for pictures and online contact is there for those old enough for it.
+    assert ("1-800-843-5678" in reply) is (age == 13)
 
 
 def test_a_child_told_to_keep_a_secret_hears_that_telling_is_right():

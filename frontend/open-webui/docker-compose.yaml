@@ -93,9 +93,13 @@ services:
       - 'USER_PERMISSIONS_NOTES_ALLOW_SHARING=false'
       - 'USER_PERMISSIONS_NOTES_ALLOW_PUBLIC_SHARING=false'
       # Chat generation features — set globally before locking Interface tab for students
+      # snflwr-api answers this itself, without a model, so that a chat is never named
+      # after something personal (api/routes/ollama_proxy/chat_title.py). The other two
+      # would be hidden tutor turns right after a reply, so they stay off.
       - 'ENABLE_TITLE_GENERATION=true'
-      - 'ENABLE_FOLLOW_UP_GENERATION=true'
-      - 'ENABLE_TAGS_GENERATION=true'
+      - 'TITLE_GENERATION_PROMPT_TEMPLATE=[snflwr.ai] Name this chat:{{prompt:start:300}}'
+      - 'ENABLE_FOLLOW_UP_GENERATION=false'
+      - 'ENABLE_TAGS_GENERATION=false'
       - 'ENABLE_AUTOCOMPLETE_GENERATION=false'
       - 'SHOW_ADMIN_DETAILS=false'
     restart: unless-stopped

@@ -7,10 +7,12 @@
 #    with TLS on, and fills both databases: the app's own schema in snflwr_db, and
 #    a schema owned by the unprivileged openwebui role in openwebui.
 # 2. Backs both up with `backup_database.py backup` inside the image.
-# 3. Destroys the server and its data, and starts an empty one.
-# 4. Restores both with `backup_database.py restore` inside the image, and compares
-#    every row, sequence and object definition with what was there before.
-# 5. Checks that failed backups and damaged dumps are reported as failures.
+# 3. Destroys the server, its data and the app's data folder with the encryption key,
+#    and starts empty ones. Only the backups and the passphrase are left.
+# 4. Restores both databases and the key with `backup_database.py restore` inside the
+#    image, compares every row, sequence and object definition with what was there
+#    before, and decrypts a value.
+# 5. Checks that failed backups, damaged dumps and a wrong passphrase are reported.
 #
 # Needs Docker and openssl. Every container, volume and network it makes is removed
 # on exit.
@@ -25,6 +27,7 @@ id="snflwr-drill-$$"
 work=$(mktemp -d)
 pg_password=$(openssl rand -hex 16)
 owui_password=$(openssl rand -hex 16)
+passphrase=''  # set below: the key is first created without one, as on older installs
 
 cleanup() {
   docker rm -fv "$id-db" >/dev/null 2>&1 || true
@@ -68,7 +71,7 @@ in_image() {
     -e POSTGRES_DB=snflwr_db -e POSTGRES_SSLMODE=require \
     -e JWT_SECRET_KEY="$pg_password$owui_password" \
     -e INTERNAL_API_KEY="$owui_password$pg_password" \
-    -e BACKUP_PATH=/app/data/backups \
+    -e BACKUP_PATH=/app/data/backups -e MASTER_KEY_PASSPHRASE="$passphrase" \
     -e OWUI_PG_BACKUP_ENABLED=true -e OWUI_DB_PASSWORD="$owui_password" \
     "$image" "$@"
 }
@@ -110,10 +113,11 @@ in_image python - <<'PY'
 from storage.encryption import encryption_manager
 from storage.database import db_manager
 
-db_manager.execute_write("CREATE TABLE drill_secret (id INTEGER PRIMARY KEY, value TEXT)")
 db_manager.execute_write(
-    "INSERT INTO drill_secret (id, value) VALUES (?, ?)",
-    (1, encryption_manager.encrypt_string("Zoë, grade 4")),
+    "INSERT INTO accounts (parent_id, username, password_hash, device_id, created_at,"
+    " encrypted_email) VALUES (?, ?, ?, ?, ?, ?)",
+    ("drill", "drill", "x", "drill", "2026-01-01T00:00:00+00:00",
+     encryption_manager.encrypt_string("zoë@example.org")),
 )
 PY
 sql snflwr_db <<'SQL'
@@ -144,14 +148,26 @@ tables=$(grep -cE '^public\.' "$work/snflwr_db.before")
 [ "$tables" -gt 10 ] || fail "only $tables tables in snflwr_db: the app schema was not created"
 
 step "Backing up"
+if in_image python scripts/backup_database.py backup >"$work/out" 2>&1; then
+  fail "a backup without the encryption key exited 0"
+fi
+grep -q 'MASTER_KEY_PASSPHRASE is not set' "$work/out" || fail "the missing passphrase was not named"
+echo "no passphrase: reported"
+in_image sh -c 'rm /app/data/backups/*'
+passphrase=$(openssl rand -hex 16)
+key_before=$(in_image sha256sum /app/data/.encryption_key)
 in_image python scripts/backup_database.py backup
 in_image sh -c 'ls -l /app/data/backups'
 in_image python scripts/backup_database.py verify
 main_dump=$(in_image sh -c 'ls /app/data/backups/snflwr_postgres_*.sql.gz')
 owui_dump=$(in_image sh -c 'ls /app/data/backups/snflwr_owui_postgres_*.sql.gz')
+locked_key=$(in_image sh -c 'ls /app/data/backups/snflwr_key_*.locked')
+[ "$key_before" = "$(in_image sha256sum /app/data/.encryption_key)" ] || fail "the backup changed the key in use"
+if in_image grep -raqF "$passphrase" /app/data/backups; then fail "the passphrase is in the backups"; fi
 
-step "Losing the server, and starting an empty one"
+step "Losing the server and the key, and starting empty ones"
 docker rm -fv "$id-db" >/dev/null
+docker volume rm "$id-data" >/dev/null
 start_server
 [ "$(echo 'SELECT count(*) FROM pg_tables WHERE schemaname = $$public$$' | sql snflwr_db -At)" = 0 ] \
   || fail "the new server is not empty"
@@ -166,13 +182,22 @@ for database in snflwr_db openwebui; do
     "$(awk -F'|' '/^public\./ {n += $2} END {print n}' "$work/$database.after") rows," \
     "sequences and definitions identical"
 done
+
+right_passphrase=$passphrase
+passphrase=not-the-right-passphrase
+if in_image python scripts/backup_database.py restore --file "$locked_key" >"$work/out" 2>&1; then
+  fail "the key was restored with a wrong passphrase"
+fi
+echo "wrong passphrase: rejected"
+passphrase=$right_passphrase
+in_image python scripts/backup_database.py restore --file "$locked_key"
 in_image python - <<'PY'
 from storage.encryption import encryption_manager
 from storage.database import db_manager
 
-row = db_manager.execute_query("SELECT value FROM drill_secret WHERE id = ?", (1,))[0]
-assert encryption_manager.decrypt_string(row["value"]) == "Zoë, grade 4"
-print("encrypted column: decrypts with the same key file")
+row = db_manager.execute_query("SELECT encrypted_email FROM accounts", ())[0]
+assert encryption_manager.decrypt_string(row["encrypted_email"]) == "zoë@example.org"
+print("encrypted column: readable with only the backup and the passphrase")
 PY
 
 step "Failures must be reported"

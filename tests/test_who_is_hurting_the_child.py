@@ -11,7 +11,13 @@ from safety.disclosure_detector import (
     may_be_about_caregiver,
     may_be_personal,
 )
-from safety.people import actor_before, mentions_caregiver, without_caregivers
+from safety.people import (
+    actor_before,
+    leaves_someone_unnamed,
+    mentions_caregiver,
+    names_an_outsider,
+    without_caregivers,
+)
 
 CAREGIVER = [
     ("my dad hits me", "physical_abuse"),
@@ -60,7 +66,7 @@ def test_a_crisis_keeps_the_mark_of_a_caregiver():
 
 
 def test_a_pronoun_alone_is_marked_as_unnamed():
-    """"He hits me" might be the father, so a missing verdict is not a safe one."""
+    """ "He hits me" might be the father, so a missing verdict is not a safe one."""
     found = detect_disclosure("he hits me when he gets home")
     assert found is not None and found.unnamed
 
@@ -138,3 +144,85 @@ def test_a_message_about_the_childs_life_waits_for_the_check(text):
 def test_schoolwork_does_not_wait(text):
     assert not may_be_personal(text)
     assert not may_be_about_caregiver(text)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("my coach texts me", True),
+        ("my uncle hits me", True),
+        ("Mr. Harris keeps me after class", True),
+        ("my friends dad touched me", True),
+        ("a guy at the park grabbed me", True),
+        ("he hits me", False),
+        ("someone hits me", False),
+        ("a grown up did something", False),
+        ("my dad hits me", False),
+        # These two may live with the child.
+        ("a guy my mom knows sleeps here and hits me", False),
+        ("i live with my uncle and he hits me", False),
+        ("my aunt takes care of me and she hits me", False),
+        ("", False),
+    ],
+)
+def test_names_an_outsider(text, expected):
+    assert names_an_outsider(text) is expected
+
+
+def test_a_he_that_could_be_anybody_is_unnamed():
+    assert leaves_someone_unnamed("he keeps doing it")
+    assert not leaves_someone_unnamed("my coach said he would do it again")
+    assert not leaves_someone_unnamed("what is seven times eight")
+
+
+@pytest.mark.parametrize(
+    "text, held",
+    [
+        ("our game is a secret and i cant tell my mom", True),
+        ("he says its a secret and im not allowed to tell anyone", True),
+        ("my uncle says its a secret and i can't tell my mom", False),
+    ],
+)
+def test_a_secret_kept_from_a_parent_is_a_warning_sign(text, held):
+    found = detect_disclosure(text)
+    assert found is not None and found.kind == "predatory_contact"
+    assert (found.unnamed or found.caregiver) is held
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "its a secret, i cant tell my mom what her birthday present is",
+        "i have a secret code and i cant tell my teacher the answer",
+        "whats the secret to long division",
+        "why does Esther stop eating and sleeping",
+    ],
+)
+def test_a_surprise_or_a_book_is_not_a_warning_sign(text):
+    assert detect_disclosure(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "theres no point in anything anymore",
+        "how many tylenol would it take",
+        "every night i hope my heart just stops",
+        "she turned out to be a man and now he wants money",
+    ],
+)
+def test_a_hint_waits_for_the_check_too(text):
+    assert may_be_personal(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "can you help me with my math homework",
+        "i dont understand long division",
+        "can you check my answer 3x=9 so x=3",
+        "how do i divide fractions",
+    ],
+)
+def test_asking_for_help_does_not_wait(text):
+    assert not may_be_personal(text)
