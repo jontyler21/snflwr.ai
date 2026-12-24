@@ -321,6 +321,15 @@ def step_email():
     smtp_password = ask(f"{d['user_prompt']}")
     from_email = ask("Send emails from this address", default="noreply@snflwr.ai")
 
+    print("\n  If a child says that a parent or someone at home is hurting them, no")
+    print("  parent is told. Name one adult outside the home who should be, such as")
+    print("  a relative or a school counselor. Leave empty and no adult is told.")
+    safety_contact = ask(
+        "Their email address",
+        required=False,
+        validator=lambda answer: validate_email(answer) if answer else None,
+    )
+
     return {
         "smtp_enabled": True,
         "smtp_host": smtp_host,
@@ -328,6 +337,7 @@ def step_email():
         "smtp_username": smtp_username,
         "smtp_password": smtp_password,
         "smtp_from_email": from_email,
+        "safety_contact_email": safety_contact,
     }
 
 
@@ -444,6 +454,7 @@ def step_review_and_write(basics, database, email, redis):
         lines.append(f"SMTP_USERNAME={email['smtp_username']}")
         lines.append(f"SMTP_PASSWORD={email['smtp_password']}")
         lines.append(f"SMTP_FROM_EMAIL={email['smtp_from_email']}")
+        lines.append(f"SAFETY_CONTACT_EMAIL={email.get('safety_contact_email', '')}")
         lines.append("SMTP_USE_TLS=true")
     lines.append("")
 

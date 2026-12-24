@@ -107,9 +107,20 @@ class DisclosureCheckHealth:
         """The classifier answered for a turn."""
         self._recovered()
 
-    def turn_not_checked(self, profile_id: Optional[str], reason: str) -> None:
-        """A turn went without the semantic pass because the check failed."""
-        self._record_missed(profile_id, reason)
+    def turn_not_checked(
+        self, profile_id: Optional[str], reason: str, *, tell_parent: bool = True
+    ) -> None:
+        """A turn went without the semantic pass because the check failed.
+
+        ``tell_parent`` is false for a message that is held back from the parent
+        (safety/turn_report.py): "please read this child's recent chats" would send
+        them to it. The operator still hears about the outage.
+        """
+        if tell_parent:
+            self._record_missed(profile_id, reason)
+        else:
+            with self._lock:
+                self._not_checked += 1
         self._down(reason)
 
     def turn_left_at_shutdown(self, profile_id: Optional[str]) -> None:

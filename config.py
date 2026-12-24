@@ -373,6 +373,11 @@ class _SystemConfig:
     # Admin email for audit failure alerts
     ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "")
 
+    # An adult outside the home, told when a child reports harm by a parent or
+    # another caregiver. That report is held back from the parent account, so with
+    # this unset no adult is told. See safety/safety_contact.py.
+    SAFETY_CONTACT_EMAIL: str = os.getenv("SAFETY_CONTACT_EMAIL", "")
+
     # JWT Authentication
     # CRITICAL: Must be set to a secure random value in production
     JWT_SECRET_KEY: str = field(default_factory=lambda: _SystemConfig._get_jwt_secret())

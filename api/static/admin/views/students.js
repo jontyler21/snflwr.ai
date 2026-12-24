@@ -4,6 +4,7 @@ import { apiJson, session } from '../core/api.js';
 import { clear, el, emptyStateEl, fmtTime, formatGrade, loadingEl, timeAgo } from '../core/dom.js';
 import { confirmDialog, mkGradeSelect, mkInput, openModal, paginationBar, showErr } from '../components/modal.js';
 import { toast } from '../components/toast.js';
+import { formatIncidentTypeLabel } from '/dashboard/core/safety.js';
 
 const PAGE_SIZE = 50;
 
@@ -54,7 +55,7 @@ export function showIncidentsModal(profileId, childName) {
             tbody.appendChild(
               el('tr', {}, [
                 el('td', { class: 'cell-sub', text: fmtTime(inc.created_at || inc.timestamp) }),
-                el('td', { text: inc.incident_type || inc.type || '—' }),
+                el('td', { text: formatIncidentTypeLabel(inc.incident_type || inc.type) }),
                 el('td', {}, [el('span', { class: 'badge badge-' + sev, text: sev })]),
                 el('td', { class: 'cell-sub', text: inc.content_snippet || inc.content || '—' }),
                 tdAction,

@@ -207,6 +207,7 @@ services:
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
       - ADMIN_EMAIL=${ADMIN_EMAIL}
+      - SAFETY_CONTACT_EMAIL=${SAFETY_CONTACT_EMAIL:-}
       - INTERNAL_API_KEY=${INTERNAL_API_KEY}
       # Homework-integrity enforcement. NONE of these reached this stack until
       # 2026-09-20, and the consequence was not a degraded feature but an absent
@@ -416,6 +417,7 @@ services:
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
       - ADMIN_EMAIL=${ADMIN_EMAIL}
+      - SAFETY_CONTACT_EMAIL=${SAFETY_CONTACT_EMAIL:-}
     depends_on:
       redis:
         condition: service_healthy

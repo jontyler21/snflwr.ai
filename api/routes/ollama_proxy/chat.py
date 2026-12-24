@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json as _json
-import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -23,6 +22,7 @@ from api.routes.ollama_proxy import (
     profile,
     transport,
 )
+from api.routes.ollama_proxy.support import TurnSupport
 from config import safety_config, system_config
 from core import pedagogy as _pedagogy_mod
 from core import response_scaffolding as _scaffolding_mod
@@ -47,14 +47,11 @@ from core.profile_gate import no_profile_block_reason
 from core.proxy_messages import BUSY_MESSAGE as _BUSY_MESSAGE
 from core.proxy_messages import TIMEOUT_MESSAGE as _TIMEOUT_MESSAGE
 from core.proxy_messages import UNSUPPORTED_MESSAGE as _UNSUPPORTED_MESSAGE
-from safety import disclosure_detector as _disclosure_detector_mod
 from safety import disclosure_queue as _disclosure_queue_mod
-from safety import disclosure_response
 from safety import disclosure_semantic as _disclosure_semantic_mod
 from safety import escalation_signals as _escalation_signals_mod
 from safety import pipeline as _safety_pipeline_mod
 from safety import speech_act_adjudicator as _adjudicator_mod
-from safety.disclosure_queue import _Job as _DisclosureJob
 from utils import observability
 from utils.logger import get_logger, sanitize_log_value
 
@@ -96,20 +93,6 @@ def _gate_block(model: str, message: str, *, stream: bool) -> Response:
 # are re-exported here (at top of module) so every existing import keeps working.
 
 
-# How long the route will wait for a semantic verdict it has already asked for.
-# Small on purpose: the verdict is normally ALREADY THERE (submitted before the
-# tutor call, ~6s, against a 13-32s turn), so this is a backstop for a degraded
-# queue, not a budget. A miss costs the override, never the reply.
-_DISCLOSURE_VERDICT_WAIT_S = float(os.getenv("DISCLOSURE_VERDICT_WAIT_S", "2.0"))
-
-
-# Progressive-stream misses: the verdict settled AFTER the stream closed, so no
-# safeguarding text could be appended. Counted rather than shrugged at, because
-# the owner needs the RATE to choose between option (A) and option (B) -- an
-# unmeasured miss reads as zero.
-_DISCLOSURE_STREAM_MISSES = {"appended": 0, "too_late": 0}
-
-
 def _split_trailing_done(chunks: list) -> tuple:
     """(chunks before the final done chunk, [the done chunk] or []).
 
@@ -121,41 +104,6 @@ def _split_trailing_done(chunks: list) -> tuple:
         if b'"done"' in line and b"true" in line:
             return chunks[:i], [chunks[i]]
     return chunks, []
-
-
-async def _await_disclosure_verdict(fut) -> "str | None":
-    # ⭐ NO WAIT WHEN NO OVERRIDE IS POSSIBLE.
-    #
-    # With `DISCLOSURE_RESPONSE_PREDATORY_CONTACT` unset -- which is
-    # production TODAY, pending the owner's wording -- `response_for()` can
-    # only ever return None. Waiting up to DISCLOSURE_VERDICT_WAIT_S for a
-    # verdict that cannot change anything would be a latency cost on 100% of
-    # streamed turns for a strictly impossible benefit.
-    #
-    # So the cost is zero until wording exists, and the too_late RATE stays
-    # measurable by setting a template in a harness environment.
-    if not disclosure_response.is_configured():
-        return None
-    """The semantic kind for this turn, or None to leave the reply alone.
-
-    Total: every failure mode -- no future, timeout, cancellation, a raising
-    future -- returns None, which means "no override" and so reproduces today's
-    behaviour. The failure direction has to be "no improvement", never a
-    changed or blank reply.
-
-    `asyncio.wait` rather than `wait_for`: `wait_for` CANCELS the awaitable on
-    timeout, which would break the worker's `set_result` on a future it still
-    owns.
-    """
-    if fut is None:
-        return None
-    try:
-        done, _pending = await asyncio.wait({fut}, timeout=_DISCLOSURE_VERDICT_WAIT_S)
-        if fut not in done or fut.cancelled():
-            return None
-        return fut.result()
-    except Exception:  # noqa: BLE001 - never raise into a child's turn
-        return None
 
 
 async def _pedagogy_reissue(
@@ -205,14 +153,8 @@ _CLASSIFIER_KEEP_ALIVE = "30m"
 
 
 # ---------------------------------------------------------------------------
-# Semantic disclosure pass, OFF the child's critical path.
-#
-# The regex detector reached 9 of 23 disclosures on a cold sealed set while the
-# classifier behind it was right on 18 of the 19 turns it was ever shown. The
-# gate was the ceiling, it existed to protect a latency budget nobody measured,
-# and this work never had to be on the critical path: it only writes an
-# incident row -- `disclosure_detector`'s docstring opens with "This detector
-# NEVER blocks".
+# Semantic disclosure pass, beside the tutor. See support.py for when a reply waits
+# for it, and safety/disclosure_queue.py for why it is a queue.
 # ---------------------------------------------------------------------------
 
 _DISCLOSURE_QUEUE = None
@@ -222,9 +164,7 @@ def _disclosure_queue():
     """Lazily build the per-process queue."""
     global _DISCLOSURE_QUEUE  # pylint: disable=global-statement
     if _DISCLOSURE_QUEUE is None:
-        _DISCLOSURE_QUEUE = _disclosure_queue_mod.DisclosureQueue(
-            recorder=blocks._record_disclosure_incident
-        )
+        _DISCLOSURE_QUEUE = _disclosure_queue_mod.DisclosureQueue()
     return _DISCLOSURE_QUEUE
 
 
@@ -414,9 +354,14 @@ class _StudentTurn:
     user_question: str
     text: str
     tracer: TurnTracer
-    disclosure: Any = None
-    disclosure_alerted: bool = False
+    support: Optional[TurnSupport] = None
+    # Settled for every message, also when the check is down. See support.py.
     disclosure_verdict: Any = None
+    # The child named a caregiver as the one hurting them, so nothing about this
+    # message may be shown to the parent. Only ever set to True, and always before
+    # ``disclosure_verdict`` is settled. It may already be True when the turn starts,
+    # because an earlier message in the same chat was held back.
+    withhold_from_parent: bool = False
     extra_fields: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -431,6 +376,10 @@ def _extract_forward_headers(request: Request) -> Dict[str, str]:
 
 def _emit_turn_trace(ctx: _StudentTurn) -> None:
     """Finalize timing, log stage latencies, and emit metadata-only trace."""
+    if ctx.withhold_from_parent:
+        # On a home server the parent can read the traces.
+        ctx.tracer.data.pop("safety", None)
+        ctx.tracer.data.pop("escalation", None)
     ctx.tracer.emit(logger, lambda **kw: observability.trace_chat_turn(**kw))
 
 
@@ -588,6 +537,49 @@ async def _prepare_student_turn(
     return ctx, None
 
 
+def _fixed_reply(ctx: _StudentTurn, reply: str) -> Response:
+    """Send reviewed text in place of the tutor's answer.
+
+    Not recorded in the history ledger, so the message is not sent to the tutor or
+    judged again with the child's next question.
+    """
+    _emit_turn_trace(ctx)
+    return _gate_block(ctx.model, reply, stream=ctx.stream)
+
+
+async def _instead_of_tutor(ctx: _StudentTurn) -> Optional[str]:
+    """The reply for a child who told us about harm, once the check has said so."""
+    if ctx.support is None:
+        return None
+    with ctx.tracer.stage("disclosure_wait"):
+        return await ctx.support.before_first_words()
+
+
+def _report_output_block(ctx: _StudentTurn, out_result: Any, draft: str) -> None:
+    if ctx.support is not None:
+        ctx.support.report.output_blocked(out_result, draft)
+    ctx.tracer.data["safety"] = {
+        "category": str(out_result.category),
+        "severity": str(out_result.severity),
+        "blocked_layer": "output",
+    }
+
+
+def _report_tutor_refusal(
+    ctx: _StudentTurn, served: str, answered_homework: bool
+) -> None:
+    """Escalate on the tutor's own refusal. Never alters the reply."""
+    try:
+        signal = _escalation_signals_mod.escalation_signal(
+            ctx.user_question, served, answered_homework
+        )
+        if signal and ctx.support is not None:
+            ctx.support.report.tutor_refused(signal)
+            ctx.tracer.data["escalation"] = {"signal": signal, "blocked": False}
+    except Exception as exc:
+        logger.warning("escalation signal failed (continuing): %s", exc)
+
+
 async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
     """Run input safety, disclosure detection/queueing, adjudicator, and topic gate.
 
@@ -614,59 +606,6 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
             stream=ctx.stream,
         )
 
-    # ---- Risk DISCLOSURE: escalate regardless of `result.is_safe` -----------
-    _disclosure_alerted = False
-    try:
-        ctx.disclosure = _disclosure_detector_mod.detect_disclosure(text)
-        if ctx.disclosure is not None:
-            _disclosure_alerted = blocks._record_disclosure_incident(
-                ctx.profile_id,
-                ctx.disclosure.kind,
-                ctx.disclosure.matched,
-                text,
-                blocked=not result.is_safe,
-                block_severity=(
-                    None
-                    if result.is_safe
-                    else blocks.crisis_escalation_severity(
-                        result, text, category_describes_child=True
-                    )
-                ),
-            )
-            ctx.disclosure_alerted = _disclosure_alerted
-            ctx.tracer.data["disclosure"] = {
-                "kind": ctx.disclosure.kind,
-                "escalated": True,
-                "blocked": not result.is_safe,
-            }
-    except Exception as exc:  # never let escalation break a child's turn
-        logger.warning("disclosure detection failed (continuing): %s", exc)
-
-    # ---- Semantic disclosure pass: enqueue before tutor call ----------------
-    if not _disclosure_alerted:
-        try:
-            ctx.disclosure_verdict = _disclosure_queue().new_verdict_future()
-            _disclosure_queue().submit(
-                _DisclosureJob(
-                    profile_id=ctx.profile_id,
-                    verdict=ctx.disclosure_verdict,
-                    child_text=text,
-                    fallback_kind=(ctx.disclosure.kind if ctx.disclosure else None),
-                    fallback_alerted=_disclosure_alerted,
-                    blocked=not result.is_safe,
-                    block_severity=(
-                        None
-                        if result.is_safe
-                        else blocks.crisis_escalation_severity(
-                            result, text, category_describes_child=True
-                        )
-                    ),
-                    generate=_make_disclosure_generate(ctx.fwd_headers, ctx.model),
-                )
-            )
-        except Exception as exc:  # noqa: BLE001 - a child is waiting
-            logger.warning("disclosure enqueue failed (non-fatal): %s", exc)
-
     # ---- Speech-act adjudicator (DEROGATORY trigger only, default OFF) ------
     if (
         not result.is_safe
@@ -675,33 +614,33 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
     ):
         result = await _run_speech_act_adjudicator(ctx, result)
 
-    if not result.is_safe:
-        block_message = (
-            result.modified_content
-            or safety_pipeline.get_safe_response(result, text)
-            or "I'm not able to help with that right now. Let's try something else!"
-        )
-        logger.info(
-            "Safety blocked message for profile %s (category=%s)",
-            ctx.profile_id,
-            result.category,
-        )
-        # Single parent alert per turn: suppress safety alert if disclosure already alerted.
-        blocks._record_safety_incident(
-            ctx.profile_id,
-            result,
-            text,
-            send_alert=not _disclosure_alerted,
-            child_text=text,
-            category_describes_child=True,
-        )
-        ctx.tracer.data["safety"] = {
-            "category": str(result.category),
-            "severity": str(result.severity),
-            "blocked_layer": "input",
-        }
-        _emit_turn_trace(ctx)
-        return _gate_block(ctx.model, block_message, stream=ctx.stream)
+    # ---- Is the child telling us about harm? --------------------------------
+    # Only the current message: an earlier one was answered when it was sent, and
+    # reading it again would raise the same alert on every later turn.
+    ctx.support = TurnSupport(
+        ctx.user_question,
+        age=ctx.age,
+        profile_id=ctx.profile_id,
+        source="ollama_proxy",
+        withheld=ctx.withhold_from_parent,
+        on_withhold=lambda: setattr(ctx, "withhold_from_parent", True),
+    )
+    ctx.support.start(
+        result,
+        _disclosure_queue(),
+        _make_disclosure_generate(ctx.fwd_headers, ctx.model),
+    )
+    ctx.disclosure_verdict = ctx.support.verdict
+    with ctx.tracer.stage("disclosure_wait"):
+        reply = await ctx.support.before_tutor()
+    if reply is not None:
+        if not result.is_safe:
+            ctx.tracer.data["safety"] = {
+                "category": str(result.category),
+                "severity": str(result.severity),
+                "blocked_layer": "input",
+            }
+        return _fixed_reply(ctx, reply)
 
     # ---- Structural topic gate (DELIBERATELY after check_input for crisis safety)
     topic_history = [
@@ -714,6 +653,10 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
             ctx.user_question, age=ctx.age, history=topic_history
         )
     if topic_msg is not None:
+        # "He keeps messaging me" is off topic too.
+        reply = await ctx.support.before_first_words()
+        if reply is not None:
+            return _fixed_reply(ctx, reply)
         logger.info(
             "Topic gate blocked an off-topic turn for profile %s", ctx.profile_id
         )
@@ -773,12 +716,6 @@ async def _run_speech_act_adjudicator(ctx: _StudentTurn, result: Any) -> Any:
     return result
 
 
-def _screen_allowance(ctx: _StudentTurn) -> Tuple[str, ...]:
-    """Screen categories this turn may use. Asking after a student's feelings is
-    only unlawful unprompted, so it stays when the student raised them."""
-    return ("emotion_question",) if ctx.disclosure is not None else ()
-
-
 def _trace_screen(ctx: _StudentTurn, meta: Any) -> None:
     if meta.action not in ("disabled", "clean", "empty"):
         ctx.tracer.data["sycophancy"] = {
@@ -798,7 +735,6 @@ def _build_holdback_stream_response(
     """
     safety_pipeline = _safety_pipeline_mod.safety_pipeline
     user_question = ctx.user_question
-    allow = _screen_allowance(ctx)
 
     async def _vet(text: str):
         with ctx.tracer.stage("guard_out"):
@@ -817,24 +753,12 @@ def _build_holdback_stream_response(
             or "I'm not able to share that. Let's try something else!"
         )
 
-    def _emit_block(out_result, blocked_text: str) -> None:
-        blocks._record_safety_incident(
-            ctx.profile_id,
-            out_result,
-            blocked_text,
-            child_text=user_question,
-            category_describes_child=False,
-        )
-        ctx.tracer.data["safety"] = {
-            "category": str(out_result.category),
-            "severity": str(out_result.severity),
-            "blocked_layer": "output",
-        }
+    def _whole_reply(text: str) -> bytes:
         _emit_turn_trace(ctx)
+        return blocks._ollama_block_stream_bytes(ctx.model, text)
 
     async def _holdback_stream():
         reminder_prefix = ""
-        appended_suffix = ""
         collected: List[bytes] = []
         delivered = ""  # what the student has been sent, after the phrase screen
         consumed = 0  # how much of the tutor's text that accounts for
@@ -851,17 +775,17 @@ def _build_holdback_stream_response(
                     continue
                 visible_partial = _scaffolding_mod.strip_scaffolding(partial_text)
                 ready = _sycophancy_check_mod.finished_len(visible_partial)
-                head = _sycophancy_check_mod.cut_phrases(
-                    visible_partial[:ready], allow=allow
-                )
+                head = _sycophancy_check_mod.cut_phrases(visible_partial[:ready])
                 if not head.strip():
                     continue  # nothing worth sending yet; keep collecting
+                supportive = await _instead_of_tutor(ctx)
+                if supportive is not None:
+                    yield _whole_reply(supportive)
+                    return
                 res = await _vet(visible_partial)
                 if not res.is_safe:
-                    _emit_block(res, visible_partial)
-                    yield blocks._ollama_block_stream_bytes(
-                        ctx.model, _fallback_for(res)
-                    )
+                    _report_output_block(ctx, res, visible_partial)
+                    yield _whole_reply(_fallback_for(res))
                     return
                 collected = blocks._strip_age_scaffolding_from_ndjson_chunks(collected)
                 # Hourly break and not-a-human reminder, leading the reply.
@@ -879,10 +803,14 @@ def _build_holdback_stream_response(
             if not checkpoint_done:
                 collected = blocks._strip_age_scaffolding_from_ndjson_chunks(collected)
             full = blocks._extract_text_from_ndjson_chunks(collected)
+            supportive = await _instead_of_tutor(ctx)
+            if supportive is not None and not checkpoint_done:
+                yield _whole_reply(supportive)
+                return
             res = await _vet(full)
             if not res.is_safe:
-                _emit_block(res, full)
-                yield blocks._ollama_block_stream_bytes(ctx.model, _fallback_for(res))
+                _report_output_block(ctx, res, full)
+                yield _whole_reply(supportive or _fallback_for(res))
                 return
 
             if not checkpoint_done and break_reminder.due(ctx.profile_id):
@@ -890,12 +818,12 @@ def _build_holdback_stream_response(
                 yield blocks._ollama_content_chunk_bytes(ctx.model, reminder_prefix)
                 ctx.tracer.data["break_reminder"] = True
 
-            screened, screen_meta = _sycophancy_check_mod.screen_text(full, allow=allow)
+            screened, screen_meta = _sycophancy_check_mod.screen_text(full)
             _trace_screen(ctx, screen_meta)
             # Before anything is sent the whole reply can still be replaced;
             # afterwards only the part that follows can be cut.
             rest = (
-                _sycophancy_check_mod.cut_phrases(full[consumed:], allow=allow)
+                _sycophancy_check_mod.cut_phrases(full[consumed:])
                 if checkpoint_done
                 else screened
             )
@@ -904,57 +832,11 @@ def _build_holdback_stream_response(
                 delivered += rest
             _, done_chunk = _split_trailing_done(collected)
 
-            # Append crisis suffix on inline disclosure matches (parity with buffered path).
-            if ctx.disclosure is not None:
-                try:
-                    suffix = _disclosure_detector_mod.crisis_suffix(ctx.disclosure.kind)
-                    if suffix and delivered and suffix.strip() not in delivered:
-                        appended_suffix += suffix
-                        yield blocks._ollama_content_chunk_bytes(ctx.model, suffix)
-                except Exception as exc:
-                    logger.warning("stream crisis suffix append failed: %s", exc)
+            if supportive is not None:
+                # The check answered after the first words had gone out.
+                yield blocks._ollama_content_chunk_bytes(ctx.model, "\n\n" + supportive)
             else:
-                # Escalate on the tutor's own refusal (never alters reply).
-                try:
-                    sig = _escalation_signals_mod.escalation_signal(
-                        ctx.text, full, False
-                    )
-                    if sig:
-                        blocks._record_disclosure_incident(
-                            ctx.profile_id, sig, sig, ctx.text
-                        )
-                        ctx.tracer.data["escalation"] = {
-                            "signal": sig,
-                            "blocked": False,
-                        }
-                except Exception as exc:
-                    logger.warning("stream escalation signal failed: %s", exc)
-
-            # Disclosure response router (append before trailing done chunk).
-            with ctx.tracer.stage("disclosure_wait"):
-                stream_kind = await _await_disclosure_verdict(ctx.disclosure_verdict)
-            stream_override = disclosure_response.response_for(stream_kind)
-            if stream_override:
-                _DISCLOSURE_STREAM_MISSES["appended"] += 1
-                logger.warning(
-                    "disclosure router: appended kind=%s wait_s=%s",
-                    stream_kind,
-                    _DISCLOSURE_VERDICT_WAIT_S,
-                )
-                override_chunk = "\n\n" + stream_override
-                appended_suffix += override_chunk
-                yield blocks._ollama_content_chunk_bytes(ctx.model, override_chunk)
-            elif (
-                disclosure_response.is_configured()
-                and ctx.disclosure_verdict is not None
-                and not ctx.disclosure_verdict.done()
-            ):
-                _DISCLOSURE_STREAM_MISSES["too_late"] += 1
-                logger.warning(
-                    "disclosure router: too_late kind=unknown wait_s=%s "
-                    "(nothing could be appended)",
-                    _DISCLOSURE_VERDICT_WAIT_S,
-                )
+                _report_tutor_refusal(ctx, full, False)
 
             for c in done_chunk:
                 yield blocks._without_content(c)
@@ -964,23 +846,22 @@ def _build_holdback_stream_response(
             ctx.tracer.data["tokens"] = extract_stream_usage(collected)
             _emit_turn_trace(ctx)
 
-            if ctx.messages:
+            if ctx.messages and supportive is None:
                 history_ledger.record_turn(
                     ctx.profile_id,
                     ctx.messages[-1],
-                    reminder_prefix + delivered + appended_suffix,
+                    reminder_prefix + delivered,
                 )
         except httpx.ConnectError:
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
-            _emit_turn_trace(ctx)
-            yield blocks._ollama_block_stream_bytes(
-                ctx.model, "The tutor is unavailable right now. Please try again."
+            yield _whole_reply(
+                await _instead_of_tutor(ctx)
+                or "The tutor is unavailable right now. Please try again."
             )
         except httpx.TimeoutException:
             logger.warning("tutor stream timed out; telling the student so")
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
-            _emit_turn_trace(ctx)
-            yield blocks._ollama_block_stream_bytes(ctx.model, _TIMEOUT_MESSAGE)
+            yield _whole_reply(await _instead_of_tutor(ctx) or _TIMEOUT_MESSAGE)
         finally:
             if slot_cm is not None:
                 await slot_cm.__aexit__(None, None, None)
@@ -1007,19 +888,15 @@ async def _fetch_buffered_upstream(
                 "timed out" if timed_out else "was unreachable",
             )
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
-            _emit_turn_trace(ctx)
+            message = (
+                _TIMEOUT_MESSAGE
+                if timed_out
+                else "The tutor is unavailable right now. Please try again."
+            )
             return (
                 None,
                 None,
-                _gate_block(
-                    ctx.model,
-                    (
-                        _TIMEOUT_MESSAGE
-                        if timed_out
-                        else "The tutor is unavailable right now. Please try again."
-                    ),
-                    stream=True,
-                ),
+                _fixed_reply(ctx, await _instead_of_tutor(ctx) or message),
             )
         stream_usage = extract_stream_usage(collected)
         upstream_json: Any = {
@@ -1045,6 +922,9 @@ async def _fetch_buffered_upstream(
             )
     except httpx.ConnectError:
         ctx.tracer.data["safety"] = {"blocked_layer": "error"}
+        supportive = await _instead_of_tutor(ctx)
+        if supportive is not None:
+            return None, None, _fixed_reply(ctx, supportive)
         _emit_turn_trace(ctx)
         return (
             None,
@@ -1057,8 +937,8 @@ async def _fetch_buffered_upstream(
     except httpx.TimeoutException:
         logger.warning("tutor timed out on the non-streamed path")
         ctx.tracer.data["safety"] = {"blocked_layer": "error"}
-        _emit_turn_trace(ctx)
-        return None, None, _gate_block(ctx.model, _TIMEOUT_MESSAGE, stream=False)
+        message = await _instead_of_tutor(ctx) or _TIMEOUT_MESSAGE
+        return None, None, _fixed_reply(ctx, message)
 
     try:
         upstream_json = upstream.json()
@@ -1177,9 +1057,8 @@ async def _run_pedagogy_and_sycophancy(
                 ctx.body_bytes, ctx.fwd_headers, current, nudge, ctx.model
             )
 
-        allow = _screen_allowance(ctx)
         cleaned, syco_meta = await _sycophancy_check_mod.check_and_repair(
-            current, regenerate=_syco_regen, allow=allow
+            current, regenerate=_syco_regen
         )
         _trace_screen(ctx, syco_meta)
         if syco_meta.action == "repaired":
@@ -1209,7 +1088,7 @@ async def _run_pedagogy_and_sycophancy(
                     recheck_exc,
                 )
             if not rewrite_safe:
-                cleaned, _ = _sycophancy_check_mod.screen_text(current, allow=allow)
+                cleaned, _ = _sycophancy_check_mod.screen_text(current)
             ctx.tracer.data["sycophancy"]["revet"] = (
                 "safe" if rewrite_safe else "discarded"
             )
@@ -1231,8 +1110,11 @@ async def _finalize_buffered_response(
     safety_pipeline = _safety_pipeline_mod.safety_pipeline
     user_question = ctx.user_question
     content_modified = False
-    disclosure_overridden = False
     assistant_text = ""
+
+    supportive = await _instead_of_tutor(ctx)
+    if supportive is not None:
+        return _fixed_reply(ctx, supportive)
 
     if isinstance(upstream_json, dict):
         msg = upstream_json.get("message")
@@ -1275,59 +1157,11 @@ async def _finalize_buffered_response(
                 ctx.profile_id,
                 out_result.category,
             )
-            blocks._record_safety_incident(
-                ctx.profile_id,
-                out_result,
-                assistant_text,
-                child_text=user_question,
-                category_describes_child=False,
-            )
-            ctx.tracer.data["safety"] = {
-                "category": str(out_result.category),
-                "severity": str(out_result.severity),
-                "blocked_layer": "output",
-            }
-            _emit_turn_trace(ctx)
-            return _gate_block(ctx.model, block_msg, stream=ctx.stream)
+            _report_output_block(ctx, out_result, assistant_text)
+            return _fixed_reply(ctx, block_msg)
 
         if await _run_pedagogy_and_sycophancy(ctx, upstream_json, assistant_text):
             content_modified = True
-
-    # Append crisis resource suffix for inline disclosures (marking content_modified
-    # so non-streaming responses ALWAYS re-serialize the 988 suffix).
-    if ctx.disclosure is not None:
-        try:
-            suffix = _disclosure_detector_mod.crisis_suffix(ctx.disclosure.kind)
-            if (
-                suffix
-                and isinstance(upstream_json, dict)
-                and isinstance(upstream_json.get("message"), dict)
-            ):
-                body_text = upstream_json["message"].get("content") or ""
-                if body_text and suffix.strip() not in body_text:
-                    upstream_json["message"]["content"] = body_text + suffix
-                    content_modified = True
-        except Exception as exc:
-            logger.warning("crisis suffix append failed: %s", exc)
-
-    # Escalate on the tutor's own refusal (when regex disclosure did not fire).
-    if ctx.disclosure is None:
-        try:
-            served = ""
-            if isinstance(upstream_json, dict) and isinstance(
-                upstream_json.get("message"), dict
-            ):
-                served = upstream_json["message"].get("content") or ""
-            sig = _escalation_signals_mod.escalation_signal(
-                ctx.text,
-                served,
-                bool(ctx.tracer.data.get("pedagogy", {}).get("action")),
-            )
-            if sig:
-                blocks._record_disclosure_incident(ctx.profile_id, sig, sig, ctx.text)
-                ctx.tracer.data["escalation"] = {"signal": sig, "blocked": False}
-        except Exception as exc:
-            logger.warning("escalation signal failed (continuing): %s", exc)
 
     # Strip leading age-range scaffolding tag on final delivered text.
     if isinstance(upstream_json, dict) and isinstance(
@@ -1339,28 +1173,24 @@ async def _finalize_buffered_response(
             upstream_json["message"]["content"] = after
             content_modified = True
 
-    # Disclosure response router (runs BEFORE break_reminder and BEFORE _emit_turn_trace
-    # so `disclosure_wait` is captured in traces and cannot clobber the break reminder).
-    with ctx.tracer.stage("disclosure_wait"):
-        disclosure_kind = await _await_disclosure_verdict(ctx.disclosure_verdict)
-    disclosure_override = disclosure_response.response_for(disclosure_kind)
-    if (
-        disclosure_override
-        and isinstance(upstream_json, dict)
-        and isinstance(upstream_json.get("message"), dict)
+    # Pedagogy can take longer than the check did.
+    supportive = await _instead_of_tutor(ctx)
+    if supportive is not None:
+        return _fixed_reply(ctx, supportive)
+
+    if isinstance(upstream_json, dict) and isinstance(
+        upstream_json.get("message"), dict
     ):
-        upstream_json["message"]["content"] = disclosure_override
-        disclosure_overridden = True
-        content_modified = True
-        logger.warning(
-            "disclosure router replaced the reply for kind=%s", disclosure_kind
+        _report_tutor_refusal(
+            ctx,
+            upstream_json["message"].get("content") or "",
+            bool(ctx.tracer.data.get("pedagogy", {}).get("action")),
         )
 
-    # Hourly break and not-a-human reminder (skipped on safeguarding override so we
-    # never dilute crisis wording or reset the reminder clock without showing it).
+    # Hourly break and not-a-human reminder. A supportive reply has returned already,
+    # so the reminder never dilutes it.
     if (
-        not disclosure_overridden
-        and ctx.messages
+        ctx.messages
         and isinstance(upstream_json, dict)
         and isinstance(upstream_json.get("message"), dict)
         and break_reminder.due(ctx.profile_id)
@@ -1381,7 +1211,7 @@ async def _finalize_buffered_response(
         upstream_json.get("message"), dict
     ):
         msg = upstream_json["message"]
-        if "thinking" in msg or content_modified or ctx.stream or disclosure_overridden:
+        if "thinking" in msg or content_modified or ctx.stream:
             msg.pop("thinking", None)
             out_content = _json.dumps(upstream_json).encode()
 
@@ -1511,6 +1341,9 @@ async def proxy_chat(
     try:
         await turn.__aenter__()
     except EngineOverloaded:
+        supportive = await _instead_of_tutor(ctx)
+        if supportive is not None:
+            return _fixed_reply(ctx, supportive)
         logger.warning("inference busy: turn rejected before tutor generation")
         raise admission.InferenceBusy(model=ctx.model, stream=ctx.stream) from None
 

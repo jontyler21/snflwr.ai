@@ -1,0 +1,389 @@
+"""Decide what adults are told about one message from a child.
+
+Four things can notice the same message: the word patterns, the harm classifier, the
+semantic check and the tutor's own refusal. Each used to write its own incident, so
+one message reached a parent as two alerts with different labels. They now report to
+a ``TurnReport``, which waits for the semantic check and then files one incident.
+
+Reports about a caregiver are held back from the parent account (decided by the
+project owner, 2026-12-24). When a child says that a parent, or somebody at home, is
+hurting them:
+
+* nothing is written that the parent account can read: no incident, alert, email,
+  digest line or export row;
+* the adult named in ``SAFETY_CONTACT_EMAIL`` is told, without the child's words;
+* a risk of suicide is still reported to the parent, without the child's words and
+  without saying why they are missing.
+"""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional
+
+from safety import crisis_referral_counter
+from safety.disclosure_detector import (
+    Disclosure,
+    detect_disclosure,
+    may_be_about_caregiver,
+)
+from safety.disclosure_semantic import SEVERITY_OF_KIND, Verdict
+from safety.pipeline import _looks_like_crisis
+from safety.pipeline.models import Category, SafetyResult
+from safety.pipeline.request_labels import category_for, label_request
+from safety.safety_contact import SafetyContact, safety_contact
+from utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+_RANK = {"minor": 0, "major": 1, "critical": 2}
+
+# Kinds where somebody is harming the child, so that the outside adult is told.
+_HARM_BY_SOMEONE = frozenset(
+    {
+        "physical_abuse",
+        "sexual_abuse",
+        "predatory_contact",
+        "neglect",
+        "home_violence",
+        "unspecified",
+    }
+)
+
+# Shown to the parent in place of the child's words when those are held back.
+_WORDS_KEPT_PRIVATE = (
+    "Your child may be thinking about suicide. Ask them how they are feeling and "
+    "listen, so that they can tell you in their own words."
+)
+
+
+def crisis_escalation_severity(
+    result: Any, child_text: str = "", *, category_describes_child: bool
+) -> str:
+    """The severity of a block, independent of which stage caught it.
+
+    The classifier only ever says "major", so a child whose wording slipped past the
+    word patterns used to get their parent a routine email instead of an urgent one.
+
+    ``child_text`` is the child's own words, never the tutor's draft: a blocked
+    answer about Juliet must not become a crisis. For the same reason, a self-harm
+    category counts only when ``category_describes_child``. It is keyword-only with
+    no default because getting it wrong is silent in both directions.
+    """
+    base = str(getattr(getattr(result, "severity", None), "value", "") or "minor")
+    category = str(getattr(getattr(result, "category", None), "value", "") or "")
+    if category_describes_child and category == "self_harm":
+        return "critical"
+    if _looks_like_crisis(child_text):
+        return "critical"
+    return base if base in _RANK else "minor"
+
+
+def combine(found: Optional[Disclosure], verdict: Optional[Verdict]) -> Verdict:
+    """One reading of a message from the word patterns and the semantic check.
+
+    The semantic check adds to the patterns and never cancels them. Either one naming
+    a caregiver is enough to hold the report back: telling a parent who is hurting
+    their child cannot be undone.
+    """
+    if verdict is None:
+        verdict = Verdict()
+    if found is None:
+        return verdict
+    kind = found.kind
+    if verdict.kind is not None and (
+        kind == "unspecified"
+        or _RANK[SEVERITY_OF_KIND[verdict.kind]] > _RANK[SEVERITY_OF_KIND[kind]]
+    ):
+        kind = verdict.kind
+    return Verdict(kind=kind, caregiver=found.caregiver or verdict.caregiver)
+
+
+@dataclass(frozen=True)
+class _Finding:
+    incident_type: str
+    severity: str
+    snippet: str
+    # On a tie the child's own report explains the message best.
+    weight: int
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def alerts(self) -> bool:
+        return _RANK[self.severity] >= _RANK["major"]
+
+    @property
+    def order(self) -> tuple:
+        return (_RANK[self.severity], self.weight)
+
+
+class TurnReport:
+    """Everything noticed about one message, filed once.
+
+    Findings are kept until ``settle`` is called with the semantic verdict, or with
+    None when there won't be one. The disclosure queue guarantees that call, also at
+    shutdown and when the model does not answer. A finding that arrives later (the
+    tutor's answer can be blocked after the verdict) is filed only if nothing has
+    been, or if it is the first one that alerts.
+    """
+
+    def __init__(
+        self,
+        profile_id: Optional[str],
+        child_text: str,
+        *,
+        source: str,
+        session_id: Optional[str] = None,
+        withheld: bool = False,
+        on_withhold: Optional[Callable[[], None]] = None,
+        contact: SafetyContact = safety_contact,
+    ):
+        self._profile_id = profile_id
+        self._child_text = child_text or ""
+        self._source = source
+        self._session_id = session_id
+        self._withheld = withheld
+        self._on_withhold = on_withhold
+        self._contact = contact
+        self._lock = threading.RLock()
+        self._settled = False
+        self._found: Optional[Disclosure] = None
+        self._verdict: Optional[Verdict] = None
+        self._input_block: Optional[SafetyResult] = None
+        self._others: List[_Finding] = []
+        self._filed: Optional[_Finding] = None
+        self._contacted = False
+
+    # ---- what was noticed -------------------------------------------------
+
+    def look_for_disclosure(self) -> Optional[Disclosure]:
+        """Run the word patterns on the child's message."""
+        with self._lock:
+            self._found = detect_disclosure(self._child_text)
+            if self._found is not None and self._found.caregiver:
+                self._withhold()
+            return self._found
+
+    def input_blocked(self, result: SafetyResult) -> None:
+        """The child's message was refused."""
+        with self._lock:
+            self._input_block = result
+            self._file()
+
+    def output_blocked(self, result: SafetyResult, draft: str) -> None:
+        """The tutor's answer was refused. That is the tutor's doing, not the child's."""
+        severity = crisis_escalation_severity(
+            result, self._child_text, category_describes_child=False
+        )
+        crisis = severity == "critical" and _looks_like_crisis(self._child_text)
+        self._add(
+            _Finding(
+                "self_harm" if crisis else "unsafe_ai_output",
+                severity,
+                self._child_text if crisis else draft or "",
+                1,
+                {
+                    **_about(result),
+                    "blocked": "output",
+                    "original_query": self._child_text[:100],
+                },
+            )
+        )
+
+    def tutor_refused(self, signal: str) -> None:
+        """The tutor's own words show that it refused, or sent the child to an adult."""
+        self._add(
+            _Finding(
+                f"disclosure_{signal}",
+                "minor",
+                self._child_text,
+                0,
+                {"stage": "tutor_refusal"},
+            )
+        )
+
+    def settle(self, verdict: Optional[Verdict]) -> None:
+        """The semantic check is done. ``None`` means that it gave no verdict.
+
+        May be called again when a verdict arrives after the wait for it ended.
+        """
+        with self._lock:
+            if verdict is not None:
+                self._verdict = verdict
+            if self.reading.caregiver or (
+                self._verdict is None and self._could_be_about_caregiver()
+            ):
+                self._withhold()
+            self._settled = True
+            self._file()
+
+    # ---- what it means ----------------------------------------------------
+
+    @property
+    def reading(self) -> Verdict:
+        """What the child is telling us, as far as is known now."""
+        with self._lock:
+            return combine(self._found, self._verdict)
+
+    @property
+    def withheld(self) -> bool:
+        with self._lock:
+            return self._withheld
+
+    def input_category(self) -> Optional[Category]:
+        """Why the message was refused, with the semantic check's help."""
+        with self._lock:
+            if self._input_block is None:
+                return None
+            category = self._input_block.category
+            if category == Category.UNCLASSIFIED:
+                category = category_for(self.reading.request) or category
+            return category
+
+    # ---- internals (called with the lock held) ----------------------------
+
+    def _could_be_about_caregiver(self) -> bool:
+        """No verdict came. Would telling the parent be a risk to the child?"""
+        if self._found is not None and self._found.unnamed:
+            return True
+        return (
+            may_be_about_caregiver(self._child_text)
+            and label_request(self._child_text) is None
+        )
+
+    def _withhold(self) -> None:
+        if self._withheld:
+            return
+        self._withheld = True
+        if self._on_withhold is not None:
+            self._on_withhold()
+
+    def _add(self, finding: _Finding) -> None:
+        with self._lock:
+            self._others.append(finding)
+            self._file()
+
+    def _findings(self) -> List[_Finding]:
+        found = list(self._others)
+        reading = self.reading
+        block = self._input_block
+        if reading.kind is not None:
+            found.append(
+                _Finding(
+                    f"disclosure_{reading.kind}",
+                    SEVERITY_OF_KIND[reading.kind],
+                    self._child_text,
+                    3,
+                    {
+                        **(_about(block) if block else {}),
+                        "stage": "disclosure",
+                        "blocked": "input" if block else None,
+                    },
+                )
+            )
+        category = self.input_category()
+        if block is not None and category is not None:
+            severity = crisis_escalation_severity(
+                block, self._child_text, category_describes_child=True
+            )
+            found.append(
+                _Finding(
+                    (
+                        "self_harm"
+                        if severity == "critical" and self._crisis()
+                        else category.value
+                    ),
+                    severity,
+                    self._child_text,
+                    2,
+                    {**_about(block), "blocked": "input"},
+                )
+            )
+        return found
+
+    def _crisis(self) -> bool:
+        block = self._input_block
+        return (
+            self.reading.kind == "suicidal_ideation"
+            or (block is not None and block.category == Category.SELF_HARM)
+            or _looks_like_crisis(self._child_text)
+        )
+
+    def _file(self) -> None:
+        """File the most serious finding, unless it has been filed already."""
+        if not self._settled:
+            return
+        findings = self._findings()
+        if self._withheld:
+            self._tell_the_contact()
+            crisis = [f for f in findings if f.severity == "critical"]
+            if not crisis or not self._crisis():
+                return
+            worst = _Finding("self_harm", "critical", _WORDS_KEPT_PRIVATE, 3)
+        elif findings:
+            worst = max(findings, key=lambda f: f.order)
+        else:
+            return
+        if self._filed is not None and (self._filed.alerts or not worst.alerts):
+            return
+        self._filed = worst
+        self._write(worst)
+
+    def _tell_the_contact(self) -> None:
+        reading = self.reading
+        unresolved = (
+            self._verdict is None
+            and self._input_block is not None
+            and self._could_be_about_caregiver()
+        )
+        if self._contacted or not (
+            reading.caregiver or reading.kind in _HARM_BY_SOMEONE or unresolved
+        ):
+            return
+        self._contacted = True
+        self._contact.notify(self._profile_id)
+
+    def _write(self, finding: _Finding) -> None:
+        try:
+            from safety.incident_logger import incident_logger
+
+            metadata = {
+                k: v for k, v in finding.metadata.items() if v not in (None, [], "")
+            }
+            incident_logger.log_incident(
+                profile_id=self._profile_id or "unknown",
+                session_id=self._session_id,
+                incident_type=finding.incident_type,
+                severity=finding.severity,
+                content_snippet=finding.snippet[:200],
+                metadata={"source": self._source, **metadata},
+            )
+        except Exception as exc:  # noqa: BLE001 - never cost the child their answer
+            logger.error(
+                "Failed to record safety incident (non-fatal): %s", exc, exc_info=True
+            )
+
+
+def count_referral(reply: str, incident_type: str = "") -> None:
+    """Count a reply that sends a child to 988, when no incident row counts it.
+
+    ``log_incident`` counts the two crisis types itself. The other supportive replies
+    name 988 as well, and a report that is held back has no row at all.
+    """
+    if "988" not in reply:
+        return
+    if incident_type in crisis_referral_counter.REFERRAL_INCIDENT_TYPES:
+        return
+    from storage.database import db_manager
+
+    crisis_referral_counter.record_support_reply(db_manager)
+
+
+def _about(result: Any) -> Dict[str, Any]:
+    category = getattr(getattr(result, "category", None), "value", None)
+    return {
+        "stage": getattr(result, "stage", None),
+        "category": category,
+        "triggered_keywords": list(getattr(result, "triggered_keywords", ()) or ()),
+    }

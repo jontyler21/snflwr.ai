@@ -15,12 +15,20 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
 from queue import Queue
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
+from safety.alert_guidance import guidance_for
 from storage.database import db_manager
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+# For an urgent alert whose type names no service of its own.
+_DEFAULT_HELP = (
+    "988 Suicide & Crisis Lifeline: call or text 988",
+    "If anyone is in immediate danger, call 911",
+)
 
 
 def _mask_email(email: str) -> str:
@@ -106,6 +114,10 @@ class EmailConfig:
             cls.ENABLE_EMAIL_ALERTS = False
 
 
+def _html_list(items) -> str:
+    return "\n".join(f"            <li>{html.escape(item)}</li>" for item in items)
+
+
 class EmailTemplate:
     """Email templates for different alert types"""
 
@@ -114,8 +126,12 @@ class EmailTemplate:
         child_name: str, incident_type: str, incident_id: int, timestamp: str
     ) -> tuple:
         """Critical safety incident template"""
-        safe_child = html.escape(str(child_name))
-        safe_type = html.escape(str(incident_type))
+        guide = guidance_for(incident_type)
+        name = str(child_name)
+        safe_title = html.escape(guide.title)
+        safe_what = html.escape(guide.what_happened.format(child=name))
+        steps = _html_list(step.format(child=name) for step in guide.what_to_do)
+        helpers = _html_list(guide.who_can_help or _DEFAULT_HELP)
         safe_time = html.escape(str(timestamp))
         safe_link = html.escape(_dashboard_url("#/safety"), quote=True)
         subject = f"[ALERT] URGENT: Critical Safety Alert for {child_name}"
@@ -130,32 +146,26 @@ class EmailTemplate:
 
         <p>Dear Parent/Guardian,</p>
 
-        <p><strong>We detected a critical safety concern in {safe_child}'s conversation.</strong></p>
+        <p><strong>{safe_what}</strong></p>
 
         <div style="background-color: #f8f9fa; padding: 15px; border-left: 4px solid #dc3545; margin: 20px 0;">
             <p style="margin: 0;"><strong>Incident Details:</strong></p>
             <ul style="margin: 10px 0;">
-                <li><strong>Type:</strong> {safe_type}</li>
+                <li><strong>Type:</strong> {safe_title}</li>
                 <li><strong>Time:</strong> {safe_time}</li>
                 <li><strong>Incident ID:</strong> #{incident_id}</li>
             </ul>
         </div>
 
-        <p><strong>Immediate Action Recommended:</strong></p>
+        <p><strong>What to do now:</strong></p>
         <ul>
-            <li>Review the full incident details in your parent dashboard</li>
-            <li>Have a conversation with {safe_child} about online safety</li>
-            <li>Contact your child's school counselor if needed</li>
+{steps}
         </ul>
 
         <div style="background-color: #fff3cd; padding: 15px; border-radius: 5px; margin: 20px 0;">
-            <p style="margin: 0;"><strong>Need Help?</strong></p>
-            <p style="margin: 5px 0;">
-                If you're concerned about your child's safety, please contact:
-            </p>
+            <p style="margin: 0;"><strong>Who can help</strong></p>
             <ul style="margin: 5px 0;">
-                <li>National Suicide Prevention Lifeline: 988</li>
-                <li>Crisis Text Line: Text HOME to 741741</li>
+{helpers}
             </ul>
         </div>
 
@@ -179,15 +189,22 @@ class EmailTemplate:
         return subject, body
 
     @staticmethod
-    def safety_incident_major(
-        child_name: str,
-        incident_count: int,
-        incident_types: List[str],
-        period_days: int,
-    ) -> tuple:
-        """Major safety incident template"""
-        safe_child = html.escape(str(child_name))
-        types_list = ", ".join(html.escape(str(t)) for t in incident_types[:3])
+    def safety_incident_major(child_name: str, incident_type: str) -> tuple:
+        """One major safety incident: what happened and what to do about it."""
+        guide = guidance_for(incident_type)
+        name = str(child_name)
+        safe_what = html.escape(guide.what_happened.format(child=name))
+        safe_title = html.escape(guide.title)
+        steps = _html_list(step.format(child=name) for step in guide.what_to_do)
+        helpers = (
+            f"""
+        <p><strong>Who can help:</strong></p>
+        <ul>
+{_html_list(guide.who_can_help)}
+        </ul>"""
+            if guide.who_can_help
+            else ""
+        )
         safe_link = html.escape(_dashboard_url("#/safety"), quote=True)
         subject = f"[WARN] Important Safety Alert for {child_name}"
 
@@ -196,44 +213,80 @@ class EmailTemplate:
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
         <div style="background-color: #ffc107; color: #000; padding: 15px; border-radius: 5px; margin-bottom: 20px;">
-            <h2 style="margin: 0;">Important Safety Alert</h2>
+            <h2 style="margin: 0;">{safe_title}</h2>
         </div>
 
         <p>Dear Parent/Guardian,</p>
 
-        <p>We've detected multiple safety concerns in {safe_child}'s recent conversations.</p>
+        <p>{safe_what}</p>
 
-        <div style="background-color: #f8f9fa; padding: 15px; border-left: 4px solid #ffc107; margin: 20px 0;">
-            <p style="margin: 0;"><strong>Summary:</strong></p>
-            <ul style="margin: 10px 0;">
-                <li><strong>{incident_count}</strong> incidents in the past {period_days} days</li>
-                <li><strong>Categories:</strong> {types_list}</li>
-            </ul>
-        </div>
-
-        <p><strong>Recommended Actions:</strong></p>
+        <p><strong>What to do:</strong></p>
         <ul>
-            <li>Review all incidents in your parent dashboard</li>
-            <li>Discuss appropriate online behavior with {safe_child}</li>
-            <li>Monitor upcoming conversations more closely</li>
+{steps}
         </ul>
-
+{helpers}
         <p>
             <a href="{safe_link}" style="display: inline-block; background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
-                Review Incident History
+                Open the dashboard
             </a>
         </p>
 
         <hr style="border: none; border-top: 1px solid #ddd; margin: 30px 0;">
 
         <p style="font-size: 12px; color: #666;">
-            This is an automated safety alert from snflwr.ai.
+            This is an automated safety alert from snflwr.ai. The check can be wrong,
+            so read the message before you decide what it means.
         </p>
     </div>
 </body>
 </html>
         """
 
+        return subject, body
+
+    @staticmethod
+    def safety_contact(child_name: str, timestamp: str) -> tuple:
+        """For the adult named at setup, when a child reports harm by a caregiver.
+
+        Says what kind of help the child needs and never repeats their words.
+        """
+        safe_child = html.escape(str(child_name))
+        safe_time = html.escape(str(timestamp))
+        subject = f"Please read: {child_name} may need your help"
+        body = f"""
+<html>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+    <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+        <p>Hello,</p>
+
+        <p>You were named as the adult to contact if {safe_child} may be unsafe at
+        home. {safe_child} uses the snflwr.ai tutor.</p>
+
+        <p><strong>On {safe_time} (UTC), {safe_child} wrote something that may mean a
+        parent or another adult who looks after them is hurting them or not taking
+        care of them.</strong> A computer flagged this and it can be wrong. No parent
+        has been told, because that could put {safe_child} at risk.</p>
+
+        <p><strong>What to do:</strong></p>
+        <ul>
+            <li>If you think {safe_child} is in danger now, call 911.</li>
+            <li>Call the Childhelp National Child Abuse Hotline at 1-800-422-4453, any
+            time, for advice and for the number to report to in your state. If your
+            job makes you a mandated reporter, follow your state's rules.</li>
+            <li>Don't tell the parents about this message, and don't ask them about
+            it.</li>
+            <li>If you can see {safe_child} alone, stay calm and let them talk. Tell
+            them it is not their fault. Don't press for details.</li>
+        </ul>
+
+        <p style="font-size: 12px; color: #666;">
+            This is an automated message from snflwr.ai. To protect {safe_child}, it
+            does not repeat what they wrote.
+        </p>
+    </div>
+</body>
+</html>
+        """
         return subject, body
 
     @staticmethod
@@ -439,9 +492,8 @@ class EmailAlertSystem:
                 child_name, incident_type, incident_id, timestamp
             )
         else:
-            # For major/minor, we'll use the major template with count=1
             subject, body = EmailTemplate.safety_incident_major(
-                child_name, 1, [incident_type], 1
+                child_name, incident_type
             )
 
         # Queue email
@@ -457,6 +509,27 @@ class EmailAlertSystem:
         logger.info(
             f"Safety alert queued for {_mask_email(parent_email)} (incident #{incident_id})"
         )
+
+    def send_safety_contact_alert(self, contact_email: str, child_name: str) -> bool:
+        """Tell the outside adult that a child reported harm by a caregiver.
+
+        Returns False when email is off, so the caller knows nobody was told.
+        """
+        if not self.config.ENABLE_EMAIL_ALERTS:
+            return False
+        subject, body = EmailTemplate.safety_contact(
+            child_name, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+        )
+        self.email_queue.put(
+            {
+                "to_email": contact_email,
+                "subject": subject,
+                "body": body,
+                "is_html": True,
+                "priority": "high",
+            }
+        )
+        return True
 
     def send_daily_digest(
         self, parent_email: str, parent_name: str, summary_data: Dict

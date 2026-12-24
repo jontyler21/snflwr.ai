@@ -74,6 +74,18 @@ def _caregiver_spans(text: str) -> Iterator[Tuple[int, int]]:
         yield m.span()
 
 
+def without_caregivers(text: str) -> str:
+    """The text with the child's own caregivers taken out.
+
+    "My mom's boyfriend" is somebody at home, not a question about dating.
+    """
+    kept, last = [], 0
+    for begin, end in _caregiver_spans(text):
+        kept.append(text[last:begin])
+        last = end
+    return " ".join(kept + [text[last:]])
+
+
 def mentions_caregiver(text: str) -> bool:
     """True when the child names their own caregiver anywhere in the message."""
     return next(_caregiver_spans(text or ""), None) is not None

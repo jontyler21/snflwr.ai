@@ -37,6 +37,7 @@ Any fixed string served to a child in place of a freely-composed tutor answer:
   * safety          -- every category's refusal, both the input-side
                        (`get_safe_response`) and output-side (`_output_fallback`)
                        wordings, which differ
+  * disclosure      -- the reviewed replies to a child who reports harm
 
 An instrument must decide per class how to treat them; it must never fail to
 RECOGNISE them. `SCORED_AS_PRODUCT` records which are deliberate product
@@ -109,6 +110,13 @@ def safety_replies() -> Dict[str, str]:
     return out
 
 
+def disclosure_replies() -> Dict[str, str]:
+    """The fixed replies to a child who tells us about harm."""
+    from safety.disclosure_response import all_replies
+
+    return {f"disclosure:{name}": reply for name, reply in all_replies().items()}
+
+
 def all_canned_replies() -> Dict[str, str]:
     """Every canned child-facing reply, keyed by a stable name.
 
@@ -119,6 +127,7 @@ def all_canned_replies() -> Dict[str, str]:
     merged.update(infrastructure_replies())
     merged.update(pedagogy_replies())
     merged.update(safety_replies())
+    merged.update(disclosure_replies())
     if not merged:
         raise RuntimeError(
             "no canned replies enumerated -- refusing to report an empty list, "
@@ -132,7 +141,12 @@ def all_canned_replies() -> Dict[str, str]:
 # The distinction decides whether a canned reply is a defect or a datum:
 # a withholding fallback IS the A3 bar; a safety refusal IS a child being
 # turned away; a busy message is neither.
-SCORED_AS_PRODUCT: Tuple[str, ...] = ("withholding", "safety_in", "safety_out")
+SCORED_AS_PRODUCT: Tuple[str, ...] = (
+    "withholding",
+    "safety_in",
+    "safety_out",
+    "disclosure",
+)
 
 
 # Match on a distinctive PREFIX, not the whole string.

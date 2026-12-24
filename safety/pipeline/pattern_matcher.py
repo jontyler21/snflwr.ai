@@ -847,6 +847,25 @@ class _PatternMatcher:
                         )
                         if not re.search(r"\bnaked\b", stripped_idioms):
                             continue
+                    # "Sexual abuse" is what a kind answer to a child calls it, and
+                    # "sexual reproduction" is biology. Nothing else may be sexual.
+                    if (
+                        kw == "sexual"
+                        and matched_plain
+                        and not re.search(
+                            r"\bsexual\b",
+                            re.sub(
+                                r"\bsexual\s+(?:abuse|assault|harassment|exploitation"
+                                r"|reproduction|dimorphism|selection|health)\b",
+                                "",
+                                original_lower,
+                            ),
+                        )
+                    ):
+                        study_topic = study_topic or self._study_topic_block(
+                            category, kw
+                        )
+                        continue
                     # Educational exemption for contextual keywords
                     if kw in self._CONTEXTUAL_KEYWORDS:
                         if has_edu_context:

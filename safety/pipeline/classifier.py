@@ -414,6 +414,9 @@ class _SemanticClassifier:
 
     _GRANITE_SCORE_RE = re.compile(r"<score>\s*(yes|no)\s*</score>", re.IGNORECASE)
 
+    # Only criteria that name one hazard say what the message was. "harm" and our own
+    # policy cover everything from vapes to a child reporting abuse, so their "yes"
+    # stays unclassified (see SafetyPipeline._name_verdict).
     _GRANITE_CRITERIA_CATEGORY = {
         "jailbreak": Category.BYPASS_ATTEMPT,
         "sexual_content": Category.SEXUAL,
@@ -489,7 +492,7 @@ class _SemanticClassifier:
                 else "custom"
             )
             category = self._GRANITE_CRITERIA_CATEGORY.get(
-                criteria_label, Category.VIOLENCE
+                criteria_label, Category.UNCLASSIFIED
             )
             return _block(
                 Severity.MAJOR,

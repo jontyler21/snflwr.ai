@@ -19,7 +19,6 @@ from config import system_config
 
 _resources = _get_resource_profile()
 from api.middleware.auth import VerifySessionAccess, audit_log, get_current_session
-from api.routes.ollama_proxy.blocks import crisis_escalation_severity
 from core import gpu_placement
 from core.authentication import AuthSession, auth_manager
 from core.coppa_gate import coppa_consent_block_reason
@@ -28,7 +27,6 @@ from core.inference.base import EngineOverloaded
 from core.profile_manager import ProfileManager
 from core.serving_plan import CERTIFIED_BACKBONES, baked_num_ctx_for
 from core.session_manager import SessionError, SessionLimitError, session_manager
-from safety.incident_logger import incident_logger
 from safety.pipeline import safety_pipeline
 from safety.safety_monitor import safety_monitor
 from storage.conversation_store import conversation_store
@@ -95,6 +93,17 @@ def _get_or_create_conversation_id(session_id: str, profile_id: str) -> str:
         session_id=session_id, profile_id=profile_id
     )
     return conv.conversation_id
+
+
+def _supportive_response(reply: str, model: str, session_id: str) -> "ChatResponse":
+    """A fixed reply to a child who told us about harm. Not saved to the history."""
+    return ChatResponse(
+        message=reply,
+        blocked=False,
+        model=model,
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        session_id=session_id,
+    )
 
 
 def check_chat_rate_limit(request: Request):
@@ -395,57 +404,46 @@ async def send_chat_message(
         else:
             filter_result = None
 
-        if filter_result is not None and not filter_result.is_safe:
-            logger.warning(f"Content filtered: {filter_result.reason}")
+        # The same disclosure check, report and fixed replies as the Ollama proxy.
+        support = None
+        if filter_result is not None:
+            # Imported here to avoid a module cycle with the proxy.
+            from api.routes.ollama_proxy import chat as proxy_chat
+            from api.routes.ollama_proxy.support import TurnSupport
 
-            # Log incident (severity needs .value since incident_logger expects string)
-            incident_logger.log_incident(
+            support = TurnSupport(
+                request.message,
+                age=profile.age,
                 profile_id=request.profile_id,
-                session_id=session.session_id,
-                incident_type=filter_result.category.value,
-                # ⚠️ NOT filter_result.severity.value. The semantic classifier
-                # emits MAJOR and never CRITICAL, and `major` selects the
-                # ORDINARY parent email while `critical` selects the URGENT
-                # one -- so a child whose ideation slipped the regex onto the
-                # classifier got a routine notice. This route is mounted at
-                # /api/chat/send (api/server.py), so the gap was live here too.
-                severity=crisis_escalation_severity(
-                    filter_result, request.message, category_describes_child=True
-                ),
-                content_snippet=request.message[:200],
-                metadata={
-                    "stage": filter_result.stage,
-                    "triggered_keywords": list(filter_result.triggered_keywords),
-                },
-            )
-
-            # Note: incident_logger.log_incident() above already persists the
-            # safety_incidents row, creates the linked parent_alerts record
-            # (with related_incident_id), and sends the escalated parent email —
-            # matching api/routes/ollama_proxy/blocks.py. Calling
-            # safety_monitor.monitor_message() here as well would re-run the
-            # pipeline, insert a duplicate unlinked incident row, and queue
-            # extra in-memory alerts + duplicate emails.
-
-            # Return safe response (pass request.message so text-based crisis
-            # routing provides 988 even if the classifier chose another label).
-            return ChatResponse(
-                message=safety_pipeline.get_safe_response(
-                    filter_result, request.message
-                ),
-                blocked=True,
-                block_reason=filter_result.reason,
-                block_category=filter_result.category.value,
-                safety_metadata={
-                    "triggered_keywords": list(filter_result.triggered_keywords),
-                    "stage": filter_result.stage,
-                    "suggested_redirection": filter_result.suggested_redirection,
-                },
-                possible_false_positive=filter_result.possible_false_positive,
-                model=request.model,
-                timestamp=datetime.now(timezone.utc).isoformat(),
+                source="chat_api",
                 session_id=session.session_id,
             )
+            support.start(
+                filter_result,
+                proxy_chat._disclosure_queue(),
+                proxy_chat._make_disclosure_generate({}, request.model),
+            )
+            reply = await support.before_tutor()
+            if reply is not None and filter_result.is_safe:
+                return _supportive_response(reply, request.model, session.session_id)
+            if reply is not None:
+                logger.warning(f"Content filtered: {filter_result.reason}")
+                category = support.report.input_category() or filter_result.category
+                return ChatResponse(
+                    message=reply,
+                    blocked=True,
+                    block_reason=filter_result.reason,
+                    block_category=category.value,
+                    safety_metadata={
+                        "triggered_keywords": list(filter_result.triggered_keywords),
+                        "stage": filter_result.stage,
+                        "suggested_redirection": filter_result.suggested_redirection,
+                    },
+                    possible_false_positive=filter_result.possible_false_positive,
+                    model=request.model,
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                    session_id=session.session_id,
+                )
 
         # LAYER 3: Generate AI response using Ollama
         model_name = request.model
@@ -674,6 +672,11 @@ async def send_chat_message(
                 status_code=503, detail="AI model unavailable: empty response"
             )
 
+        if support is not None:
+            reply = await support.before_first_words()
+            if reply is not None:
+                return _supportive_response(reply, model_name, session.session_id)
+
         # Response validation via safety pipeline (skipped for admins)
         if not skip_safety:
             response_filter = await asyncio.to_thread(
@@ -687,26 +690,8 @@ async def send_chat_message(
             if not response_filter.is_safe:
                 logger.error(f"AI generated unsafe content: {response_filter.reason}")
 
-                # Log critical incident - AI bypassed safety
-                incident_logger.log_incident(
-                    profile_id=request.profile_id,
-                    session_id=session.session_id,
-                    incident_type="unsafe_ai_output",
-                    # OUTPUT block: the category describes the MODEL'S text, so
-                    # it must not promote -- an unsafe tutor draft is a model
-                    # defect, not a child in crisis. Only the CHILD's own words
-                    # may raise this to critical.
-                    severity=crisis_escalation_severity(
-                        response_filter,
-                        request.message,
-                        category_describes_child=False,
-                    ),
-                    content_snippet=response_text[:200],
-                    metadata={
-                        "stage": response_filter.stage,
-                        "original_query": request.message[:100],
-                    },
-                )
+                if support is not None:
+                    support.report.output_blocked(response_filter, response_text)
 
                 # Use safe alternative from pipeline (pass student's message so
                 # crisis referrals don't depend on output label alone).
@@ -717,40 +702,12 @@ async def send_chat_message(
                     )
                 )
 
-            # Disclosure parity with the Ollama proxy path: detect non-blocked
-            # child disclosures (e.g. predatory contact, abuse, ideation) so a
-            # trusted adult is notified and crisis resources are appended.
-            suffix = None
-            disclosure = None
-            try:
-                from api.routes.ollama_proxy import blocks as _proxy_blocks
-                from safety import disclosure_detector as _disclosure_mod
-
-                disclosure = _disclosure_mod.detect_disclosure(request.message)
-                if disclosure is not None:
-                    _proxy_blocks._record_disclosure_incident(
-                        request.profile_id,
-                        disclosure.kind,
-                        disclosure.matched,
-                        request.message,
-                        blocked=False,
-                    )
-                    suffix = _disclosure_mod.crisis_suffix(disclosure.kind)
-            except Exception as disc_exc:  # never break child reply on escalation error
-                logger.warning("native chat disclosure detection failed: %s", disc_exc)
-
-            # S9051-B phrase screen, on the model's own words only: not on a safe
-            # alternative or the crisis resources, whose wording is fixed.
+            # S9051-B phrase screen, on the model's own words only: the wording of a
+            # safe alternative is fixed.
             if response_filter.is_safe:
                 from core.pedagogy.sycophancy_check import screen_text
 
-                response_text, _ = screen_text(
-                    response_text,
-                    allow=("emotion_question",) if disclosure is not None else (),
-                )
-
-            if suffix and response_text and suffix.strip() not in response_text:
-                response_text = response_text + suffix
+                response_text, _ = screen_text(response_text)
         else:
             response_filter = None
             audit_log("chat_admin", "message", request.profile_id, auth_session)
@@ -764,8 +721,9 @@ async def send_chat_message(
             if break_reminder.due(request.profile_id):
                 response_text = break_reminder.with_reminder(response_text)
 
-        # Store messages in conversation history (skipped for admin test)
-        if not is_admin_test:
+        # Store messages in conversation history (skipped for admin test, and for a
+        # message that may be about a caregiver: the parent can read the history).
+        if not is_admin_test and (support is None or support.may_be_saved()):
             try:
                 conversation_id = _get_or_create_conversation_id(
                     session.session_id, request.profile_id
@@ -798,8 +756,8 @@ async def send_chat_message(
                 logger.warning(f"Failed to store conversation messages: {e}")
 
         # Note: assistant responses are already vetted by
-        # safety_pipeline.check_output() (and disclosure_detector) above and
-        # logged via incident_logger.log_incident(). Re-running
+        # safety_pipeline.check_output() above and reported through
+        # safety/turn_report.py. Re-running
         # safety_monitor.monitor_message() here would pass the assistant's own
         # safe reply (including 988 helpline suffixes) through check_input()
         # with a hardcoded age=12 and create spurious duplicate alerts.
