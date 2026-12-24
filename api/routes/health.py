@@ -275,6 +275,15 @@ async def health_check_detailed(session=Depends(require_admin)):
         }
         unhealthy_count += 1
 
+    # Where errors go: always to the local file, and to Sentry only if configured
+    from utils.logger import logger_manager
+    from utils.sentry_config import reporting_status
+
+    health["checks"]["error_reporting"] = {
+        "remote": reporting_status(),
+        "local_log": str(logger_manager.log_dir / "errors.log"),
+    }
+
     # Safety monitoring status
     health["checks"]["safety_monitoring"] = {
         "status": "enabled" if system_config.ENABLE_SAFETY_MONITORING else "disabled"

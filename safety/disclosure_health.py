@@ -108,17 +108,18 @@ class DisclosureCheckHealth:
         self._recovered()
 
     def turn_not_checked(self, profile_id: Optional[str], reason: str) -> None:
-        """A turn went without the semantic pass, for any cause."""
-        now = self._clock()
-        with self._lock:
-            self._not_checked += 1
-            last, missed = self._profiles.get(profile_id, (None, 0))
-            missed += 1
-            due = last is None or now - last >= INCIDENT_EVERY_S
-            self._profiles[profile_id] = (now, 0) if due else (last, missed)
-        if due:
-            self._run(self._record, profile_id, missed, reason)
+        """A turn went without the semantic pass because the check failed."""
+        self._record_missed(profile_id, reason)
         self._down(reason)
+
+    def turn_left_at_shutdown(self, profile_id: Optional[str]) -> None:
+        """A turn was still waiting for the semantic pass when the tutor stopped.
+
+        The check itself is fine, so this tells the parent and raises no outage.
+        """
+        self._record_missed(
+            profile_id, "the tutor was stopped before the check finished"
+        )
 
     def model_missing(self, model: str) -> None:
         """The probe found that the model is not installed."""
@@ -145,6 +146,18 @@ class DisclosureCheckHealth:
             }
 
     # ---- internals -------------------------------------------------------
+
+    def _record_missed(self, profile_id: Optional[str], reason: str) -> None:
+        """Count a missed turn, and tell the parent at most once an interval."""
+        now = self._clock()
+        with self._lock:
+            self._not_checked += 1
+            last, missed = self._profiles.get(profile_id, (None, 0))
+            missed += 1
+            due = last is None or now - last >= INCIDENT_EVERY_S
+            self._profiles[profile_id] = (now, 0) if due else (last, missed)
+        if due:
+            self._run(self._record, profile_id, missed, reason)
 
     def _down(self, reason: str) -> None:
         now = self._clock()

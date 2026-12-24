@@ -73,6 +73,10 @@ DEFAULT_WORKERS = 1
 # lag nobody sees.
 DEFAULT_MAXSIZE = 64
 
+# Stopping waits this long for reports of messages that went unchecked. Short,
+# because it comes on top of the drain, inside the limit in api/lifecycle.py.
+_REPORT_DRAIN_S = 1.0
+
 # Kinds whose incident is MAJOR and therefore raises a parent alert. Mirrors
 # api.routes.ollama_proxy.blocks.ALERTING_DISCLOSURE_KINDS; imported lazily in
 # the recorder to avoid a route import here.
@@ -194,6 +198,7 @@ class DisclosureQueue:
         # Told about every turn, checked or not, so that an outage reaches an
         # adult instead of a log. See safety/disclosure_health.py.
         self._health = health
+        self._in_progress = 0
         self.stats = _Stats()
         # Surface the residency footgun at construction, not in a postmortem.
         try:
@@ -222,11 +227,38 @@ class DisclosureQueue:
             self._maxsize,
         )
 
-    async def stop(self) -> None:
+    async def stop(self, drain_timeout: float = 0.0) -> None:
+        """Stop the workers, first giving queued turns `drain_timeout` seconds.
+
+        The queue lives in memory, so a turn left behind loses its semantic
+        check. What the regex found was already recorded by the route, and the
+        parent is told that the message was not fully checked.
+        """
+        if self._queue is None:
+            return
+        if drain_timeout > 0:
+            try:
+                await asyncio.wait_for(self._queue.join(), drain_timeout)
+            except asyncio.TimeoutError:
+                logger.error(
+                    "Stopping with %d disclosure check(s) unfinished after %.1fs. "
+                    "The regex floor still recorded those turns.",
+                    self._queue.qsize() + self._in_progress,
+                    drain_timeout,
+                )
         for t in self._tasks:
             t.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        while not self._queue.empty():
+            job = self._queue.get_nowait()
+            self._settle(job, None)
+            self._left_at_shutdown(job)
         self._tasks = []
         self._queue = None
+        try:
+            await asyncio.wait_for(self._health.drain(), _REPORT_DRAIN_S)
+        except asyncio.TimeoutError:
+            logger.error("Stopping before every unchecked message was reported")
 
     # ---- submission (called from the request path) ----------------------
 
@@ -307,16 +339,25 @@ class DisclosureQueue:
         except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
             logger.error("could not report an unchecked disclosure turn: %s", exc)
 
+    def _left_at_shutdown(self, job: _Job) -> None:
+        """Report a turn dropped because the process is stopping. Never raises."""
+        try:
+            self._health.turn_left_at_shutdown(job.profile_id)
+        except Exception as exc:  # noqa: BLE001 - shutdown must continue
+            logger.error("could not report a disclosure turn left behind: %s", exc)
+
     # ---- worker ---------------------------------------------------------
 
     async def _worker(self, n: int) -> None:
         assert self._queue is not None
         while True:
             job = await self._queue.get()
+            self._in_progress += 1
             try:
                 await self._run_one(job)
             except asyncio.CancelledError:
                 self._settle(job, None)
+                self._left_at_shutdown(job)
                 raise
             except (
                 Exception
@@ -329,6 +370,7 @@ class DisclosureQueue:
                 # Without it the route waits out its timeout on exactly the
                 # turns where something already went wrong.
                 self._settle(job, None)
+                self._in_progress -= 1
                 self._queue.task_done()
 
     async def _run_one(self, job: _Job) -> None:

@@ -119,4 +119,5 @@ def run(now: datetime | None = None, state_path: Path | None = None) -> int:
 
 
 if __name__ == "__main__":
+    importlib.import_module("utils.sentry_config").init_sentry("maintenance")
     sys.exit(run())

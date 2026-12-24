@@ -160,7 +160,7 @@ Root cause: [brief explanation]
 - Health check monitoring
 - User reports
 - Automated tests
-- Error tracking (Sentry)
+- Error tracking (`errors.log`, and Sentry if configured)
 
 **Immediate Actions:**
 1. Acknowledge alert in PagerDuty
@@ -186,7 +186,7 @@ curl https://api.snflwr.ai/health
 curl https://api.snflwr.ai/api/metrics | grep snflwr_
 
 # Recent errors
-tail -100 /var/log/snflwr/errors.log
+docker exec snflwr-api tail -n 100 /app/logs/errors.log
 
 # System resources
 top
@@ -331,7 +331,7 @@ psql -U snflwr -d snflwr_db -c "SELECT 1;"
 **Diagnosis:**
 ```bash
 # Check error logs
-tail -100 logs/errors.log
+docker exec snflwr-api tail -n 100 /app/logs/errors.log
 
 # Check error rate
 curl http://localhost:8000/api/metrics | grep error
@@ -904,7 +904,7 @@ systemctl restart snflwr-api
 
 # View logs
 journalctl -u snflwr-api -f
-tail -f logs/errors.log
+docker exec snflwr-api tail -f /app/logs/errors.log
 
 # Database access
 psql -U snflwr -d snflwr_db

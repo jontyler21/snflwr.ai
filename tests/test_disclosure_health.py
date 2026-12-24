@@ -4,6 +4,7 @@ Until 2026-12-23 no installer downloaded the model, so on a fresh home install
 every call got a 404 and every turn went on as if it had been checked.
 """
 
+import asyncio
 from unittest.mock import MagicMock
 
 import httpx
@@ -247,3 +248,24 @@ async def test_the_probe_is_quiet_where_no_model_belongs(health, monkeypatch, pl
 )
 def test_has_model(names, wanted, found):
     assert has_model(names, wanted) is found
+
+
+async def test_turns_left_behind_at_shutdown_reach_the_parent_without_an_outage(health):
+    """A restart drops the queue. That is a gap for the child, not a fault."""
+    started = asyncio.Event()
+
+    async def _never_answers(_prompt):
+        started.set()
+        await asyncio.Event().wait()
+
+    q = DisclosureQueue(generate=_never_answers, health=health)
+    q.start()
+    q.submit(_Job(profile_id="being-checked", child_text="a"))
+    await started.wait()
+    q.submit(_Job(profile_id="waiting", child_text="b"))
+    await q.stop()
+
+    told = {c.args[0] for c in health._recorder.call_args_list}
+    assert told == {"being-checked", "waiting"}
+    health._alerter.assert_not_called()
+    assert health.status()["state"] != UNAVAILABLE
