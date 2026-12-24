@@ -42,7 +42,7 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("playwright")
-from playwright.sync_api import sync_playwright  # noqa: E402
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 pytestmark = pytest.mark.e2e
 
@@ -582,3 +582,220 @@ def test_emailed_action_pages_render_under_strict_csp(live_stack, browser_instan
         assert page_errors == [], f"Unexpected JS errors: {page_errors}"
     finally:
         ctx.close()
+
+
+# ── Slow answers ──────────────────────────────────────────────────────────────
+# The tests below stand in for a slow server by holding one answer back, moving
+# on in the page, then letting the late answer arrive.
+
+_CHILDREN = [
+    {"profile_id": "child-a", "name": "Ann", "age": 14, "is_active": True},
+    {"profile_id": "child-b", "name": "Ben", "age": 15, "is_active": True},
+]
+
+
+def _answer(page, url: str, body: dict) -> None:
+    """Answer every request matching *url* with *body*."""
+    page.route(url, lambda route: route.fulfill(json=body))
+
+
+class _HeldAnswer:
+    """Hold the answer to requests matching *url* until ``release`` is called."""
+
+    def __init__(self, page, url: str):
+        self._page = page
+        self._routes: list = []
+        page.route(url, self._routes.append)
+
+    def wait_until_asked(self) -> None:
+        deadline = time.monotonic() + 10
+        while not self._routes:
+            assert time.monotonic() < deadline, "the page never sent the request"
+            self._page.wait_for_timeout(20)
+
+    def release(self, body: dict) -> None:
+        for route in self._routes:
+            with self._page.expect_response(route.request.url):
+                route.fulfill(json=body)
+        # Give the page time to act on the late answer before it is checked.
+        self._page.wait_for_timeout(300)
+
+
+@pytest.fixture(scope="module")
+def parent_context(live_stack, browser_instance):
+    """One signed-in parent, shared so the tests stay under the sign-in limit."""
+    ctx = browser_instance.new_context(viewport={"width": 1280, "height": 840})
+    page = ctx.new_page()
+    page.set_default_timeout(10000)
+    page.goto(f"{live_stack['url']}/dashboard", wait_until="networkidle")
+    if page.is_visible("#setup-form"):
+        page.fill("#setup-email", "owner@snflwr.test")
+        page.fill("#setup-password", "StrongPass123!")
+        page.fill("#setup-password-confirm", "StrongPass123!")
+        page.click('#setup-form button[type="submit"]')
+    else:
+        page.fill("#email", "owner@snflwr.test")
+        page.fill("#password", "StrongPass123!")
+        page.click("#login-btn")
+    page.wait_for_selector(".sidebar", timeout=10000)
+    page.wait_for_load_state("networkidle")
+    yield page
+    ctx.close()
+
+
+@pytest.fixture
+def parent_page(parent_context):
+    """The signed-in parent dashboard with two children and no alerts."""
+    page = parent_context
+    page.goto(page.url.split("#")[0] + "#/settings")
+    page.wait_for_selector("#settings-logout-btn", timeout=10000)
+    _answer(page, "**/api/profiles/parent/**", {"profiles": _CHILDREN})
+    _answer(page, "**/api/safety/alerts/**", {"alerts": []})
+    _answer(page, "**/api/safety/incidents/**", {"incidents": []})
+    yield page
+    page.unroute_all()
+
+
+@pytest.fixture(scope="module")
+def admin_context(live_stack, browser_instance, parent_context):
+    """The owner signed in to the admin dashboard."""
+    ctx = browser_instance.new_context(viewport={"width": 1280, "height": 840})
+    page = ctx.new_page()
+    page.set_default_timeout(10000)
+    page.goto(f"{live_stack['url']}/admin", wait_until="networkidle")
+    page.fill("#login-email", "owner@snflwr.test")
+    page.fill("#login-pass", "StrongPass123!")
+    page.click("#login-btn")
+    page.wait_for_selector("#main .stat-card", timeout=10000)
+    yield page
+    ctx.close()
+
+
+@pytest.fixture
+def admin_page(admin_context):
+    yield admin_context
+    admin_context.unroute_all()
+
+
+def test_activity_of_one_child_is_never_shown_under_another(parent_page):
+    page = parent_page
+    slow = _HeldAnswer(page, "**/api/analytics/usage/child-a?*")
+    _answer(page, "**/api/analytics/usage/child-b?*", {"total_sessions": 2})
+    _answer(page, "**/api/analytics/activity/**", {"sessions": []})
+
+    page.evaluate("location.hash = '#/activity'")
+    slow.wait_until_asked()
+    page.select_option("#activity-profile", "child-b")
+    page.wait_for_selector("#activity-content .stat-row", timeout=10000)
+    slow.release({"total_sessions": 111})
+
+    assert page.input_value("#activity-profile") == "child-b"
+    assert "111" not in page.inner_text("#activity-content")
+
+
+def test_study_notes_of_one_child_are_never_shown_under_another(parent_page):
+    page = parent_page
+
+    def notes(title: str) -> dict:
+        note = {"note_id": title, "title": title, "content": "x", "subject": "math"}
+        return {"notes": [note]}
+
+    slow_notes = _HeldAnswer(page, "**/api/vault/child-a/notes")
+    slow_search = _HeldAnswer(page, "**/api/vault/child-a/search?*")
+    _answer(page, "**/api/vault/child-b/notes", notes("Note of Ben"))
+
+    page.evaluate("location.hash = '#/vault'")
+    slow_notes.wait_until_asked()
+    page.fill("#vault-search-q", "fractions")
+    page.press("#vault-search-q", "Enter")
+    slow_search.wait_until_asked()
+    page.select_option("#vault-profile-select", "child-b")
+    page.wait_for_selector("text=Note of Ben", timeout=10000)
+    slow_notes.release(notes("Note of Ann"))
+    hit = {"title": "Hit of Ann", "subject": "math", "score": 1, "excerpt": "x"}
+    slow_search.release({"hits": [hit]})
+
+    assert page.input_value("#vault-profile-select") == "child-b"
+    assert page.is_visible("text=Note of Ben")
+    assert "of Ann" not in page.inner_text("#main-content")
+
+
+def test_incidents_always_match_the_selected_time_range(parent_page):
+    page = parent_page
+
+    def incidents(count: int) -> dict:
+        return {
+            "incidents": [
+                {"incident_id": i, "severity": "major", "incident_type": "bullying"}
+                for i in range(count)
+            ]
+        }
+
+    slow = _HeldAnswer(page, "**/api/safety/incidents/child-a?days=90")
+    _answer(page, "**/api/safety/incidents/child-a?days=7", incidents(1))
+
+    page.evaluate("location.hash = '#/safety?profileId=child-a&profileName=Ann'")
+    page.click('button:has-text("90 days")')
+    slow.wait_until_asked()
+    page.click('button:text-is("7 days")')
+    page.wait_for_selector(".incidents-body tbody tr", timeout=10000)
+    slow.release(incidents(5))
+
+    assert page.inner_text("#incidents-summary") == "1 incident in the last 7 days"
+    assert page.locator(".incidents-body tbody tr").count() == 1
+
+
+def test_slow_admin_page_never_replaces_the_next_one(admin_page):
+    page = admin_page
+    slow = _HeldAnswer(page, "**/api/admin/stats")
+
+    page.click('[data-v="audit"]')
+    page.click('[data-v="overview"]')
+    slow.wait_until_asked()
+    page.click('[data-v="users"]')
+    page.wait_for_selector('button:has-text("Provision Family")', timeout=10000)
+    slow.release({"pending_alerts": 0})
+
+    assert page.is_visible('button:has-text("Provision Family")')
+
+
+def test_menu_shows_how_many_safety_alerts_are_waiting(parent_page):
+    page = parent_page
+    alerts = [
+        {"alert_id": i, "severity": "major", "alert_type": "bullying", "message": "x"}
+        for i in (1, 2)
+    ]
+    _answer(page, "**/api/safety/alerts/**", {"alerts": alerts})
+    _answer(page, "**/api/safety/alerts/*/acknowledge", {"success": True})
+    badge = page.locator(".sidebar [data-safety-badge]")
+
+    page.evaluate("location.hash = '#/safety'")
+    page.wait_for_selector(".alert-card", timeout=10000)
+    assert badge.is_visible()
+    assert badge.inner_text() == "2"
+
+    page.locator('.alert-card button:has-text("Acknowledge")').first.click()
+    expect(page.locator(".alert-card")).to_have_count(1, timeout=10000)
+    assert badge.inner_text() == "1"
+
+
+def _use_skip_link(page) -> str:
+    """Follow the skip link by keyboard and return the id of what has focus."""
+    page.focus(".skip-link")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    return page.evaluate("document.activeElement.id")
+
+
+def test_skip_link_keeps_the_current_page(parent_page, admin_page):
+    parent_page.evaluate("location.hash = '#/children'")
+    parent_page.wait_for_selector("text=Ann", timeout=10000)
+    assert _use_skip_link(parent_page) == "main-content"
+    assert parent_page.is_visible("#add-child-btn")
+    assert parent_page.evaluate("location.hash") == "#/children"
+
+    admin_page.click('[data-v="users"]')
+    admin_page.wait_for_selector('button:has-text("Provision Family")', timeout=10000)
+    assert _use_skip_link(admin_page) == "main"
+    assert admin_page.is_visible('button:has-text("Provision Family")')
+    assert admin_page.evaluate("location.hash") == "#/users"

@@ -169,7 +169,8 @@ class _SystemConfig:
     API_WORKERS: int = _resources.api_workers
     # How long a stopping API waits for requests in progress. Up to 8 seconds of
     # cleanup follow, so the container's grace period must be at least 10 seconds
-    # longer than this (Kubernetes allows 30 in all by default).
+    # longer than this. The default fits the 30 seconds that Kubernetes allows; a
+    # tutor's reply can take longer, so Compose raises both.
     API_SHUTDOWN_TIMEOUT_SECONDS: int = int(
         os.getenv("API_SHUTDOWN_TIMEOUT_SECONDS") or "20"
     )
