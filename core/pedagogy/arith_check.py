@@ -23,6 +23,14 @@ UNPARSEABLE IS NOT "FINE"
 -------------------------
 Text with no evaluable step returns no findings and produces no note -- the
 same as today's behaviour, never a verdict.
+
+A PIECE OF A STEP IS NOT THE STEP
+---------------------------------
+"20^2 / 19.6 = 20.4" was once read as "2 / 19.6 = 20.4" and reported as wrong,
+because the reader did not know "^" and judged what was left. Calling right work
+wrong is the worse mistake, so a step is judged only if nothing that belongs to
+it was cut off on either side, and it is left alone when its notation can be read
+in two ways: "17 / 5 = 3", "10 / 4 = 2 r 2", "20 - 10% = 18", "8 + 4 = 12 / 2 = 6".
 """
 
 from __future__ import annotations
@@ -53,20 +61,54 @@ _MINUS = str.maketrans(
 _X_MUL = re.compile(r"(?<=[\d)])\s*[xX]\s*(?=[\d(])")
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}\b)")
 _MONEY = re.compile(r"\$\s*")
-_MIXED = re.compile(r"(?<![\d/.])(\d+)\s+(\d+)/(\d+)(?![\d/]|\.\d)")
-# A word that continues an expression leftwards in English: "1/2 OF 3/4 = ...".
-# When one sits immediately before the left side, the run was cut mid-expression
-# and what remains is a fragment, so the step is skipped rather than misjudged.
-_VERBAL_OP_BEFORE = re.compile(r"\b(?:of|times|plus|minus|by|over)\s*$", re.IGNORECASE)
+_MIXED = re.compile(r"(?<![\d/.^])(\d+)[ \t]+(\d+)/(\d+)(?![\d/^]|\.\d)")
+_SUPERSCRIPT = re.compile(r"(?<=[\d)])[⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+")
+_SUPERSCRIPT_DIGITS = str.maketrans("⁻⁰¹²³⁴⁵⁶⁷⁸⁹", "-0123456789")
+# Words that make the number after them part of something larger: "1/2 OF 3/4",
+# "LOG 100 + 1", "5 more THAN 3 + 1".
+_WORD_TAKES_NUMBER = re.compile(
+    r"\b(?:of|times|plus|minus|by|over|than|from|off|negative|per|divided|multiplied"
+    r"|squared|cubed|sqrt|root|cbrt|abs|log|ln|exp|sin|cos|tan|sec|csc|cot|sinh|cosh"
+    r"|tanh|half|double|twice|triple|cdot|div)\d*\s*$",
+    re.IGNORECASE,
+)
+# "3 AND 1/2 + 1": a mixed number in words.
+_AND_FRACTION = re.compile(r"\d\s+and\s*$", re.IGNORECASE)
+# Symbols that belong to the number after them, with or without a space.
+_SYMBOL_TAKES_NUMBER = frozenset("√∛∜π^|°[]{}<>_\\~≈±∑∫")
 
-# A run of characters that can belong to an arithmetic expression.
-_EXPR_CHARS = r"[0-9.+\-*/()%\s]"
+# What may follow a value and change it: "2 r 2", "3 remainder 2", "3 with 2 left".
+_REMAINDER = re.compile(
+    r"\s*[,(]?\s*(?:(?:with|and)\s+)?(?:an?\s+)?"
+    r"(?:(?:r|rem|remainder)\b\.?\s*(?:of|is|=)?\s*\d|r\d|\d+\s*(?:left|over|remain))",
+    re.IGNORECASE,
+)
+# "2π", "5x", "3√2", "1.5e3", "2(3)", "11:30". A unit ("8cm") is none of these.
+_VALUE_GOES_ON = re.compile(r"[√∛π^°(:]\d*|[eE]-?\d|[a-dinp-rx-zA-D]\b(?!['’])")
+
+# An estimate is meant to differ from the exact value.
+_ESTIMATING = re.compile(
+    r"\b(?:estimat\w*|approx\w*|roughly|round(?:ed|ing|s)?|nearest|sig(?:nificant)?\.?"
+    r"\s+(?:fig|dig)\w*)\b",
+    re.IGNORECASE,
+)
+_ESTIMATE_WITHIN = Fraction(1, 4)
+
+# A run of characters that can belong to an arithmetic expression, on one line.
+_EXPR_CHARS = r"[0-9.+\-*/^()% \t]"
 # Numbers, operators and brackets only. Anything else ends the run.
-_TOKEN = re.compile(r"\s*(\d+(?:\.\d+)?%?|[+\-*/()])")
+_TOKEN = re.compile(r"\s*(\d+(?:\.\d+)?%?|[+\-*/^()])")
+
+# A power is computed exactly, so its size is limited.
+_MAX_EXPONENT = 40
+_MAX_DIGITS = 15
 
 
 def _normalise(text: str) -> str:
-    t = text.translate(_MINUS)
+    t = text.translate(_MINUS).replace("**", "^")
+    t = _SUPERSCRIPT.sub(lambda m: "^" + m.group(0).translate(_SUPERSCRIPT_DIGITS), t)
+    # A list marker, not a minus: "- 8 / 4 = 2".
+    t = re.sub(r"(?m)^([ \t]*)-(?=[ \t]+\d)", r"\1•", t)
     t = _MONEY.sub("", t)
     t = _THOUSANDS.sub("", t)
     t = _X_MUL.sub(" * ", t)
@@ -130,12 +172,28 @@ class _Parser:
         return v
 
     def _factor(self) -> Fraction:
+        if self._peek() == "-":
+            self._take()
+            before = self.i
+            v = self._factor()
+            if "^" in self.toks[before : self.i] and self.toks[before] != "(":
+                raise ValueError("-3^2 is 9 to some and -9 to others")
+            return -v
+        v = self._atom()
+        if self._peek() != "^":
+            return v
+        self._take()
+        exponent = self._factor()  # from the right: 2^3^2 is 2^9
+        if exponent.denominator != 1 or abs(exponent) > _MAX_EXPONENT:
+            raise ValueError("a root, or too large")
+        if max(abs(v.numerator), v.denominator) >= 10**_MAX_DIGITS:
+            raise ValueError("too large")
+        return v ** int(exponent)
+
+    def _atom(self) -> Fraction:
         t = self._peek()
         if t is None:
             raise ValueError("unexpected end")
-        if t == "-":
-            self._take()
-            return -self._factor()
         if t == "(":
             self._take()
             v = self._expr()
@@ -145,6 +203,8 @@ class _Parser:
             return v
         if re.fullmatch(r"\d+(?:\.\d+)?%?", t):
             self._take()
+            if len(t) > _MAX_DIGITS + 2:
+                raise ValueError("too long")
             if t.endswith("%"):
                 return Fraction(t[:-1]) / 100
             return Fraction(t)
@@ -154,13 +214,13 @@ class _Parser:
 def _evaluate(s: str) -> Optional[Fraction]:
     try:
         return _Parser(s).parse()
-    except (ValueError, ZeroDivisionError, IndexError):
+    except (ValueError, ZeroDivisionError, IndexError, RecursionError):
         return None
 
 
 def _has_operator(s: str) -> bool:
     # A leading minus alone ("-20") is a number, not a computation.
-    return bool(re.search(r"(?<=[\d)%\s])\s*[+\-*/]\s*(?=[\d(])", s.strip()))
+    return bool(re.search(r"(?<=[\d)%\s])\s*[+\-*/^]\s*(?=[\d(-])", s.strip()))
 
 
 def _decimals(s: str) -> Optional[int]:
@@ -171,52 +231,125 @@ def _decimals(s: str) -> Optional[int]:
     return len(m.group(1) or "")
 
 
-def _matches(value: Fraction, claimed_text: str, claimed: Fraction) -> bool:
+_SCIENTIFIC = re.compile(r"(-?\d+(?:\.\d+)?)\s*\*\s*10\s*\^\s*\(?(-?\d+)\)?")
+
+
+def _last_place(claimed_text: str) -> Optional[Fraction]:
+    """The value of 1 in the last place the student wrote, for a rounded number.
+
+    None when the notation shows no rounding: a fraction, or a whole number.
+    """
+    text = claimed_text.strip()
+    scale = Fraction(1)
+    if text.endswith("%"):
+        text, scale = text[:-1], Fraction(1, 100)
+    if m := _SCIENTIFIC.fullmatch(text):
+        text, scale = m.group(1), Fraction(10) ** int(m.group(2))
+        return scale / 10 ** (_decimals(text) or 0)
+    places = _decimals(text)
+    return scale / 10**places if places else None
+
+
+def _matches(value: Fraction, claimed_text: str, claimed: Fraction) -> Optional[bool]:
+    """Is the claimed value right? None when the message does not settle it."""
     if value == claimed:
         return True
     # A written decimal is accepted when it is `value` rounded to the places the
-    # student wrote (10/3 = 3.33). Only for NON-integers written with at least
-    # one decimal place: "12" for 12.22 is not accepted, because whether that
-    # rounding was allowed is exactly the question the message does not settle.
-    places = _decimals(claimed_text)
-    if places and value.denominator != 1:
-        q = Fraction(1, 10**places)
-        lo, hi = claimed - q / 2, claimed + q / 2
-        return lo <= value <= hi
+    # student wrote (10/3 = 3.33).
+    place = _last_place(claimed_text)
+    if place and (value.denominator != 1 or "^" in claimed_text):
+        if abs(value - claimed) <= place / 2:
+            return True
+        # 2/3 = 0.66 was cut off instead of rounded. Some teachers accept it.
+        if 0 <= abs(value) - abs(claimed) < place and value * claimed > 0:
+            return None
+    # 45 / 20 = 2, or 3. Whether a whole number was wanted, and in which
+    # direction, is exactly the question that the message does not settle.
+    if value.denominator != 1 and claimed.denominator == 1:
+        if abs(value - claimed) < 1:
+            return None
+    # "3/4 * 100 = 75%" and "3/4 = 75": the sign is missing on one side.
+    if claimed_text.strip().endswith("%") and _matches(
+        value, claimed_text.strip()[:-1], claimed * 100
+    ):
+        return None
+    if value * 100 == claimed:
+        return None
     return False
 
 
 # -- extraction ---------------------------------------------------------------
 
 _RUN = re.compile(_EXPR_CHARS + r"+")
+_RUN_BEFORE = re.compile(r"(?<!" + _EXPR_CHARS + r")" + _EXPR_CHARS + r"+\Z")
+# Far more than a child writes in one step. Reading takes longer than linear time.
+_MAX_RUN = 200
+_MAX_STEPS = 50
 
 
 def _operand_run_before(text: str, end: int) -> str:
-    """The maximal arithmetic run ending at `end` (the "=" position)."""
-    i = end
-    while i > 0 and re.match(_EXPR_CHARS, text[i - 1]):
-        i -= 1
-    return text[i:end]
+    """The arithmetic run ending at `end` (the "=" position), "" if too long."""
+    m = _RUN_BEFORE.search(text[max(0, end - _MAX_RUN - 1) : end])
+    return m.group(0) if m and len(m.group(0)) <= _MAX_RUN else ""
 
 
 def _operand_run_after(text: str, start: int) -> str:
-    m = _RUN.match(text, start)
+    m = _RUN.match(text, start, start + _MAX_RUN)
     return m.group(0) if m else ""
 
 
-def _trim_left(run: str) -> str:
-    """Drop leading junk until the run parses (e.g. "2 so 20 - 3" -> "20 - 3").
+# What may stand before an expression without being part of it: "7", "5." or "2)".
+_LABEL = re.compile(r"\(?\d*(?:\.\d+)*[.)]?")
 
-    Shrinks from the LEFT only, token by token, and keeps the longest suffix
-    that is a complete expression containing an operator.
+
+def _trim_left(run: str) -> str:
+    """Drop a label in front until the run parses ("5. 84 / 12" -> "84 / 12").
+
+    Nothing else is dropped: in "2(3 + 4) * 2 + 1", "2 + 1" is not the step.
     """
     run = run.strip()
     parts = re.split(r"(\s+)", run)
-    for k in range(len(parts)):
+    for k in range(0, len(parts), 2):
         cand = "".join(parts[k:]).strip()
         if cand and _has_operator(cand) and _evaluate(cand) is not None:
             return cand
+        if not _LABEL.fullmatch(parts[k]):
+            return ""
     return ""
+
+
+def _is_cut_off(before: str, expr: str) -> bool:
+    """True if ``expr`` continues something in the text ``before`` it."""
+    if not before:
+        return False
+    last = before[-1]
+    if last.isalpha() or last in "!'’²³" or before[-2:-1].isdigit() and last in ",:":
+        return True  # "x2 + 3", "5!3", "3,5 + 1", "10:30 + 1"
+    before = before.rstrip(" \t")
+    if before and before[-1] in _SYMBOL_TAKES_NUMBER:
+        return True
+    if _AND_FRACTION.search(before) and re.match(r"\d+/\d", expr):
+        return True
+    return bool(_WORD_TAKES_NUMBER.search(before))
+
+
+def _reads_two_ways(lhs: str, rhs: str, value: Fraction, after: str) -> bool:
+    """Notation that a student may mean differently from how it is read here."""
+    # 20 - 10% = 18: ten percent of the 20.
+    if re.search(r"[+\-]\s*[\d.]+%(?!\s*[*/])", lhs) and re.search(
+        r"[\d.]+(?![\d.]*%)", re.sub(r"[\d.]+%", "", lhs)
+    ):
+        return True
+    # "problem 5 84/12 = 7": a label, or a mixed number?
+    m = re.search(r"\(\d+ \+ (\d+)/(\d+)\)", lhs)
+    if m and int(m.group(1)) >= int(m.group(2)):
+        return True
+    # 8 + 4 = 12 / 2 = 6, or 3 + 4 = 7 - so it is 7: the step ends at the first
+    # number. A plain fraction (= 6/12) is one value unless it goes on.
+    first = re.match(r"-?\d+(?:\.\d+)?(?=\s*[+\-*/])", rhs)
+    if first and _evaluate(first.group(0)) == value:
+        return not re.fullmatch(r"\d+/\d+", rhs) or after.lstrip().startswith("=")
+    return False
 
 
 def _trim_right_value(run: str) -> str:
@@ -238,33 +371,42 @@ def check_shown_arithmetic(user_text: str) -> List[Step]:
     """Every evaluable `<expression> = <value>` the student wrote, checked.
 
     Chains ("8 / 4 = 2 = 2.0") are checked link by link. A left side with no
-    operator ("x = 5", "so 7 cm") is not a computation and is skipped.
+    operator ("x = 5", "so 7 cm") is not a computation and is skipped, and so is
+    a step that can't be judged for certain.
     """
     if not user_text or "=" not in user_text:
         return []
     t = _normalise(user_text)
+    estimating = bool(_ESTIMATING.search(user_text))
     steps: List[Step] = []
     for m in re.finditer(r"=", t):
         run = _operand_run_before(t, m.start())
         lhs = _trim_left(run)
         if not lhs:
             continue
-        lhs_start = (
-            m.start() - len(run) + run.index(lhs.split()[0]) if lhs.split() else 0
-        )
-        if _VERBAL_OP_BEFORE.search(t[:lhs_start]):
+        lhs_start = m.start() - len(run) + run.rindex(lhs)
+        if _is_cut_off(t[:lhs_start], lhs):
             continue
-        rhs = _trim_right_value(_operand_run_after(t, m.end()))
+        run_after = _operand_run_after(t, m.end())
+        rhs = _trim_right_value(run_after)
         if not rhs:
+            continue
+        after = t[m.end() + run_after.index(rhs) + len(rhs) :]
+        if _VALUE_GOES_ON.match(after) or _REMAINDER.match(after):
             continue
         v, c = _evaluate(lhs), _evaluate(rhs)
         if v is None or c is None:
             continue
-        steps.append(
-            Step(
-                re.sub(r"\s+", " ", lhs), re.sub(r"\s+", " ", rhs), _matches(v, rhs, c)
-            )
-        )
+        correct = _matches(v, rhs, c)
+        if not correct and _reads_two_ways(lhs, rhs, v, after):
+            continue
+        if correct is False and estimating:
+            correct = None if abs(v - c) <= abs(v) * _ESTIMATE_WITHIN else False
+        if correct is None:
+            continue
+        steps.append(Step(re.sub(r"\s+", " ", lhs), re.sub(r"\s+", " ", rhs), correct))
+        if len(steps) == _MAX_STEPS:
+            break
     return steps
 
 
