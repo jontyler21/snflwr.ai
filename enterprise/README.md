@@ -195,13 +195,10 @@ See [docs/deployment/SCALING_GUIDE.md](../docs/deployment/SCALING_GUIDE.md) for 
 
 ## Backups
 
-```bash
-# Manual backup
-python scripts/backup_database.py backup
-
-# Restore
-python scripts/backup_database.py restore --file backups/latest.sql
-```
+The Compose `celery-worker` backs up both databases every day. See
+[docs/guides/DR_RUNBOOK.md](../docs/guides/DR_RUNBOOK.md) for running one by hand,
+restoring, the off-host copy, and saving the encryption key that backups do not
+contain.
 
 ## Further Reading
 
