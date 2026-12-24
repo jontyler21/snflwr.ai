@@ -16,6 +16,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from ipaddress import ip_network
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -185,6 +186,66 @@ def test_every_model_the_api_asks_for_is_built_into_the_image():
         assert f'ollama pull "${{{name}}}"' in dockerfile
 
 
+def test_open_webui_connects_itself_to_the_safety_api():
+    """Without the key the API answers 401 and students see no tutor."""
+    service = SERVICES["open-webui"]
+    mounted = {
+        inside: outside
+        for outside, inside in (v.split(":")[:2] for v in service["volumes"])
+    }
+    script = service["command"][-1]
+    for path in (script, "/snflwr/owui_connect.py"):
+        assert (COMPOSE_FILE.parent / mounted[path]).resolve().is_file()
+
+    env = environment("open-webui")
+    assert env["SNFLWR_PROXY_URL"] == env["OLLAMA_BASE_URL"]
+    assert "${INTERNAL_API_KEY:" in env["INTERNAL_API_KEY"]
+
+
+@pytest.mark.parametrize("connect_exit, starts", [(0, True), (2, True), (1, False)])
+def test_open_webui_starts_only_when_connected(tmp_path, connect_exit, starts):
+    """0 is 'written', 2 is 'already right'. Anything else must not serve chats."""
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "start.sh").write_text("echo started\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    python = bin_dir / "python"
+    python.write_text(
+        f'#!/bin/sh\ncase "$1" in *owui_connect.py) exit {connect_exit} ;; esac\n'
+    )
+    python.chmod(0o755)
+    script = (ROOT / "enterprise" / "open-webui-start.sh").read_text()
+    assert "cd /app/backend\n" in script
+
+    result = subprocess.run(
+        ["bash", "-c", script.replace("cd /app/backend\n", f"cd '{app}'\n")],
+        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert (result.returncode == 0) is starts
+    assert ("started" in result.stdout) is starts
+
+
+def test_both_networks_share_the_range_the_build_script_checks():
+    """Docker creates them together. A network without a fixed range can take the
+    range of the other one, and then the stack does not start."""
+    networks = yaml.safe_load(COMPOSE_FILE.read_text())["networks"]
+    prefix = "${SNFLWR_NETWORK_PREFIX:-172.20}"
+    subnets = []
+    for network in networks.values():
+        (config,) = network["ipam"]["config"]
+        assert config["subnet"].startswith(prefix)
+        subnets.append(ip_network(config["subnet"].replace(prefix, "172.20")))
+    first, second = subnets
+    assert not first.overlaps(second)
+    assert all(net.subnet_of(ip_network("172.20.0.0/16")) for net in subnets)
+
+
 def test_open_webui_sends_no_hidden_tutor_turns():
     open_webui = environment("open-webui")
     for task in ("TITLE", "TAGS", "FOLLOW_UP", "AUTOCOMPLETE"):
@@ -310,6 +371,13 @@ FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "$*" >> "$DOCKER_LOG"
 case "$*" in
     "image inspect "*) exit 1 ;;
+    "network inspect "*) [ -n "$STACK_EXISTS" ] || exit 1 ;;
+    "network create "*)
+        for prefix in $TAKEN_PREFIXES; do
+            case "$*" in *" $prefix.0.0/16 "*) exit 1 ;; esac
+        done
+        echo probe-id
+        ;;
     "pull --quiet "*)
         [ "$GPU_CHECK" != no-image ] || { echo "no such manifest" >&2; exit 1; }
         ;;
@@ -347,6 +415,15 @@ case "$*" in *MemTotal*) echo "$SERVER_RAM_KB"; exit 0 ;; esac
 exec {awk} "$@"
 """
 
+# The server's routes. Like the real one, "root" lists routes inside a range and
+# "match" lists the wider ones that contain it, the default route among them.
+FAKE_IP = """#!/bin/sh
+case "$*" in
+    *"root $ROUTED_PREFIX.0.0/16") echo "$ROUTED_PREFIX.7.0/24 dev vpn0" ;;
+    *match*) echo "default via 192.0.2.1 dev eth0" ;;
+esac
+"""
+
 
 @pytest.fixture
 def build(tmp_path):
@@ -369,8 +446,9 @@ def build(tmp_path):
         path.write_text(text)
         path.chmod(0o755)
 
-    def run(*args, gpu, ram_gb=32, gpu_check="works"):
+    def run(*args, gpu, ram_gb=32, gpu_check="works", **network):
         add("docker", FAKE_DOCKER)
+        add("ip", FAKE_IP)
         add("awk", FAKE_AWK.format(awk=shutil.which("awk")))
         # Shadow a real nvidia-smi on the developer's machine either way.
         add("nvidia-smi", FAKE_NVIDIA_SMI if gpu else "#!/bin/sh\nexit 1\n")
@@ -382,6 +460,9 @@ def build(tmp_path):
                 "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                 "DOCKER_LOG": str(log),
                 "GPU_CHECK": gpu_check,
+                "TAKEN_PREFIXES": network.get("taken", ""),
+                "ROUTED_PREFIX": network.get("routed", "none"),
+                "STACK_EXISTS": network.get("stack_exists", ""),
                 "SERVER_RAM_KB": str(ram_gb * 1024 * 1024),
                 "CERTIFIED_MODEL": CERTIFIED.model,
                 "CERTIFIED_BASE": CERTIFIED.base,
@@ -399,6 +480,7 @@ def build(tmp_path):
         return result, dotenv_values(env_file, interpolate=False), image
 
     run.env_file = env_file
+    run.log = log
     return run
 
 
@@ -457,6 +539,34 @@ def test_build_counts_the_disclosure_model_in_the_memory_it_needs(build):
     assert result.returncode == 1
     assert "require ~17 GB but server has 16 GB RAM" in result.stdout
     assert image == []
+
+
+@pytest.mark.parametrize(
+    "network, prefix",
+    [
+        ({}, "172.20"),
+        ({"taken": "172.20 172.21"}, "172.22"),
+        ({"routed": "172.20"}, "172.21"),
+        # Its own networks hold the range. Moving it would cut a running stack off.
+        ({"taken": "172.20", "stack_exists": "yes"}, "172.20"),
+    ],
+    ids=["free", "other-docker-networks", "vpn-route", "stack-already-running"],
+)
+def test_build_picks_a_free_network_range(build, network, prefix):
+    result, settings, _ = build(gpu=True, **network)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert settings["SNFLWR_NETWORK_PREFIX"] == prefix
+    # It leaves no test network behind.
+    removed = build.log.read_text().count("network rm probe-id")
+    assert removed == (0 if "stack_exists" in network else 1)
+
+
+def test_build_stops_when_no_network_range_is_free(build):
+    every = [f"172.{n}" for n in range(20, 32)] + [f"10.{n}" for n in range(200, 210)]
+    result, settings, _ = build(gpu=True, taken=" ".join(every))
+    assert result.returncode == 1
+    assert "SNFLWR_NETWORK_PREFIX" in result.stdout + result.stderr
+    assert "SNFLWR_NETWORK_PREFIX" not in settings
 
 
 def test_build_never_gives_another_model_the_certified_name(build):

@@ -177,7 +177,8 @@ docker save snflwr-api:latest | gzip > snflwr-api-v1.0.tar.gz
 # - Image tarballs (~35GB; the models do not compress)
 # - docker/compose/
 # - .env.production.example
-# - enterprise/ (database init scripts)
+# - enterprise/ (database and Open WebUI start scripts)
+# - scripts/owui_connect.py
 # - nginx configs
 # - Documentation
 

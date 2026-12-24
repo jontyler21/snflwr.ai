@@ -162,6 +162,10 @@ docker compose --env-file .env.production -f docker/compose/docker-compose.yml p
 
 Every service reads `healthy`, except `snflwr-db-tls`, which reads `Exited (0)`. That one makes the database certificate and stops.
 
+**Open WebUI's connection to the tutor.** You set nothing up in Open WebUI. Each time its container starts, `enterprise/open-webui-start.sh` connects it to the Snflwr API with `INTERNAL_API_KEY` and turns off every other model provider, so that chats cannot skip the safety checks. After you change that key, run the start command again.
+
+**Network addresses.** The stack uses one /16 address range, `172.20.0.0/16` by default. If another Docker network or a route on the server already uses it, `enterprise/build.sh` picks a free range and writes its first two numbers to `SNFLWR_NETWORK_PREFIX` in `.env.production`. If you install from image files and skip that script, set it yourself when the start command reports "Pool overlaps with other one on this address space".
+
 **Database encryption in transit.** PostgreSQL uses a self-signed certificate that `snflwr-db-tls` makes on first start and renews before it expires. The API, the Celery services and Open WebUI refuse an unencrypted connection to it (`POSTGRES_SSLMODE=require`). To use your own PostgreSQL server, turn on TLS there.
 
 ### 5. Create Admin Account
