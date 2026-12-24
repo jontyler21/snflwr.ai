@@ -170,6 +170,8 @@ class ChatRecorder:
         session = None
         if turn.session_id:
             session = session_manager.get_session(turn.session_id)
+            if session and session.profile_id != turn.profile_id:
+                session = None  # another child's: never mix two children's chats
         session = session or session_manager.get_active_session(turn.profile_id)
         if not turn.counts:
             # Refused by the daily limit: belongs with today's tutoring, and must
