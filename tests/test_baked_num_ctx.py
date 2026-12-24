@@ -17,10 +17,10 @@ nothing. That is worse than an error, and no existing check looked at it.
 
 These tests pin the two halves of the fix:
   * the committed fallback is large enough to be safe on its own;
-  * the build-time substitution takes its value from the certified CEILING,
-    not the sealed `num_ctx` -- those differ (24576 vs 16384 today), and baking
-    the sealed value would ship a Modelfile that disagrees with the deployment
-    it is part of.
+  * the build-time substitution takes the window the API sends: the sealed
+    `num_ctx`, or INFERENCE_NUM_CTX up to the validated ceiling. Until 2026-12-23
+    it always took the ceiling. The post-deploy check then loaded 24576 on a
+    24 GB card that was serving 16384, and ran it out of memory.
 """
 
 import pathlib
@@ -28,6 +28,7 @@ import re
 
 import pytest
 
+from core import serving_plan
 from core.serving_plan import CERTIFIED_BACKBONES, baked_num_ctx_for
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -80,22 +81,28 @@ def test_exactly_one_num_ctx_parameter_is_declared():
 
 
 class TestBakedNumCtxForModel:
-    def test_the_certified_backbone_gets_its_validated_ceiling(self):
+    def test_it_is_the_sealed_window_when_none_is_configured(self, monkeypatch):
+        monkeypatch.delenv("INFERENCE_NUM_CTX", raising=False)
+        entry = CERTIFIED_BACKBONES[0]
+        assert baked_num_ctx_for(entry.model) == entry.num_ctx
+
+    @pytest.mark.parametrize("configured", ["", "16384", "24576", "65536", "junk"])
+    def test_it_is_always_the_window_the_api_sends(self, monkeypatch, configured):
+        """Two windows for one model make Ollama reload it at every change of
+        caller, and the larger one may not fit the card."""
+        monkeypatch.setenv("INFERENCE_NUM_CTX", configured)
+        monkeypatch.setenv("INFERENCE_VRAM_GB", "24")
+        monkeypatch.setenv("INFERENCE_ENGINE", "ollama")
+        entry = CERTIFIED_BACKBONES[0]
+        monkeypatch.setattr(serving_plan, "_configured_tutor_model", lambda: entry.model)
+        plan = serving_plan.compute_plan()
+        assert plan.tutoring_enabled
+        assert baked_num_ctx_for(entry.model) == plan.num_ctx
+
+    def test_a_configured_window_never_passes_the_validated_ceiling(self, monkeypatch):
+        monkeypatch.setenv("INFERENCE_NUM_CTX", "65536")
         entry = CERTIFIED_BACKBONES[0]
         assert baked_num_ctx_for(entry.model) == entry.validated_ceiling
-
-    def test_it_is_the_ceiling_and_not_the_sealed_num_ctx(self):
-        """The distinction this function exists for.
-
-        `num_ctx` is what a sealed grading run measured; `validated_ceiling` is
-        what a validation run showed the box can serve and what the API sends.
-        While they differ, baking the sealed value ships a Modelfile that
-        contradicts its own deployment.
-        """
-        entry = CERTIFIED_BACKBONES[0]
-        if entry.validated_ceiling == entry.num_ctx:
-            pytest.skip("ceiling and sealed value currently agree")
-        assert baked_num_ctx_for(entry.model) != entry.num_ctx
 
     def test_an_unknown_model_returns_zero_so_callers_fall_back(self):
         assert baked_num_ctx_for("not-a-real-model") == 0

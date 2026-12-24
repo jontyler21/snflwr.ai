@@ -31,8 +31,9 @@ import hashlib
 import hmac
 import os
 import sqlite3
+import threading
 import time
-from typing import Any, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from utils.logger import get_logger
 
@@ -140,6 +141,87 @@ class SharedState:
             return True
         finally:
             con.close()
+
+    def set_if_absent(
+        self, key: str, value: Any, ttl: int, namespace: str = "snflwr"
+    ) -> bool:
+        """Store ``value`` unless the key is there. True for the caller that did."""
+        now = self._now()
+        con = self._connect()
+        try:
+            cur = con.execute(
+                "INSERT INTO kv (k, v, expires_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(k) DO UPDATE SET v = excluded.v, "
+                "expires_at = excluded.expires_at WHERE kv.expires_at <= ?",
+                (self._k(key, namespace), str(value), now + ttl, now),
+            )
+            return cur.rowcount == 1
+        finally:
+            con.close()
+
+    def delete(self, key: str, namespace: str = "snflwr") -> bool:
+        con = self._connect()
+        try:
+            cur = con.execute(
+                "DELETE FROM kv WHERE k = ? AND expires_at > ?",
+                (self._k(key, namespace), self._now()),
+            )
+            return cur.rowcount == 1
+        finally:
+            con.close()
+
+
+class ProcessState:
+    """The same interface held in memory, for when there is nothing to share."""
+
+    def __init__(self) -> None:
+        self._now = time.time
+        self._rows: Dict[Tuple[str, str], Tuple[str, float]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, key: str, namespace: str = "snflwr") -> Optional[str]:
+        with self._lock:
+            value, expires_at = self._rows.get((namespace, key), (None, 0.0))
+            return value if expires_at > self._now() else None
+
+    def set(
+        self, key: str, value: Any, ttl: Optional[int] = None, namespace: str = "snflwr"
+    ) -> bool:
+        with self._lock:
+            expires_at = self._now() + (ttl if ttl else 3600)
+            self._rows[(namespace, key)] = (str(value), expires_at)
+            return True
+
+    def set_if_absent(
+        self, key: str, value: Any, ttl: int, namespace: str = "snflwr"
+    ) -> bool:
+        with self._lock:
+            now = self._now()
+            if self._rows.get((namespace, key), ("", 0.0))[1] > now:
+                return False
+            self._rows = {k: row for k, row in self._rows.items() if row[1] > now}
+            self._rows[(namespace, key)] = (str(value), now + ttl)
+            return True
+
+    def delete(self, key: str, namespace: str = "snflwr") -> bool:
+        with self._lock:
+            row = self._rows.pop((namespace, key), None)
+            return row is not None and row[1] > self._now()
+
+
+process_state = ProcessState()
+
+
+def widest_store() -> Any:
+    """The store that the most processes share.
+
+    Redis while it works, else the file shared on this server, else this process.
+    """
+    from utils.cache import cache  # noqa: PLC0415 - avoid an import cycle
+
+    if cache.enabled and not cache.is_degraded:
+        return cache
+    return get_shared_state() or process_state
 
 
 _instance: Optional[SharedState] = None

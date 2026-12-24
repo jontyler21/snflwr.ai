@@ -381,7 +381,16 @@ async def _pedagogy_oneshot(
     upstream = await transport._forward_request(
         "POST", "/api/chat", content=payload, headers=fwd_headers
     )
-    return upstream.json().get("message", {}).get("content", "")
+    reply = upstream.json()
+    if reply.get("error"):
+        # Ollama answers a model it doesn't have with a 404 and this body. Read as
+        # a missing message, it would be an empty verdict that hides the cause.
+        raise httpx.HTTPStatusError(
+            f"classifier {model} failed: {reply['error']}",
+            request=httpx.Request("POST", "http://ollama/api/chat"),
+            response=upstream,
+        )
+    return reply.get("message", {}).get("content", "")
 
 
 @dataclass

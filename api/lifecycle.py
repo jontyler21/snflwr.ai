@@ -287,6 +287,16 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("Could not start classifier health probe: %s", exc)
 
+    # The same for the model that notices a child disclosing harm. It never
+    # blocks a turn, so without this nobody would learn that it is missing.
+    disclosure_probe_task = None
+    try:
+        from safety.disclosure_health import run_model_probe
+
+        disclosure_probe_task = asyncio.create_task(run_model_probe())
+    except Exception as exc:
+        logger.warning("Could not start disclosure check probe: %s", exc)
+
     # Start email alert worker thread
     try:
         from utils.email_alerts import email_alert_system
@@ -311,10 +321,14 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    await _shut_down(app, classifier_probe_task)
+    await _shut_down(app, classifier_probe_task, disclosure_probe_task)
 
 
-async def _shut_down(app: FastAPI, classifier_probe_task: Optional[asyncio.Task]):
+async def _shut_down(
+    app: FastAPI,
+    classifier_probe_task: Optional[asyncio.Task],
+    disclosure_probe_task: Optional[asyncio.Task],
+):
     """Finish work held only in memory, then close connections.
 
     Every step has a limit and a failure in one does not skip the rest, because
@@ -333,6 +347,8 @@ async def _shut_down(app: FastAPI, classifier_probe_task: Optional[asyncio.Task]
         license_stop.set()
     if classifier_probe_task:
         classifier_probe_task.cancel()
+    if disclosure_probe_task:
+        disclosure_probe_task.cancel()
 
     try:
         from api.routes.ollama_proxy.chat import stop_disclosure_queue
@@ -365,6 +381,14 @@ async def _shut_down(app: FastAPI, classifier_probe_task: Optional[asyncio.Task]
         except Exception as e:
             logger.warning(f"Classifier health probe had failed: {e}")
         logger.info("Classifier health probe stopped")
+
+    if disclosure_probe_task:
+        try:
+            await disclosure_probe_task
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            logger.warning(f"Disclosure check probe had failed: {e}")
 
     try:
         from api.websocket_server import websocket_manager
