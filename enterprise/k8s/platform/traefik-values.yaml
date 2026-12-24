@@ -1,0 +1,18 @@
+# Helm values for the ingress controller. The install command is in README.md.
+deployment:
+  replicas: 2
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+service:
+  spec:
+    # Keeps the visitor's own address, which rate limits and consent records use.
+    externalTrafficPolicy: Local
+ports:
+  web:
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true

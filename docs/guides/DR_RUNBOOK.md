@@ -100,11 +100,10 @@ The default gives an RPO of one day, not the 15 minutes in the table above. For 
 The k8s stack ships a daily backup CronJob (`enterprise/k8s/backup-cronjob.yaml`)
 that runs `backup_database.py backup` in the API image against the shared
 ConfigMap/Secret, writing to a `snflwr-backups` PVC (off-host-capable via the
-rclone env). Apply it with the rest of `enterprise/k8s/` and tighten the schedule
-to your RPO:
+rclone env). `scripts/k8s_deploy.sh` applies it. Tighten the schedule to your RPO,
+and restore with `scripts/k8s_restore.sh`:
 
 ```
-kubectl apply -f enterprise/k8s/backup-cronjob.yaml
 kubectl -n snflwr-ai get cronjob snflwr-db-backup
 kubectl -n snflwr-ai create job --from=cronjob/snflwr-db-backup backup-manual   # ad-hoc run
 ```

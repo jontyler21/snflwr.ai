@@ -1,0 +1,9 @@
+# One-off Jobs, kept apart because a Job cannot be changed once it exists.
+# scripts/k8s_deploy.sh deletes the previous run and starts a new one.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- install-models.yaml
+- open-webui-config-seed.yaml
+components:
+- ../image

@@ -1,0 +1,122 @@
+# Downloads the models (about 25 GB) and builds the certified tutor. Safe to run
+# again: whatever is already in place is not downloaded twice.
+#
+# The first container works out what to install from the certified registry in the
+# API image, and stops if the configured tutor or GPU would not be served. The
+# second is only an Ollama client: the models end up on the Ollama pod's volume.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: install-models
+  namespace: snflwr-ai
+  labels:
+    app: install-models
+spec:
+  backoffLimit: 4                  # a retry continues the download
+  activeDeadlineSeconds: 14400     # 4 hours
+  template:
+    metadata:
+      labels:
+        app: install-models
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+      - name: plan
+        image: ghcr.io/jontyler21/snflwr.ai-api
+        command: ["python", "-W", "ignore", "-m", "core.inference.model_install", "/plan"]
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        env:
+        - name: SNFLWR_DATA_DIR
+          value: /tmp/data
+        - name: OLLAMA_DEFAULT_MODEL
+          valueFrom:
+            configMapKeyRef: { name: snflwr-config, key: OLLAMA_DEFAULT_MODEL }
+        - name: SAFETY_MODEL
+          valueFrom:
+            configMapKeyRef: { name: snflwr-config, key: SAFETY_MODEL }
+        - name: INFERENCE_VRAM_GB
+          valueFrom:
+            configMapKeyRef: { name: snflwr-config, key: INFERENCE_VRAM_GB }
+        # Unset, these keep the defaults of the app.
+        - name: DISCLOSURE_MODEL
+          valueFrom:
+            configMapKeyRef: { name: snflwr-config, key: DISCLOSURE_MODEL, optional: true }
+        - name: ADJUDICATOR_MODEL
+          valueFrom:
+            configMapKeyRef: { name: snflwr-config, key: ADJUDICATOR_MODEL, optional: true }
+        - name: GUIDANCE_GATE_MODEL
+          valueFrom:
+            configMapKeyRef: { name: snflwr-config, key: GUIDANCE_GATE_MODEL, optional: true }
+        - name: GUIDANCE_ENFORCER_CONFIRM_MODEL
+          valueFrom:
+            configMapKeyRef: { name: snflwr-config, key: GUIDANCE_ENFORCER_CONFIRM_MODEL, optional: true }
+        - name: TOPIC_GATE_MODEL
+          valueFrom:
+            configMapKeyRef: { name: snflwr-config, key: TOPIC_GATE_MODEL, optional: true }
+        resources: &resources
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "1000m"
+        volumeMounts:
+        - name: plan
+          mountPath: /plan
+        - name: tmp
+          mountPath: /tmp
+      containers:
+      - name: install
+        image: ollama/ollama:0.30.9   # the same version as ollama-deployment.yaml
+        command:
+        - sh
+        - -c
+        - |
+          set -eu
+          until ollama list >/dev/null 2>&1; do
+            echo "Waiting for Ollama..."; sleep 5
+          done
+          while read -r model; do
+            echo "Downloading $model"
+            ollama pull "$model"
+          done < /plan/pull.txt
+          for modelfile in /plan/create/*.modelfile; do
+            read -r name < "${modelfile%.modelfile}.name"
+            echo "Building $name"
+            ollama create "$name" -f "$modelfile"
+          done
+          ollama list
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        env:
+        - name: OLLAMA_HOST
+          value: "http://ollama-service:11434"
+        - name: HOME
+          value: /tmp
+        resources: *resources
+        volumeMounts:
+        - name: plan
+          mountPath: /plan
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: plan
+        emptyDir: {}
+      - name: tmp
+        emptyDir: {}

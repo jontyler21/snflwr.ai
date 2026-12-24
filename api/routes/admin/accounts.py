@@ -364,7 +364,7 @@ async def create_account(
             "(parent_id, username, device_id, email_hash, encrypted_email, "
             "password_hash, role, created_at, is_active, "
             "email_notifications_enabled, name) "
-            "VALUES (?, ?, ?, ?, ?, ?, 'parent', ?, 1, 1, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, 'parent', ?, TRUE, TRUE, ?)",
             (
                 parent_id,
                 username,

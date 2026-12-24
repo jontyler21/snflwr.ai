@@ -6,7 +6,8 @@ metadata:
   labels:
     app: snflwr-api
 spec:
-  replicas: 3
+  # No replicas: the HorizontalPodAutoscaler below owns the number, and setting it
+  # here would reset it on every deploy.
   selector:
     matchLabels:
       app: snflwr-api
@@ -15,50 +16,115 @@ spec:
       labels:
         app: snflwr-api
     spec:
+      automountServiceAccountToken: false
+      # Longer than the preStop delay, API_SHUTDOWN_TIMEOUT_SECONDS and 10 seconds of
+      # cleanup together, so that an answer a child is waiting for is finished.
+      terminationGracePeriodSeconds: 120
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
+        runAsGroup: 1000
         fsGroup: 1000
-      containers:
-      - name: snflwr-api
-        image: ghcr.io/jontyler21/snflwr.ai-api:latest
-        securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app: snflwr-api
+      initContainers:
+      # The app decides once, while it starts, whether sessions and rate limits are
+      # shared through Redis. A pod that started first would keep them to itself.
+      - name: wait-for-services
+        image: ghcr.io/jontyler21/snflwr.ai-api
+        command: ["python", "-m", "utils.wait_for_services"]
+        securityContext: &container-security
           allowPrivilegeEscalation: false
           capabilities:
             drop: ["ALL"]
           readOnlyRootFilesystem: true
-        ports:
-        - containerPort: 8000
-        envFrom:
+        envFrom: &settings
         - configMapRef:
             name: snflwr-config
         - secretRef:
             name: snflwr-secrets
+        env: &database-password
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: snflwr-pg-app
+              key: password
         resources:
           requests:
+            memory: "128Mi"
+            cpu: "50m"
+          limits:
             memory: "512Mi"
             cpu: "500m"
-          limits:
-            memory: "2Gi"
-            cpu: "2000m"
-        livenessProbe:
-          httpGet:
-            path: /health
-            port: 8000
-          initialDelaySeconds: 30
-          periodSeconds: 10
-        readinessProbe:
-          httpGet:
-            path: /health
-            port: 8000
-          initialDelaySeconds: 5
-          periodSeconds: 5
-        volumeMounts:
+        volumeMounts: &volumes
+        - name: master-key
+          mountPath: /etc/snflwr/keys
+          readOnly: true
+        - name: data
+          mountPath: /app/data
         - name: logs
           mountPath: /app/logs
         - name: tmp
           mountPath: /tmp
+      containers:
+      - name: snflwr-api
+        image: ghcr.io/jontyler21/snflwr.ai-api
+        securityContext: *container-security
+        ports:
+        - containerPort: 8000
+        envFrom: *settings
+        env: *database-password
+        resources:
+          requests:
+            memory: "768Mi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "2000m"
+        # The first start applies database migrations.
+        startupProbe:
+          httpGet:
+            path: /health/live
+            port: 8000
+          periodSeconds: 5
+          timeoutSeconds: 5
+          failureThreshold: 60
+        # Liveness must not depend on the database: restarting the API cannot
+        # repair it. Readiness does, so a pod that cannot reach it gets no traffic.
+        livenessProbe:
+          httpGet:
+            path: /health/live
+            port: 8000
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+        readinessProbe:
+          httpGet:
+            path: /health/ready
+            port: 8000
+          periodSeconds: 5
+          timeoutSeconds: 5
+        lifecycle:
+          # Keep serving until the ingress controller has stopped sending requests.
+          preStop:
+            exec:
+              command: ["sleep", "5"]
+        volumeMounts: *volumes
       volumes:
+      - name: master-key
+        secret:
+          secretName: snflwr-master-key
+          defaultMode: 0440
+      # Scratch space. Nothing that has to last is written here.
+      - name: data
+        emptyDir: {}
       - name: logs
         emptyDir: {}
       - name: tmp
@@ -77,6 +143,8 @@ spec:
     targetPort: 8000
   type: ClusterIP
 ---
+# Needs metrics-server. The GPU limits how many children can be tutored at once,
+# not the API, so more than a few pods does not help.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -88,7 +156,7 @@ spec:
     kind: Deployment
     name: snflwr-api
   minReplicas: 3
-  maxReplicas: 10
+  maxReplicas: 6
   metrics:
   - type: Resource
     resource:
@@ -96,9 +164,14 @@ spec:
       target:
         type: Utilization
         averageUtilization: 70
-  - type: Resource
-    resource:
-      name: memory
-      target:
-        type: Utilization
-        averageUtilization: 80
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: snflwr-api
+  namespace: snflwr-ai
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: snflwr-api

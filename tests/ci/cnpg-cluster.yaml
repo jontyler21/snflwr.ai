@@ -14,7 +14,7 @@ metadata:
   name: snflwr-pg-ci
 spec:
   instances: 3
-  imageName: ghcr.io/cloudnative-pg/postgresql:16.4
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.16-system-trixie
   primaryUpdateStrategy: unsupervised
   storage:
     size: 1Gi

@@ -298,8 +298,9 @@ All configured in nginx:
 - ✅ `Referrer-Policy: strict-origin-when-cross-origin`
 
 ### 4. Rate Limiting
-- ✅ Auth endpoints: 5 req/minute
-- ✅ API endpoints: 100 req/second
+- ✅ Sign-in: 5 attempts/minute per account, and 100 failed attempts per 15 minutes per address
+- ✅ Registration and password reset: 5 req/minute per address
+- ✅ API endpoints: 10 req/second per address, with bursts of 200
 - ✅ Configurable burst limits
 
 ### 5. Firewall Configuration

@@ -7,6 +7,9 @@ metadata:
     app: redis
 spec:
   replicas: 1
+  # The volume attaches to one pod at a time, so the old pod has to go first.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: redis
@@ -15,15 +18,30 @@ spec:
       labels:
         app: redis
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999        # "redis" in the image
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: redis
-        image: redis:7-alpine
+        image: redis:7.4-alpine
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
         ports:
         - containerPort: 6379
         command:
         - sh
         - -c
-        - redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"
+        # No eviction: Redis also holds the queue of emails and safety alerts, and a
+        # full queue has to fail loudly, not lose them.
+        - exec redis-server --appendonly yes --maxmemory 384mb --maxmemory-policy noeviction --requirepass "$REDIS_PASSWORD"
         env:
         - name: REDIS_PASSWORD
           valueFrom:
@@ -45,7 +63,7 @@ spec:
             command:
             - sh
             - -c
-            - redis-cli -a "$REDIS_PASSWORD" ping | grep PONG
+            - redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping | grep PONG
           initialDelaySeconds: 30
           periodSeconds: 10
         readinessProbe:
@@ -53,7 +71,7 @@ spec:
             command:
             - sh
             - -c
-            - redis-cli -a "$REDIS_PASSWORD" ping | grep PONG
+            - redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping | grep PONG
           initialDelaySeconds: 5
           periodSeconds: 5
       volumes:

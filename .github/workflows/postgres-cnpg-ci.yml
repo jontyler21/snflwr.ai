@@ -40,15 +40,15 @@ jobs:
     - uses: actions/checkout@v7
     - name: Create kind cluster
       uses: helm/kind-action@v1.15.2
-    - name: Install CloudNativePG operator (pinned v1.25.0)
+    - name: Install CloudNativePG operator (pinned v1.30.3)
       run: |
         kubectl apply --server-side -f \
-          https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.0.yaml
+          https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.3.yaml
         kubectl -n cnpg-system rollout status deployment/cnpg-controller-manager --timeout=180s
     - name: Install cnpg kubectl plugin
       run: |
         curl -sSLo /tmp/cnpg.tar.gz \
-          https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.25.0/kubectl-cnpg_1.25.0_linux_x86_64.tar.gz
+          https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.3/kubectl-cnpg_1.30.3_linux_x86_64.tar.gz
         tar -xzf /tmp/cnpg.tar.gz -C /tmp kubectl-cnpg
         sudo install -m 0755 /tmp/kubectl-cnpg /usr/local/bin/kubectl-cnpg
         kubectl cnpg version
