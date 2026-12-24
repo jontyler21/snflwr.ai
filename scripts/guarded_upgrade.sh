@@ -227,7 +227,13 @@ owui_resolve_target() {
         python3 "$SCRIPT_DIR/gh_latest_release.py" open-webui/open-webui
     fi
 }
-owui_pull() { docker pull "ghcr.io/open-webui/open-webui:$1"; }
+# The image is built from the released one plus the encrypted database driver
+# (docker/open-webui), so a version the driver does not work with stops here.
+owui_pull() {
+    # Without its key the new container would refuse to start.
+    python3 "$SCRIPT_DIR/home_setup.py" chat-key --env-file "$ENV_FILE" || return 1
+    OWU_IMAGE_TAG="$1" compose build open-webui
+}
 # webui.db is SQLite in WAL mode. A bare `docker cp` of the main file misses
 # writes still in webui.db-wal, and copying it back over a volume that holds a
 # newer image's -wal/-shm corrupts it (that is how the home stack's webui.db
@@ -246,7 +252,9 @@ owui_snapshot() {
         exit 1
     fi
     if owui_db_tool snapshot "$DB_IN_CONTAINER" /tmp/webui.db.pre-upgrade \
-        && docker cp snflwr-frontend:/tmp/webui.db.pre-upgrade "$DB_BACKUP" >/dev/null 2>&1; then
+        && docker cp snflwr-frontend:/tmp/webui.db.pre-upgrade "$DB_BACKUP" >/dev/null 2>&1 \
+        && chmod 600 "$DB_BACKUP"; then
+        docker exec snflwr-frontend rm -f /tmp/webui.db.pre-upgrade
         info "Backed up webui.db (rollback point: $DB_BACKUP)."
     else
         err "Could not take a verified webui.db snapshot; not upgrading without a rollback point."
@@ -263,6 +271,15 @@ owui_smoke() {
     info "OWU↔proxy auth verified; anonymous calls rejected"
     owui_key_matches || { err "Open WebUI's stored proxy key is stale -- every chat would 401"; return 1; }
     info "Open WebUI's stored proxy key matches snflwr-api"
+    if [[ "$(get_env_var CHAT_DB_ENCRYPTION_ENABLED true)" != "false" ]]; then
+        # Not a reason to roll back: chats work, and the older version would not
+        # be encrypted either.
+        if [[ "$(docker exec snflwr-frontend python -m snflwr_chat_db status 2>/dev/null)" == "encrypted" ]]; then
+            info "the chat database is encrypted"
+        else
+            warn "the chat database is NOT encrypted: docker logs snflwr-frontend 2>&1 | grep chat-db"
+        fi
+    fi
 }
 owui_restore() {
     set_env_var OWU_IMAGE_TAG "$PREV_OWU"
@@ -272,10 +289,12 @@ owui_restore() {
     # the restore drops the newer image's -wal/-shm with it.
     if [[ -n "$DB_BACKUP" && -f "$DB_BACKUP" ]]; then
         compose up -d --no-start open-webui >/dev/null 2>&1 || true
-        if docker run --rm --volumes-from snflwr-frontend \
+        if CHAT_DB_ENCRYPTION_KEY="$(get_env_var CHAT_DB_ENCRYPTION_KEY "")" \
+            docker run --rm --volumes-from snflwr-frontend \
+                -e CHAT_DB_ENCRYPTION_KEY \
                 -v "$DB_BACKUP:/restore/webui.db.bak:ro" \
                 -v "$SCRIPT_DIR/owui_db_snapshot.py:/restore/owui_db_snapshot.py:ro" \
-                --entrypoint python "ghcr.io/open-webui/open-webui:$PREV_OWU" \
+                --entrypoint python "snflwr-open-webui:$PREV_OWU" \
                 /restore/owui_db_snapshot.py restore /restore/webui.db.bak "$DB_IN_CONTAINER"; then
             info "Restored pre-upgrade webui.db."
         else

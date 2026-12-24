@@ -55,11 +55,17 @@ def test_env_update_collapses_duplicates_to_the_new_value(env):
     assert env.path.read_text() == "A=3\nB=x\n"
 
 
-@pytest.mark.parametrize("value", ["p$HOME`id`\"\\ #!&", "https://a:1, https://b:2"])
+@pytest.mark.parametrize("value", ['p$HOME`id`"\\ #!&', "https://a:1, https://b:2"])
 def test_written_values_survive_bash_source(env, value):
     env.update({"SMTP_PASSWORD": value})
     out = subprocess.run(
-        ["bash", "-c", 'set -a; source "$1"; printf %s "$SMTP_PASSWORD"', "_", env.path],
+        [
+            "bash",
+            "-c",
+            'set -a; source "$1"; printf %s "$SMTP_PASSWORD"',
+            "_",
+            env.path,
+        ],
         capture_output=True,
         text=True,
         check=True,
@@ -347,3 +353,33 @@ def test_strict_mode_blocker_matches_what_config_enforces():
     assert 'or "localhost" not in self.BASE_URL' in config
     assert "or self.SMTP_ENABLED" in config
     assert "len(internal_key) < 32" in config
+
+
+# --- chat database key -------------------------------------------------------
+
+
+def _chat_key(env):
+    assert hs.main(["chat-key", "--env-file", str(env.path)]) == 0
+    return env.get("CHAT_DB_ENCRYPTION_KEY")
+
+
+def test_chat_key_is_added_once_and_never_replaced(env, capsys):
+    key = _chat_key(env)
+    assert hs.re.fullmatch(r"[0-9a-f]{64}", key) and key != KEY
+    assert key not in capsys.readouterr().out
+    env.update({"DB_ENCRYPTION_KEY": "changed"})
+    assert _chat_key(env) == key
+
+
+def test_an_env_file_saved_before_the_chat_key_existed_still_opens_chats(env):
+    saved = env.path.read_text()
+    key = _chat_key(env)
+    env.path.write_text(saved)
+    assert _chat_key(env) == key
+
+
+def test_chat_key_without_a_database_key_is_random(env):
+    env.update({"DB_ENCRYPTION_KEY": ""})
+    first = _chat_key(env)
+    env.update({"CHAT_DB_ENCRYPTION_KEY": ""})
+    assert _chat_key(env) != first and len(first) == 64

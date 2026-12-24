@@ -15,6 +15,7 @@ Setup and configuration guides.
 - [Secrets Management Guide](SECRETS_MANAGEMENT_GUIDE.md)
 - [Database Guide](DATABASE_GUIDE.md)
 - [Database Encryption](DATABASE_ENCRYPTION.md)
+- [Where Children's Chats Are Stored](CHAT_STORAGE.md)
 - [Database Optimization](DATABASE_OPTIMIZATION.md)
 - [SMTP Setup Guide](SMTP_SETUP_GUIDE.md)
 - [SendGrid Setup](SENDGRID_SETUP.md)

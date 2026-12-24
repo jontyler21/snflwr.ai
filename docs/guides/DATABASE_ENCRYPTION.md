@@ -7,6 +7,11 @@ snflwr.ai supports AES-256 encryption at rest for SQLite databases using SQLCiph
 
 ---
 
+This page is about snflwr.ai's own database. For the copy of the chats that the
+chat page keeps, see [Where Children's Chats Are Stored](CHAT_STORAGE.md).
+
+---
+
 ## Table of Contents
 
 1. [Overview](#overview)
