@@ -48,7 +48,7 @@ gpus=$(kubectl get nodes -o jsonpath='{range .items[*]}{.status.allocatable.nvid
 grep -q '[1-9]' <<<"$gpus" \
     || fail "No node offers nvidia.com/gpu, so the tutor cannot run. Install the NVIDIA device plugin or GPU operator."
 
-for secret in snflwr-master-key snflwr-secrets snflwr-pg-app openwebui-db-app open-webui-admin; do
+for secret in snflwr-master-key snflwr-secrets snflwr-pg-app openwebui-db-app open-webui-admin chat-sessions; do
     kubectl -n "$NS" get secret "$secret" >/dev/null 2>&1 \
         || fail "Secret $secret is missing. Run: python3 scripts/k8s_create_secrets.py --help"
 done
@@ -106,6 +106,7 @@ fi
 # ── Student chat ─────────────────────────────────────────────────────────────
 
 step "Waiting for the student chat"
+kubectl -n "$NS" rollout status deployment/chat-sessions --timeout=300s
 kubectl -n "$NS" rollout status deployment/open-webui --timeout=900s
 "${ROOT}/scripts/owui_k8s_seed_and_restart.sh"
 

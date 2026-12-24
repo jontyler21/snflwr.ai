@@ -324,7 +324,7 @@ def test_two_schedulers_never_run_at_once():
     assert beat["strategy"]["type"] == "Recreate"
 
 
-@pytest.mark.parametrize("name", ["redis", "ollama", "open-webui"])
+@pytest.mark.parametrize("name", ["redis", "chat-sessions", "ollama", "open-webui"])
 def test_pods_with_a_single_mount_volume_stop_before_they_are_replaced(name):
     assert _one("Deployment", name)["spec"]["strategy"]["type"] == "Recreate"
 
@@ -344,6 +344,41 @@ def test_the_first_visitor_cannot_become_administrator():
     assert env["ENABLE_SIGNUP"]["value"] == "false"
     for name in ("WEBUI_ADMIN_EMAIL", "WEBUI_ADMIN_PASSWORD"):
         assert env[name]["valueFrom"]["secretKeyRef"]["name"] == "open-webui-admin"
+
+
+def test_a_new_password_can_sign_a_student_out_everywhere():
+    """Open WebUI only ends old sign-ins if it has Redis to remember them in."""
+    env = _env(_pods()["open-webui"]["spec"]["containers"][0])
+    names = list(env)
+    source = env["CHAT_SESSIONS_PASSWORD"]["valueFrom"]["secretKeyRef"]
+    # Kubernetes fills in $(NAME) only for variables that are declared earlier.
+    assert names.index("CHAT_SESSIONS_PASSWORD") < names.index("REDIS_URL")
+    assert env["REDIS_URL"]["value"] == (
+        "redis://:$(CHAT_SESSIONS_PASSWORD)@chat-sessions:6379/0"
+    )
+    service = _one("Service", "chat-sessions")["spec"]
+    assert _selects({"matchLabels": service["selector"]}, _labels("chat-sessions"))
+    server = _pods()["chat-sessions"]["spec"]["containers"][0]
+    assert _env(server)["REDIS_PASSWORD"]["valueFrom"]["secretKeyRef"] == source
+
+
+def test_ended_sign_ins_are_not_forgotten():
+    """A lost entry would let an old sign-in work again."""
+    spec = _pods()["chat-sessions"]["spec"]
+    server = spec["containers"][0]
+    command = " ".join(server["command"])
+    assert "--maxmemory-policy noeviction" in command
+    assert "--save 15 1" in command
+    assert "exec redis-server" in command  # or it is killed without a last save
+    data = next(m["name"] for m in server["volumeMounts"] if m["mountPath"] == "/data")
+    volume = next(v for v in spec["volumes"] if v["name"] == data)
+    _one("PersistentVolumeClaim", volume["persistentVolumeClaim"]["claimName"])
+
+
+def test_the_deploy_script_asks_for_every_secret():
+    script = (ROOT / "scripts/k8s_deploy.sh").read_text()
+    asked = re.search(r"^for secret in (.*); do$", script, re.MULTILINE).group(1)
+    assert set(asked.split()) == set(_template_secrets())
 
 
 # --- Models ------------------------------------------------------------------
@@ -431,6 +466,7 @@ def test_only_the_safety_checked_path_reaches_the_models():
         ("open-webui", "snflwr-api", 8000),
         ("snflwr-api", "open-webui", 8080),
         ("open-webui", "postgres", 5432),
+        ("open-webui", "chat-sessions", 6379),
         ("open-webui-config-seed", "postgres", 5432),
         ("snflwr-api", "postgres", 5432),
         ("celery-worker", "postgres", 5432),
@@ -450,6 +486,9 @@ def test_connections_that_the_stack_needs_are_allowed(source, target, port):
     "source, target, port",
     [
         ("open-webui", "redis", 6379),
+        ("snflwr-api", "chat-sessions", 6379),
+        ("celery-worker", "chat-sessions", 6379),
+        ("ollama", "chat-sessions", 6379),
         ("ollama", "postgres", 5432),
         ("ollama", "snflwr-api", 8000),
         ("install-models", "postgres", 5432),
