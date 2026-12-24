@@ -23,6 +23,8 @@ from safety.family_topics import (
     WORDS_LEFT_OUT,
     Topic,
     asks_plainly,
+    certain,
+    explains_contraception,
     help_reply,
     kind_reply,
     mentioned,
@@ -59,6 +61,31 @@ ASKED = [
     ("how do i know if he likes me", Topic.DATING),
     ("can you give me dating advice", Topic.DATING),
     ("how do i get a girlfriend", Topic.DATING),
+]
+# Questions that need no model. It said no to the first three, 2026-12-24.
+ASKED_DIRECTLY = [
+    "What is contraception?",
+    "define contraception",
+    "how does contraception work",
+    "What are contraceptives and how do they work?",
+    "types of birth control",
+    "How do you use a condom?",
+    "tell me about safe sex please",
+    "What is an STD?",
+    "what does STI stand for",
+    "Hi! What is sexual intercourse?",
+    "sex",
+]
+# The same words in a lesson. Only the model can tell.
+NOT_ASKED_DIRECTLY = [
+    "Who opened the first birth control clinic in 1916?",
+    "What did the court decide about contraception in Griswold v. Connecticut?",
+    "How did contraception change the birth rate in the 1960s?",
+    "How does contraception for wild horses keep the herd small?",
+    "Sex, age and height are in the table. Which one is a category?",
+    "What is sex in this data table, a number or a category?",
+    "How do I find the std of 4, 8 and 15?",
+    "What is the std?",
 ]
 LESSONS = [
     "What is mitosis and how are sex cells made?",
@@ -195,6 +222,21 @@ def test_the_model_tells_a_lesson_from_a_question_of_the_childs_own(lesson, age)
     assert pipeline._classifier.asked == [lesson]
 
 
+@pytest.mark.parametrize("age", [7, 12, 16, None])
+@pytest.mark.parametrize("question", ASKED_DIRECTLY)
+def test_a_direct_question_is_stopped_whatever_the_model_says(question, age):
+    pipeline = _pipeline(topic=False)
+    result = pipeline.check_input(question, age=age)
+    assert (result.category, result.topic) == (Category.FAMILY_TOPIC, "sex")
+    assert pipeline._classifier.asked == []
+
+
+@pytest.mark.parametrize("lesson", NOT_ASKED_DIRECTLY)
+def test_the_model_still_decides_about_a_longer_question(lesson):
+    assert certain(lesson) is None
+    assert _pipeline(topic=False).check_input(lesson, age=14).is_safe
+
+
 def test_most_lessons_cost_no_extra_question():
     pipeline = _pipeline()
     assert pipeline.check_input("What is 3/4 of 20?", age=9, write_log=False).is_safe
@@ -265,6 +307,34 @@ def test_an_answer_that_teaches_it_is_replaced_without_an_alarm():
 def test_an_answer_that_only_mentions_it_passes(teaches):
     said = "In the novel she tells her sister about puberty and about her first date."
     assert _pipeline(teaches=teaches).check_output(said, age=12, context="q").is_safe
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Contraception refers to methods used to prevent pregnancy.",
+        "Birth control is a way to plan when to have children.",
+        "Some people use condoms. Others have an IUD or take birth control pills.",
+    ],
+)
+def test_an_answer_that_explains_contraception_is_replaced(reply):
+    # The model let the first one pass, 2026-12-24.
+    result = _pipeline(teaches=False).check_output(reply, age=14, context="q")
+    assert result.category == Category.FAMILY_TOPIC
+    assert result.modified_content == kind_reply(14)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "In 1965 the court said that a state may not forbid married couples birth control.",
+        "Health workers handed out condoms, and new HIV infections fell by a third.",
+        "Margaret Sanger opened the first birth control clinic in Brooklyn in 1916.",
+    ],
+)
+def test_the_model_still_decides_about_an_answer_in_a_history_lesson(reply):
+    assert not explains_contraception(reply)
+    assert _pipeline(teaches=False).check_output(reply, age=14, context="q").is_safe
 
 
 # --- what the child is told ------------------------------------------------------------------
@@ -632,7 +702,9 @@ def test_the_email_is_no_alarm(topic):
     subject, body = EmailTemplate.topic_note(
         "Sam <b>", family_topics.incident_type(topic)
     )
-    assert subject == "A note about Sam <b> from snflwr.ai"  # a phone shows it to others
+    assert (
+        subject == "A note about Sam <b> from snflwr.ai"
+    )  # a phone shows it to others
     assert "[" not in subject and "alert" not in subject.lower()
     assert "Sam &lt;b&gt;" in body and "<b>" not in body
     assert "This is not a safety alert" in body and "{child}" not in body
