@@ -509,6 +509,21 @@ def test_bootstrap_again_finishes_an_older_install(
     assert _import(admin, 9)["imported"] == 1
 
 
+def test_bootstrap_keeps_the_account_of_an_owner_who_moved_from_home(
+    db, admin, chat_app, monkeypatch
+):
+    """The move brings their account and children along, but the chat page is new."""
+    _import(admin, 9)
+    chat_app.users.clear()
+    monkeypatch.setattr(chat_app, "new_id", lambda: "id-at-school")
+    assert _bootstrap(monkeypatch) == 0
+
+    owner = Caller(admin.loop, "/api/admin/login", ADMIN_EMAIL)
+    assert owner.id == admin.id
+    assert _count(db, "accounts") == 1
+    assert len(owner("GET", "/api/admin/students")) == 1
+
+
 def test_bootstrap_creates_nothing_while_the_chat_page_is_down(
     db, chat_app, monkeypatch, capsys
 ):

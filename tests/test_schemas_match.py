@@ -13,8 +13,8 @@ import re
 from collections import defaultdict
 
 import pytest
-
 from database.migrations import runner
+
 from storage.database import DatabaseManager
 
 # Differences that are meant to be there, with the reason.

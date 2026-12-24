@@ -250,111 +250,104 @@ See [Migration from SQLite](#migration-from-sqlite) section below.
 
 ## Migration from SQLite
 
-### Pre-Migration Checklist
+`database/migrate_to_postgresql.py` moves a home database to the school version. It
+moves every table, compares every row afterwards, and works for encrypted (SQLCipher)
+and plain databases, also from an older release. Either everything is moved, or
+nothing is and the script says why. The home database is only read.
 
-- [ ] Backup SQLite database: `cp ~/.local/share/snflwr_ai/snflwr.db ~/snflwr_backup.db`
-- [ ] PostgreSQL is installed and running
-- [ ] Database user created and tested
-- [ ] Environment variables configured
-- [ ] Application is stopped
+### Before you start
 
-### Step 1: Initialize PostgreSQL Schema
+- **Use a new, empty school installation.** The script refuses a school database that
+  already holds data.
+- **Bring the encryption key.** The names, emails and messages in this database are
+  encrypted with the file `.encryption_key` in the home version's data directory. The
+  school version must use that same file. If you set `MASTER_KEY_PASSPHRASE` at home,
+  set the same value at the school. Put the key in place **before** the school version
+  starts for the first time, because it makes a new key otherwise.
+- **Chat logins are not moved.** They are in Open WebUI's own database, so each child
+  needs a new one afterwards. The children keep their profiles, consent and saved
+  chats.
+- **Study vault files are not moved.** Copy the contents of the `snflwr-vault-data`
+  volume yourself if you use the vault.
+
+### With Docker Compose
+
+Run these commands from the root of the repository.
+
+**1. On the home computer,** stop the home version and copy its database and key to a
+folder. The folder holds children's data, so carry it somewhere safe.
+
+```bash
+docker compose --env-file .env.home -f docker/compose/docker-compose.home.yml down
+mkdir -m 700 home-copy
+docker run --rm -v compose_snflwr-home-data:/data:ro -v "$PWD/home-copy:/copy" \
+  --entrypoint sh snflwr-api:latest \
+  -c 'cd /copy && cp /data/snflwr.db* /data/.encryption_key . &&
+      chown --reference=. .encryption_key snflwr.db*'
+```
+
+**2. On the school server,** follow [the guide](../../enterprise/README.md) up to
+"Start the Stack", but do not start it yet. Put the `home-copy` folder in the
+repository, then install the key and start only the database:
+
+```bash
+school() {
+  docker compose --env-file .env.production -f docker/compose/docker-compose.yml "$@"
+}
+
+school run --rm --no-deps -v "$PWD/home-copy:/home-copy:ro" --entrypoint sh snflwr-api \
+  -c 'test ! -e data/.encryption_key && install -m 600 /home-copy/.encryption_key data/'
+school up -d --wait postgres
+```
+
+If the first command fails, this school installation already has a key of its own. Do
+not replace it: anything saved there needs it. Use a new installation.
+
+**3. Move the data.** Type the `DB_ENCRYPTION_KEY` from the home version's
+`.env.home` when asked.
+
+```bash
+read -rsp "Home DB_ENCRYPTION_KEY: " DB_ENCRYPTION_KEY; export DB_ENCRYPTION_KEY
+school run --rm --no-deps -e DB_ENCRYPTION_KEY -v "$PWD/home-copy:/home-copy:ro" \
+  --entrypoint python snflwr-api \
+  database/migrate_to_postgresql.py --source /home-copy/snflwr.db
+unset DB_ENCRYPTION_KEY
+```
+
+**4. Start the stack** as the guide says. In its step "Create the Administrator", use
+the email address of the owner's account at home, so that the children stay in that
+account. Then sign in to `/admin`, check the children, their saved chats and the safety
+alerts, and delete `home-copy`.
+
+### Without Docker
+
+Copy `.encryption_key` to the data directory of the school version
+(`SNFLWR_DATA_DIR`), set the `POSTGRES_*` variables and the home version's
+`DB_ENCRYPTION_KEY`, and stop both versions. Then run:
 
 ```bash
 python database/init_db_postgresql.py
+python database/migrate_to_postgresql.py --source /path/to/home/snflwr.db
 ```
 
-### Step 2: Run Migration Script
+### What it prints
 
-```bash
-python database/migrate_to_postgresql.py
+One line for each table, with the rows at home and the rows that arrived:
+
+```
+Table                             Home    School
+accounts                             2         2
+child_profiles                       3         3
+conversations                       12        12
+messages                           147       147
+parental_consent_log                 1         1
+safety_incidents                     8         8
+...
+
+[OK] Everything was moved, and every row was compared.
 ```
 
-The script will:
-1. Connect to both databases
-2. Migrate all tables in correct order (respecting foreign keys)
-3. Convert data types (INTEGER → BOOLEAN, TEXT → TIMESTAMP, etc.)
-4. Verify migration integrity
-5. Show detailed verification table
-
-Example output:
-```
-======================================================================
-SQLite to PostgreSQL Migration
-======================================================================
-
-Source (SQLite):
-  Path: /root/.local/share/snflwr_ai/snflwr.db
-
-Destination (PostgreSQL):
-  Host: localhost:5432
-  Database: snflwr_ai
-  User: snflwr
-
-======================================================================
-⚠️  WARNING: This will DELETE all existing data in PostgreSQL
-======================================================================
-
-Continue with migration? (yes/no): yes
-
-✓ Connected to SQLite
-✓ Connected to PostgreSQL
-
-======================================================================
-Migrating Data
-======================================================================
-
-Migrating table: users
-  → Found 5 rows to migrate
-  ✓ Migrated 5 rows successfully
-
-Migrating table: child_profiles
-  → Found 3 rows to migrate
-  ✓ Migrated 3 rows successfully
-
-[... more tables ...]
-
-======================================================================
-Verifying Migration
-======================================================================
-
-Table                     SQLite     PostgreSQL   Status
-----------------------------------------------------------------------
-users                     5          5            ✓
-child_profiles            3          3            ✓
-conversation_sessions     12         12           ✓
-messages                  147        147          ✓
-safety_incidents          8          8            ✓
-parent_alerts             4          4            ✓
-
-======================================================================
-✓ Migration Completed Successfully!
-======================================================================
-```
-
-### Step 3: Verify Migration
-
-```bash
-# Set environment to use PostgreSQL
-export DB_TYPE=postgresql
-
-# Test database connection
-python -c "from storage.database import db_manager; print(db_manager.get_database_stats())"
-```
-
-### Step 4: Test Application
-
-```bash
-# Start application with PostgreSQL
-DB_TYPE=postgresql python main.py
-```
-
-Test functionality:
-- [ ] Admin login works
-- [ ] Create child profile
-- [ ] Send chat messages
-- [ ] Safety monitoring triggers
-- [ ] Parent dashboard displays data
+If it prints `[FAIL]`, nothing was moved. Correct what it names and run it again.
 
 ---
 

@@ -379,17 +379,9 @@ python install.py  # Choose local storage
 
 ### Migration to PostgreSQL
 
-When you outgrow SQLite:
-```bash
-# Export from USB SQLite
-python app/database/migrate_to_postgresql.py \
-  --source data/snflwr.db \
-  --dest postgresql://user:pass@host/db
-
-# Your USB data now in PostgreSQL
-```
-
-See `docs/DATABASE_GUIDE.md` for full migration guide.
+When you outgrow SQLite, you can move everything to the school version. Your USB
+data is only read. See
+[Migration from SQLite](POSTGRESQL_DEPLOYMENT.md#migration-from-sqlite).
 
 ### Automation
 
