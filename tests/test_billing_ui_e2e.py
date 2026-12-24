@@ -18,7 +18,8 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 pytestmark = pytest.mark.e2e
 
-ADMIN_DIR = Path(__file__).resolve().parent.parent / "api" / "static" / "admin"
+STATIC_DIR = Path(__file__).resolve().parent.parent / "api" / "static"
+ADMIN_DIR = STATIC_DIR / "admin"
 
 
 def _free_port():
@@ -41,6 +42,8 @@ def app_url():
     app.mount(
         "/admin/static", StaticFiles(directory=str(ADMIN_DIR)), name="admin-static"
     )
+    # The admin pages share code with the parent dashboard, as on the real server.
+    app.mount("/dashboard/static", StaticFiles(directory=str(STATIC_DIR / "dashboard")))
 
     @app.get("/admin", response_class=HTMLResponse)
     def admin_page():

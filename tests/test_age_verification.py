@@ -338,8 +338,8 @@ class TestAgeVerificationManager:
     def test_get_consent_status_db_error(self, manager, mock_db):
         import sqlite3
         mock_db.execute_query.side_effect = sqlite3.Error("db fail")
-        status = manager.get_consent_status("prof1")
-        assert "error" in status
+        with pytest.raises(sqlite3.Error):
+            manager.get_consent_status("prof1")
 
     def test_get_consent_status_age_13_plus_no_consent_required(self, manager, mock_db):
         mock_db.execute_query.return_value = [{

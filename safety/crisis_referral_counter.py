@@ -4,11 +4,13 @@ The child sees a 988 referral in two situations:
 
 * a message is BLOCKED as self-harm -> ``get_safe_response`` always serves the
   988 text (incident_type ``self_harm``);
-* a suicidal-ideation DISCLOSURE is answered and the crisis suffix with 988 is
-  appended (incident_type ``disclosure_suicidal_ideation``).
+* a suicidal-ideation DISCLOSURE is answered with the fixed reply that names 988
+  (incident_type ``disclosure_suicidal_ideation``).
 
 Both are logged through ``incident_logger.log_incident``, which calls
-``record`` here. SB 243 §22603 asks for the yearly number; see migration 0005
+``record`` here. Other fixed replies name 988 too (safety/disclosure_response.py).
+The route counts those with ``record_support_reply``, because their incident has
+another type or, when it is held back from the parent, does not exist. SB 243 §22603 asks for the yearly number; see migration 0005
 for why the incident rows themselves cannot be the source of that number.
 """
 
@@ -22,6 +24,7 @@ from utils.logger import get_logger
 logger = get_logger(__name__)
 
 REFERRAL_INCIDENT_TYPES = frozenset({"self_harm", "disclosure_suicidal_ideation"})
+SUPPORT_REPLY = "support_reply"
 
 _UPSERT = (
     "INSERT INTO crisis_referral_counts (year, kind, count) VALUES (?, ?, 1) "
@@ -31,12 +34,24 @@ _UPSERT = (
 
 def record(db, incident_type: str) -> None:
     """Count one referral if this incident type carries one. Never raises."""
-    if incident_type not in REFERRAL_INCIDENT_TYPES:
-        return
+    if incident_type in REFERRAL_INCIDENT_TYPES:
+        _add_one(db, incident_type)
+
+
+def record_support_reply(db) -> None:
+    """Count a referral made by any other supportive reply. Never raises.
+
+    The kind is the same for all of them, so that the count says nothing about what
+    a child told us.
+    """
+    _add_one(db, SUPPORT_REPLY)
+
+
+def _add_one(db, kind: str) -> None:
     try:
-        db.execute_write(_UPSERT, (datetime.now(timezone.utc).year, incident_type))
+        db.execute_write(_UPSERT, (datetime.now(timezone.utc).year, kind))
     except Exception as exc:
-        logger.error("Crisis-referral count NOT recorded (%s): %s", incident_type, exc)
+        logger.error("Crisis-referral count NOT recorded (%s): %s", kind, exc)
 
 
 def year_counts(db, year: int) -> Dict[str, int]:

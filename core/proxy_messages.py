@@ -53,3 +53,22 @@ UNSUPPORTED_MESSAGE = (
     "The tutor is not available on this computer right now. Ask a grown-up to "
     "check the snflwr.ai setup guide for the hardware it needs."
 )
+
+# A school that has not named the adult who hears about reports from home (see
+# tutor_may_open in safety/safety_contact.py). The child can do nothing about it, so
+# this doesn't say why. The help is there because no check notices every report.
+NOT_OPEN_MESSAGE = (
+    "The tutor isn't open at your school yet, so I can't help with schoolwork right "
+    "now. Please ask your teacher. If something is worrying you or you don't feel "
+    "safe, tell a grown-up you trust, or call or text 988 any time."
+)
+
+# The child has used the minutes a parent allows for the day. It is a stop, not a
+# telling-off. The last sentence is there because the child may have come back for
+# help rather than homework, in words no check recognised.
+DAILY_LIMIT_MESSAGE = (
+    "That's all your tutoring time for today. Nice work! The tutor opens again "
+    "tomorrow. If you need more time for schoolwork, ask your parent or another "
+    "grown-up. If something is worrying you or you don't feel safe, tell a grown-up "
+    "you trust, or call or text 988 any time."
+)

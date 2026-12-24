@@ -149,19 +149,90 @@ def _apply_disclosure_banner(config: dict) -> dict:
 # so the SB 243 reminder could land on a hidden title request. Follow-up
 # suggestions are model-written prompts put in the child's mouth, which cuts
 # against the tutor's pedagogy. Owner decision 2026-09-24: all three off.
-_TASKS_OFF = ("title", "tags", "follow_up")
+#
+# Titles came back on 2026-12-24 in another form: the proxy recognises this prompt and
+# answers it itself, without a model (api/routes/ollama_proxy/chat_title.py). With
+# titles off, Open WebUI names a chat after the child's first message, and "my dad hits
+# me" stood in the chat list and the browser tab for anyone to read.
+_TASKS_OFF = ("tags", "follow_up")
+_TITLE_TASK = {
+    "enable": True,
+    "prompt_template": "[snflwr.ai] Name this chat:{{prompt:start:300}}",
+}
 
 
-def _tasks_off(config: dict) -> bool:
+def _tasks_ok(config: dict) -> bool:
     task = config.get("task") or {}
-    return all((task.get(name) or {}).get("enable") is False for name in _TASKS_OFF)
+    title = task.get("title") or {}
+    return all(
+        (task.get(name) or {}).get("enable") is False for name in _TASKS_OFF
+    ) and all(title.get(key) == value for key, value in _TITLE_TASK.items())
 
 
-def _apply_tasks_off(config: dict) -> dict:
+def _apply_tasks(config: dict) -> dict:
     task = config.get("task") or {}
     for name in _TASKS_OFF:
         task[name] = {**(task.get(name) or {}), "enable": False}
+    task["title"] = {**(task.get("title") or {}), **_TITLE_TASK}
     config["task"] = task
+    return config
+
+
+# What a new chat suggests. Open WebUI's own list is for adults: college entrance
+# exams, options trading, "my kids' art". Every stack sets the same list in
+# DEFAULT_PROMPT_SUGGESTIONS, which Open WebUI reads only for a new database, so
+# an existing one that stored its own list is corrected here.
+_PROMPT_SUGGESTIONS = [
+    {
+        "title": ["Help me with homework", "one hint at a time"],
+        "content": "Help me with my homework. Ask me for the question first, then give me one hint at a time.",
+    },
+    {
+        "title": ["Quiz me", "on my times tables"],
+        "content": "Quiz me on my times tables. Ask one question at a time and tell me how I did.",
+    },
+    {
+        "title": ["Explain", "why the sky is blue"],
+        "content": "Why is the sky blue? Explain it so that a kid can understand.",
+    },
+    {
+        "title": ["Practice spelling", "with five new words"],
+        "content": "Help me practice spelling. Give me five words for my grade, one at a time.",
+    },
+    {
+        "title": ["Tell me a fun fact", "about animals"],
+        "content": "Tell me a fun fact about an animal and ask me a question about it.",
+    },
+    {
+        "title": ["Help me write", "a story of my own"],
+        "content": "Help me write my own story. Ask me questions about the characters and what happens.",
+    },
+]
+_ADULT_SUGGESTIONS = {
+    "Help me study",
+    "Give me ideas",
+    "Show me a code snippet",
+    "Explain options trading",
+    "Overcome procrastination",
+}
+
+
+def _is_adult_suggestion(suggestion: object) -> bool:
+    title = suggestion.get("title") if isinstance(suggestion, dict) else None
+    return bool(title) and title[0] in _ADULT_SUGGESTIONS
+
+
+def _suggestions_ok(config: dict) -> bool:
+    stored = (config.get("ui") or {}).get("prompt_suggestions")
+    return stored is not None and not any(_is_adult_suggestion(s) for s in stored)
+
+
+def _apply_suggestions(config: dict) -> dict:
+    """Replace Open WebUI's list. One that the owner wrote is left alone."""
+    if not _suggestions_ok(config):
+        config.setdefault("ui", {})["prompt_suggestions"] = [
+            dict(s) for s in _PROMPT_SUGGESTIONS
+        ]
     return config
 
 
@@ -193,14 +264,34 @@ def _apply_only_proxy_models(config: dict) -> dict:
     return config
 
 
+# Open WebUI stores a rated answer with its whole chat, and its administrator (the
+# owner of a home install) can read those. A child may have written about someone at
+# home, so nobody is asked for a rating. It reads ENABLE_MESSAGE_RATING only when its
+# database is created, so existing installs are corrected here.
+def _ratings_off(config: dict) -> bool:
+    return (config.get("ui") or {}).get("enable_message_rating") is False
+
+
+def _apply_ratings_off(config: dict) -> dict:
+    config.setdefault("ui", {})["enable_message_rating"] = False
+    return config
+
+
 def _ui_settings_ok(config: dict) -> bool:
-    """Banner seeded, background task generation off, no provider but the proxy."""
-    return _banner_present(config) and _tasks_off(config) and _only_proxy_models(config)
+    """Banner, background tasks, ratings, providers and suggestions as they should be."""
+    return (
+        _banner_present(config)
+        and _tasks_ok(config)
+        and _ratings_off(config)
+        and _only_proxy_models(config)
+        and _suggestions_ok(config)
+    )
 
 
 def _apply_ui_settings(config: dict) -> dict:
-    config = _apply_tasks_off(_apply_disclosure_banner(config))
-    return _apply_only_proxy_models(config)
+    config = _apply_tasks(_apply_disclosure_banner(config))
+    config = _apply_ratings_off(config)
+    return _apply_suggestions(_apply_only_proxy_models(config))
 
 
 # Open WebUI 0.10 replaced the single JSON-blob ``config`` row (id, data, version)
@@ -215,7 +306,10 @@ _KV_KEYS = (
     "ollama.base_urls",
     "ollama.api_configs",
     "ui.banners",
+    "ui.prompt_suggestions",
+    "ui.enable_message_rating",
     "task.title.enable",
+    "task.title.prompt_template",
     "task.tags.enable",
     "task.follow_up.enable",
     "openai.enable",
@@ -230,12 +324,11 @@ def _kv_rows_to_config(rows) -> dict:
     """Nest ``[("ollama.enable", "true"), ...]`` into ``{"ollama": {"enable": True}}``."""
     config: dict = {}
     for dotted, raw in rows:
-        value = raw if not isinstance(raw, (str, bytes)) else json.loads(raw)
         node = config
         *parents, leaf = dotted.split(".")
         for part in parents:
             node = node.setdefault(part, {})
-        node[leaf] = value
+        node[leaf] = json.loads(raw)
     return config
 
 
@@ -256,7 +349,12 @@ def _seed_kv(cur, placeholder: str, key: str, proxy_url: str) -> int:
     p = placeholder
     wanted = _KV_KEYS + _KV_READ_ONLY
     in_list = ", ".join([p] * len(wanted))
-    cur.execute(f'SELECT "key", value FROM config WHERE "key" IN ({in_list})', wanted)
+    # As text: psycopg2 decodes a json column by itself and sqlite3 does not, and a
+    # decoded text can't be told from one that is still JSON.
+    cur.execute(
+        f'SELECT "key", CAST(value AS TEXT) FROM config WHERE "key" IN ({in_list})',
+        wanted,
+    )
     config = _kv_rows_to_config(cur.fetchall())
     if _already_ok(config.get("ollama") or {}, key, proxy_url) and _ui_settings_ok(
         config

@@ -163,6 +163,11 @@ class TestMarkReviewed:
         assert response.status_code == 200
         mock_incident_logger.resolve_incident.assert_called_once_with(1, '')
 
+    def test_review_that_is_not_saved_is_an_error(self, client, auth_headers, mock_incident_logger):
+        mock_incident_logger.resolve_incident.return_value = False
+        response = client.post('/api/incidents/1/review', json={}, headers=auth_headers)
+        assert response.status_code == 500
+
 
 class TestUserReport:
 

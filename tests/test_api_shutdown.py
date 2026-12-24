@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -24,6 +25,7 @@ from websockets.sync.client import connect
 import api.lifecycle as lifecycle
 from config import system_config
 from safety.disclosure_queue import DisclosureQueue, _Job
+from safety.disclosure_semantic import Verdict
 from utils.celery_config import celery_app
 from utils.email_alerts import EmailAlertSystem
 
@@ -203,22 +205,26 @@ class TestWorkLeftInMemory:
             await asyncio.sleep(0.05)
             return "suicidal_ideation"
 
-        queue = DisclosureQueue(
-            classify, lambda *args, **kwargs: recorded.append(args) or True
-        )
+        queue = DisclosureQueue(classify)
         for number in range(3):
-            queue.submit(_Job(profile_id=f"p{number}", child_text="a worrying message"))
+            queue.submit(
+                _Job(
+                    profile_id=f"p{number}",
+                    child_text="a worrying message",
+                    on_verdict=recorded.append,
+                )
+            )
 
         await queue.stop(drain_timeout=5)
 
-        assert len(recorded) == 3
+        assert recorded == [Verdict(kind="suicidal_ideation")] * 3
 
     @pytest.mark.asyncio
     async def test_stuck_disclosure_check_is_abandoned_at_the_limit(self, caplog):
         async def never_answers(_prompt):
             await asyncio.sleep(60)
 
-        queue = DisclosureQueue(never_answers, lambda *args, **kwargs: True)
+        queue = DisclosureQueue(never_answers)
         verdict = queue.new_verdict_future()
         queue.submit(_Job(profile_id="p", child_text="hello", verdict=verdict))
         waiting = queue.new_verdict_future()
@@ -230,6 +236,24 @@ class TestWorkLeftInMemory:
         assert time.monotonic() - started < 2
         assert verdict.done() and waiting.done()
         assert "2 disclosure check(s) unfinished" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_chats_are_saved_before_the_database_closes(self, monkeypatch):
+        """A chat that must be withheld from a parent may be among them."""
+        happened = []
+
+        async def finish(timeout):
+            happened.append("chats saved")
+
+        adapter = SimpleNamespace(
+            shutdown_pool=lambda: happened.append("database closed")
+        )
+        monkeypatch.setattr("core.chat_recorder.chat_recorder.finish", finish)
+        monkeypatch.setattr("storage.database.db_manager._get_adapter", lambda: adapter)
+
+        await lifecycle._shut_down(SimpleNamespace(state=SimpleNamespace()), {})
+
+        assert happened == ["chats saved", "database closed"]
 
     def test_queued_emails_are_sent_before_stopping(self, monkeypatch):
         sent = []

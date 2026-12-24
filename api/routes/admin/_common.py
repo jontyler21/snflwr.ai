@@ -26,6 +26,7 @@ from pydantic import BaseModel, EmailStr, Field
 from api.middleware.auth import audit_log, require_admin
 from api.middleware.csrf_protection import set_csrf_cookie
 from config import system_config
+from core import child_login
 from core.age_verification import AgeVerificationManager
 from core.authentication import (
     NOT_A_CHILDS_ACCOUNT,
@@ -83,9 +84,11 @@ def _get_owui_token(session: "AuthSession") -> str:
 def _owui_admin_token(session: "AuthSession") -> str:
     """An Open WebUI administrator token that works now, or "" if there is none.
 
-    The session has none when the admin signed in with a snflwr.ai password. The
-    token that Open WebUI gave an administrator at their last admin sign-in is
-    used instead, but never a child's.
+    A parent has no administrator token, and the owner's own session has none
+    either when they signed in with a snflwr.ai password. The token that Open
+    WebUI gave an administrator at their last admin sign-in is used instead,
+    but never a child's.
+    The caller decides whether this session may have such work done for it.
 
     Raises ``requests.RequestException`` when Open WebUI does not answer.
     """
@@ -281,7 +284,12 @@ def _owui_delete_user(open_webui_url: str, owui_token: str, owui_user_id: str) -
 
 
 def _owui_create_user(
-    open_webui_url: str, owui_token: str, name: str, email: str, password: str
+    open_webui_url: str,
+    owui_token: str,
+    name: str,
+    email: str,
+    password: str,
+    adopt_existing: bool = True,
 ):
     """Create an ordinary Open WebUI user via the admin endpoint.
 
@@ -289,6 +297,7 @@ def _owui_create_user(
 
     If the email is already registered (e.g. leftover pending account from a previous
     failed attempt), this activates the existing account instead of erroring.
+    With ``adopt_existing=False`` the error is ``child_login.NAME_TAKEN`` instead.
     Returns (owui_user_id, error_detail) tuple.
     """
     if not owui_token:
@@ -339,6 +348,8 @@ def _owui_create_user(
                 or "registered" in detail.lower()
                 or "taken" in detail.lower()
             ):
+                if not adopt_existing:
+                    return None, child_login.NAME_TAKEN
                 _log.info(
                     f"OWU email {sanitize_log_value(email)!r} already exists — activating existing account"
                 )

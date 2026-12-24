@@ -38,7 +38,7 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
     def __init__(self, db_manager):
         self.db = db_manager
 
-    def _invalidate_profile_cache(self, profile_id: str):
+    def invalidate_profile_cache(self, profile_id: str):
         """Invalidate the cached get_profile result for a given profile."""
         from utils.cache import cache
 
@@ -349,7 +349,7 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
                 "UPDATE child_profiles SET is_active = FALSE WHERE profile_id = ?",
                 (profile_id,),
             )
-            self._invalidate_profile_cache(profile_id)
+            self.invalidate_profile_cache(profile_id)
             return True
         except DB_ERRORS as e:
             raise ProfileError(f"Failed to deactivate profile: {e}")
@@ -372,7 +372,7 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
                 "UPDATE child_profiles SET is_active = TRUE WHERE profile_id = ?",
                 (profile_id,),
             )
-            self._invalidate_profile_cache(profile_id)
+            self.invalidate_profile_cache(profile_id)
             return True
         except DB_ERRORS as e:
             raise ProfileError(f"Failed to reactivate profile: {e}")

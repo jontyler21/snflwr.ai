@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from safety import crisis_referral_counter as crc
+from safety.disclosure_semantic import KINDS, Verdict
 
 
 class _Db:
@@ -82,23 +83,34 @@ def test_incident_logger_counts_before_insert():
     assert "crisis_referral_counts" in first_sql
 
 
-@pytest.mark.parametrize(
-    "kind",
-    ["suicidal_ideation", "predatory_contact", "bullying_victim", "disordered_eating"],
-)
+@pytest.mark.parametrize("kind", KINDS)
 def test_every_disclosure_kind_uses_a_severity_the_logger_accepts(kind):
     """The logger rejects anything but minor/major/critical. Disclosures used to
     send "moderate", so bullying and disordered-eating were never recorded."""
-    from api.routes.ollama_proxy import blocks
+    from safety.incident_logger import IncidentLogger
+    from safety.turn_report import TurnReport
 
+    db = MagicMock()
+    db.execute_query.return_value = []
+    logger = IncidentLogger(db=db)
+    logger.log_incident = MagicMock(wraps=logger.log_incident)
     # patch.object on the imported MODULE: on Python 3.10 the dotted string
     # "safety.incident_logger.incident_logger" resolves through the `safety`
     # package's re-exported logger INSTANCE and the patch fails.
     il_module = importlib.import_module("safety.incident_logger")
-    with patch.object(il_module, "incident_logger") as il:
-        blocks._record_disclosure_incident("p1", kind, "m", "text")
-    assert il.log_incident.call_args.kwargs["severity"] in {
-        "minor",
-        "major",
-        "critical",
-    }
+    with (
+        patch.object(il_module, "incident_logger", logger),
+        patch.object(logger, "encryption"),
+    ):
+        TurnReport("p1", "text", source="test").settle(Verdict(kind=kind))
+    logger.log_incident.assert_called_once()
+    inserted = [
+        c for c in db.execute_write.call_args_list if "safety_incidents" in c.args[0]
+    ]
+    assert inserted, "the logger refused the row"
+
+
+def test_a_supportive_reply_is_counted_without_saying_why():
+    db = MagicMock()
+    crc.record_support_reply(db)
+    assert db.execute_write.call_args.args[1][1] == "support_reply"

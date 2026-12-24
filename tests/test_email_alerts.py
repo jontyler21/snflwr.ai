@@ -51,42 +51,25 @@ class TestEmailTemplates:
         from utils.email_alerts import EmailTemplate
         subject, body = EmailTemplate.safety_incident_critical(
             child_name="Alice",
-            incident_type="harmful_content",
+            incident_type="weapons",
             incident_id=42,
             timestamp="2026-01-15 10:30:00"
         )
         assert "URGENT" in subject
         assert "Alice" in subject
         assert "Alice" in body
-        assert "harmful_content" in body
+        assert "question about weapons" in body
         assert "#42" in body
 
     def test_major_incident_template(self):
         from utils.email_alerts import EmailTemplate
         subject, body = EmailTemplate.safety_incident_major(
             child_name="Bob",
-            incident_count=3,
-            incident_types=["bullying", "profanity", "violence"],
-            period_days=7
+            incident_type="disclosure_bullying_victim",
         )
-        assert "Important" in subject or "Safety" in subject
+        assert "Important" in subject
         assert "Bob" in body
-        assert "3" in body
-        assert "bullying" in body
-
-    def test_major_template_truncates_types(self):
-        """Only show up to 3 incident types"""
-        from utils.email_alerts import EmailTemplate
-        _, body = EmailTemplate.safety_incident_major(
-            child_name="Test",
-            incident_count=5,
-            incident_types=["a", "b", "c", "d", "e"],
-            period_days=1
-        )
-        # Should show first 3
-        assert "a" in body
-        assert "b" in body
-        assert "c" in body
+        assert "being bullied" in body
 
     def test_daily_digest_template(self):
         from utils.email_alerts import EmailTemplate

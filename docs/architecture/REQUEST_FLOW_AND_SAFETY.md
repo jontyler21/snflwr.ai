@@ -89,13 +89,47 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
 
 ## Crisis handling & escalation
 
-- A self-harm disclosure always returns a supportive response with the **988
-  Suicide & Crisis Lifeline** and "talk to a trusted adult" (non-negotiable,
-  `get_safe_response`).
-- Blocked student messages (input or output) call
-  `_record_safety_incident()` in the proxy, which logs a DB incident and — for
-  major/critical severity — queues a **parent alert** (`incident_logger`). This
-  is fail-safe: a logging error never blocks the child's safe response.
+- A child who tells us about abuse, grooming, neglect, violence at home, bullying,
+  an eating problem or suicidal thoughts gets a **fixed, reviewed reply** with the
+  right US help line, in place of the tutor's (`safety/disclosure_response.py`). No
+  model writes or edits these. A message that is refused for an unknown reason gets
+  the supportive reply, not "let's focus on your schoolwork".
+- Two checks look for a disclosure: word patterns (`disclosure_detector.py`), which
+  answer at once, and a local model (`disclosure_semantic.py`), which runs beside
+  the tutor. The first words of a reply wait up to 10 s for the model only when the
+  message may be about the child's own life (`api/routes/ollama_proxy/support.py`).
+  When the model finds nothing in such a message, it is asked a second, narrower
+  question about quiet hints, such as giving a pet away.
+- One message gives at most **one parent alert**. Everything noticed about it goes to
+  a `TurnReport` (`safety/turn_report.py`), which files the most serious finding when
+  the model has answered, or after 60 s, or when the server stops. A logging error
+  never costs the child their reply.
+- **Harm by a parent, a grandparent or another adult at home is held back from the
+  parent account**, and so is harm by somebody the child doesn't clearly describe, because
+  it could be a parent. "At home" is anybody the child lives with or was placed with, such
+  as a foster carer or the staff of a group home (`safety/carers.py`). Harm by other
+  relatives and by outsiders is reported to the parent. For a report of abuse the model is
+  asked who the person is, and then whether the message really says so. The parent is told
+  only if both answers and the word rules in `safety/people.py` agree.
+- **The child doesn't wait for those two questions**, which take the model about 15 s. The
+  reply is given when harm is found, and fits whoever did it. Until the answers are there,
+  the report counts as held back, and other messages of the chat wait with it, in every
+  worker process (`safety/undecided.py`). Without an answer it stays held back. A risk of
+  suicide is reported at once, without the child's words, which are added when it was
+  somebody outside the home.
+- Held back means no incident, alert, email, digest line, export row or line in
+  `safety_incidents.log`. An incident filed before a late verdict is removed. The whole chat is left out of the
+  chats saved for the parent, the earlier messages too, also when the model answers
+  after it was saved (`core/chat_recorder.py`). The adult in
+  `SAFETY_CONTACT_EMAIL` is told, without the child's words, at most once an hour for each
+  child. If it is unset, or belongs to somebody with an account here, no adult is told. A
+  school (production on PostgreSQL) must set it and have email on: until then a student's schoolwork
+  question gets `NOT_OPEN_MESSAGE` in place of the tutor, after the same safety checks,
+  so a child who reports harm still gets the reply with help lines. A risk of suicide is still reported to the parent, without the child's
+  words. See `docs/safety/SAFETY_LIMITATIONS.md` for what this can't prevent.
+- **Chat titles:** Open WebUI asks for a title with a prompt that only this proxy answers
+  (`api/routes/ollama_proxy/chat_title.py`). No model is asked. A message that may be
+  personal gives "New chat", so a report never shows in the chat list or browser tab.
 - **Known limitation:** a profile-less session uses a synthetic `profile_id`
   that can't satisfy the `safety_incidents` foreign key (kept for COPPA
   cascade-delete), so the DB row is dropped; it is still captured in the file

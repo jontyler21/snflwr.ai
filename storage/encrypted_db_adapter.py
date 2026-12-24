@@ -7,23 +7,12 @@ import os
 import sqlite3
 from pathlib import Path
 
-try:
-    # Preferred: pysqlcipher3 (needs system libsqlcipher + compilation).
-    from pysqlcipher3 import dbapi2 as sqlcipher
-
-    SQLCIPHER_AVAILABLE = True
-except ImportError:
-    try:
-        # Fallback: sqlcipher3-binary — prebuilt manylinux wheels with
-        # SQLCipher statically linked (no apt / no compile). This is what the
-        # Docker image ships, so encryption at rest works out of the box.
-        from sqlcipher3 import dbapi2 as sqlcipher
-
-        SQLCIPHER_AVAILABLE = True
-    except ImportError:
-        SQLCIPHER_AVAILABLE = False
-
-from storage.db_adapters import SQLiteAdapter
+from storage.db_adapters import (
+    DB_ERRORS,
+    SQLCIPHER_AVAILABLE,
+    SQLiteAdapter,
+    sqlcipher,
+)
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -139,17 +128,15 @@ class EncryptedSQLiteAdapter(SQLiteAdapter):
                 self.connection.row_factory = sqlcipher.Row
 
                 # Set encryption key (must be first pragma)
-                # Validate encryption key to prevent SQL injection
                 if not self.encryption_key or len(self.encryption_key) < 32:
                     raise ValueError(
                         "Invalid encryption key: must be at least 32 characters"
                     )
-                # Check for SQL injection characters beyond quotes
-                if any(
-                    c in self.encryption_key for c in [";", "--", "/*", "*/", "\x00"]
-                ):
+                # The key is sent as a quoted string, where only a quote and a
+                # NUL mean anything. Refusing more, such as "--", locked out one
+                # in 100 keys that setup_production.py makes.
+                if "\x00" in self.encryption_key:
                     raise ValueError("Encryption key contains invalid characters")
-                # Escape single quotes by doubling them (SQL standard)
                 escaped_key = self.encryption_key.replace("'", "''")
                 self.connection.execute(f"PRAGMA key = '{escaped_key}'")
 
@@ -171,13 +158,12 @@ class EncryptedSQLiteAdapter(SQLiteAdapter):
                 )
 
                 # WAL + busy_timeout must come after PRAGMA key (SQLCipher
-                # requirement). Wrap in _cipher_errors so a wrong key raises the
-                # clear ValueError below instead of leaking a raw sqlcipher3 error.
-                _cipher_errors = (sqlite3.Error, sqlcipher.Error)
+                # requirement). A wrong key raises the clear ValueError below
+                # instead of leaking a raw sqlcipher3 error.
                 try:
                     self.connection.execute("PRAGMA journal_mode = WAL")
                     self.connection.execute("PRAGMA busy_timeout = 5000")
-                except _cipher_errors as e:
+                except DB_ERRORS as e:
                     logger.error(
                         f"Failed to access encrypted database. "
                         f"Incorrect encryption key or corrupted database: {e}"
@@ -210,17 +196,12 @@ class EncryptedSQLiteAdapter(SQLiteAdapter):
             self.connection.execute("PRAGMA foreign_keys = ON")
 
             # Performance optimizations
-            _db_err_types = (
-                (sqlite3.Error, sqlcipher.Error)
-                if SQLCIPHER_AVAILABLE
-                else (sqlite3.Error,)
-            )
             try:
                 if os.name == "nt":
                     self.connection.execute("PRAGMA journal_mode = DELETE")
                 else:
                     self.connection.execute("PRAGMA journal_mode = WAL")
-            except _db_err_types as e:
+            except DB_ERRORS as e:
                 logger.debug(f"Failed to set journal mode (non-critical): {e}")
 
             self.connection.execute("PRAGMA synchronous = NORMAL")
@@ -236,7 +217,7 @@ class EncryptedSQLiteAdapter(SQLiteAdapter):
                     cursor.execute("SELECT name FROM sqlite_master LIMIT 1")
                     cursor.close()
                     logger.debug("Encryption key verification successful")
-                except _db_err_types as e:
+                except DB_ERRORS as e:
                     logger.error(
                         f"Failed to access encrypted database. "
                         f"Incorrect encryption key or corrupted database: {e}"
@@ -333,7 +314,7 @@ def test_encryption_key(db_path: Path, encryption_key: str) -> bool:
         cursor.close()
         adapter.close()
         return True
-    except (sqlite3.Error, ValueError) as e:
+    except (*DB_ERRORS, ValueError) as e:
         logger.debug(f"Encryption key test failed (non-critical): {e}")
         return False
 

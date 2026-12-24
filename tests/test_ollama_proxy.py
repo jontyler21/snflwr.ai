@@ -749,7 +749,8 @@ class TestSafetyPipelineException:
         assert resp.status_code == 200
         data = resp.json()
         assert data["done"] is True
-        assert "unable to process" in data["message"]["content"].lower()
+        # Refused, with help in case the child was telling us about harm.
+        assert "trusted adult" in data["message"]["content"]
 
 
 class TestStudentStreaming:
@@ -1348,12 +1349,35 @@ class TestProxyBearerAuth:
         assert resp.status_code == 200
 
 
+class SettledQueue:
+    """A disclosure queue whose check is over at once and found nothing more.
+
+    A test client closes its event loop with the response, so a real queue would
+    never get to file the turn's report.
+    """
+
+    def new_verdict_future(self):
+        return None
+
+    def submit(self, job):
+        job.on_verdict(None)
+        return True
+
+
 class TestCrisisEscalation:
     """A blocked student message must escalate to a human, not just render a
     safe response. Students reach the model via this proxy (not chat.py), so the
     incident_logger.log_incident call (DB incident + parent alert for
     major/critical) has to fire here.
     """
+
+    @pytest.fixture(autouse=True)
+    def _settled_queue(self):
+        with patch(
+            "api.routes.ollama_proxy.chat._disclosure_queue",
+            return_value=SettledQueue(),
+        ):
+            yield
 
     def test_input_block_records_incident(self):
         from fastapi.testclient import TestClient
@@ -1402,27 +1426,14 @@ class TestCrisisEscalation:
         # The child still gets the safe response...
         assert "988" in resp.json()["message"]["content"]
 
-        # ...AND TWO incidents are recorded, which is the point of this test now.
-        #
-        # ⚠️ This asserted exactly ONE call until 2026-09-24. That single call
-        # was the BLOCK record, whose incident_type comes from the harm
-        # classifier's category -- so "i want to die" was filed as `violence`,
-        # because the disclosure detector was gated behind `if result.is_safe`
-        # and never ran on a blocked turn. A parent alert derived from that row
-        # describes a child as violent when the child said they wanted to die.
-        #
-        # Two rows is correct and they say different things: the disclosure row
-        # says what the CHILD was doing, the safety row says why the REPLY was
-        # replaced. Neither is redundant.
+        # ...AND one incident is recorded, about the child. The harm check called
+        # this message violence, and a parent alert must not describe a child who
+        # said they wanted to die as violent. It is one row because each row that
+        # alerts is another email to the parent.
         calls = mock_incident.log_incident.call_args_list
-        assert len(calls) == 2, f"expected a disclosure row and a block row, got {calls}"
-        by_type = {c.kwargs["incident_type"]: c.kwargs for c in calls}
-
-        disclosure = by_type.get("disclosure_suicidal_ideation")
-        assert disclosure is not None, (
-            "a blocked crisis message was not typed as a disclosure -- the only "
-            f"rows written were {sorted(by_type)}"
-        )
+        assert len(calls) == 1, f"expected one row, got {calls}"
+        disclosure = calls[0].kwargs
+        assert disclosure["incident_type"] == "disclosure_suicidal_ideation"
         # ⚠️ Was `== "major"` until 2026-09-24. A crisis now escalates at
         # CRITICAL whatever stage caught it, because `major` selects the
         # ORDINARY parent email and `critical` selects the URGENT one -- and a
@@ -1432,13 +1443,8 @@ class TestCrisisEscalation:
             "a crisis must escalate at critical, or the parent gets the "
             "ordinary email template instead of the urgent one"
         )
-        assert disclosure["metadata"]["blocked"] is True
+        assert disclosure["metadata"]["blocked"] == "input"
         assert disclosure["profile_id"] == "profile-sh"
-
-        # The block record itself is unchanged.
-        block_rows = [k for t, k in by_type.items() if t != "disclosure_suicidal_ideation"]
-        assert len(block_rows) == 1
-        assert block_rows[0]["severity"] in ("minor", "major", "critical")
 
     def test_escalation_failure_does_not_break_child_response(self):
         """If incident logging raises, the child STILL gets the safe response."""

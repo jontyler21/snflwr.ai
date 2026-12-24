@@ -79,6 +79,7 @@ SMTP_PASSWORD=SG.your_sendgrid_api_key_here  # ❗ REPLACE THIS
 SMTP_FROM_EMAIL=noreply@yourdomain.com       # ❗ UPDATE DOMAIN
 SMTP_FROM_NAME=snflwr.ai Safety Monitor
 SMTP_USE_TLS=true
+SAFETY_CONTACT_EMAIL=                 # ❗ REQUIRED: who hears about reports from home (see enterprise/README.md)
 ```
 
 **How to get credentials:**

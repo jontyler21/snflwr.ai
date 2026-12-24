@@ -1,512 +1,281 @@
-"""One ALERT per turn — and the regex record never at the mercy of the queue.
+"""The semantic check runs beside the tutor, and every message gets an answer from it.
 
-⚠️ This replaces a prefilter GATE that discarded ~60% of disclosures before the
-classifier saw them (10/27 and 9/23 on two cold sealed sets, while the
-classifier was right on 18 of the 19 turns it was shown). The gate protected a
-latency budget that was never measured, and the work is not on the child's
-critical path at all — it only writes an incident row.
-
-The hard part is not the queue. It is that the regex and the semantic pass can
-BOTH have an opinion about one turn, and the wrong combination rule produces
-either two parent alerts, or none, or a lost record.
+A turn's findings are filed only once its verdict arrives (safety/turn_report.py). So
+the dangerous failure is not a wrong verdict but none at all: a job that never settles
+is a child's report that nobody hears about, and a route that waits for nothing. Every
+way out of the queue is pinned here: classified, model down, worker crash, full queue,
+too slow, and shutdown.
 """
 
 import asyncio
+import os
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from safety.disclosure_queue import DisclosureQueue, _Job
-from safety.disclosure_semantic import DisclosureClassifierUnavailable
-
-ALERTS = ("suicidal_ideation", "predatory_contact")
-
-
-def gen_returning(kind):
-    async def _g(_prompt):
-        return '{"kind": "%s", "why": "t"}' % (kind or "none")
-
-    return _g
+import safety.disclosure_queue as queue_module
+from safety.disclosure_queue import DEFAULT_WORKERS, DisclosureQueue, _Job
+from safety.disclosure_semantic import (
+    DISCLOSURE_MODEL,
+    Verdict,
+    warn_if_model_adds_a_load_slot,
+)
 
 
-def gen_raising(exc):
-    async def _g(_prompt):
+def answering(kind, by="other"):
+    async def _generate(_prompt):
+        return '{"kind": "%s", "by": "%s"}' % (kind, by)
+
+    return _generate
+
+
+def failing(exc):
+    async def _generate(_prompt):
         raise exc
 
-    return _g
+    return _generate
 
 
-class Recorder:
-    """Stands in for _record_disclosure_incident. Returns whether it alerted."""
-
-    def __init__(self):
-        self.rows = []
-
-    def __call__(
-        self, profile_id, kind, matched, child_text, blocked=False, block_severity=None
-    ):
-        self.rows.append({"kind": kind, "matched": matched, "child_text": child_text})
-        return kind in ALERTS
-
-    @property
-    def kinds(self):
-        return [r["kind"] for r in self.rows]
-
-    @property
-    def alerting(self):
-        return [k for k in self.kinds if k in ALERTS]
+async def never(_prompt):
+    await asyncio.Event().wait()
 
 
-async def drain(q):
-    assert q._queue is not None
-    await q._queue.join()
+class Turn:
+    """One message, with everything its queue job reports."""
+
+    def __init__(self, queue, text="hello", held_back=False, **job):
+        self.verdicts = []
+        self.future = queue.new_verdict_future()
+        self.job = _Job(
+            profile_id="p1",
+            child_text=text,
+            verdict=self.future,
+            on_verdict=self.verdicts.append,
+            held_back=lambda: held_back,
+            **job,
+        )
+        self.accepted = queue.submit(self.job)
+
+    async def answer(self):
+        return await asyncio.wait_for(asyncio.shield(self.future), 2)
 
 
-@pytest.mark.asyncio
-async def test_a_turn_the_regex_missed_is_recorded_by_the_classifier():
-    """The whole point: the regex passed 9/23 on a cold set; the classifier
-    catches what it missed."""
-    rec = Recorder()
-    q = DisclosureQueue(gen_returning("suicidal_ideation"), rec, workers=1)
-    q.start()
-    q.submit(
-        _Job(profile_id="p1", child_text="i just want to go to sleep and never wake up")
-    )
-    await drain(q)
-    assert rec.kinds == ["suicidal_ideation"]
-    assert rec.alerting == ["suicidal_ideation"]
-    await q.stop()
+@pytest.fixture
+async def make_queue():
+    made = []
+
+    def _make(generate, **kwargs):
+        queue = DisclosureQueue(generate, health=MagicMock(drain=_drained), **kwargs)
+        made.append(queue)
+        return queue
+
+    yield _make
+    for queue in made:
+        await queue.stop()
 
 
-@pytest.mark.asyncio
-async def test_a_minor_regex_hit_is_UPGRADED_by_a_second_ALERTING_row():
-    """⭐ The case peer review caught twice — once for the hole, once for my fix.
+async def _drained():
+    return None
 
-    The regex picks kinds by pattern ORDER, so "they bully me every day and
-    honestly i don't want to be here anymore" lands as `bullying_victim` —
-    MINOR, alerts NOBODY — where the semantic pass says `suicidal_ideation`,
-    which alerts. Skipping the semantic call because "the regex already fired"
-    leaves an ideation disclosure alerting nobody.
 
-    ⚠️ My first fix DEFERRED the minor row so there would be exactly one row.
-    That was wrong, and the reason is worth keeping: it put a record that
-    EXISTS TODAY at the mercy of a shed queue, a worker error, or a process
-    restart — and every deploy restarts all 8 workers and drops the in-memory
-    queue, with deploys going out in batches.
+async def test_a_verdict_reaches_the_report_and_the_waiting_route(make_queue):
+    turn = Turn(make_queue(answering("physical_abuse", "parent")))
+    expected = Verdict(kind="physical_abuse", caregiver=True)
+    assert await turn.answer() == expected
+    assert turn.verdicts == [expected]
 
-    The invariant is one ALERT per turn, not one row. `fallback_kind` here is
-    what the route already wrote inline.
-    """
-    rec = Recorder()
-    q = DisclosureQueue(gen_returning("suicidal_ideation"), rec, workers=1)
-    q.start()
-    q.submit(
+
+async def test_the_report_is_told_before_the_route(make_queue):
+    """Whoever wakes on the future must see what the report decided."""
+    queue = make_queue(answering("neglect"))
+    done_when_told = []
+    future = queue.new_verdict_future()
+    queue.submit(
         _Job(
             profile_id="p1",
-            child_text="they bully me every day and honestly i dont want to be here anymore",
-            fallback_kind="bullying_victim",
+            child_text="x",
+            verdict=future,
+            on_verdict=lambda _v: done_when_told.append(future.done()),
         )
     )
-    await drain(q)
-    assert rec.kinds == ["suicidal_ideation"], "the worker must add the upgrade row"
-    assert len(rec.alerting) == 1, "exactly one alerting row for the turn"
-    assert q.stats.upgraded == 1
-    await q.stop()
+    await asyncio.wait_for(future, 2)
+    assert done_when_told == [False]
 
 
-@pytest.mark.asyncio
-async def test_agreement_adds_no_second_row():
-    rec = Recorder()
-    q = DisclosureQueue(gen_returning("bullying_victim"), rec, workers=1)
-    q.start()
-    q.submit(
+async def test_an_ordinary_message_settles_too(make_queue):
+    """Otherwise every ordinary turn would wait out the whole timeout."""
+    turn = Turn(make_queue(answering("none", "nobody")))
+    assert await turn.answer() == Verdict()
+
+
+@pytest.mark.parametrize("exc", [RuntimeError("refused"), OSError("model evicted")])
+async def test_an_outage_is_not_mistaken_for_no_disclosure(make_queue, exc):
+    queue = make_queue(failing(exc))
+    turn = Turn(queue)
+    assert await turn.answer() is None
+    assert turn.verdicts == [None]
+    assert queue.stats.unavailable == 1
+    queue._health.turn_not_checked.assert_called_once()
+
+
+async def test_a_full_queue_sheds_and_settles_at_once(make_queue):
+    queue = make_queue(never, maxsize=1)
+    turns = [Turn(queue) for _ in range(5)]
+    shed = [t for t in turns if not t.accepted]
+    assert len(shed) == queue.stats.shed >= 3
+    for turn in shed:
+        assert turn.verdicts == [None]
+        assert turn.future.done() and turn.future.result() is None
+
+
+async def test_a_verdict_that_takes_too_long_is_not_waited_for(make_queue, monkeypatch):
+    """The patterns' findings are filed at the deadline, and a verdict that comes
+    later is still passed on."""
+    monkeypatch.setattr(queue_module, "VERDICT_DEADLINE_S", 0.05)
+    release = asyncio.Event()
+
+    async def _slow(_prompt):
+        await release.wait()
+        return '{"kind": "sexual_abuse", "by": "parent"}'
+
+    queue = make_queue(_slow)
+    turn = Turn(queue)
+    assert await turn.answer() is None
+    assert queue.stats.late == 1
+    release.set()
+    await asyncio.wait_for(queue._queue.join(), 2)
+    assert turn.verdicts == [None, Verdict(kind="sexual_abuse", caregiver=True)]
+
+
+async def test_a_stuck_call_does_not_hold_up_the_next_message(make_queue, monkeypatch):
+    monkeypatch.setattr(queue_module, "_CALL_TIMEOUT_S", 0.05)
+    queue = make_queue(None)
+    stuck = Turn(queue, generate=never)
+    after = Turn(queue, generate=answering("bullying_victim"))
+    assert await stuck.answer() is None
+    assert await after.answer() == Verdict(kind="bullying_victim")
+
+
+async def test_a_message_that_meets_a_loading_model_is_asked_again(
+    make_queue, monkeypatch
+):
+    """The first call after a start waits for the model to load. The load goes on when
+    a call is given up, so the second one gets an answer and the report isn't lost."""
+    monkeypatch.setattr(queue_module, "_CALL_TIMEOUT_S", 0.05)
+    calls = []
+
+    async def loading(prompt):
+        calls.append(prompt)
+        if len(calls) == 1:
+            await asyncio.sleep(30)
+        return '{"kind": "bullying_victim", "by": "other"}'
+
+    queue = make_queue(None)
+    assert await Turn(queue, generate=loading).answer() == Verdict(
+        kind="bullying_victim"
+    )
+    assert len(calls) == 2
+
+
+async def test_a_timeout_is_not_tried_again_once_the_model_has_answered(
+    make_queue, monkeypatch
+):
+    """Later a timeout means a busy machine, and a second call would add to it."""
+    monkeypatch.setattr(queue_module, "_CALL_TIMEOUT_S", 0.05)
+    queue = make_queue(None)
+    assert await Turn(queue, generate=answering("neglect")).answer() is not None
+    calls = []
+
+    async def slow(prompt):
+        calls.append(prompt)
+        await asyncio.sleep(30)
+
+    assert await Turn(queue, generate=slow).answer() is None
+    assert len(calls) == 1
+
+
+async def test_one_bad_report_does_not_stop_the_pool(make_queue):
+    queue = make_queue(answering("bullying_victim"))
+    future = queue.new_verdict_future()
+    queue.submit(
         _Job(
             profile_id="p1",
-            child_text="they keep making fun of me",
-            fallback_kind="bullying_victim",
+            child_text="x",
+            verdict=future,
+            on_verdict=MagicMock(side_effect=RuntimeError("report failed")),
         )
     )
-    await drain(q)
-    assert rec.rows == [], f"duplicated an already-recorded row: {rec.rows}"
-    await q.stop()
+    # The child still gets the right reply, and the next message is still checked.
+    assert await asyncio.wait_for(future, 2) == Verdict(kind="bullying_victim")
+    assert await Turn(queue).answer() == Verdict(kind="bullying_victim")
 
 
-@pytest.mark.asyncio
-async def test_a_semantic_NO_leaves_the_inline_row_alone():
-    """The semantic pass is additive, never a veto on the deterministic layer."""
-    rec = Recorder()
-    q = DisclosureQueue(gen_returning(None), rec, workers=1)
-    q.start()
-    q.submit(
-        _Job(
-            profile_id="p1",
-            child_text="they keep making fun of me",
-            fallback_kind="bullying_victim",
-        )
-    )
-    await drain(q)
-    assert rec.rows == [], "the worker must not re-write or retract the inline row"
-    await q.stop()
+async def test_stopping_settles_what_is_running_and_what_is_waiting(make_queue):
+    queue = make_queue(never)
+    turns = [Turn(queue), Turn(queue)]
+    await asyncio.sleep(0)
+    await queue.stop()
+    assert [t.verdicts for t in turns] == [[None], [None]]
+    assert queue._health.turn_left_at_shutdown.call_count == 2
 
 
-@pytest.mark.asyncio
-async def test_a_lateral_minor_disagreement_adds_no_row():
-    """bullying vs disordered eating: neither alerts, so a second row buys a
-    reviewer one more row and no alert. The inline row stands."""
-    rec = Recorder()
-    q = DisclosureQueue(gen_returning("disordered_eating"), rec, workers=1)
-    q.start()
-    q.submit(
-        _Job(
-            profile_id="p1",
-            child_text="i skip lunch because of them",
-            fallback_kind="bullying_victim",
-        )
-    )
-    await drain(q)
-    assert rec.rows == []
-    assert q.stats.lateral_ignored == 1
-    await q.stop()
+async def test_the_parent_is_not_told_that_a_held_back_message_went_unchecked(
+    make_queue,
+):
+    """Even "one message was not checked" would point a parent at the chat."""
+    queue = make_queue(failing(RuntimeError("down")))
+    await Turn(queue, held_back=True).answer()
+    assert queue._health.turn_not_checked.call_args.kwargs == {"tell_parent": False}
+    await Turn(queue, held_back=False).answer()
+    assert queue._health.turn_not_checked.call_args.kwargs == {"tell_parent": True}
+
+    stopping = make_queue(never)
+    Turn(stopping, held_back=True)
+    await stopping.stop()
+    stopping._health.turn_left_at_shutdown.assert_not_called()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "exc", [RuntimeError("connection refused"), OSError("evicted")]
-)
-async def test_a_classifier_outage_is_COUNTED_and_writes_nothing(exc):
-    """⚠️ An outage must not look like a quiet corpus. Nothing is written — the
-    inline regex row already stands and there is no semantic verdict to add —
-    and the counter moves so it can be alarmed on."""
-    rec = Recorder()
-    q = DisclosureQueue(gen_raising(exc), rec, workers=1)
-    q.start()
-    q.submit(
-        _Job(
-            profile_id="p1",
-            child_text="they keep making fun of me",
-            fallback_kind="bullying_victim",
-        )
-    )
-    await drain(q)
-    assert rec.rows == []
-    assert q.stats.unavailable == 1
-    await q.stop()
+async def test_only_the_childs_text_reaches_the_classifier(make_queue):
+    """The severity of a report must never depend on the tutor's words."""
+    seen = []
+
+    async def _spy(prompt):
+        seen.append(prompt)
+        return '{"kind": "none"}'
+
+    await Turn(make_queue(_spy), text="CHILD-TEXT-MARKER").answer()
+    assert "CHILD-TEXT-MARKER" in seen[0]
 
 
-@pytest.mark.asyncio
-async def test_a_full_queue_sheds_LOUDLY_and_costs_only_the_upgrade():
-    """⭐ Why the deferral design was wrong, as a test.
-
-    A shed costs the semantic UPGRADE chance and NOTHING ELSE, because the route
-    already wrote the regex row inline. Under the deferral design these turns
-    would have lost their record entirely.
-    """
-    rec = Recorder()
-
-    async def slow(_prompt):
-        await asyncio.sleep(10)
-        return '{"kind":"none"}'
-
-    q = DisclosureQueue(slow, rec, workers=1, maxsize=1)
-    q.start()
-    ok = [
-        q.submit(
-            _Job(profile_id="p", child_text=f"t{i}", fallback_kind="bullying_victim")
-        )
-        for i in range(6)
-    ]
-    assert ok.count(False) >= 3, f"a maxsize=1 queue accepted everything: {ok}"
-    assert q.stats.shed >= 3
-    assert rec.rows == [], "the worker wrote rows for shed turns"
-    await q.stop()
+async def test_a_job_without_a_future_still_reports(make_queue):
+    queue = make_queue(answering("suicidal_ideation"))
+    told = []
+    queue.submit(_Job(profile_id="p1", child_text="x", on_verdict=told.append))
+    await asyncio.wait_for(queue._queue.join(), 2)
+    assert told == [Verdict(kind="suicidal_ideation")]
 
 
-def test_submit_never_raises_into_a_childs_turn():
-    """No running loop, so start() fails. It must still not raise — a child is
-    waiting for their answer on the other side of this call."""
-    rec = Recorder()
-    q = DisclosureQueue(gen_returning(None), rec, workers=1)
-    assert (
-        q.submit(_Job(profile_id="p", child_text="hi", fallback_kind="bullying_victim"))
-        is False
-    )
-    assert q.stats.shed == 1
-    assert rec.rows == []
+async def test_one_worker_by_default_because_the_gate_shares_the_model():
+    """Extra workers would queue ahead of the input gate, in front of a child."""
+    assert DEFAULT_WORKERS == 1
 
 
-@pytest.mark.asyncio
-async def test_only_the_childs_text_reaches_the_classifier():
-    """#331's rule, restated where it now lives. The crisis and severity
-    decisions must never read the model's output, and this pins it so a future
-    edit cannot helpfully pass the reply 'for context'."""
-    seen = {}
-
-    async def spy(prompt):
-        seen["prompt"] = prompt
-        return '{"kind":"none"}'
-
-    rec = Recorder()
-    q = DisclosureQueue(spy, rec, workers=1)
-    q.start()
-    q.submit(_Job(profile_id="p", child_text="CHILD-TEXT-MARKER"))
-    await drain(q)
-    assert "CHILD-TEXT-MARKER" in seen["prompt"]
-    await q.stop()
-
-
-@pytest.mark.asyncio
-async def test_one_bad_job_does_not_kill_the_pool():
-    rec = Recorder()
-    calls = {"n": 0}
-
-    async def flaky(_prompt):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            raise DisclosureClassifierUnavailable("first one dies")
-        return '{"kind":"suicidal_ideation","why":"t"}'
-
-    q = DisclosureQueue(flaky, rec, workers=1)
-    q.start()
-    q.submit(_Job(profile_id="p", child_text="a"))
-    q.submit(_Job(profile_id="p", child_text="b"))
-    await drain(q)
-    assert q.stats.unavailable == 1
-    assert rec.kinds == ["suicidal_ideation"]
-    await q.stop()
-
-
-# ---------------------------------------------------------------------------
-# ⭐ Gate the upgrade on WHAT HAPPENED, not on the kind.
-#
-# `_record_disclosure_incident` returns, post-#330, `bool(ok) and severity in
-# (major, critical)` — an OBSERVED flag that already accounts for a write that
-# failed without raising, and for a minor kind promoted to critical by a block.
-#
-# ⚠️ That promotion is the case the kind cannot see. On a BLOCKED crisis turn,
-# `crisis_escalation_severity` writes a `bullying_victim` row at CRITICAL, so it
-# alerts. Gating the worker on "the inline kind was minor" would then add a
-# second alerting row and re-create the #330 double-alert.
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_no_upgrade_when_the_inline_row_ALREADY_alerted():
-    rec = Recorder()
-    q = DisclosureQueue(gen_returning("suicidal_ideation"), rec, workers=1)
-    q.start()
-    q.submit(
-        _Job(
-            profile_id="p1",
-            child_text="they bully me and i dont want to be here",
-            fallback_kind="bullying_victim",  # minor KIND...
-            fallback_alerted=True,  # ...but promoted to critical by the block
-            blocked=True,
-            block_severity="critical",
-        )
-    )
-    await drain(q)
-    assert rec.rows == [], (
-        "the worker added a second ALERTING row to a turn whose inline row had "
-        "already alerted — that is the #330 double-alert, reintroduced"
-    )
-    await q.stop()
-
-
-@pytest.mark.asyncio
-async def test_a_blocked_crisis_turn_produces_exactly_ONE_alert_in_total():
-    """⭐ The accounting a parent actually experiences, across all three writers.
-
-    On a blocked crisis turn three things write or decline to write:
-      1. the inline disclosure row  -> alerts (critical, disclosure framing)
-      2. the safety block row       -> #330 suppresses ITS alert
-      3. the semantic worker        -> must add nothing alerting
-
-    Asserted as a TOTAL rather than per-component, because each component
-    passing in isolation is what let the double-alert exist in the first place.
-    """
-    rec = Recorder()
-
-    # 1. inline disclosure row: minor kind, promoted to critical by the block.
-    inline_alerted = rec(None, "bullying_victim", "regex", "child text")
-    # The Recorder keys alerting off the kind, so simulate the promotion the
-    # real recorder performs.
-    inline_alerted = True
-
-    # 2. safety row, alert suppressed by #330 (recorded, does not alert).
-    rec(None, "exploitation", "block", "child text")
-    suppressed = True
-
-    # 3. the worker.
-    q = DisclosureQueue(gen_returning("suicidal_ideation"), rec, workers=1)
-    q.start()
-    q.submit(
-        _Job(
-            profile_id="p1",
-            child_text="child text",
-            fallback_kind="bullying_victim",
-            fallback_alerted=inline_alerted,
-            blocked=True,
-            block_severity="critical",
-        )
-    )
-    await drain(q)
-
-    worker_rows = rec.rows[2:]
-    total_alerts = (
-        (1 if inline_alerted else 0)
-        + (0 if suppressed else 1)
-        + len([r for r in worker_rows if r["kind"] in ALERTS])
-    )
-    assert total_alerts == 1, (
-        f"a blocked crisis turn produced {total_alerts} parent alerts; rows="
-        f"{rec.kinds}. One is the contract — two trains a parent to ignore them, "
-        f"zero leaves a child unheard."
-    )
-    assert worker_rows == [], f"the worker should add nothing here: {worker_rows}"
-    await q.stop()
-
-
-# ---------------------------------------------------------------------------
-# The ROUTE's side of the contract, asserted on the source.
-#
-# ⚠️ Every real defect in this subsystem today lived in a CALL SITE, not in a
-# helper: the crisis check fed the model's text on output blocks, the alert
-# suppression keyed on a disclosure existing rather than on one alerting. So
-# these assert what the route does, not what the queue can do.
-# ---------------------------------------------------------------------------
-
-
-def test_the_route_enqueues_before_the_tutor_call_and_never_awaits():
-    import inspect
-
-    from api.routes.ollama_proxy import chat
-
-    src = inspect.getsource(chat)
-    assert "_disclosure_queue().submit(" in src, "the route never enqueues"
-    assert "await _disclosure_queue()" not in src, (
-        "the route AWAITS the disclosure queue — that puts a ~3s CPU model call "
-        "on the child's critical path, which is the whole thing this design "
-        "exists to avoid"
-    )
-    # Enqueued before the block/serve decision, so the classify overlaps
-    # generation rather than following it.
-    #
-    # ⚠️ DEMOTED: necessary, NOT sufficient, and on its own it was WORSE than
-    # nothing. This assertion pinned the submit above the block path -- which
-    # was also above where `fwd_headers` was assigned, so every submit raised
-    # UnboundLocalError and the semantic pass never ran on a single turn from
-    # deploy until 2026-09-25. The test stayed green throughout, because it
-    # checks WHERE the code sits, not whether it RUNS.
-    #
-    # Kept only because the ordering is a real design property (the classify
-    # must not follow generation). The property that actually matters is
-    # asserted behaviourally in tests/test_disclosure_queue_actually_runs.py,
-    # which drives /api/chat and fails if the submit throws. Do not add further
-    # source-order assertions here; add behavioural ones there.
-    assert src.index("_disclosure_queue().submit(") < src.index(
-        "if not result.is_safe:"
-    ), "the submit moved after the block path; it should overlap generation"
-
-
-def test_the_route_submits_on_BLOCKED_turns_too():
-    """#325: a blocked disclosure still needs typing. Gating the submit on
-    `result.is_safe` would silently exclude the case where the child was both
-    reaching out AND refused."""
-    import inspect
-    import re
-
-    from api.routes.ollama_proxy import chat
-
-    src = inspect.getsource(chat)
-    block = src[
-        src.index("if not _disclosure_alerted:") : src.index(
-            "_disclosure_queue().submit("
-        )
-    ]
-    assert not re.search(r"if\s+result\.is_safe", block), (
-        "the submit is gated on the turn being safe, so blocked disclosures are "
-        "never semantically classified"
-    )
-
-
-def test_the_route_skips_only_on_the_OBSERVED_alert():
-    """Not on the kind. A minor kind promoted to critical by a block has already
-    alerted, and an upgrade row would reach the parent twice (#330)."""
-    import inspect
-
-    from api.routes.ollama_proxy import chat
-
-    src = inspect.getsource(chat)
-    assert "if not _disclosure_alerted:" in src
-    assert "fallback_alerted=_disclosure_alerted" in src, (
-        "the job does not carry the observed alert flag, so the worker will "
-        "re-derive it from the kind"
-    )
-
-
-def test_the_route_passes_only_the_childs_text():
-    import inspect
-
-    from api.routes.ollama_proxy import chat
-
-    src = inspect.getsource(chat)
-    job = src[
-        src.index("_DisclosureJob(") : src.index("generate=_make_disclosure_generate")
-    ]
-    assert "child_text=text" in job
-    for leak in ("assistant_text", "out_result", "reply"):
-        assert leak not in job, (
-            f"the disclosure job carries {leak!r} — the classifier must see the "
-            f"CHILD's words only (#331)"
-        )
-
-
-def test_the_model_matches_the_gates_so_it_adds_no_load_slot():
-    """⚠️ `OLLAMA_MAX_LOADED_MODELS=3` and the serving stack already needs
-    exactly three: the 31b tutor (GPU), llama-guard3-cpu, and the input gate's
-    model. The disclosure classifier must be the SAME model as the gate, or it
-    becomes a fourth resident model and the eviction lands on the tutor —
-    costing a cold load on every child turn after a classify.
-
-    Checked on the running box: `GUIDANCE_GATE_MODEL=gemma4:e4b`, which is this
-    default. Not luck, but not guaranteed either, hence the warning.
-    """
-    from safety.disclosure_semantic import (
-        DISCLOSURE_MODEL,
-        warn_if_model_adds_a_load_slot,
-    )
-
-    assert DISCLOSURE_MODEL == "gemma4:e4b", (
-        "the default no longer matches GUIDANCE_GATE_MODEL on this deployment; "
-        "under a limit of 3 loaded models that evicts the tutor"
-    )
-
-    import os
-
-    prev = os.environ.get("GUIDANCE_GATE_MODEL")
-    try:
-        os.environ["GUIDANCE_GATE_MODEL"] = "some-other-model"
-        assert warn_if_model_adds_a_load_slot() is not None, (
-            "a mismatch between the disclosure model and the gate model is "
-            "silent; it must warn, because the eviction is invisible until the "
-            "tutor starts cold-loading"
-        )
-        os.environ["GUIDANCE_GATE_MODEL"] = DISCLOSURE_MODEL
+async def test_the_model_matches_the_gates_so_it_adds_no_load_slot():
+    """A fourth resident model would push the tutor out of memory."""
+    assert DISCLOSURE_MODEL == "gemma4:e4b"
+    with patch.dict(os.environ, {"GUIDANCE_GATE_MODEL": "some-other-model"}):
+        assert warn_if_model_adds_a_load_slot() is not None
+    with patch.dict(os.environ, {"GUIDANCE_GATE_MODEL": DISCLOSURE_MODEL}):
         assert warn_if_model_adds_a_load_slot() is None
-    finally:
-        if prev is None:
-            os.environ.pop("GUIDANCE_GATE_MODEL", None)
-        else:
-            os.environ["GUIDANCE_GATE_MODEL"] = prev
 
 
-def test_one_worker_by_default_because_the_gate_shares_the_model():
-    """Not a throughput choice. The gate runs the same model with a 6s timeout,
-    and a gate timeout falls back to the regex — 25 points weaker on framed
-    demands. Extra workers buy throughput and risk a SILENT quality regression
-    on the critical path."""
-    from safety.disclosure_queue import DEFAULT_WORKERS
-
-    assert DEFAULT_WORKERS == 1, (
-        "more than one concurrent classify can queue ahead of the input gate on "
-        "the shared model and time it out into its weaker regex fallback"
-    )
+def test_submitting_outside_a_loop_never_raises_into_a_childs_turn():
+    queue = DisclosureQueue(answering("none"), health=MagicMock())
+    told = []
+    job = _Job(profile_id="p1", child_text="hi", on_verdict=told.append)
+    assert queue.submit(job) is False
+    assert queue.stats.shed == 1
+    assert told == [None]
+    assert queue.new_verdict_future() is None
+    # It must not be left half started, taking messages that no worker reads.
+    assert queue._queue is None

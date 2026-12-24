@@ -217,8 +217,8 @@ class TestGetIncident:
 
     def test_get_incident_db_error(self, logger, mock_db):
         mock_db.execute_query.side_effect = sqlite3.Error("fail")
-        incident = logger.get_incident(1)
-        assert incident is None
+        with pytest.raises(sqlite3.Error):
+            logger.get_incident(1)
 
 
 # --------------------------------------------------------------------------
@@ -259,10 +259,10 @@ class TestGetProfileIncidents:
         query = mock_db.execute_query.call_args[0][0]
         assert "resolved = FALSE" in query
 
-    def test_db_error_returns_empty(self, logger, mock_db):
+    def test_db_error_is_raised(self, logger, mock_db):
         mock_db.execute_query.side_effect = sqlite3.Error("fail")
-        incidents = logger.get_profile_incidents("prof1")
-        assert incidents == []
+        with pytest.raises(sqlite3.Error):
+            logger.get_profile_incidents("prof1")
 
 
 # --------------------------------------------------------------------------
@@ -340,8 +340,8 @@ class TestGetIncidentStatistics:
 
     def test_statistics_db_error(self, logger, mock_db):
         mock_db.execute_query.side_effect = sqlite3.Error("fail")
-        stats = logger.get_incident_statistics()
-        assert stats == {}
+        with pytest.raises(sqlite3.Error):
+            logger.get_incident_statistics()
 
 
 # --------------------------------------------------------------------------
@@ -393,8 +393,8 @@ class TestGenerateParentReport:
 
     def test_report_db_error(self, logger, mock_db):
         mock_db.execute_query.side_effect = sqlite3.Error("fail")
-        report = logger.generate_parent_report("parent1")
-        assert report == {}
+        with pytest.raises(sqlite3.Error):
+            logger.generate_parent_report("parent1")
 
 
 # --------------------------------------------------------------------------
@@ -484,11 +484,12 @@ class TestFormatAlertMessage:
 
     def test_self_harm_message(self, logger):
         msg = logger._format_alert_message("Tommy", 10, "critical", "self_harm", 2)
-        assert "self-harm" in msg
+        assert "thinking about suicide" in msg
+        assert "988" in msg
 
     def test_unknown_type(self, logger):
         msg = logger._format_alert_message("Tommy", 10, "minor", "unknown_type", 3)
-        assert "Safety concern" in msg
+        assert "flagged something in Tommy's conversation" in msg
 
     def test_severity_levels(self, logger):
         minor = logger._format_alert_message("T", 10, "minor", "test", 1)

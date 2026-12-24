@@ -8,6 +8,9 @@ metadata:
 data:
   ENVIRONMENT: "production"
   LOG_LEVEL: "INFO"
+  # A student's daily limit starts again at midnight in this time zone. Set it to
+  # the school's own, e.g. "America/New_York". Empty means UTC.
+  SNFLWR_TIMEZONE: ""
 
   # --- Addresses ------------------------------------------------------------
   # The two hosts must match ingress.yaml.
@@ -94,6 +97,10 @@ data:
 
   # --- Email ----------------------------------------------------------------
   SMTP_ENABLED: "true"
+  # The adult who is told when a child reports harm by a parent, such as the school
+  # counselor. Required: students cannot use the tutor while this is empty. It must be
+  # somebody who has no account here. See .env.production.example.
+  SAFETY_CONTACT_EMAIL: ""   # EDIT
   SMTP_HOST: "smtp.sendgrid.net"   # EDIT
   SMTP_PORT: "587"
   SMTP_USE_TLS: "true"

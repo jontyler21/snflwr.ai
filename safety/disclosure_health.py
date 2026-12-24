@@ -110,9 +110,17 @@ class DisclosureCheckHealth:
         """The classifier answered for a turn."""
         self._run(self._end_outage)
 
-    def turn_not_checked(self, profile_id: Optional[str], reason: str) -> None:
-        """A turn went without the semantic pass because the check failed."""
-        self._run(self._tell_parent, profile_id, reason)
+    def turn_not_checked(
+        self, profile_id: Optional[str], reason: str, *, tell_parent: bool = True
+    ) -> None:
+        """A turn went without the semantic pass because the check failed.
+
+        ``tell_parent`` is false for a message that is held back from the parent
+        (safety/turn_report.py): "please read this child's recent chats" would send
+        them to it. The operator still hears about the outage.
+        """
+        if tell_parent:
+            self._run(self._tell_parent, profile_id, reason)
         self._run(self._begin_outage, reason)
 
     def turn_left_at_shutdown(self, profile_id: Optional[str]) -> None:
@@ -238,8 +246,9 @@ disclosure_check_health = DisclosureCheckHealth()
 _PROBE_EVERY_S = 60.0
 
 # Nothing in it is about harm, and the answer does not matter: a verdict of any
-# kind shows that the check runs.
-_TRIAL_MESSAGE = "Can you help me practice my spelling words?"
+# kind shows that the check runs. It names no person, so it is asked about once, and
+# the model has read the question that every child's message starts with.
+_TRIAL_MESSAGE = "What is a fraction?"
 _TRIAL = "disclosure_check_trial"
 
 

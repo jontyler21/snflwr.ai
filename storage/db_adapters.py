@@ -22,19 +22,43 @@ except ImportError:
     psycopg2 = None  # type: ignore[assignment]
     POSTGRESQL_AVAILABLE = False
 
+try:
+    # Preferred: pysqlcipher3 (needs system libsqlcipher + compilation).
+    from pysqlcipher3 import dbapi2 as sqlcipher
+
+    SQLCIPHER_AVAILABLE = True
+except ImportError:
+    try:
+        # Fallback: sqlcipher3-binary — prebuilt manylinux wheels with
+        # SQLCipher statically linked (no apt / no compile). This is what the
+        # Docker image ships, so encryption at rest works out of the box.
+        from sqlcipher3 import dbapi2 as sqlcipher
+
+        SQLCIPHER_AVAILABLE = True
+    except ImportError:
+        sqlcipher = None
+        SQLCIPHER_AVAILABLE = False
+
 from utils.logger import get_logger
 
-# Unified database exception tuples for dual-backend support.
-# Import these in any module that catches database errors:
+# The exceptions of every database that can be in use here. Import these in any module
+# that catches database errors:
 #   from storage.db_adapters import DB_ERRORS
-if POSTGRESQL_AVAILABLE:
-    DB_ERRORS = (sqlite3.Error, psycopg2.Error)
-    DB_INTEGRITY_ERRORS = (sqlite3.IntegrityError, psycopg2.IntegrityError)
-    DB_OPERATIONAL_ERRORS = (sqlite3.OperationalError, psycopg2.OperationalError)
-else:
-    DB_ERRORS = (sqlite3.Error,)  # type: ignore[assignment]
-    DB_INTEGRITY_ERRORS = (sqlite3.IntegrityError,)  # type: ignore[assignment]
-    DB_OPERATIONAL_ERRORS = (sqlite3.OperationalError,)  # type: ignore[assignment]
+# An encrypted home database raises SQLCipher's own, which are not sqlite3's. A driver
+# that isn't installed raises nothing, and sqlite3 stands in for it.
+_cipher = sqlcipher or sqlite3
+_postgres = psycopg2 or sqlite3
+DB_ERRORS = (sqlite3.Error, _cipher.Error, _postgres.Error)
+DB_INTEGRITY_ERRORS = (
+    sqlite3.IntegrityError,
+    _cipher.IntegrityError,
+    _postgres.IntegrityError,
+)
+DB_OPERATIONAL_ERRORS = (
+    sqlite3.OperationalError,
+    _cipher.OperationalError,
+    _postgres.OperationalError,
+)
 
 logger = get_logger(__name__)
 
@@ -141,7 +165,7 @@ class SQLiteAdapter(DatabaseAdapter):
                     conn.execute("PRAGMA journal_mode = DELETE")
                 else:
                     conn.execute("PRAGMA journal_mode = WAL")
-            except sqlite3.Error as e:
+            except DB_ERRORS as e:
                 # Best-effort, continue if unsupported
                 logger.debug(f"Failed to set journal mode (non-critical): {e}")
             conn.execute("PRAGMA synchronous = NORMAL")
@@ -159,12 +183,12 @@ class SQLiteAdapter(DatabaseAdapter):
             # Ensure WAL changes are checkpointed and files are truncated so Windows can remove them
             try:
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            except sqlite3.Error as e:
+            except DB_ERRORS as e:
                 logger.warning(
                     f"WAL checkpoint failed (may cause disk space issues): {e}"
                 )
             conn.close()
-        except sqlite3.Error:
+        except DB_ERRORS:
             pass
 
     def close(self):
@@ -202,7 +226,7 @@ class SQLiteAdapter(DatabaseAdapter):
             finally:
                 try:
                     cursor.close()
-                except sqlite3.Error as e:
+                except DB_ERRORS as e:
                     logger.debug(f"Failed to close cursor (non-critical): {e}")
 
     def execute_write(
@@ -232,9 +256,9 @@ class SQLiteAdapter(DatabaseAdapter):
                 finally:
                     try:
                         cursor.close()
-                    except sqlite3.Error as e:
+                    except DB_ERRORS as e:
                         logger.debug(f"Failed to close cursor (non-critical): {e}")
-            except Exception:  # SQLCipher errors are not sqlite3.Error
+            except Exception:
                 if auto_commit:
                     conn.rollback()
                 raise
@@ -253,9 +277,9 @@ class SQLiteAdapter(DatabaseAdapter):
                 finally:
                     try:
                         cursor.close()
-                    except sqlite3.Error as e:
+                    except DB_ERRORS as e:
                         logger.debug(f"Failed to close cursor (non-critical): {e}")
-            except Exception:  # SQLCipher errors are not sqlite3.Error
+            except Exception:
                 conn.rollback()
                 raise
 
@@ -269,9 +293,8 @@ class SQLiteAdapter(DatabaseAdapter):
                 yield conn
                 conn.commit()
             except Exception as e:
-                # Any error, not only sqlite3.Error: SQLCipher raises its own
-                # classes, and a half-finished transaction left open would be
-                # committed by the next write on this connection.
+                # Any error, not only a database error: a half-finished transaction
+                # left open would be committed by the next write on this connection.
                 conn.rollback()
                 logger.error(f"Transaction failed, rolling back: {e}")
                 raise

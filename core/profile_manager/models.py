@@ -23,6 +23,8 @@ class ChildProfile:
     # child (coppa_verified in the DB). The dashboard's "Action Required" card
     # reads this — if it's dropped, the card can never clear.
     parental_consent_verified: bool = False
+    # True once the child has an account on the chat page.
+    has_chat_login: bool = False
 
     def to_dict(self) -> dict:
         """Convert profile to dictionary for JSON serialization"""
@@ -41,6 +43,7 @@ class ChildProfile:
             "last_active": self.last_active,
             "subjects_focus": self.subjects_focus or [],
             "parental_consent_verified": self.parental_consent_verified,
+            "has_chat_login": self.has_chat_login,
         }
 
 

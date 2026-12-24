@@ -111,6 +111,16 @@ def ask(prompt, default=None, secret=False, required=True, validator=None):
         return answer
 
 
+def ask_twice(prompt, validator):
+    """Ask for an address that nobody would notice is wrong until it is needed."""
+    while True:
+        address = ask(prompt, validator=validator)
+        again = ask("Type it once more, to catch a typing mistake")
+        if again.lower() == address.lower():
+            return address
+        print(_red("    The two addresses are not the same. Please start again."))
+
+
 def ask_yes_no(prompt, default=True):
     """Ask a yes/no question."""
     hint = "Y/n" if default else "y/N"
@@ -315,7 +325,7 @@ def step_database():
     return config
 
 
-def step_email():
+def step_email(admin_email):
     """Configure email for parent notifications."""
     print(_bold(_blue("\n--- Step 3 of 5: Parent Email Alerts ---\n")))
     print("  snflwr.ai can email parents when safety concerns are detected.")
@@ -328,7 +338,9 @@ def step_email():
     if not enable_email:
         print(
             _yellow(
-                "\n  Email alerts disabled. You can enable them later by re-running this setup."
+                "\n  Email is off. Students cannot use the tutor until it is on, because nobody"
+                "\n  could be told when a child reports harm by a parent. Run this setup again"
+                "\n  when you have an email service."
             )
         )
         return {"smtp_enabled": False}
@@ -379,6 +391,29 @@ def step_email():
     smtp_password = ask(f"{d['user_prompt']}", validator=validate_env_text)
     from_email = ask("Send emails from this address", default="noreply@snflwr.ai")
 
+    print(
+        "\n  If a child says that a parent, grandparent or another adult at home is hurting"
+    )
+    print(
+        "  them, or does not say who it was, no parent is told. Name the adult who is:"
+    )
+    print(
+        "  a school counselor, for example. Students cannot use the tutor until somebody"
+    )
+    print(
+        "  is named. They must not have an account here, so not an administrator. Ask"
+    )
+    print("  them first.")
+    own = {admin_email.lower(), smtp_username.lower(), from_email.lower()}
+    safety_contact = ask_twice(
+        "Their email address",
+        validator=lambda answer: (
+            "That address is already used here. It has to be somebody else's."
+            if answer.lower() in own
+            else validate_email(answer)
+        ),
+    )
+
     return {
         "smtp_enabled": True,
         "smtp_host": smtp_host,
@@ -386,6 +421,7 @@ def step_email():
         "smtp_username": smtp_username,
         "smtp_password": smtp_password,
         "smtp_from_email": from_email,
+        "safety_contact_email": safety_contact,
     }
 
 
@@ -536,6 +572,7 @@ def step_review_and_write(basics, database, email, redis):
         lines.append(f"SMTP_USERNAME={env_value(email['smtp_username'])}")
         lines.append(f"SMTP_PASSWORD={env_value(email['smtp_password'])}")
         lines.append(f"SMTP_FROM_EMAIL={email['smtp_from_email']}")
+        lines.append(f"SAFETY_CONTACT_EMAIL={email.get('safety_contact_email', '')}")
         lines.append("SMTP_USE_TLS=true")
     lines.append("")
 
@@ -755,7 +792,7 @@ def main():
 
         basics = step_basics()
         database = step_database()
-        email = step_email()
+        email = step_email(basics["admin_email"])
         redis = step_redis()
 
     env_path = step_review_and_write(basics, database, email, redis)

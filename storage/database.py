@@ -10,7 +10,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 from config import system_config
 from storage.db_adapters import (
@@ -48,6 +48,15 @@ def _redact_sensitive_params(params: Tuple) -> str:
     if not params:
         return str(params)
     return "(" + ", ".join(type(p).__name__ for p in params) + ")"
+
+
+def _log_failed_query(query: str, params: Tuple) -> None:
+    if "withheld_chats" in query:
+        # Only written after a child reported harm at home. The parent of a home server
+        # reads this log.
+        return
+    logger.error(f"Query: {_redact_sensitive_sql(query)!r}")
+    logger.error(f"Params: {sanitize_log_value(_redact_sensitive_params(params))!r}")
 
 
 class DatabaseManager:
@@ -179,9 +188,26 @@ class DatabaseManager:
             raise RuntimeError("No transaction in progress")
 
         adapter = self._get_adapter()
-        conn = adapter.connect()
-        conn.rollback()
-        self._end_transaction(adapter)
+        try:
+            adapter.connect().rollback()
+        finally:
+            # Also when the connection is lost. Otherwise nothing that this thread
+            # writes later would be committed.
+            self._end_transaction(adapter)
+
+    @contextmanager
+    def all_or_nothing(self) -> Iterator[None]:
+        """Keep everything that ``execute_write`` writes inside, or none of it.
+
+        Not for ``execute_many``, which commits by itself.
+        """
+        self.begin_transaction()
+        try:
+            yield
+            self.commit_transaction()
+        except BaseException:
+            self.rollback_transaction()
+            raise
 
     def _end_transaction(self, adapter: DatabaseAdapter) -> None:
         self._local.in_transaction = False
@@ -248,10 +274,7 @@ class DatabaseManager:
             return results
         except DB_ERRORS as e:
             logger.error(f"Query execution failed: {e}")
-            logger.error(f"Query: {_redact_sensitive_sql(query)!r}")
-            logger.error(
-                f"Params: {sanitize_log_value(_redact_sensitive_params(params))!r}"
-            )
+            _log_failed_query(query, params)
             raise
 
     def execute_read(self, query: str, params: Tuple = ()) -> List[Union[Dict, Any]]:
@@ -286,10 +309,7 @@ class DatabaseManager:
             return result
         except DB_ERRORS as e:
             logger.error(f"Write operation failed: {e}")
-            logger.error(f"Query: {_redact_sensitive_sql(query)!r}")
-            logger.error(
-                f"Params: {sanitize_log_value(_redact_sensitive_params(params))!r}"
-            )
+            _log_failed_query(query, params)
             raise
 
     # Backwards-compatible alias used by tests

@@ -608,7 +608,7 @@ class TestRevokeRemovesOpenWebUIAccount:
         from api.routes.parental_consent import revoke_parental_consent, ConsentRevocation
 
         self._wire_cascade(mock_db, "owui-kid-1")
-        with patch("api.routes.admin._common._get_owui_token", return_value="tok"), patch(
+        with patch("api.routes.admin._common._owui_admin_token", return_value="tok"), patch(
             "api.routes.admin._common._owui_delete_user", return_value=True
         ) as delete, patch(
             "api.routes.parental_consent.email_service"
@@ -627,7 +627,7 @@ class TestRevokeRemovesOpenWebUIAccount:
         from api.routes.parental_consent import revoke_parental_consent, ConsentRevocation
 
         self._wire_cascade(mock_db, "owui-kid-2")
-        with patch("api.routes.admin._common._get_owui_token", return_value=""), patch(
+        with patch("api.routes.admin._common._owui_admin_token", return_value=""), patch(
             "api.routes.parental_consent.email_service"
         ) as email:
             result = await revoke_parental_consent(

@@ -174,7 +174,9 @@ class ConversationStore(_ConversationQueryMixin):
         response_time_ms: Optional[int] = None,
         tokens_used: Optional[int] = None,
         safety_filtered: bool = False,
-    ) -> Message:
+        message_id: Optional[str] = None,
+        timestamp: Optional[datetime] = None,
+    ) -> Optional[Message]:
         """
         Add message to conversation
 
@@ -186,15 +188,19 @@ class ConversationStore(_ConversationQueryMixin):
             response_time_ms: Response time in milliseconds
             tokens_used: Tokens consumed
             safety_filtered: Whether content was filtered
+            message_id: Id to store the message under. Storing the same id again
+                changes nothing, so a caller that derives the id from the message
+                can safely store it twice. Generated when omitted.
+            timestamp: When it was written (UTC). Now when omitted.
 
         Returns:
-            Message object
+            Message object, or None if message_id was already stored
 
         Raises:
             Exception: If message creation fails
         """
-        message_id = secrets.token_hex(16)
-        now = datetime.now(timezone.utc)
+        message_id = message_id or secrets.token_hex(16)
+        now = timestamp or datetime.now(timezone.utc)
 
         # Encrypt message content if enabled (COPPA/FERPA compliance)
         # Fail closed: if encryption is required but fails, do NOT store plaintext.
@@ -211,13 +217,14 @@ class ConversationStore(_ConversationQueryMixin):
                 ) from e
 
         # Add message
-        self.db.execute_write(
+        stored = self.db.execute_write(
             """
             INSERT INTO messages (
                 message_id, conversation_id, role, content,
                 timestamp, model_used, response_time_ms,
                 tokens_used, safety_filtered
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (message_id) DO NOTHING
             """,
             (
                 message_id,
@@ -231,6 +238,8 @@ class ConversationStore(_ConversationQueryMixin):
                 safety_filtered,
             ),
         )
+        if stored == 0:
+            return None  # already there: do not index or count it again
 
         # Index tokens for encrypted search (before encryption, content is still plaintext)
         if safety_config.ENCRYPT_CONVERSATIONS and self.encryption:

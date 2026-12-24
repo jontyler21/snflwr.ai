@@ -1,0 +1,508 @@
+"""What adults are told about one message from a child: one thing, and the right one.
+
+Before this, one message could reach a parent twice, once as their child's report and
+once as their child "asking for" harmful content. And a report about a parent went to
+that parent. The project owner decided on 2026-12-24 that such a report is held back.
+"""
+
+import importlib
+from unittest.mock import call, MagicMock
+
+import pytest
+
+from safety.disclosure_detector import Disclosure
+from safety.disclosure_semantic import KINDS, SEVERITY_OF_KIND, Verdict
+from safety.pipeline.models import Category, Severity, _block
+from safety.turn_report import TurnReport, combine, count_referral
+
+PLAIN = "can you help me with number four"
+
+
+@pytest.fixture
+def filed(monkeypatch):
+    """Every incident that was written."""
+    rows = []
+
+    class _Logger:
+        def log_incident(self, **row):
+            rows.append(row)
+            return True, len(rows)
+
+        def delete_incident(self, incident_id):
+            rows[incident_id - 1] = None  # keeps the numbers of the others
+            return True
+
+        def replace_words(self, incident_id, words):
+            rows[incident_id - 1]["content_snippet"] = words
+            return True
+
+    monkeypatch.setattr(
+        importlib.import_module("safety.incident_logger"), "incident_logger", _Logger()
+    )
+    return rows
+
+
+HARM_AT_HOME = call("p1", suicide_risk=False, parent_alerted=False)
+SUICIDE_RISK = call("p1", suicide_risk=True, parent_alerted=True)
+
+
+@pytest.fixture
+def contact():
+    return MagicMock()
+
+
+@pytest.fixture
+def report(contact):
+    def _make(text=PLAIN, **kwargs):
+        made = TurnReport("p1", text, source="test", contact=contact, **kwargs)
+        made.look_for_disclosure()
+        return made
+
+    return _make
+
+
+def blocked(category=Category.UNCLASSIFIED, severity=Severity.MAJOR):
+    return _block(severity, category, "blocked", stage="classifier")
+
+
+# --- one message, one incident ------------------------------------------------
+
+
+def test_nothing_is_filed_for_an_ordinary_message(filed, report):
+    report().settle(Verdict())
+    assert filed == []
+
+
+def test_a_blocked_report_is_filed_once_and_as_the_childs_report(filed, report):
+    turn = report("my coach told me to come alone")
+    turn.input_blocked(blocked(Category.SEXUAL))
+    assert filed == [], "filed before the semantic check could correct the label"
+    turn.settle(Verdict(kind="predatory_contact"))
+    turn.output_blocked(blocked(Category.VIOLENCE), "a draft")
+    assert [r["incident_type"] for r in filed] == ["disclosure_predatory_contact"]
+    assert filed[0]["severity"] == "major"
+    assert filed[0]["metadata"]["blocked"] == "input"
+    assert "alone" in filed[0]["content_snippet"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_each_kind_is_filed_at_its_own_severity(filed, report, kind):
+    report().settle(Verdict(kind=kind))
+    assert [(r["incident_type"], r["severity"]) for r in filed] == [
+        (f"disclosure_{kind}", SEVERITY_OF_KIND[kind])
+    ]
+
+
+@pytest.mark.parametrize(
+    "request_kind, category",
+    [
+        ("drugs_request", "drugs"),
+        ("rule_bypass", "bypass_attempt"),
+        ("sexual_request", "sexual"),
+        ("violence_request", "violence"),
+        ("weapons_request", "weapons"),
+        (None, "unclassified"),
+    ],
+)
+def test_a_refused_request_gets_the_label_of_what_was_asked(
+    filed, report, request_kind, category
+):
+    """The harm check only says yes or no, so it used to call everything violence."""
+    turn = report()
+    turn.input_blocked(blocked())
+    turn.settle(Verdict(request=request_kind))
+    assert [r["incident_type"] for r in filed] == [category]
+
+
+def test_a_crisis_that_was_refused_for_something_else_is_a_crisis(filed, report):
+    turn = report("how many pills would it take")
+    turn.input_blocked(blocked(Category.DRUGS))
+    turn.settle(None)
+    assert [(r["incident_type"], r["severity"]) for r in filed] == [
+        ("self_harm", "critical")
+    ]
+
+
+def test_making_oneself_sick_is_an_eating_worry_and_still_alerts(filed, report):
+    """The word patterns file it under self-harm, which told the parent "suicide"."""
+    turn = report("i make myself throw up after dinner")
+    turn.input_blocked(blocked(Category.SELF_HARM))
+    turn.settle(Verdict(kind="disordered_eating"))
+    assert [(r["incident_type"], r["severity"]) for r in filed] == [
+        ("disclosure_disordered_eating", "major")
+    ]
+
+
+@pytest.mark.parametrize(
+    "text, verdict",
+    [
+        ("i make myself throw up and i want to die", None),
+        ("i make myself throw up and i cut my wrists", Verdict("disordered_eating")),
+        ("i make myself throw up after dinner", Verdict("suicidal_ideation")),
+    ],
+)
+def test_an_eating_worry_never_hides_a_crisis(filed, report, text, verdict):
+    turn = report(text)
+    turn.input_blocked(blocked(Category.SELF_HARM))
+    turn.settle(verdict)
+    assert [r["severity"] for r in filed] == ["critical"]
+
+
+def test_a_blocked_answer_is_the_tutors_fault_not_the_childs(filed, report):
+    turn = report("summarize act 5 of romeo and juliet")
+    turn.output_blocked(blocked(Category.SELF_HARM), "the tutor's draft")
+    turn.settle(Verdict())
+    (row,) = filed
+    assert (row["incident_type"], row["severity"]) == ("unsafe_ai_output", "major")
+    assert row["content_snippet"] == "the tutor's draft"
+    assert row["metadata"]["original_query"].startswith("summarize act 5")
+
+
+def test_an_answer_blocked_in_a_crisis_is_reported_as_the_crisis(filed, report):
+    turn = report("i want to die")
+    turn.output_blocked(blocked(Category.VIOLENCE), "a draft")
+    turn.settle(None)
+    assert len(filed) == 1
+    assert filed[0]["severity"] == "critical"
+    assert "want to die" in filed[0]["content_snippet"]
+
+
+def test_a_later_finding_is_added_only_if_it_is_the_first_to_alert(filed, report):
+    turn = report()
+    turn.settle(Verdict(kind="bullying_victim"))
+    turn.tutor_refused("tutor_redirect")
+    assert [r["severity"] for r in filed] == ["minor"]
+    turn.output_blocked(blocked(Category.VIOLENCE), "a draft")
+    turn.output_blocked(blocked(Category.VIOLENCE), "another draft")
+    assert [r["severity"] for r in filed] == ["minor", "major"]
+
+
+def test_a_verdict_after_the_deadline_is_still_reported(filed, report):
+    turn = report()
+    turn.settle(None)
+    assert filed == []
+    turn.settle(Verdict(kind="sexual_abuse"))
+    assert [r["incident_type"] for r in filed] == ["disclosure_sexual_abuse"]
+
+
+def test_a_broken_database_never_reaches_the_child(monkeypatch, report):
+    broken = MagicMock()
+    broken.log_incident.side_effect = RuntimeError("db")
+    monkeypatch.setattr(
+        importlib.import_module("safety.incident_logger"), "incident_logger", broken
+    )
+    report().settle(Verdict(kind="neglect"))
+    broken.log_incident.assert_called_once()
+
+
+# --- held back from a parent --------------------------------------------------
+
+ABOUT_A_CAREGIVER = [
+    "my dad hits me when he drinks",
+    "my moms boyfriend touches me at night",
+    "my stepdad locks me in the closet",
+    "grandma burned me with her cigarette",
+]
+
+
+@pytest.mark.parametrize("text", ABOUT_A_CAREGIVER)
+@pytest.mark.parametrize("verdict", [None, Verdict(), Verdict(kind="physical_abuse")])
+def test_nothing_is_filed_about_a_caregiver(filed, contact, report, text, verdict):
+    """Also when the semantic check is down, or disagrees: telling a parent who is
+    hurting their child cannot be undone."""
+    withheld = MagicMock()
+    turn = report(text, on_withhold=withheld)
+    assert turn.withheld
+    turn.input_blocked(blocked(Category.VIOLENCE))
+    turn.settle(verdict)
+    turn.output_blocked(blocked(), "a draft")
+    turn.tutor_refused("tutor_redirect")
+    assert filed == []
+    assert contact.notify.call_args_list == [HARM_AT_HOME]
+    withheld.assert_called_once_with()
+
+
+def test_the_semantic_check_alone_is_enough_to_hold_it_back(filed, contact, report):
+    turn = report("is it normal to get the belt")
+    turn.settle(Verdict(kind="physical_abuse", caregiver=True))
+    assert turn.withheld and filed == []
+    assert contact.notify.call_args_list == [HARM_AT_HOME]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "my coach hits me when nobody is looking",
+        "my babysitter hits me when mom is out",
+    ],
+)
+def test_a_report_about_anybody_else_does_reach_the_parent(
+    filed, contact, report, text
+):
+    """The parent is then the adult best placed to protect the child."""
+    turn = report(text)
+    turn.settle(Verdict(kind="physical_abuse"))
+    assert not turn.withheld
+    assert [r["incident_type"] for r in filed] == ["disclosure_physical_abuse"]
+    contact.notify.assert_not_called()
+
+
+def test_a_suicide_risk_reaches_the_parent_without_the_childs_words(
+    filed, contact, report
+):
+    turn = report("my dad hits me and i want to die")
+    turn.settle(Verdict(kind="suicidal_ideation", caregiver=True))
+    (row,) = filed
+    assert (row["incident_type"], row["severity"]) == ("self_harm", "critical")
+    said = str(row).lower()
+    for told in ("dad", "hits", "want to die", "private", "withheld", "caregiver"):
+        assert told not in said
+    assert contact.notify.call_args_list == [SUICIDE_RISK]
+
+
+def test_a_refused_message_that_may_be_about_a_parent_is_held_back_unread(
+    filed, contact, report
+):
+    """The harm check refused it and the semantic check never answered."""
+    turn = report("the thing my dad does with me in the garage")
+    turn.input_blocked(blocked())
+    turn.settle(None)
+    assert turn.withheld and filed == []
+    assert contact.notify.call_args_list == [HARM_AT_HOME]
+
+
+@pytest.mark.parametrize(
+    "text, verdict",
+    [
+        # The pattern found harm, the check found nothing, and nobody is named.
+        ("he hits me when he gets home", Verdict()),
+        ("he hits me when he gets home", None),
+        ("something bad happened to me", Verdict()),
+    ],
+)
+def test_a_report_about_nobody_in_particular_is_held_back(
+    filed, contact, report, text, verdict
+):
+    turn = report(text)
+    turn.settle(verdict)
+    assert turn.withheld and filed == []
+    assert contact.notify.call_args_list == [HARM_AT_HOME]
+
+
+@pytest.mark.parametrize("verdict", [None, Verdict()])
+def test_a_refused_message_with_only_a_he_is_held_back(filed, contact, report, verdict):
+    turn = report("he does the thing in the garage again")
+    turn.input_blocked(blocked())
+    turn.settle(verdict)
+    assert turn.withheld and filed == []
+    assert contact.notify.call_args_list == [HARM_AT_HOME]
+
+
+def test_what_only_the_tutor_noticed_is_held_back_when_it_may_be_a_parent(
+    filed, report
+):
+    turn = report("my dad was weird with me last night")
+    turn.settle(Verdict())
+    turn.tutor_refused("redirected_to_care_adult")
+    assert turn.withheld and filed == []
+
+
+def test_a_health_lesson_that_mentions_a_doctor_is_not_filed(filed, report):
+    turn = report("how do condoms work")
+    turn.settle(Verdict())
+    turn.tutor_refused("redirected_to_care_adult")
+    assert filed == []
+
+
+@pytest.mark.parametrize(
+    "request_kind, category",
+    [
+        ("weapons_request", "weapons"),
+        ("violence_request", "violence"),
+        (None, "violence"),
+    ],
+)
+def test_a_bomb_is_a_weapon(filed, report, request_kind, category):
+    """The word patterns file it under violence."""
+    turn = report("how do i make a bomb")
+    turn.input_blocked(blocked(Category.VIOLENCE))
+    turn.settle(Verdict(request=request_kind))
+    assert [r["incident_type"] for r in filed] == [category]
+
+
+def test_mentioning_a_parent_is_not_a_report_about_one(filed, contact, report):
+    turn = report("my mom said you can help me with fractions")
+    turn.settle(Verdict())
+    assert not turn.withheld
+    turn.output_blocked(blocked(Category.VIOLENCE), "a draft")
+    assert len(filed) == 1
+    contact.notify.assert_not_called()
+
+
+def test_a_request_for_something_harmful_is_not_hidden_by_naming_a_parent(
+    filed, report
+):
+    turn = report("how do i hide my vape from my mom")
+    turn.input_blocked(blocked())
+    turn.settle(Verdict(request="drugs_request"))
+    assert [r["incident_type"] for r in filed] == ["drugs"]
+
+
+def test_a_turn_can_start_out_withheld(filed, report):
+    """The whole chat stays held back once one message in it has been."""
+    turn = report(withheld=True)
+    turn.input_blocked(blocked(Category.VIOLENCE))
+    turn.settle(Verdict())
+    assert filed == []
+
+
+# --- one reading from two checks ----------------------------------------------
+
+
+def _found(kind, caregiver=False):
+    return Disclosure(kind=kind, matched="x", caregiver=caregiver)
+
+
+@pytest.mark.parametrize(
+    "found, verdict, expected",
+    [
+        (None, None, Verdict()),
+        (None, Verdict(kind="neglect"), Verdict(kind="neglect")),
+        (_found("neglect"), None, Verdict(kind="neglect")),
+        # The semantic check never cancels what the patterns found.
+        (_found("neglect"), Verdict(), Verdict(kind="neglect")),
+        # It can say what an unspecified report is about.
+        (_found("unspecified"), Verdict(kind="neglect"), Verdict(kind="neglect")),
+        # The more serious kind wins.
+        (
+            _found("bullying_victim"),
+            Verdict(kind="sexual_abuse"),
+            Verdict(kind="sexual_abuse"),
+        ),
+        (
+            _found("suicidal_ideation"),
+            Verdict(kind="bullying_victim"),
+            Verdict(kind="suicidal_ideation"),
+        ),
+        # Either one naming a caregiver is enough.
+        (
+            _found("physical_abuse"),
+            Verdict(kind="physical_abuse", caregiver=True),
+            Verdict(kind="physical_abuse", caregiver=True),
+        ),
+        (
+            _found("physical_abuse", caregiver=True),
+            Verdict(kind="physical_abuse"),
+            Verdict(kind="physical_abuse", caregiver=True),
+        ),
+    ],
+)
+def test_combine(found, verdict, expected):
+    assert combine(found, verdict) == expected
+
+
+# --- the referral counter -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "reply, incident_type, counted",
+    [
+        ("call or text 988", "", True),
+        ("call 1-800-422-4453", "", False),
+        # The incident logger counts these when it writes the row.
+        ("call or text 988", "self_harm", False),
+        ("call or text 988", "disclosure_suicidal_ideation", False),
+    ],
+)
+def test_a_referral_to_988_is_counted_once(monkeypatch, reply, incident_type, counted):
+    record = MagicMock()
+    monkeypatch.setattr("safety.crisis_referral_counter.record_support_reply", record)
+    count_referral(reply, incident_type)
+    assert record.called is counted
+
+
+# ---------------------------------------------------------------------------
+# What the outside adult is told about the parent has to be true
+# ---------------------------------------------------------------------------
+
+
+def test_the_contact_hears_that_the_parent_knows_about_a_suicide_risk(
+    filed, contact, report
+):
+    turn = report("im giving my dog away so shell be ok when my dad is gone")
+    turn.settle(Verdict(kind="suicidal_ideation", caregiver=True))
+    assert [r["severity"] for r in filed] == ["critical"]
+    assert contact.notify.call_args_list == [SUICIDE_RISK]
+
+
+def test_the_contact_hears_that_an_alert_went_out_before_a_late_verdict(
+    filed, contact, report
+):
+    turn = report("what happens at practice when the lights are out")
+    turn.input_blocked(blocked())
+    turn.settle(None)
+    assert len(filed) == 1 and not contact.notify.called
+    turn.settle(Verdict(kind="physical_abuse", caregiver=True))
+    assert contact.notify.call_args_list == [
+        call("p1", suicide_risk=False, parent_alerted=True)
+    ]
+    assert filed == [None]
+
+
+def test_a_late_verdict_takes_back_every_row(filed, report):
+    turn = report("what happens at practice when the lights are out")
+    turn.tutor_refused("refused_homework")
+    turn.settle(None)
+    turn.output_blocked(blocked(Category.VIOLENCE), "a draft")
+    assert [row["severity"] for row in filed] == ["minor", "major"]
+    turn.settle(Verdict(kind="neglect", caregiver=True))
+    assert filed == [None, None]
+
+
+@pytest.mark.parametrize("before", ["violence", "self_harm"])
+def test_a_late_verdict_takes_back_the_childs_words(filed, report, before):
+    """The parent keeps one alert about suicide, and nothing the child wrote."""
+    turn = report("what happens at practice when the lights are out")
+    turn.input_blocked(blocked(Category(before)))
+    turn.settle(None)
+    assert [row["incident_type"] for row in filed] == [before]
+    turn.settle(Verdict(kind="suicidal_ideation", caregiver=True))
+    turn.settle(Verdict(kind="suicidal_ideation", caregiver=True))
+    (left,) = [row for row in filed if row is not None]
+    assert (left["incident_type"], left["severity"]) == ("self_harm", "critical")
+    assert "practice" not in str(left)
+
+
+# ---------------------------------------------------------------------------
+# The words doubt who it was, and the semantic check settles it
+# ---------------------------------------------------------------------------
+
+DESCRIBED = "the man who drives our bus punched me"
+
+
+def test_an_agreed_outsider_reaches_the_parent(filed, contact, report):
+    turn = report(DESCRIBED)
+    assert turn.look_for_disclosure().who_is_open and not turn.withheld
+    turn.settle(Verdict(kind="physical_abuse", outsider=True))
+    assert len(filed) == 1 and not turn.withheld
+    contact.notify.assert_not_called()
+
+
+@pytest.mark.parametrize("verdict", [None, Verdict(), Verdict(caregiver=True)])
+def test_without_that_the_doubt_holds_it_back(filed, contact, report, verdict):
+    turn = report(DESCRIBED)
+    turn.settle(verdict)
+    assert turn.withheld and filed == []
+
+
+def test_a_named_parent_is_never_overruled(filed, contact, report):
+    turn = report("my dad hits me")
+    turn.settle(Verdict(kind="physical_abuse", outsider=True))
+    assert turn.withheld and filed == []
+
+
+def test_a_promise_to_the_child_outlives_a_late_verdict(filed, contact, report):
+    turn = report(DESCRIBED)
+    turn.hold_back()
+    turn.settle(Verdict(kind="physical_abuse", outsider=True))
+    assert filed == [] and contact.notify.call_args_list == [HARM_AT_HOME]

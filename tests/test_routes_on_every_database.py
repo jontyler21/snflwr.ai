@@ -33,6 +33,7 @@ from safety.safety_monitor import safety_monitor
 from storage.conversation_store import conversation_store
 from storage.database import DatabaseManager, db_manager
 from tests.fake_open_webui import FakeOpenWebUI
+from utils.cache import cache
 from utils.rate_limiter import RateLimiter
 
 ADMIN_EMAIL = "admin@school.example.com"
@@ -909,6 +910,7 @@ FAMILY_ROUTES = {
     "PATCH /api/profiles/{profile_id}": ({"name": "Mia"},),
     "DELETE /api/profiles/{profile_id}": _NO_BODY,
     "POST /api/profiles/{profile_id}/reactivate": _NO_BODY,
+    "POST /api/profiles/{profile_id}/chat-login": _NO_BODY,
     "GET /api/profiles/{profile_id}/stats": _NO_BODY,
     "GET /api/profiles/{profile_id}/export": _NO_BODY,
     "GET /api/safety/alerts/{parent_id}": _NO_BODY,
@@ -1078,3 +1080,89 @@ def test_a_chat_continues_only_the_childs_own_session(parent, family):
 
     sibling = _add_child(parent, datetime.now().year - 9, name="Leo")
     parent("POST", "/api/chat/send", {"profile_id": sibling, **message}, expect=403)
+
+
+# ---------------------------------------------------------------------------
+# A failed query is never answered as "nothing there"
+# ---------------------------------------------------------------------------
+
+
+def _lose(db, table, monkeypatch):
+    """Make the database refuse the statements about this table."""
+    if table != "child_profiles":
+        db.execute_write(f"ALTER TABLE {table} RENAME TO lost_{table}")
+        return
+    # Signing in reads this table as well, so only the reads of a profile fail.
+    run = db.adapter.execute_query
+
+    def without_profiles(query, *args, **kwargs):
+        query = re.sub(r"(SELECT \* FROM) child_profiles", r"\1 lost_profiles", query)
+        return run(query, *args, **kwargs)
+
+    monkeypatch.setattr(db.adapter, "execute_query", without_profiles)
+
+
+@pytest.mark.parametrize(
+    "table, routes",
+    [
+        (
+            "child_profiles",
+            [
+                "GET /api/profiles/parent/{parent_id}",
+                "GET /api/profiles/{profile_id}",
+                "GET /api/profiles/{profile_id}/export",
+                "GET /api/safety/incidents/{profile_id}",
+                "GET /api/analytics/messages/{session_id}",
+                "GET /api/vault/{profile_id}/notes",
+            ],
+        ),
+        (
+            "parent_alerts",
+            [
+                "GET /api/safety/alerts/{parent_id}",
+                "POST /api/safety/alerts/{alert_id}/acknowledge",
+            ],
+        ),
+        (
+            "safety_incidents",
+            [
+                "GET /api/safety/incidents/{profile_id}",
+                "GET /api/profiles/{profile_id}/export",
+            ],
+        ),
+        ("conversations", ["GET /api/profiles/{profile_id}/export"]),
+        (
+            "messages",
+            [
+                "GET /api/profiles/{profile_id}/export",
+                "GET /api/analytics/messages/{session_id}",
+            ],
+        ),
+    ],
+)
+def test_a_parent_is_told_that_a_read_failed(
+    db, parent, family, refused, monkeypatch, table, routes
+):
+    cache.clear_all()  # a profile read a moment ago would hide the failure
+    _lose(db, table, monkeypatch)
+    for route in routes:
+        method, path = route.split(" ", 1)
+        reply = parent(method, path.format(**family), expect=503)
+        assert reply["detail"] == "Service temporarily unavailable"
+    assert refused
+    refused.clear()
+
+
+def test_a_withdrawal_that_fails_deletes_nothing_and_says_so(
+    db, parent, family, refused, monkeypatch
+):
+    _lose(db, "audit_log", monkeypatch)
+    parent(
+        "POST",
+        "/api/parental-consent/revoke",
+        {"profile_id": family["child"]},
+        expect=500,
+    )
+    assert _count(db, "child_profiles") == 1
+    assert _count(db, "messages") == 1
+    refused.clear()

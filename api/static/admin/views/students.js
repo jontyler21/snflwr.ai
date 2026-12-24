@@ -4,6 +4,7 @@ import { apiJson, session } from '../core/api.js';
 import { clear, el, emptyStateEl, fmtTime, formatGrade, loadingEl, timeAgo } from '../core/dom.js';
 import { confirmDialog, mkGradeSelect, mkInput, openModal, paginationBar, showErr } from '../components/modal.js';
 import { toast } from '../components/toast.js';
+import { formatIncidentTypeLabel } from '/dashboard/static/core/safety.js';
 
 const PAGE_SIZE = 50;
 
@@ -54,7 +55,7 @@ export function showIncidentsModal(profileId, childName) {
             tbody.appendChild(
               el('tr', {}, [
                 el('td', { class: 'cell-sub', text: fmtTime(inc.created_at || inc.timestamp) }),
-                el('td', { text: inc.incident_type || inc.type || '—' }),
+                el('td', { text: formatIncidentTypeLabel(inc.incident_type || inc.type) }),
                 el('td', {}, [el('span', { class: 'badge badge-' + sev, text: sev })]),
                 el('td', { class: 'cell-sub', text: inc.content_snippet || inc.content || '—' }),
                 tdAction,
@@ -332,6 +333,49 @@ function showBulkImportModal(onImported) {
   });
 }
 
+function showChatLoginModal(profile, onSaved) {
+  openModal({
+    title: (profile.name || 'Student') + "'s chat login",
+    buildBody: () => {
+      const body = el('div', { class: 'modal-body', 'aria-live': 'polite' }, [loadingEl('Making the login…')]);
+      apiJson('POST', '/api/profiles/' + encodeURIComponent(profile.profile_id) + '/chat-login')
+        .then((login) => {
+          const lines = [
+            `Open:     ${login.chat_url}`,
+            `Email:    ${login.sign_in_name}`,
+            `Password: ${login.password}`,
+          ];
+          clear(body);
+          body.appendChild(el('div', {
+            class: 'msg msg-warning',
+            text: 'Write this down now. The password is shown only once.',
+          }));
+          body.appendChild(el('pre', { class: 'cred-box', text: lines.join('\n') }));
+          if (login.signed_out !== null) {
+            body.appendChild(el('p', {
+              class: 'msg msg-info',
+              text: login.signed_out
+                ? 'The student is now signed out on every device.'
+                : 'The old password no longer works, but a device that is already signed in can stay signed in ' +
+                  'for up to four weeks. To end that, sign out on that device.',
+            }));
+          }
+          onSaved();
+        })
+        .catch((err) => {
+          clear(body);
+          showErr(body, err.message || 'The login could not be made.');
+        });
+      return body;
+    },
+    buildFooter: ({ close }) => {
+      const doneBtn = el('button', { class: 'btn btn-primary', type: 'button', text: 'Done' });
+      doneBtn.addEventListener('click', close);
+      return el('div', { class: 'modal-footer' }, [doneBtn]);
+    },
+  });
+}
+
 function showEditStudentModal(profile, onSaved) {
   const errBox = el('div');
 
@@ -541,6 +585,20 @@ export async function renderStudents(main) {
         const editBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Edit' });
         editBtn.addEventListener('click', () => showEditStudentModal(p, loadPage));
 
+        const loginBtn = el('button', {
+          class: 'btn btn-sm btn-outline',
+          type: 'button',
+          text: p.owui_user_id ? 'New Password' : 'Create Login',
+        });
+        loginBtn.addEventListener('click', async () => {
+          const ok = !p.owui_user_id || await confirmDialog({
+            title: 'Make a new chat password?',
+            message: `The current password of ${p.name} stops working. They have to sign in again with the new one.`,
+            confirmText: 'Make New Password',
+          });
+          if (ok) showChatLoginModal(p, loadPage);
+        });
+
         const incBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Incidents' });
         incBtn.addEventListener('click', () => showIncidentsModal(p.profile_id, p.name));
 
@@ -583,7 +641,7 @@ export async function renderStudents(main) {
             ]),
             el('td', { class: 'cell-sub', text: String(p.total_sessions || 0) }),
             el('td', { class: 'cell-sub', text: timeAgo(p.last_active) }),
-            el('td', {}, [el('div', { class: 'td-actions' }, [editBtn, incBtn, delBtn])]),
+            el('td', {}, [el('div', { class: 'td-actions' }, [loginBtn, editBtn, incBtn, delBtn])]),
           ])
         );
       });

@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import system_config
 from core.authentication import auth_manager
 from core.chat_admin import ChatAdminError, ensure_chat_administrator
+from core.contact_address import ADDRESS_NOT_ALLOWED_ADMIN, is_contact_address
 from core.email_crypto import get_email_crypto
 from storage.database import db_manager
 from argon2 import PasswordHasher
@@ -442,6 +443,10 @@ def interactive_mode():
             print_error("Invalid email format")
             continue
 
+        if is_contact_address(email):
+            print_error(ADDRESS_NOT_ALLOWED_ADMIN)
+            continue
+
         break
 
     # Get and validate password
@@ -542,6 +547,10 @@ def main():
         # Validate email
         if not validate_email(args.email):
             print_error("Invalid email format for provided --email argument")
+            return 1
+
+        if is_contact_address(args.email):
+            print_error(ADDRESS_NOT_ALLOWED_ADMIN)
             return 1
 
         # Validate password

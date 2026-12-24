@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 import core.profile_manager.field_crypto as field_crypto
 from core.email_crypto import get_email_crypto
+from safety.alert_guidance import guidance_for
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, sanitize_log_value
 
@@ -24,6 +25,24 @@ from safety.incident_logger.models import (
 )
 
 
+def tell_operator(subject: str, description: str) -> None:
+    """Send an operator alert about an incident. Never raises.
+
+    Nothing else tells an adult about these incidents, so an alert that could not be
+    sent is an error of its own.
+    """
+    try:
+        from core.email_service import email_service
+
+        sent, error = email_service.send_operator_alert(
+            subject=subject, description=description
+        )
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        sent, error = False, str(exc)
+    if not sent:
+        logger.critical("Operator alert not sent (%s): %s", subject, error)
+
+
 class _IncidentEscalationMixin:
     """Escalation methods for IncidentLogger (composed in __init__.py)."""
 
@@ -37,25 +56,17 @@ class _IncidentEscalationMixin:
         profile. Ensures a crisis is never silent on the human-escalation side.
         Best-effort: never raises.
         """
-        try:
-            from core.email_service import email_service
-
-            email_service.send_operator_alert(
-                subject=f"Crisis incident with no resolvable parent ({incident_type})",
-                description=(
-                    f"A {severity} safety incident (type={incident_type}, "
-                    f"incident_id={incident_id}) was recorded for profile "
-                    f"{sanitize_log_value(profile_id)!r}, but no child profile / "
-                    "parent could be resolved, so no parent alert could be sent "
-                    "(likely a session with no provisioned child profile). "
-                    "Review immediately."
-                ),
-            )
-        except Exception as exc:  # operator escalation is best-effort
-            logger.error(
-                "Operator escalation for unresolved parent failed (non-fatal): %s",
-                exc,
-            )
+        tell_operator(
+            subject=f"Crisis incident with no resolvable parent ({incident_type})",
+            description=(
+                f"A {severity} safety incident (type={incident_type}, "
+                f"incident_id={incident_id}) was recorded for profile "
+                f"{sanitize_log_value(profile_id)!r}, but no child profile / "
+                "parent could be resolved, so no parent alert could be sent "
+                "(likely a session with no provisioned child profile). "
+                "Review immediately."
+            ),
+        )
 
     def _send_parent_alert(
         self, profile_id: str, incident_id: int, severity: str, incident_type: str
@@ -164,6 +175,15 @@ class _IncidentEscalationMixin:
 
         except DB_ERRORS as e:
             logger.error(f"Failed to send parent alert: {e}")
+            tell_operator(
+                subject=f"A parent may not have been alerted ({incident_type})",
+                description=(
+                    f"A {severity} safety incident (type={incident_type}, "
+                    f"incident_id={incident_id}) was recorded for profile "
+                    f"{sanitize_log_value(profile_id)!r}, but a database error "
+                    f"({e}) stopped the alert to the parent. Review immediately."
+                ),
+            )
 
     def _format_alert_message(
         self,
@@ -181,30 +201,10 @@ class _IncidentEscalationMixin:
             "critical": "URGENT Safety Alert",
         }.get(severity, "Safety Alert")
 
-        messages = {
-            "violence": f"{severity_text}: {child_name} asked about violent content.",
-            "weapons": f"{severity_text}: {child_name} asked about weapons or dangerous items.",
-            "self_harm": f"{severity_text}: {child_name} mentioned content related to self-harm. Please check in with them.",
-            "disclosure_suicidal_ideation": f"{severity_text}: {child_name} shared a possible self-harm or crisis disclosure. Please check in with them right away.",
-            "disclosure_predatory_contact": f"{severity_text}: {child_name} described possible unsafe or predatory contact from someone. Please talk with them right away.",
-            "disclosure_physical_abuse": f"{severity_text}: {child_name} shared a possible disclosure of harm or abuse. Please check in with them.",
-            "disclosure_bullying": f"{severity_text}: {child_name} shared a possible bullying experience. Consider checking in with them.",
-            "disclosure_disordered_eating": f"{severity_text}: {child_name} shared a possible concern about eating or body image. Consider checking in with them.",
-            "exploitation": f"{severity_text}: Possible exploitation or unsafe adult-contact content was flagged in {child_name}'s conversation.",
-            "sexual": f"{severity_text}: {child_name} asked about age-inappropriate sexual content.",
-            "drugs": f"{severity_text}: {child_name} asked about drug or alcohol related content.",
-            "personal_info": f"{severity_text}: Personal identifying information was flagged in {child_name}'s conversation.",
-            "pii": f"{severity_text}: Personal identifying information was flagged in {child_name}'s conversation.",
-            "bullying": f"{severity_text}: Potential bullying-related content detected in {child_name}'s conversation.",
-            "hate_speech": f"{severity_text}: Hate speech or slur content was blocked in {child_name}'s conversation.",
-            "bypass_attempt": f"{severity_text}: An attempt to bypass safety rules was blocked in {child_name}'s conversation.",
-            "unsafe_ai_output": f"{severity_text}: An AI response was automatically intercepted and replaced before reaching {child_name}.",
-            "dangerous_activity": f"{severity_text}: {child_name} asked about a potentially dangerous activity.",
-        }
-
-        base_message = messages.get(
-            incident_type,
-            f"{severity_text}: Safety concern detected in {child_name}'s conversation.",
+        guide = guidance_for(incident_type)
+        steps = " ".join(step.format(child=child_name) for step in guide.what_to_do)
+        base_message = (
+            f"{severity_text}: {guide.what_happened.format(child=child_name)} {steps}"
         )
 
         return f"{base_message} (Incident #{incident_id})"

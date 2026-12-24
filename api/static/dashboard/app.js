@@ -5,6 +5,7 @@ import { setUnauthorizedHandler, apiRequest } from './core/api.js';
 import { isAuthenticated, clearSession, getEmail } from './core/session.js';
 import { parseRoute } from './core/router.js';
 import { renderNav, setNavActive, setNavSafetyBadge } from './components/nav.js';
+import { closeModals } from './components/modal.js';
 import { renderDisclosureFooter } from './components/disclosures.js';
 import { el } from './core/dom.js';
 
@@ -34,6 +35,7 @@ let currentNavWrapper = null;
 function logout() {
   apiRequest('POST', '/api/auth/logout').catch(() => {});
   clearSession();
+  closeModals({ all: true });
   navMounted = false;
   mainEl = null;
   currentNavWrapper = null;
@@ -123,6 +125,7 @@ async function handleRoute() {
     return;
   }
 
+  closeModals();
   const { view, params } = parseRoute(location.hash);
 
   if (!navMounted) {

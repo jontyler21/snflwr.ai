@@ -10,6 +10,7 @@ set up:
               and the links in emails, at it
     owner     make sure the owner account exists before the network is let in
     email     offer to turn on safety alert emails, and prove that they work
+    contact   ask for an adult outside the family who hears about harm by a parent
 
 The settings live in .env.home. That file is read by bash (`source`) and by
 Docker Compose, whose quoting rules differ, so every value written here is in a
@@ -30,6 +31,7 @@ import secrets
 import smtplib
 import socket
 import ssl
+import subprocess
 import sys
 import tempfile
 import urllib.error
@@ -238,16 +240,24 @@ def configure_network(env: EnvFile) -> int:
         ),
     }
 
-    # Links in alert and consent emails. Follow the address while it is ours to
-    # manage, and leave a value the family set themselves alone.
-    port = env.get("GATEWAY_DASHBOARD_PORT") or str(_DASHBOARD_PORT)
-    current = env.get("BASE_URL")
+    # Addresses shown to parents. Follow the address while it is ours to manage,
+    # and leave a value the family set themselves alone.
     previous = env.get("HOME_LAN_HOST")
-    managed = not current or (
-        bool(previous) and current.startswith(f"https://{previous}:")
-    )
+
+    def managed(key: str) -> bool:
+        current = env.get(key)
+        return not current or (
+            bool(previous) and current.startswith(f"https://{previous}:")
+        )
+
+    if primary != "localhost" and managed("OPEN_WEBUI_URL"):
+        chat_port = env.get("GATEWAY_CHAT_PORT") or str(_CHAT_PORT)
+        values["OPEN_WEBUI_URL"] = f"https://{primary}:{chat_port}"
+
+    # Links in alert and consent emails.
+    port = env.get("GATEWAY_DASHBOARD_PORT") or str(_DASHBOARD_PORT)
     blocker = strict_mode_blocker(env)
-    if primary != "localhost" and managed:
+    if primary != "localhost" and managed("BASE_URL"):
         if blocker:
             warn(f"Links in emails will only open on this computer: {blocker}.")
         else:
@@ -304,6 +314,20 @@ def _ask(prompt: str, check: Callable[[str], Optional[str]]) -> str:
         if problem is None:
             return value
         warn(problem)
+
+
+def _ask_twice(prompt: str, check: Callable[[str], Optional[str]]) -> str:
+    """Ask for an address that nobody would notice is wrong until it is needed."""
+    while True:
+        address = _ask(prompt, check)
+        if not address:
+            return address
+        again = _ask(
+            "Type it once more, to catch a typing mistake", lambda _again: None
+        )
+        if again.lower() == address.lower():
+            return address
+        warn("The two addresses are not the same. Please start again.")
 
 
 def _ask_new_password() -> str:
@@ -554,6 +578,121 @@ def configure_email(env: EnvFile, force: bool) -> int:
             return EXIT_FAILED if force else EXIT_OK
 
 
+# --- outside adult ------------------------------------------------------------
+
+
+# Exit codes of scripts/check_safety_contact.py. Anything else means that it didn't run.
+_USABLE, _HAS_ACCOUNT, _NO_ADDRESS = 0, 4, 5
+
+
+def same_mailbox(address: str) -> str:
+    """As in safety/safety_contact.py, which can't be imported on the host."""
+    local, _, domain = address.strip().lower().rpartition("@")
+    domain = domain.rstrip(".")
+    local = local.split("+", 1)[0]
+    if domain in ("gmail.com", "googlemail.com"):
+        local, domain = local.replace(".", ""), "gmail.com"
+    return f"{local}@{domain}"
+
+
+def _docker(*args: str, typed: str = "") -> int:
+    """The exit code of a docker command, or -1 when it could not be run."""
+    try:
+        return subprocess.run(
+            ["docker", *args],
+            input=typed,
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        ).returncode
+    except (OSError, subprocess.SubprocessError):
+        return -1
+
+
+def _check_address(address: str, container: str) -> int:
+    """Ask the API whether somebody with an account here reads mail to ``address``."""
+    command = ("python", "scripts/check_safety_contact.py", "-")
+    return _docker("exec", "-i", container, *command, typed=address + "\n")
+
+
+def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
+    """Ask for the adult who is told what the parent account must not be told.
+
+    A parent who is named would be told about a report against them. So once there is an
+    installation, nobody is saved without asking it whether they have an account. A first
+    install has no container and no accounts yet.
+    """
+    named = bool(env.get("SAFETY_CONTACT_EMAIL"))
+    if named and not force:
+        info("An adult outside the home is named.")
+        return EXIT_OK
+    if env.get("SMTP_ENABLED", "false").lower() != "true":
+        if force:
+            warn("Set up email first: ./deploy.sh --setup-email")
+            return EXIT_FAILED
+        return EXIT_OK
+    if not interactive():
+        if force:
+            warn("--setup-safety-contact asks a question, so it needs a terminal.")
+            return EXIT_FAILED
+        return EXIT_OK  # deploy.sh ends with the warning
+
+    # `docker inspect` answers 1 when there is no such container.
+    installed = bool(container) and _docker("inspect", container) != 1
+    if installed and _check_address("", container) != _NO_ADDRESS:
+        # It is stopped, or older than the check.
+        warn("snflwr.ai has to be running, in this version, to name an adult outside")
+        warn("the home. Run ./deploy.sh, and then ./deploy.sh --setup-safety-contact")
+        return EXIT_FAILED if force else EXIT_OK
+
+    own = {
+        same_mailbox(env.get(key))
+        for key in ("ADMIN_EMAIL", "SMTP_FROM_EMAIL", "SMTP_USERNAME")
+    }
+
+    def problem(address: str) -> Optional[str]:
+        if not address:
+            return None
+        wrong = email_problem(address)
+        if wrong:
+            return wrong
+        if same_mailbox(address) in own:
+            return "That is your own address. It has to be somebody else's."
+        if not installed:
+            return None
+        answer = _check_address(address, container)
+        if answer == _HAS_ACCOUNT:
+            return "That person has an account here. Name somebody who has none."
+        if answer != _USABLE:
+            return "That address could not be checked just now, so it was not saved."
+        return None
+
+    print()
+    print(
+        "      If a child says that a parent, grandparent or another adult at home is"
+    )
+    print(
+        "      hurting them, the parent account is not told, because that could put the"
+    )
+    print(
+        "      child at risk. Name one adult outside the family who should be told, such as a"
+    )
+    print("      school counselor or a doctor. They must not have an account here. Ask")
+    print("      them first.")
+    print("      The email never repeats what the child wrote.")
+    print()
+    skip = "keep the one that is set" if named else "skip"
+    address = _ask_twice(f"Their email address (leave empty to {skip})", problem)
+    if not address:
+        if not named:
+            warn("Nobody is named, so no adult will hear about such a report.")
+        return EXIT_OK
+    env.update({"SAFETY_CONTACT_EMAIL": address})
+    info("Saved. They get an email only when a child may need help.")
+    return EXIT_OK
+
+
 # --- command line ------------------------------------------------------------
 
 
@@ -570,6 +709,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     email = commands.add_parser("email")
     email.add_argument("--env-file", type=Path, required=True)
     email.add_argument("--force", action="store_true")
+    contact = commands.add_parser("contact")
+    contact.add_argument("--env-file", type=Path, required=True)
+    contact.add_argument("--force", action="store_true")
+    contact.add_argument("--api-container", default="snflwr-api")
     args = parser.parse_args(argv)
 
     try:
@@ -579,6 +722,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             return configure_network(EnvFile(args.env_file))
         if args.command == "owner":
             return ensure_owner(args.webui_url.rstrip("/"), args.api_url.rstrip("/"))
+        if args.command == "contact":
+            return configure_contact(
+                EnvFile(args.env_file), args.force, args.api_container
+            )
         return configure_email(EnvFile(args.env_file), args.force)
     except (EOFError, KeyboardInterrupt):
         print()

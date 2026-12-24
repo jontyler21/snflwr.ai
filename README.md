@@ -69,10 +69,10 @@ If any stage errors, content is **blocked**.
 
 **Parent &amp; Admin Dashboards**
 
-Safety alerts, child profiles, consent,
-data export and deletion,
-false-positive review, and built-in
-release updates.
+Safety alerts, your child's saved chats,
+daily time limits, consent, data export
+and deletion, false-positive review,
+and built-in release updates.
 
 </td>
 </tr>
@@ -280,6 +280,7 @@ Or use `START_SNFLWR.bat` instead.
 ```bash
 ./deploy.sh                          # handles secrets, GPU, images, model, browser
 ./deploy.sh --setup-email            # turn on safety alert emails to parents
+./deploy.sh --setup-safety-contact   # name an adult who is told about harm at home
 ./deploy.sh --stop                   # stop all services
 ./deploy.sh --update                 # pull latest updates
 ./deploy.sh --logs                   # tail logs

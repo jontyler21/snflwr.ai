@@ -140,6 +140,7 @@ from api.routes import (
     auth,
     billing,
     chat,
+    chat_login,
     dashboard,
     health,
     inference,
@@ -157,6 +158,7 @@ from api.routes import (
 app.include_router(admin.router)  # Admin routes have prefix in router definition
 app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
 app.include_router(profiles.router, prefix="/api/profiles", tags=["profiles"])
+app.include_router(chat_login.router, prefix="/api/profiles", tags=["profiles"])
 app.include_router(safety.router, prefix="/api/safety", tags=["safety"])
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(analytics.router, prefix="/api/analytics", tags=["analytics"])

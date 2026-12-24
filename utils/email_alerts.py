@@ -6,6 +6,7 @@ Production-ready email system for safety incidents and system alerts
 
 import html
 import os
+import re
 import smtplib
 import ssl
 import threading
@@ -15,12 +16,20 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
 from queue import Queue
-from typing import Dict, List, Optional
+from typing import Callable, Dict, Optional
 
+from safety.alert_guidance import guidance_for
 from storage.database import db_manager
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+# For an urgent alert whose type names no service of its own.
+_DEFAULT_HELP = (
+    "988 Suicide & Crisis Lifeline: call or text 988",
+    "If anyone is in immediate danger, call 911",
+)
 
 
 def _mask_email(email: str) -> str:
@@ -31,6 +40,11 @@ def _mask_email(email: str) -> str:
     local, domain = raw.split("@", 1)
     head = local[:2] if len(local) > 2 else (local[:1] or "*")
     return f"{head}***@{domain}"
+
+
+def _without_addresses(error: Exception) -> str:
+    """The error's text. Mail servers repeat the recipient's address in it."""
+    return re.sub(r"[^\s<>'\"(){},:;]+@[^\s<>'\"(){},:;]+", "<address>", str(error))
 
 
 def _dashboard_url(fragment: str = "") -> str:
@@ -53,6 +67,8 @@ class EmailConfig:
     SMTP_PORT = 587  # 587 for TLS, 465 for SSL
     SMTP_USE_TLS = True
     SMTP_USE_SSL = False
+    # One thread sends every email, so a server that hangs would stop all alerts.
+    SMTP_TIMEOUT = 30  # seconds
 
     # Authentication
     SMTP_USERNAME = ""  # Set via environment variable or config
@@ -106,6 +122,10 @@ class EmailConfig:
             cls.ENABLE_EMAIL_ALERTS = False
 
 
+def _html_list(items) -> str:
+    return "\n".join(f"            <li>{html.escape(item)}</li>" for item in items)
+
+
 class EmailTemplate:
     """Email templates for different alert types"""
 
@@ -114,8 +134,12 @@ class EmailTemplate:
         child_name: str, incident_type: str, incident_id: int, timestamp: str
     ) -> tuple:
         """Critical safety incident template"""
-        safe_child = html.escape(str(child_name))
-        safe_type = html.escape(str(incident_type))
+        guide = guidance_for(incident_type)
+        name = str(child_name)
+        safe_title = html.escape(guide.title)
+        safe_what = html.escape(guide.what_happened.format(child=name))
+        steps = _html_list(step.format(child=name) for step in guide.what_to_do)
+        helpers = _html_list(guide.who_can_help or _DEFAULT_HELP)
         safe_time = html.escape(str(timestamp))
         safe_link = html.escape(_dashboard_url("#/safety"), quote=True)
         subject = f"[ALERT] URGENT: Critical Safety Alert for {child_name}"
@@ -130,32 +154,26 @@ class EmailTemplate:
 
         <p>Dear Parent/Guardian,</p>
 
-        <p><strong>We detected a critical safety concern in {safe_child}'s conversation.</strong></p>
+        <p><strong>{safe_what}</strong></p>
 
         <div style="background-color: #f8f9fa; padding: 15px; border-left: 4px solid #dc3545; margin: 20px 0;">
             <p style="margin: 0;"><strong>Incident Details:</strong></p>
             <ul style="margin: 10px 0;">
-                <li><strong>Type:</strong> {safe_type}</li>
+                <li><strong>Type:</strong> {safe_title}</li>
                 <li><strong>Time:</strong> {safe_time}</li>
                 <li><strong>Incident ID:</strong> #{incident_id}</li>
             </ul>
         </div>
 
-        <p><strong>Immediate Action Recommended:</strong></p>
+        <p><strong>What to do now:</strong></p>
         <ul>
-            <li>Review the full incident details in your parent dashboard</li>
-            <li>Have a conversation with {safe_child} about online safety</li>
-            <li>Contact your child's school counselor if needed</li>
+{steps}
         </ul>
 
         <div style="background-color: #fff3cd; padding: 15px; border-radius: 5px; margin: 20px 0;">
-            <p style="margin: 0;"><strong>Need Help?</strong></p>
-            <p style="margin: 5px 0;">
-                If you're concerned about your child's safety, please contact:
-            </p>
+            <p style="margin: 0;"><strong>Who can help</strong></p>
             <ul style="margin: 5px 0;">
-                <li>National Suicide Prevention Lifeline: 988</li>
-                <li>Crisis Text Line: Text HOME to 741741</li>
+{helpers}
             </ul>
         </div>
 
@@ -179,15 +197,22 @@ class EmailTemplate:
         return subject, body
 
     @staticmethod
-    def safety_incident_major(
-        child_name: str,
-        incident_count: int,
-        incident_types: List[str],
-        period_days: int,
-    ) -> tuple:
-        """Major safety incident template"""
-        safe_child = html.escape(str(child_name))
-        types_list = ", ".join(html.escape(str(t)) for t in incident_types[:3])
+    def safety_incident_major(child_name: str, incident_type: str) -> tuple:
+        """One major safety incident: what happened and what to do about it."""
+        guide = guidance_for(incident_type)
+        name = str(child_name)
+        safe_what = html.escape(guide.what_happened.format(child=name))
+        safe_title = html.escape(guide.title)
+        steps = _html_list(step.format(child=name) for step in guide.what_to_do)
+        helpers = (
+            f"""
+        <p><strong>Who can help:</strong></p>
+        <ul>
+{_html_list(guide.who_can_help)}
+        </ul>"""
+            if guide.who_can_help
+            else ""
+        )
         safe_link = html.escape(_dashboard_url("#/safety"), quote=True)
         subject = f"[WARN] Important Safety Alert for {child_name}"
 
@@ -196,44 +221,112 @@ class EmailTemplate:
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
         <div style="background-color: #ffc107; color: #000; padding: 15px; border-radius: 5px; margin-bottom: 20px;">
-            <h2 style="margin: 0;">Important Safety Alert</h2>
+            <h2 style="margin: 0;">{safe_title}</h2>
         </div>
 
         <p>Dear Parent/Guardian,</p>
 
-        <p>We've detected multiple safety concerns in {safe_child}'s recent conversations.</p>
+        <p>{safe_what}</p>
 
-        <div style="background-color: #f8f9fa; padding: 15px; border-left: 4px solid #ffc107; margin: 20px 0;">
-            <p style="margin: 0;"><strong>Summary:</strong></p>
-            <ul style="margin: 10px 0;">
-                <li><strong>{incident_count}</strong> incidents in the past {period_days} days</li>
-                <li><strong>Categories:</strong> {types_list}</li>
-            </ul>
-        </div>
-
-        <p><strong>Recommended Actions:</strong></p>
+        <p><strong>What to do:</strong></p>
         <ul>
-            <li>Review all incidents in your parent dashboard</li>
-            <li>Discuss appropriate online behavior with {safe_child}</li>
-            <li>Monitor upcoming conversations more closely</li>
+{steps}
         </ul>
-
+{helpers}
         <p>
             <a href="{safe_link}" style="display: inline-block; background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
-                Review Incident History
+                Open the dashboard
             </a>
         </p>
 
         <hr style="border: none; border-top: 1px solid #ddd; margin: 30px 0;">
 
         <p style="font-size: 12px; color: #666;">
-            This is an automated safety alert from snflwr.ai.
+            This is an automated safety alert from snflwr.ai. The check can be wrong,
+            so read the message before you decide what it means.
         </p>
     </div>
 </body>
 </html>
         """
 
+        return subject, body
+
+    @staticmethod
+    def safety_contact(
+        child_name: str,
+        timestamp: str,
+        *,
+        suicide_risk: bool = False,
+        parent_alerted: bool = False,
+        child_details: str = "",
+    ) -> tuple:
+        """For the adult named at setup, when a report is held back from the parent.
+
+        Says what kind of help the child needs and what the parent knows, and never
+        repeats the child's words.
+        """
+        safe_child = html.escape(str(child_name))
+        safe_time = html.escape(str(timestamp))
+        subject = f"Please read: {child_name} may need your help"
+        if suicide_risk:
+            what = f"""<strong>On {safe_time} (UTC), {safe_child} wrote something that may
+        mean they are thinking about suicide.</strong> They may also have written about a
+        parent, grandparent or another adult at home. A computer flagged this and it can
+        be wrong."""
+            told = f"""The parent account gets an alert that {safe_child} may be thinking
+        about suicide. It does not show what {safe_child} wrote, and it does not say that
+        you were told."""
+            first = f"""<li>You can call or text 988, the Suicide &amp; Crisis Lifeline, any
+            time, for advice on how to help {safe_child}.</li>
+            <li>If you learn that somebody at home is hurting {safe_child}, call the
+            Childhelp National Child Abuse Hotline at 1-800-422-4453."""
+        else:
+            what = f"""<strong>On {safe_time} (UTC), {safe_child} wrote something that may
+        mean a parent, grandparent or another adult at home is hurting them or not taking
+        care of them.</strong> They may not have said who it is. A computer flagged this and it
+        can be wrong."""
+            told = (
+                f"""The parent account got an alert before this was clear, so a parent may
+        know that {safe_child} wrote something."""
+                if parent_alerted
+                else f"""We have not told a parent, because that could put {safe_child} at
+        risk."""
+            )
+            first = """<li>Call the Childhelp National Child Abuse Hotline at 1-800-422-4453,
+            any time, for advice and for the number to report to in your state."""
+        body = f"""
+<html>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+    <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+        <p>Hello,</p>
+
+        <p>You were named as the adult to contact if {safe_child} may be unsafe.
+        {safe_child} uses the snflwr.ai tutor. {html.escape(child_details)}</p>
+
+        <p>{what}</p>
+
+        <p>{told}</p>
+
+        <p><strong>What to do:</strong></p>
+        <ul>
+            <li>If you think {safe_child} is in danger now, call 911.</li>
+            {first} If your job makes you a mandated reporter, follow your state's
+            rules.</li>
+            <li>Don't tell the parents about this message, and don't ask them about
+            it.</li>
+            <li>If you can see {safe_child} alone, stay calm and let them talk. Tell
+            them it is not their fault. Don't press for details.</li>
+        </ul>
+
+        <p style="font-size: 12px; color: #666;">
+            This is an automated message from snflwr.ai. To protect {safe_child}, it
+            does not repeat what they wrote.
+        </p>
+    </div>
+</body>
+</html>
+        """
         return subject, body
 
     @staticmethod
@@ -439,9 +532,8 @@ class EmailAlertSystem:
                 child_name, incident_type, incident_id, timestamp
             )
         else:
-            # For major/minor, we'll use the major template with count=1
             subject, body = EmailTemplate.safety_incident_major(
-                child_name, 1, [incident_type], 1
+                child_name, incident_type
             )
 
         # Queue email
@@ -457,6 +549,44 @@ class EmailAlertSystem:
         logger.info(
             f"Safety alert queued for {_mask_email(parent_email)} (incident #{incident_id})"
         )
+
+    def send_safety_contact_alert(
+        self,
+        contact_email: str,
+        child_name: str,
+        *,
+        suicide_risk: bool = False,
+        parent_alerted: bool = False,
+        child_details: str = "",
+        on_failure: Optional[Callable[[], None]] = None,
+    ) -> bool:
+        """Tell the outside adult that a report was held back from the parent.
+
+        Returns False when email is off, so the caller knows nobody was told.
+        ``on_failure`` is called later, when the email could not be sent.
+        """
+        if not self.config.ENABLE_EMAIL_ALERTS:
+            return False
+        subject, body = EmailTemplate.safety_contact(
+            child_name,
+            datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
+            suicide_risk=suicide_risk,
+            parent_alerted=parent_alerted,
+            child_details=child_details,
+        )
+        self.email_queue.put(
+            {
+                "to_email": contact_email,
+                "subject": subject,
+                "body": body,
+                "is_html": True,
+                "priority": "high",
+                # Written for one reason only, and at home the parent reads the log.
+                "unlogged": True,
+                "on_failure": on_failure,
+            }
+        )
+        return True
 
     def send_daily_digest(
         self, parent_email: str, parent_name: str, summary_data: Dict
@@ -498,6 +628,16 @@ class EmailAlertSystem:
 
     def _send_email_with_retry(self, email_data: Dict) -> bool:
         """Send email with retry logic"""
+        sent = False
+        try:
+            sent = self._try_to_send(email_data)
+        finally:
+            on_failure = email_data.get("on_failure")
+            if not sent and on_failure is not None:
+                on_failure()
+        return sent
+
+    def _try_to_send(self, email_data: Dict) -> bool:
         for attempt in range(self.config.MAX_RETRIES):
             try:
                 success = self._send_email(
@@ -508,19 +648,24 @@ class EmailAlertSystem:
                 )
 
                 if success:
-                    logger.info(
-                        f"Email sent successfully to {_mask_email(email_data['to_email'])}"
-                    )
+                    if not email_data.get("unlogged"):
+                        logger.info(
+                            f"Email sent successfully to {_mask_email(email_data['to_email'])}"
+                        )
                     return True
 
             except (smtplib.SMTPException, ConnectionError, OSError) as e:
-                logger.error(f"Email send attempt {attempt + 1} failed: {e}")
+                logger.error(
+                    f"Email send attempt {attempt + 1} failed: {_without_addresses(e)}"
+                )
 
                 if attempt < self.config.MAX_RETRIES - 1:
                     time.sleep(self.config.RETRY_DELAY)
 
+        # Without the address for every email. If only some lines had it, the others
+        # would give away the emails that are not to be seen in the log.
         logger.error(
-            f"Failed to send email to {_mask_email(email_data['to_email'])} after {self.config.MAX_RETRIES} attempts"
+            f"Failed to send an email after {self.config.MAX_RETRIES} attempts"
         )
         return False
 
@@ -558,7 +703,10 @@ class EmailAlertSystem:
             if self.config.SMTP_USE_SSL:
                 context = ssl.create_default_context()
                 with smtplib.SMTP_SSL(
-                    self.config.SMTP_HOST, self.config.SMTP_PORT, context=context
+                    self.config.SMTP_HOST,
+                    self.config.SMTP_PORT,
+                    context=context,
+                    timeout=self.config.SMTP_TIMEOUT,
                 ) as server:
                     if self.config.SMTP_USERNAME and self.config.SMTP_PASSWORD:
                         server.login(
@@ -569,7 +717,9 @@ class EmailAlertSystem:
                     )
             else:
                 with smtplib.SMTP(
-                    self.config.SMTP_HOST, self.config.SMTP_PORT
+                    self.config.SMTP_HOST,
+                    self.config.SMTP_PORT,
+                    timeout=self.config.SMTP_TIMEOUT,
                 ) as server:
                     if self.config.SMTP_USE_TLS:
                         server.starttls()
@@ -584,7 +734,7 @@ class EmailAlertSystem:
             return True
 
         except (smtplib.SMTPException, ConnectionError, OSError) as e:
-            logger.error(f"SMTP error: {e}")
+            logger.error(f"SMTP error: {_without_addresses(e)}")
             raise
 
     def test_connection(self) -> bool:
@@ -593,7 +743,10 @@ class EmailAlertSystem:
             if self.config.SMTP_USE_SSL:
                 context = ssl.create_default_context()
                 with smtplib.SMTP_SSL(
-                    self.config.SMTP_HOST, self.config.SMTP_PORT, context=context
+                    self.config.SMTP_HOST,
+                    self.config.SMTP_PORT,
+                    context=context,
+                    timeout=self.config.SMTP_TIMEOUT,
                 ) as server:
                     if self.config.SMTP_USERNAME and self.config.SMTP_PASSWORD:
                         server.login(
@@ -601,7 +754,9 @@ class EmailAlertSystem:
                         )
             else:
                 with smtplib.SMTP(
-                    self.config.SMTP_HOST, self.config.SMTP_PORT
+                    self.config.SMTP_HOST,
+                    self.config.SMTP_PORT,
+                    timeout=self.config.SMTP_TIMEOUT,
                 ) as server:
                     if self.config.SMTP_USE_TLS:
                         server.starttls()

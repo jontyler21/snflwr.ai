@@ -337,7 +337,9 @@ class TestCounterIncrements:
         mock_db.execute_write.return_value = None
         with patch("utils.cache.cache"):
             assert mgr.increment_session_count("prof1") is True
-        assert "total_sessions = total_sessions + 1" in mock_db.execute_write.call_args[0][0]
+        sql, params = mock_db.execute_write.call_args[0]
+        assert "total_sessions = total_sessions + ?" in sql
+        assert params == (1, "prof1")
 
     def test_increment_questions(self, mgr, mock_db):
         mock_db.execute_write.return_value = None
@@ -418,8 +420,8 @@ class TestGetActiveProfiles:
 
     def test_get_active_profiles_db_error(self, mgr, mock_db):
         mock_db.execute_query.side_effect = sqlite3.Error("fail")
-        profiles = mgr.get_active_profiles("p1")
-        assert profiles == []
+        with pytest.raises(sqlite3.Error):
+            mgr.get_active_profiles("p1")
 
 
 # --------------------------------------------------------------------------
@@ -596,10 +598,10 @@ class TestUpdateProfileErrors:
 
 class TestGetProfilesByParentErrors:
 
-    def test_db_error_returns_empty_list(self, mgr, mock_db):
+    def test_db_error_is_raised(self, mgr, mock_db):
         mock_db.execute_query.side_effect = sqlite3.Error("fail")
-        result = mgr.get_profiles_by_parent("p1")
-        assert result == []
+        with pytest.raises(sqlite3.Error):
+            mgr.get_profiles_by_parent("p1")
 
     def test_session_stats_db_error_graceful(self, mgr, mock_db):
         """DB error fetching session stats should not fail the whole query."""

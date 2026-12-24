@@ -132,7 +132,8 @@ class EmailTemplate:
             <p><strong>[WARN] Recommended Action:</strong></p>
             <ul>
                 <li>Review your child's recent activity in the parent dashboard</li>
-                <li>Have a conversation with your child about safe AI use</li>
+                <li>Ask your child how they are doing, and stay calm. They are not in trouble</li>
+                <li>If your child may be thinking about suicide, stay with them and call or text 988</li>
                 <li>Review and adjust safety settings if needed</li>
             </ul>
 

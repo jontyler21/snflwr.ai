@@ -165,6 +165,29 @@ class TestTransactions:
             db.begin_transaction()
         db.rollback_transaction()
 
+    def test_all_or_nothing_keeps_nothing_after_an_error(self, db):
+        add = (
+            "INSERT INTO accounts (parent_id, username, password_hash, device_id, created_at) "
+            "VALUES (?, ?, 'hash', 'dev', '2026-01-01T00:00:00+00:00')"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            with db.all_or_nothing():
+                db.execute_write(add, ("p6", "first"))
+                db.execute_write(add, ("p6", "same key"))
+        assert not db.execute_query("SELECT 1 FROM accounts WHERE parent_id = 'p6'")
+
+        with db.all_or_nothing():
+            db.execute_write(add, ("p6", "first"))
+        assert db.execute_query("SELECT 1 FROM accounts WHERE parent_id = 'p6'")
+
+    def test_writes_are_kept_again_after_a_lost_connection(self, db):
+        """The thread must not go on as if it were still in the transaction."""
+        with pytest.raises(sqlite3.ProgrammingError):
+            with db.all_or_nothing():
+                db.adapter.connect().close()
+                db.execute_write("DELETE FROM accounts")
+        assert not db._local.in_transaction
+
     def test_commit_without_begin_raises(self, db):
         with pytest.raises(RuntimeError, match="No transaction"):
             db.commit_transaction()

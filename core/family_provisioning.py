@@ -9,11 +9,12 @@ children under the parent's accounts.parent_id.
 
 from __future__ import annotations
 
-import re
 import secrets
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Callable, List, Optional
 
+from core import child_login
 from core.age_verification import calculate_age_from_birthdate
 from core.authentication import auth_manager
 from core.profile_manager import ProfileManager
@@ -58,20 +59,17 @@ class FamilyResult:
     children: List[ProvisionedChild] = field(default_factory=list)
 
 
-def _slug(text: str) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
-    return s or "family"
-
-
 def _gen_password() -> str:
     # Strong enough for auth_manager password-strength check; never logged.
     return secrets.token_urlsafe(12) + "aA1!"
 
 
-def _default_owui_create(*args, **kwargs):
+def _default_owui_create(open_webui_url, owui_token, name, email, password):
     from api.routes.admin import _common
 
-    return _common._owui_create_user(*args, **kwargs)
+    return _common._owui_create_user(
+        open_webui_url, owui_token, name, email, password, adopt_existing=False
+    )
 
 
 def _default_owui_delete(*args, **kwargs):
@@ -172,27 +170,16 @@ def provision_family(
             )
 
         # 2 + 3. Each child: OWUI chat login then linked profile.
-        slug = _slug(parent.name)
         result = FamilyResult(
             parent_id=parent_id,
             parent_username=parent_username,
             parent_temp_password=temp_password,
         )
-        used_usernames: set = set()
         for child in children:
-            # Include a parent_id prefix so two families with the same parent
-            # slug and same child first name don't collide globally (I1 fix).
-            base = f"{slug}-{_slug(child.name)}-{parent_id[:8]}"
-            uname = base
-            i = 1
-            while uname in used_usernames:
-                i += 1
-                uname = f"{base}-{i}"
-            used_usernames.add(uname)
-            cemail = f"{uname}@snflwr.local"
-            cpw = _gen_password()
-
-            uid, cerr = owui_create(open_webui_url, owui_token, child.name, cemail, cpw)
+            uid, cemail, cpw, cerr = child_login.create_login(
+                partial(owui_create, open_webui_url, owui_token, child.name),
+                child.name,
+            )
             if not uid:
                 raise FamilyProvisioningError(
                     f"OWUI login for {sanitize_log_value(child.name)!r}: {cerr}"
@@ -214,7 +201,7 @@ def provision_family(
             result.children.append(
                 ProvisionedChild(
                     name=child.name,
-                    owui_username=uname,
+                    owui_username=cemail,
                     owui_email=cemail,
                     owui_password=cpw,
                     owui_user_id=uid,

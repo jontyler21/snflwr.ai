@@ -40,7 +40,7 @@ class _ProfileActivityMixin:
                 "INSERT INTO profile_subjects (profile_id, subject, added_at) VALUES (?, ?, ?)",
                 (profile_id, subject, added_at),
             )
-            self._invalidate_profile_cache(profile_id)
+            self.invalidate_profile_cache(profile_id)
             return True
         except DB_ERRORS as e:
             logger.error(f"Failed to add subject preference: {e}")
@@ -62,26 +62,27 @@ class _ProfileActivityMixin:
                 "DELETE FROM profile_subjects WHERE profile_id = ? AND subject = ?",
                 (profile_id, subject),
             )
-            self._invalidate_profile_cache(profile_id)
+            self.invalidate_profile_cache(profile_id)
             return True
         except DB_ERRORS as e:
             logger.error(f"Failed to remove subject preference: {e}")
             return False
 
-    def increment_session_count(self, profile_id: str) -> bool:
+    def increment_session_count(self, profile_id: str, count: int = 1) -> bool:
         """
         Increment the total session count for a profile
 
         Args:
             profile_id: Profile ID
+            count: Number of sessions to add (default 1)
 
         Returns:
             True if successful
         """
         try:
             self.db.execute_write(
-                "UPDATE child_profiles SET total_sessions = total_sessions + 1 WHERE profile_id = ?",
-                (profile_id,),
+                "UPDATE child_profiles SET total_sessions = total_sessions + ? WHERE profile_id = ?",
+                (count, profile_id),
             )
             # Invalidate cache for this profile
             from utils.cache import cache

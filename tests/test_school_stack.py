@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 from ipaddress import ip_address, ip_network
+from itertools import combinations
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +25,7 @@ import pytest
 import yaml
 from dotenv import dotenv_values
 
+from api.routes.ollama_proxy.chat_title import TITLE_REQUEST
 from core.serving_plan import CERTIFIED_BACKBONES, GPU_RESERVE_GB, baked_num_ctx_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -266,9 +268,9 @@ def test_open_webui_starts_only_when_connected(tmp_path, connect_exit, starts):
     assert ("started" in result.stdout) is starts
 
 
-def test_both_networks_share_the_range_the_build_script_checks():
+def test_the_networks_share_the_range_the_build_script_checks():
     """Docker creates them together. A network without a fixed range can take the
-    range of the other one, and then the stack does not start."""
+    range of another one, and then the stack does not start."""
     networks = yaml.safe_load(COMPOSE_FILE.read_text())["networks"]
     prefix = "${SNFLWR_NETWORK_PREFIX:-172.20}"
     subnets = []
@@ -276,21 +278,23 @@ def test_both_networks_share_the_range_the_build_script_checks():
         (config,) = network["ipam"]["config"]
         assert config["subnet"].startswith(prefix)
         subnets.append(ip_network(config["subnet"].replace(prefix, "172.20")))
-    first, second = subnets
-    assert not first.overlaps(second)
+    for one, other in combinations(subnets, 2):
+        assert not one.overlaps(other)
     assert all(net.subnet_of(ip_network("172.20.0.0/16")) for net in subnets)
 
     # nginx's own address moves with them, and the API trusts that one.
     address = SERVICES["nginx"]["networks"]["snflwr-net"]["ipv4_address"]
     assert address.startswith(prefix)
-    assert ip_address(address.replace(prefix, "172.20")) in first
+    assert ip_address(address.replace(prefix, "172.20")) in subnets[0]
     assert environment("snflwr-api")["FORWARDED_ALLOW_IPS"] == address
 
 
 def test_open_webui_sends_no_hidden_tutor_turns():
     open_webui = environment("open-webui")
-    for task in ("TITLE", "TAGS", "FOLLOW_UP", "AUTOCOMPLETE"):
+    for task in ("TAGS", "FOLLOW_UP", "AUTOCOMPLETE"):
         assert open_webui[f"ENABLE_{task}_GENERATION"] == "false"
+    # Titles are on, but the proxy answers this prompt itself (chat_title.py).
+    assert open_webui["TITLE_GENERATION_PROMPT_TEMPLATE"].startswith(TITLE_REQUEST)
 
 
 def test_ollama_keeps_the_tutor_and_both_safety_models_loaded():
@@ -306,7 +310,23 @@ def test_ollama_keeps_the_tutor_and_both_safety_models_loaded():
 
 def test_example_file_holds_every_required_setting():
     example = dotenv_values(ROOT / ".env.production.example", interpolate=False)
-    assert {name for name in required_settings() if not example.get(name)} == set()
+    empty = {name for name in required_settings() if not example.get(name)}
+    # Left empty on purpose: a made-up address would let a school start without an
+    # adult who hears about reports from home.
+    assert empty == {"SAFETY_CONTACT_EMAIL"}
+
+
+@pytest.mark.parametrize("service", ["snflwr-api", "celery-worker"])
+def test_the_stack_does_not_start_before_the_school_names_an_adult(service):
+    setting = environment(service)["SAFETY_CONTACT_EMAIL"]
+    assert setting.startswith("${SAFETY_CONTACT_EMAIL:?") and "counselor" in setting
+    # Without email that adult could not be told.
+    assert environment(service)["SMTP_ENABLED"].startswith("${SMTP_ENABLED:?")
+
+
+def test_nobody_can_sign_up_at_a_school_by_themselves():
+    setting = environment("snflwr-api")["PARENT_REGISTRATION_ENABLED"]
+    assert setting == "${PARENT_REGISTRATION_ENABLED:-false}"
 
 
 # ---------------------------------------------------------------------------
@@ -325,7 +345,10 @@ def wizard_output(tmp_path_factory):
     answers = [
         "2", "y", "school.example.org", "admin@example.org", "1", "y",
         "y", "3", "smtp.example.org", "587", "mailer", SMTP_PASSWORD,
-        "alerts@example.org", "y",
+        # Refused: empty, the administrator's own, and one with a typing mistake.
+        "alerts@example.org", "", "Admin@example.org",
+        "counsellor@example.org", "counselor@example.org",
+        "counselor@example.org", "Counselor@example.org", "y",
     ]  # fmt: skip
     result = subprocess.run(
         [sys.executable, "scripts/setup_production.py"],
@@ -342,6 +365,7 @@ def wizard_output(tmp_path_factory):
 
 def test_wizard_writes_every_setting_the_stack_requires(wizard_output):
     values = dotenv_values(wizard_output, interpolate=False)
+    assert values["SAFETY_CONTACT_EMAIL"] == "counselor@example.org"
     assert required_settings(), "no required settings found: the pattern is stale"
     assert {name for name in required_settings() if not values.get(name)} == set()
     assert values["POSTGRES_SSLMODE"] == "require"

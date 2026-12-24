@@ -21,6 +21,8 @@
 #   9. SIGN-IN: the API believes nginx about visitors' addresses, and one address
 #      can sign in to more accounts than the per-account limit of 5 a minute.
 #  10. SETTINGS: a password with shell characters reaches the API unchanged.
+#  11. PRIVATE CHATS: Open WebUI refuses its administrator a child's chats, and a
+#      new password signs the child out.
 #
 # The real tutor is a 19 GB download that needs a 22 GB GPU, so this builds the
 # image on a tiny model. build.sh gives that an uncertified name and the app
@@ -54,9 +56,10 @@ trap on_exit EXIT
 step "Setup wizard"
 # One line per question: school, ready, domain, admin email, PostgreSQL, included
 # PostgreSQL, email alerts, custom SMTP server, its host, port, user name,
-# password and sender, included Redis.
+# password and sender, the adult told about reports from home (twice), included Redis.
 printf '%s\n' 2 y school.example.org admin@example.org 1 y \
-    y 3 smtp.example.org 587 mailer "$SMTP_TEST_PASSWORD" alerts@example.org y \
+    y 3 smtp.example.org 587 mailer "$SMTP_TEST_PASSWORD" alerts@example.org \
+    counselor@example.org counselor@example.org y \
     | python3 scripts/setup_production.py >/dev/null
 [ "$(stat -c %a .env.production)" = 600 ] || fail ".env.production is readable by others"
 
@@ -212,6 +215,13 @@ step "Configuration checker"
 docker exec -u snflwr snflwr-api python scripts/validate_env.py --env production \
     || fail "the configuration checker reports a problem"
 
+step "An address with an account here can't be the safety contact"
+check=(python scripts/check_safety_contact.py)
+docker exec -u snflwr snflwr-api "${check[@]}" || fail "the safety contact was refused, or not checked"
+rc=0
+docker exec -i -u snflwr snflwr-api "${check[@]}" - <<<"Admin+x@example.org" || rc=$?
+[ "$rc" = 4 ] || fail "the administrator's own address gave $rc, not 4"
+
 step "A school behind one address can sign in"
 nginx_address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' snflwr-nginx)
 [ "$(docker exec snflwr-api printenv FORWARDED_ALLOW_IPS)" = "$nginx_address" ] \
@@ -226,5 +236,9 @@ done
 step "Settings arrive unchanged"
 [ "$(docker exec snflwr-api printenv SMTP_PASSWORD)" = "$SMTP_TEST_PASSWORD" ] \
     || fail "the SMTP password was altered on its way to the API"
+
+step "The chat page keeps a child's chats from its administrator"
+docker exec -i -e OWUI_ADMIN_TOKEN="$chat_token" snflwr-frontend python - < scripts/ci/owui_privacy_check.py \
+    || fail "a child's chat is not private, or old sign-ins stay valid"
 
 echo; echo "PASS: the school stack starts from its documented steps and every service is healthy."

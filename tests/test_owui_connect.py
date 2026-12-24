@@ -20,9 +20,11 @@ import sqlite3
 import sys
 import tempfile
 import types
+import uuid
 from io import StringIO
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
+from urllib.parse import quote
 
 import pytest
 
@@ -163,7 +165,7 @@ class TestSqlitePath:
             },
         }
         # "Already correct" requires the disclosure banner AND background task
-        # generation off (title/tags/follow-ups; owner decision 2026-09-24).
+        # generation as it should be (owner decision 2026-09-24).
         owui_connect._apply_ui_settings(existing)
         db_path = _make_sqlite_db(tmp_path, initial_data=existing)
         monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
@@ -311,7 +313,7 @@ class TestPostgresPath:
             },
         }
         # "Already correct" requires the disclosure banner AND background task
-        # generation off (title/tags/follow-ups; owner decision 2026-09-24).
+        # generation as it should be (owner decision 2026-09-24).
         owui_connect._apply_ui_settings(existing)
         initial_row = (7, json.dumps(existing))
 
@@ -532,10 +534,71 @@ class TestKeyValueSchema:
         assert _kv(db_path) == before
 
 
+@pytest.mark.skipif(
+    not os.getenv("POSTGRES_HOST"),
+    reason="POSTGRES_HOST not set — postgres-tier test",
+)
+class TestKeyValueSchemaOnPostgres:
+    """A school's chat page. psycopg2 decodes a json column, sqlite3 does not."""
+
+    @pytest.fixture
+    def config_table(self, monkeypatch):
+        """OWUI's config table in a schema of its own, with main() pointed at it."""
+        psycopg2 = pytest.importorskip("psycopg2")
+        schema = f"owui_{uuid.uuid4().hex}"
+        user = quote(os.getenv("POSTGRES_USER", "snflwr"), safe="")
+        password = quote(os.getenv("POSTGRES_PASSWORD", ""), safe="")
+        host = os.environ["POSTGRES_HOST"]
+        port = os.getenv("POSTGRES_PORT", "5432")
+        name = os.getenv("POSTGRES_DATABASE", os.getenv("POSTGRES_DB", "snflwr_test"))
+        url = f"postgresql://{user}:{password}@{host}:{port}/{name}"
+        con = psycopg2.connect(url)
+        con.autocommit = True
+        cur = con.cursor()
+        # A run that failed can still hold the table: report that, don't wait for it.
+        cur.execute("SET lock_timeout = '5s'")
+        cur.execute(f"CREATE SCHEMA {schema}")
+        cur.execute(
+            f'CREATE TABLE {schema}.config ("key" text PRIMARY KEY, '
+            "value json NOT NULL, updated_at bigint)"
+        )
+        monkeypatch.setenv("DATABASE_URL", f"{url}?options=-csearch_path%3D{schema}")
+        monkeypatch.setenv("INTERNAL_API_KEY", "k")
+        monkeypatch.delenv("SNFLWR_PROXY_URL", raising=False)
+        try:
+            yield cur, f"{schema}.config"
+        finally:
+            cur.execute(f"DROP SCHEMA {schema} CASCADE")
+            con.close()
+
+    def test_the_chat_page_starts_a_second_time(
+        self, owui_connect, config_table, monkeypatch
+    ):
+        cur, table = config_table
+
+        def saved():
+            cur.execute(f'SELECT "key", value FROM {table}')
+            return dict(cur.fetchall())
+
+        assert owui_connect.main() == 0
+        first = saved()
+        assert set(first) == set(owui_connect._KV_KEYS)
+        assert isinstance(first["task.title.prompt_template"], str)
+
+        assert owui_connect.main() == 2
+        assert saved() == first
+
+        # A rotated key reaches a page that has run before.
+        monkeypatch.setenv("INTERNAL_API_KEY", "new-key")
+        assert owui_connect.main() == 0
+        assert saved()["ollama.api_configs"]["0"]["key"] == "new-key"
+
+
 class TestBackgroundTasksOff:
     """OWUI title/tags/follow-up generation ran as full tutor turns under the
     child's identity and took the single inference slot after every reply, so a
-    quick reply got "busy" (2026-09-24). Owner decision: all three off."""
+    quick reply got "busy" (2026-09-24). Owner decision: all three off. Titles are on
+    again since 2026-12-24 with a prompt that the proxy answers without a model."""
 
     @pytest.fixture(autouse=True)
     def _env(self, monkeypatch):
@@ -543,7 +606,7 @@ class TestBackgroundTasksOff:
         monkeypatch.delenv("SNFLWR_PROXY_URL", raising=False)
         monkeypatch.setenv("INTERNAL_API_KEY", "k")
 
-    def test_kv_schema_turns_the_three_tasks_off(
+    def test_kv_schema_keeps_the_tutor_out_of_background_tasks(
         self, owui_connect, tmp_path, monkeypatch
     ):
         db_path = _make_kv_db(
@@ -558,7 +621,8 @@ class TestBackgroundTasksOff:
         monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
         assert owui_connect.main() == 0
         kv = _kv(db_path)
-        assert kv["task.title.enable"] is False
+        assert kv["task.title.enable"] is True
+        assert kv["task.title.prompt_template"].startswith("[snflwr.ai]")
         assert kv["task.tags.enable"] is False
         assert kv["task.follow_up.enable"] is False
         assert kv["task.autocomplete.enable"] is False  # unmanaged, untouched
@@ -570,12 +634,46 @@ class TestBackgroundTasksOff:
         monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
         assert owui_connect.main() == 0  # seeds everything
         con = sqlite3.connect(str(db_path))
-        con.execute("UPDATE config SET value = 'true' WHERE key = 'task.title.enable'")
+        con.execute("UPDATE config SET value = 'true' WHERE key = 'task.tags.enable'")
         con.commit()
         con.close()
         assert owui_connect.main() == 0  # re-applies, does not report "already ok"
-        assert _kv(db_path)["task.title.enable"] is False
+        assert _kv(db_path)["task.tags.enable"] is False
         assert owui_connect.main() == 2  # now genuinely already ok
+
+
+class TestRatingsOff:
+    """A rated answer is stored with its whole chat, where the owner can read it. A
+    child's report about someone at home must not end up there."""
+
+    @pytest.fixture(autouse=True)
+    def _env(self, monkeypatch):
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+        monkeypatch.delenv("SNFLWR_PROXY_URL", raising=False)
+        monkeypatch.setenv("INTERNAL_API_KEY", "k")
+
+    @pytest.mark.parametrize("before", [{}, {"ui.enable_message_rating": True}])
+    def test_ratings_are_turned_off(self, owui_connect, tmp_path, monkeypatch, before):
+        db_path = _make_kv_db(tmp_path, before)
+        monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
+        assert owui_connect.main() == 0
+        assert _kv(db_path)["ui.enable_message_rating"] is False
+        assert owui_connect.main() == 2
+
+    def test_turned_back_on_is_corrected_by_the_next_run(
+        self, owui_connect, tmp_path, monkeypatch
+    ):
+        db_path = _make_kv_db(tmp_path)
+        monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
+        assert owui_connect.main() == 0
+        con = sqlite3.connect(str(db_path))
+        con.execute(
+            "UPDATE config SET value = 'true' WHERE key = 'ui.enable_message_rating'"
+        )
+        con.commit()
+        con.close()
+        assert owui_connect.main() == 0
+        assert _kv(db_path)["ui.enable_message_rating"] is False
 
 
 class TestProxyIsTheOnlyModelProvider:
@@ -700,3 +798,81 @@ class TestDisclosureWording:
         notice = source.split("const AI_NOTICE =")[1].split(";")[0]
         assert "not a human" in notice
         assert "artificially generated" in notice
+
+
+class TestPromptSuggestions:
+    """Open WebUI suggests exam vocabulary, options trading and what to do with
+    "my kids' art" on a new chat. A child should see things a child would ask."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+    STOCK = [
+        {
+            "title": ["Help me study", "vocabulary for a college entrance exam"],
+            "content": "Help me study vocabulary: write a sentence for me",
+        },
+        {
+            "title": ["Give me ideas", "for what to do with my kids' art"],
+            "content": "What are 5 creative things I could do with my kids' art?",
+        },
+    ]
+
+    @pytest.fixture(autouse=True)
+    def _key(self, monkeypatch):
+        monkeypatch.setenv("INTERNAL_API_KEY", "k")
+
+    def test_existing_install_gets_ours(self, owui_connect, tmp_path, monkeypatch):
+        db_path = _make_kv_db(tmp_path, {"ui.prompt_suggestions": self.STOCK})
+        monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
+
+        assert owui_connect.main() == 0
+        assert _kv(db_path)["ui.prompt_suggestions"] == owui_connect._PROMPT_SUGGESTIONS
+        assert owui_connect.main() == 2
+
+    def test_a_family_keeps_its_own(self, owui_connect, tmp_path, monkeypatch):
+        own = {"title": ["Practice", "piano notes"], "content": "Quiz me on notes"}
+        db_path = _make_kv_db(tmp_path, {"ui.prompt_suggestions": [own]})
+        monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
+
+        assert owui_connect.main() == 0
+        assert _kv(db_path)["ui.prompt_suggestions"] == [own]
+
+    @pytest.mark.parametrize(
+        "compose_file",
+        [
+            "frontend/open-webui/docker-compose.yaml",
+            "docker/compose/docker-compose.yml",
+            "docker/compose/docker-compose.home.yml",
+        ],
+    )
+    def test_new_installs_start_with_ours(self, owui_connect, compose_file):
+        import yaml
+
+        compose = yaml.safe_load((self.ROOT / compose_file).read_text())
+        service = next(
+            s
+            for s in compose["services"].values()
+            if any(
+                "ENABLE_ADMIN_CHAT_ACCESS" in str(e) for e in s.get("environment", [])
+            )
+        )
+        env = dict(line.split("=", 1) for line in service["environment"])
+        assert (
+            json.loads(env["DEFAULT_PROMPT_SUGGESTIONS"])
+            == owui_connect._PROMPT_SUGGESTIONS
+        )
+
+    def test_kubernetes_starts_with_ours(self, owui_connect):
+        import yaml
+
+        docs = yaml.safe_load_all(
+            (self.ROOT / "enterprise/k8s/open-webui-deployment.yaml").read_text()
+        )
+        deployment = next(d for d in docs if d["kind"] == "Deployment")
+        env = {
+            e["name"]: e.get("value")
+            for e in deployment["spec"]["template"]["spec"]["containers"][0]["env"]
+        }
+        assert (
+            json.loads(env["DEFAULT_PROMPT_SUGGESTIONS"])
+            == owui_connect._PROMPT_SUGGESTIONS
+        )

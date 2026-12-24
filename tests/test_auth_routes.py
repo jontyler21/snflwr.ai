@@ -24,10 +24,10 @@ from core.authentication import (
     AccountLockedError,
 )
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture
 def parent_session():
@@ -65,12 +65,15 @@ def other_parent_session():
 @pytest.fixture
 def mock_deps():
     """Patch all external dependencies used by auth routes."""
-    with patch("api.routes.auth.auth_manager") as auth_mgr, \
-         patch("api.routes.auth.rate_limiter") as rl, \
-         patch("api.routes.auth.set_csrf_cookie") as csrf, \
-         patch("api.routes.auth.audit_log") as audit, \
-         patch("api.routes.auth.email_service") as email_svc, \
-         patch("api.routes.auth.get_email_crypto") as email_crypto:
+    with patch("api.routes.auth.auth_manager") as auth_mgr, patch(
+        "api.routes.auth.rate_limiter"
+    ) as rl, patch("api.routes.auth.set_csrf_cookie") as csrf, patch(
+        "api.routes.auth.audit_log"
+    ) as audit, patch(
+        "api.routes.auth.email_service"
+    ) as email_svc, patch(
+        "api.routes.auth.get_email_crypto"
+    ) as email_crypto:
         rl.check_rate_limit.return_value = (True, {"remaining": 4})
         csrf.return_value = "csrf-token-123"
         yield {
@@ -97,6 +100,7 @@ def _make_response():
 # LOGIN
 # ============================================================================
 
+
 class TestLogin:
 
     def test_login_success(self, mock_deps):
@@ -108,7 +112,10 @@ class TestLogin:
             "session_token": "session-tok-abc",
             "expires_at": "2024-12-31T23:59:59",
         }
-        mock_deps["auth_manager"].authenticate_parent.return_value = (True, session_data)
+        mock_deps["auth_manager"].authenticate_parent.return_value = (
+            True,
+            session_data,
+        )
 
         request = LoginRequest(email="user@example.com", password="GoodP@ss1")
         response = _make_response()
@@ -174,8 +181,8 @@ class TestLogin:
         """AuthenticationError maps to 401 (line 118-119)."""
         from api.routes.auth import login, LoginRequest
 
-        mock_deps["auth_manager"].authenticate_parent.side_effect = (
-            AuthenticationError("Auth system error")
+        mock_deps["auth_manager"].authenticate_parent.side_effect = AuthenticationError(
+            "Auth system error"
         )
 
         request = LoginRequest(email="user@example.com", password="pass")
@@ -222,6 +229,7 @@ class TestLogin:
 # ============================================================================
 # RATE LIMITING
 # ============================================================================
+
 
 class TestRateLimiting:
 
@@ -282,6 +290,7 @@ class TestRateLimiting:
 # ============================================================================
 # REGISTER
 # ============================================================================
+
 
 class TestRegister:
 
@@ -412,6 +421,7 @@ class TestRegister:
 # LOGOUT
 # ============================================================================
 
+
 class TestRegistrationClosed:
     """The home stack closes registration; accounts come from the family's admin."""
 
@@ -484,6 +494,7 @@ class TestLogout:
 # ============================================================================
 # VALIDATE SESSION
 # ============================================================================
+
 
 class TestValidateSession:
 
@@ -564,8 +575,8 @@ class TestValidateSession:
         """AuthenticationError during validation maps to 401 (line 231-232)."""
         from api.routes.auth import validate_session
 
-        mock_deps["auth_manager"].validate_session.side_effect = (
-            AuthenticationError("Session corrupt")
+        mock_deps["auth_manager"].validate_session.side_effect = AuthenticationError(
+            "Session corrupt"
         )
 
         with pytest.raises(HTTPException) as exc:
@@ -619,6 +630,7 @@ class TestValidateSession:
 # ============================================================================
 # VERIFY EMAIL
 # ============================================================================
+
 
 class TestVerifyEmail:
 
@@ -679,8 +691,8 @@ class TestVerifyEmail:
         """AuthenticationError during email verification maps to 400 (line 264-265)."""
         from api.routes.auth import verify_email, VerifyEmailRequest
 
-        mock_deps["auth_manager"].verify_email_token.side_effect = (
-            AuthenticationError("Token tampered")
+        mock_deps["auth_manager"].verify_email_token.side_effect = AuthenticationError(
+            "Token tampered"
         )
 
         request = VerifyEmailRequest(token="tampered-token")
@@ -708,9 +720,7 @@ class TestVerifyEmail:
         """Unexpected error during email verification maps to 500 (line 269-271)."""
         from api.routes.auth import verify_email, VerifyEmailRequest
 
-        mock_deps["auth_manager"].verify_email_token.side_effect = RuntimeError(
-            "crash"
-        )
+        mock_deps["auth_manager"].verify_email_token.side_effect = RuntimeError("crash")
 
         request = VerifyEmailRequest(token="tok")
 
@@ -722,6 +732,7 @@ class TestVerifyEmail:
 # ============================================================================
 # FORGOT PASSWORD
 # ============================================================================
+
 
 class TestForgotPassword:
 
@@ -1005,6 +1016,7 @@ class TestForgotPassword:
 # RESET PASSWORD
 # ============================================================================
 
+
 class TestResetPassword:
 
     def test_reset_password_success(self, mock_deps):
@@ -1109,8 +1121,8 @@ class TestResetPassword:
         """DB error during reset maps to 503 (line 393-395)."""
         from api.routes.auth import reset_password, ResetPasswordRequest
 
-        mock_deps["auth_manager"].reset_password_with_token.side_effect = (
-            sqlite3.Error("db error")
+        mock_deps["auth_manager"].reset_password_with_token.side_effect = sqlite3.Error(
+            "db error"
         )
 
         request = ResetPasswordRequest(
@@ -1145,6 +1157,7 @@ class TestResetPassword:
 # ============================================================================
 # CHANGE EMAIL (notification / account email)
 # ============================================================================
+
 
 class TestChangeEmail:
 
@@ -1191,6 +1204,7 @@ class TestChangeEmail:
 # ============================================================================
 # CHANGE PASSWORD
 # ============================================================================
+
 
 class TestChangePassword:
 
@@ -1268,6 +1282,7 @@ class TestChangePassword:
 # GET ACCOUNT (accurate sign-in + notification email for the Settings view)
 # ============================================================================
 
+
 class TestGetAccount:
 
     def test_get_account_success(self, parent_session, mock_deps):
@@ -1303,6 +1318,28 @@ class TestGetAccount:
         with patch("api.routes.auth.email_service") as email:
             email.enabled = enabled
             assert get_account(session=parent_session)["email_ready"] is enabled
+
+    @pytest.mark.parametrize(
+        "problem, ready, has_account",
+        [(None, True, False), ("unset", False, False), ("has_account", False, True)],
+    )
+    def test_get_account_says_whether_an_outside_adult_would_be_told(
+        self, parent_session, mock_deps, monkeypatch, problem, ready, has_account
+    ):
+        """And never who it is: that person could be asked what they were told."""
+        from api.routes.auth import get_account
+        from config import system_config
+
+        monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", "nurse@school.org")
+        mock_deps["auth_manager"].get_user_info.return_value = {
+            "username": "p@test.com"
+        }
+        with patch("api.routes.auth.safety_contact") as contact:
+            contact.problem.return_value = problem
+            account = get_account(session=parent_session)
+        assert account["safety_contact_ready"] is ready
+        assert account["safety_contact_has_account"] is has_account
+        assert "nurse" not in str(account)
 
     def test_get_account_not_found(self, parent_session, mock_deps):
         """A missing account maps to 404."""

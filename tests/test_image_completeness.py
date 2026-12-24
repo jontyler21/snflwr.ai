@@ -224,3 +224,23 @@ def test_compose_referenced_app_scripts_are_shipped():
             if not _is_shipped(match.group(1), copied):
                 missing.append(f"{match.group(1)} (run by {compose.name})")
     assert not missing, f"compose runs these, but they are not in the image: {missing}"
+
+
+def test_every_script_that_is_run_inside_the_container_is_in_the_image():
+    """deploy.sh and the guides run some scripts with `docker exec`.
+
+    check_safety_contact.py was left out once. The check for a parent's own address then
+    failed quietly, and setup accepted that address.
+    """
+    callers = [ROOT / "deploy.sh", ROOT / "enterprise" / "README.md"]
+    for folder, pattern in (("scripts", "*.py"), ("scripts", "*.sh"), ("docs", "*.md")):
+        callers += (ROOT / folder).rglob(pattern)
+    run = re.compile(
+        r"docker[\s\"',]+exec\b[^\n|;]*?snflwr-api\s+python3?\s+(scripts/\w+\.py)"
+    )
+    # home_setup.py passes the container's name in, so the pattern can't see it.
+    wanted = {"scripts/check_safety_contact.py"}
+    for caller in callers:
+        wanted.update(run.findall(caller.read_text(encoding="utf-8")))
+    assert len(wanted) > 3, "the pattern stopped matching"
+    assert sorted(path for path in wanted if path not in _copied_paths()) == []

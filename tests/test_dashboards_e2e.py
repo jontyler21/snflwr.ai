@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import sqlite3
 import subprocess
@@ -91,10 +92,17 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):
+        if self.path.startswith("/api/v1/users/owui-"):
+            user_id = self.path.rsplit("/", 1)[1]
+            self._send_json(
+                200, {"id": user_id, "email": "sky@snflwr.local", "role": "user"}
+            )
+            return
         if self.path.startswith("/api/v1/users"):
             self._send_json(200, [])
             return
         if self.path == "/api/v1/auths/":
+            # Also a child's sign-in, which a new password has ended.
             if self.headers.get("Authorization") != "Bearer owui-stub-token":
                 self._send_json(401, {"detail": "Not authenticated"})
                 return
@@ -117,6 +125,9 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
             )
             return
         if self.path == "/api/v1/auths/signin":
+            if body.get("email") == "sky@snflwr.local":
+                self._send_json(200, {"id": "owui-sky", "token": "owui-child-token"})
+                return
             self._send_json(
                 200,
                 {
@@ -322,6 +333,11 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         resp = page.goto(f"{base_url}/dashboard", wait_until="networkidle")
         assert resp is not None and resp.status == 200
         page.wait_for_selector("#setup-form", timeout=10000)
+        # The labels are dark and so is the page, so the form needs its light card.
+        shade = page.eval_on_selector(
+            ".login-card", "node => getComputedStyle(node).backgroundColor"
+        )
+        assert shade == "rgb(255, 255, 255)"
 
         page.fill("#setup-email", "owner@snflwr.test")
         page.fill("#setup-password", "StrongPass123!")
@@ -360,7 +376,13 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         page.select_option("#new-grade", "9th")
         page.click('.modal button[type="submit"]')
 
-        # Safety setup modal appears after creation — dismiss it cleanly
+        # Nobody has signed in to the admin page yet, so no chat login can be made.
+        # The parent is told what to do and carries on.
+        page.wait_for_selector("text=Alex Rivera cannot sign in to the chat yet")
+        assert "/admin" in page.inner_text(".modal .msg-error")
+        page.click('.modal button:has-text("Continue")')
+
+        # Safety setup modal appears after that — dismiss it cleanly
         page.wait_for_selector(".sfx-modal", timeout=10000)
         page.keyboard.press("Escape")
         page.wait_for_selector(".sfx-modal", state="detached", timeout=5000)
@@ -374,6 +396,7 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         assert page.is_visible(".coppa-notice")
         page.select_option("#new-grade", "4th")
         page.click('.modal button[type="submit"]')
+        page.click('.modal button:has-text("Continue")')
         page.wait_for_selector(".sfx-modal", timeout=10000)
         # Email is off here, as on a fresh home install: the parent is told what to
         # set up, and is not offered a button that can only fail.
@@ -535,7 +558,7 @@ class _HeldAnswer:
     def __init__(self, page, url: str):
         self._page = page
         self._routes: list = []
-        page.route(url, self._routes.append)
+        page.route(url, lambda route: self._routes.append(route))
 
     def wait_until_asked(self) -> None:
         deadline = time.monotonic() + 10
@@ -621,6 +644,48 @@ def test_activity_of_one_child_is_never_shown_under_another(parent_page):
 
     assert page.input_value("#activity-profile") == "child-b"
     assert "111" not in page.inner_text("#activity-content")
+
+
+def test_an_open_chat_closes_with_its_page(parent_page):
+    """Going back must not leave a child's chat on top of another page."""
+    page = parent_page
+    _answer(page, "**/api/analytics/usage/**", {"total_sessions": 1})
+    _answer(
+        page,
+        "**/api/analytics/activity/**",
+        {"sessions": [{"session_id": "s1", "started_at": "2026-12-01T15:00:00Z"}]},
+    )
+    _answer(
+        page,
+        "**/api/analytics/messages/**",
+        {"messages": [{"role": "user", "content": "How do plants eat?"}]},
+    )
+    page.evaluate("location.hash = '#/activity'")
+    page.click('#activity-content button:text-is("View")')
+    page.wait_for_selector(".transcript-msg", timeout=10000)
+
+    page.go_back()
+
+    page.wait_for_selector("#settings-logout-btn", timeout=10000)
+    assert page.locator(".transcript-modal").count() == 0
+
+
+def test_two_sessions_on_one_day_are_one_bar(parent_page):
+    page = parent_page
+    _answer(page, "**/api/analytics/usage/**", {"total_sessions": 2})
+    # Local times: the browser's day decides, whatever zone the test runs in.
+    started = page.evaluate(
+        "[9, 21].map((hour) => new Date(2026, 11, 23, hour).toISOString())"
+    )
+    sessions = [
+        {"session_id": at, "started_at": at, "duration_minutes": 15} for at in started
+    ]
+    _answer(page, "**/api/analytics/activity/**", {"sessions": sessions})
+
+    page.evaluate("location.hash = '#/activity'")
+
+    chart = page.wait_for_selector("#activity-content svg[role=img]", timeout=10000)
+    assert chart.get_attribute("aria-label") == "Minutes per day: 12/23 30"
 
 
 def test_study_notes_of_one_child_are_never_shown_under_another(parent_page):
@@ -729,3 +794,173 @@ def test_skip_link_keeps_the_current_page(parent_page, admin_page):
     assert _use_skip_link(admin_page) == "main"
     assert admin_page.is_visible('button:has-text("Provision Family")')
     assert admin_page.evaluate("location.hash") == "#/users"
+
+
+def test_parent_gets_a_chat_login_for_a_child(live_stack, parent_context):
+    """Add a child, read the login, make a new password, without the admin page."""
+    base_url = live_stack["url"]
+    # The owner signed in to the admin page at some point, as deploy.sh does.
+    conn = sqlite3.connect(str(live_stack["db_path"]))
+    conn.execute("UPDATE accounts SET owui_token = 'owui-stub-token'")
+    conn.commit()
+    conn.close()
+
+    page = parent_context
+    page.set_viewport_size({"width": 390, "height": 844})
+    page_errors: list[str] = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+    try:
+        page.goto(f"{base_url}/dashboard#/children")
+        page.click("#add-child-btn")
+        page.fill("#new-name", "Sky Rivera")
+        page.fill("#new-age", "14")
+        page.select_option("#new-grade", "9th")
+        page.click('.modal button[type="submit"]')
+
+        page.wait_for_selector(".chat-credentials", timeout=10000)
+        login = page.inner_text(".chat-credentials")
+        assert "sky@snflwr.local" in login
+        first_password = page.locator(".login-row dd").nth(2).inner_text()
+        assert re.fullmatch("[a-z]{9,18}", first_password)
+
+        # A stray tap beside the card must not lose the password.
+        page.mouse.click(5, 5)
+        assert page.is_visible(".chat-credentials")
+        page.click('.modal button:has-text("Continue")')
+        page.wait_for_selector(".sfx-modal", timeout=10000)
+        assert "Not every report reaches you" in page.inner_text(".sfx-held-back")
+        page.keyboard.press("Escape")
+
+        card = page.locator(".profile-card", has_text="Sky Rivera")
+        card.wait_for(timeout=10000)
+        assert "No chat login" not in card.inner_text()
+        card.locator('button:has-text("New Chat Password")').click()
+        page.click('button:has-text("Make New Password")')
+        page.wait_for_selector(".chat-credentials", timeout=10000)
+        assert page.locator(".login-row dd").nth(2).inner_text() != first_password
+        assert "signed out on every device" in page.inner_text(".modal-body")
+        page.click('.modal button:has-text("Done")')
+        page.wait_for_selector(".chat-credentials", state="detached", timeout=5000)
+
+        # The check for signs of harm did not run on some messages. The parent is
+        # sent to the chats, and the safety banner does not blame the child.
+        conn = sqlite3.connect(str(live_stack["db_path"]))
+        sky = conn.execute(
+            "SELECT profile_id FROM child_profiles ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO safety_incidents (profile_id, incident_type, severity, "
+            "content_snippet, timestamp, resolved) VALUES "
+            "(?, 'disclosure_check_unavailable', 'minor', '', ?, 0)",
+            (sky, datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+        conn.close()
+        page.goto(f"{base_url}/dashboard#/overview")
+        notice = page.locator(".alert-card", has_text="not fully checked")
+        notice.wait_for(timeout=10000)
+        assert "Sky Rivera" in notice.inner_text()
+        assert notice.locator("a").get_attribute("href").endswith(sky)
+        notice.locator('button:has-text("I Have Read Them")').click()
+        notice.wait_for(state="detached", timeout=10000)
+
+        assert page_errors == [], f"Unexpected JS errors: {page_errors}"
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 840})
+
+
+@pytest.fixture
+def phone(live_stack, browser_instance, parent_page):
+    """The signed-in parent on a phone, with one child's chats and one report."""
+    stored = json.dumps(parent_page.evaluate("({...sessionStorage})"))
+    ctx = browser_instance.new_context(
+        viewport={"width": 390, "height": 844},
+        is_mobile=True,
+        has_touch=True,
+        storage_state=parent_page.context.storage_state(),
+    )
+    page = ctx.new_page()
+    page.add_init_script(f"Object.assign(sessionStorage, {stored})")
+    page.set_default_timeout(10000)
+    _answer(page, "**/api/profiles/parent/**", {"profiles": _CHILDREN})
+    alert = {"severity": "major", "alert_type": "bullying", "message": "x"}
+    _answer(page, "**/api/safety/alerts/**", {"alerts": [{"alert_id": 1, **alert}]})
+    incident = {"incident_id": 1, "severity": "major", "incident_type": "bullying"}
+    _answer(page, "**/api/safety/incidents/**", {"incidents": [incident]})
+    _answer(page, "**/api/analytics/usage/**", {"total_sessions": 14})
+    sessions = [
+        {"session_id": f"s{day}", "started_at": f"2026-12-{day:02}T15:00:00Z"}
+        for day in range(1, 15)
+    ]
+    _answer(page, "**/api/analytics/activity/**", {"sessions": sessions})
+    _answer(page, "**/api/analytics/messages/**", {"messages": []})
+    page.goto(f"{live_stack['url']}/dashboard")
+    yield page
+    ctx.close()
+
+
+# What a thumb can't use on the open page: controls that are off the screen, that are
+# smaller than 44 pixels, or that make an iPhone zoom in when they are tapped.
+_UNUSABLE = """(width) => {
+  const wide = document.documentElement.scrollWidth - width;
+  const found = wide > 0 ? [`the page is ${wide}px too wide`] : [];
+  for (const node of document.querySelectorAll('button, a.btn, input, select, textarea')) {
+    const box = node.getBoundingClientRect();
+    if (!box.width) continue;
+    const name = node.id || node.textContent;
+    if (box.left < 0 || box.right > width) found.push(`${name}: off the screen`);
+    if (box.height < 44 || box.width < 44) found.push(`${name}: too small`);
+    if (node.matches('input, select, textarea') && parseFloat(getComputedStyle(node).fontSize) < 16)
+      found.push(`${name}: an iPhone zooms in`);
+  }
+  return found;
+}"""
+
+
+@pytest.mark.parametrize("width", [320, 390, 768])
+def test_every_control_can_be_used_on_a_phone_or_tablet(phone, width):
+    phone.set_viewport_size({"width": width, "height": 844})
+    ready = {
+        "overview": ".profile-quick-links",
+        "safety": ".alert-card",
+        "safety?profileId=child-a&profileName=Ann": ".table-actions",
+        "activity": 'button:text-is("View")',
+        "children": "#add-child-btn",
+        "vault": "#vault-search-q",
+        "settings": "#settings-logout-btn",
+    }
+    for view, control in ready.items():
+        phone.evaluate("(view) => { location.hash = '#/' + view; }", view)
+        phone.wait_for_selector(control)
+        assert phone.evaluate(_UNUSABLE, width) == [], view
+
+    signed_out = phone.context.new_page()
+    signed_out.set_viewport_size({"width": width, "height": 844})
+    signed_out.goto(phone.url.split("#")[0])
+    signed_out.wait_for_selector("#login-form")
+    assert signed_out.evaluate(_UNUSABLE, width) == []
+    signed_out.tap("#show-register")
+    signed_out.wait_for_selector("#register-form")
+    assert signed_out.evaluate(_UNUSABLE, width) == []
+
+
+def test_the_alert_count_leaves_the_phone_menu_in_place(phone):
+    safety = phone.locator('.nav-bottom [data-view="safety"]')
+    expect(safety.locator("[data-safety-badge]")).to_be_visible()
+    icons = phone.locator(".nav-bottom .nav-icon")
+    tops = {round(icons.nth(i).bounding_box()["y"]) for i in range(icons.count())}
+    assert max(tops) - min(tops) <= 2
+    badge = safety.locator("[data-safety-badge]").bounding_box()
+    assert badge["y"] + badge["height"] <= 844
+
+
+def test_the_dates_under_the_chart_do_not_overlap(phone):
+    phone.evaluate("location.hash = '#/activity'")
+    phone.wait_for_selector(".chart-container svg")
+    boxes = phone.eval_on_selector_all(
+        ".chart-container svg text",
+        "nodes => nodes.filter(n => n.textContent.includes('/'))"
+        ".map(n => n.getBoundingClientRect()).map(b => [b.left, b.right])",
+    )
+    assert len(boxes) > 2
+    assert all(a[1] < b[0] for a, b in zip(boxes, boxes[1:]))

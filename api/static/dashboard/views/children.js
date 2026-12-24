@@ -6,12 +6,16 @@
 //   POST   /api/profiles/{profileId}/reactivate
 //   DELETE /api/profiles/{profileId}
 //   GET    /api/profiles/{profileId}/export
+//   POST   /api/profiles/{profileId}/chat-login (components/chatLogin.js)
 //   POST   /api/parental-consent/revoke
 
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
 import { el } from '../core/dom.js';
 import { showSafetySetup } from '../components/safetySetup.js';
+import { showChatLogin } from '../components/chatLogin.js';
+import { attachModalA11y } from '../components/modal.js';
+import { saveFile } from '../components/saveFile.js';
 import { skeleton } from '../components/skeleton.js';
 import { showToast } from '../components/toast.js';
 import { confirmDialog } from '../components/confirm.js';
@@ -82,43 +86,6 @@ function showFormError(container, message) {
   container.appendChild(el('div', { class: 'msg-error', role: 'alert', text: message }));
 }
 
-function attachModalA11y(overlay, modal, onClose) {
-  const previouslyFocused = document.activeElement;
-  function close() {
-    document.removeEventListener('keydown', onKey);
-    overlay.remove();
-    if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
-      previouslyFocused.focus();
-    }
-    if (typeof onClose === 'function') onClose();
-  }
-  function onKey(e) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
-      return;
-    }
-    if (e.key === 'Tab') {
-      const focusables = Array.from(
-        modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    }
-  }
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
-  document.addEventListener('keydown', onKey);
-  return close;
-}
-
 function exportProfile(profileId, name) {
   const token = sessionStorage.getItem('sf_token');
   fetch('/api/profiles/' + encodeURIComponent(profileId) + '/export', {
@@ -129,19 +96,12 @@ function exportProfile(profileId, name) {
       return r.blob();
     })
     .then((blob) => {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
       const slug = String(name || 'export')
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_+|_+$/g, '') || 'export';
       const date = new Date().toISOString().slice(0, 10);
-      a.download = 'child_data_' + slug + '_' + date + '.json';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      saveFile(blob, 'child_data_' + slug + '_' + date + '.json');
       showToast('Export downloaded', 'success');
     })
     .catch((err) => {
@@ -238,7 +198,11 @@ function showCreateProfileModal(parentId, onSuccess) {
     })
       .then((created) => {
         close();
-        showSafetySetup({ profile: created, onDone: onSuccess });
+        showChatLogin({
+          profile: created,
+          doneText: 'Continue',
+          onDone: () => showSafetySetup({ profile: created, onDone: onSuccess }),
+        });
       })
       .catch((err) => {
         showFormError(errBox, (err && (err.detail || err.message)) || 'Create failed');
@@ -416,6 +380,9 @@ async function loadProfiles(container) {
     if (p.age < 13 && !p.parental_consent_verified) {
       badges.push(el('span', { class: 'badge badge-severity-major coppa-badge', text: 'COPPA Pending' }));
     }
+    if (p.is_active && !p.has_chat_login) {
+      badges.push(el('span', { class: 'badge badge-severity-major', text: 'No chat login' }));
+    }
 
     const nameEl = el('div', { class: 'profile-name' }, [
       document.createTextNode(p.name + ' '),
@@ -459,6 +426,29 @@ async function loadProfiles(container) {
         showSafetySetup({ profile: p, onDone: () => loadProfiles(container) });
       });
       actions.appendChild(coppaBtn);
+    }
+
+    if (p.is_active) {
+      const loginBtn = el('button', {
+        class: 'btn btn-sm ' + (p.has_chat_login ? 'btn-outline' : 'btn-warning'),
+        type: 'button',
+        text: p.has_chat_login ? 'New Chat Password' : 'Create Chat Login',
+      });
+      loginBtn.addEventListener('click', () => {
+        const show = () => showChatLogin({ profile: p, onDone: () => loadProfiles(container) });
+        if (!p.has_chat_login) {
+          show();
+          return;
+        }
+        confirmDialog({
+          title: 'Make a new chat password?',
+          message:
+            p.name + "'s current password stops working. " + p.name +
+            ' has to sign in again with the new one.',
+          confirmText: 'Make New Password',
+        }).then((ok) => { if (ok) show(); });
+      });
+      actions.appendChild(loginBtn);
     }
 
     const editBtn = el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: 'Edit' });

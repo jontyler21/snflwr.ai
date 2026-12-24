@@ -15,6 +15,8 @@
 #                                # the user-facing chat model is always snflwr.ai
 #   ./deploy.sh --port <port>    # override web UI port (default: 3000)
 #   ./deploy.sh --setup-email    # set up (or change) safety alert emails
+#   ./deploy.sh --setup-safety-contact
+#                                # name (or change) an adult outside the home
 #   ./deploy.sh --stop           # stop all services
 #   ./deploy.sh --update         # pull latest images and restart
 #   ./deploy.sh --upgrade <owui|ollama|model> [target]
@@ -70,6 +72,36 @@ email_warning() {
     echo "  Until email is set up, check the parent dashboard often."
     echo "  Children under 13 also cannot chat until you confirm by email."
     echo "  Turn alerts on:  $(_bold './deploy.sh --setup-email')"
+}
+
+# The parent account is told nothing about harm by a parent or another adult at home.
+contact_warning() {
+    echo "  $(_bold "$(_yellow 'NO ADULT OUTSIDE THE HOME IS NAMED')")"
+    echo "  If a child says that a parent, grandparent or another adult at home is hurting"
+    echo "  them, the child gets help lines, but no adult is told."
+    echo "  Name someone:  $(_bold './deploy.sh --setup-safety-contact')"
+}
+
+# A parent can sign up with the address that was named, or change theirs to it.
+contact_check() {
+    local rc=0
+    docker exec snflwr-api python scripts/check_safety_contact.py >/dev/null 2>&1 || rc=$?
+    case $rc in
+        0) return 1 ;;  # nothing to say
+        4) contact_account_warning ;;
+        *) contact_unchecked_warning ;;
+    esac
+}
+contact_unchecked_warning() {
+    echo "  $(_bold "$(_yellow 'THE ADULT YOU NAMED COULD NOT BE CHECKED')")"
+    echo "  It is not known whether they have an account here. If they do, no adult is"
+    echo "  told about harm at home. Check again when snflwr.ai runs:"
+    echo "    $(_bold './deploy.sh --status')"
+}
+contact_account_warning() {
+    echo "  $(_bold "$(_yellow 'THE ADULT YOU NAMED HAS AN ACCOUNT HERE')")"
+    echo "  Nobody who can sign in here is told about harm at home, so no adult is told."
+    echo "  Name someone else:  $(_bold './deploy.sh --setup-safety-contact')"
 }
 
 # --- Port availability check -------------------------------------------------
@@ -146,6 +178,7 @@ OLLAMA_MODEL_ARG=""
 WEBUI_PORT_ARG=""
 ACTION="start"        # start | stop | update | logs | status | upgrade
 SETUP_EMAIL=false     # --setup-email: ask even if email is already on
+SETUP_CONTACT=false   # --setup-safety-contact: ask even if somebody is named
 UPGRADE_COMPONENT=""  # owui | ollama | model  (for --upgrade)
 UPGRADE_ARGS=()       # remaining args forwarded to the guarded upgrader
 
@@ -157,6 +190,7 @@ while [[ $# -gt 0 ]]; do
         --model)      shift; OLLAMA_MODEL_ARG="$1" ;;
         --port)       shift; WEBUI_PORT_ARG="$1" ;;
         --setup-email) SETUP_EMAIL=true ;;
+        --setup-safety-contact) SETUP_CONTACT=true ;;
         --stop)       ACTION=stop ;;
         --update)     ACTION=update ;;
         --upgrade)
@@ -224,6 +258,12 @@ if [[ "$ACTION" == "status" ]]; then
     if ! grep -Eiq '^SMTP_ENABLED=["'"'"']?true' "$ENV_FILE" 2>/dev/null; then
         echo ""
         email_warning
+    elif ! grep -Eq '^SAFETY_CONTACT_EMAIL=["'"'"']?[^"'"'"'[:space:]]' "$ENV_FILE" 2>/dev/null; then
+        echo ""
+        contact_warning
+    else
+        echo ""
+        contact_check || true
     fi
     exit 0
 fi
@@ -552,6 +592,12 @@ SMTP_ENABLED=false
 # SMTP_PASSWORD=your-app-password
 # SMTP_FROM_EMAIL=snflwr@yourdomain.com
 # ADMIN_EMAIL=parent@yourdomain.com
+# An adult outside the family and the home, such as a school counselor. If a child says
+# that a parent, grandparent or another adult at home is hurting them, or does not say
+# who it was, this person gets an email and the parent account is told nothing. Left empty, no adult
+# is told. They must not have an account here: nobody who can sign in is told. Mail sent
+# from a parent's own mailbox can show up in its Sent folder, so use a separate one.
+# SAFETY_CONTACT_EMAIL=
 EOF
     info "Created $ENV_FILE"
 else
@@ -621,6 +667,30 @@ fi
 
 chmod 600 "$ENV_FILE"
 
+# --- Time zone ---------------------------------------------------------------
+# A child's daily limit starts again at midnight, and containers run on UTC, so
+# tell them this computer's zone. A zone already in the file is left alone.
+host_timezone() {
+    local link
+    link=$(readlink /etc/localtime 2>/dev/null || true)
+    if [[ "$link" == *zoneinfo/* ]]; then
+        echo "${link##*zoneinfo/}"
+    elif [[ -s /etc/timezone ]]; then
+        head -1 /etc/timezone
+    fi
+}
+if ! grep -Eq '^SNFLWR_TIMEZONE=.' "$ENV_FILE"; then
+    HOST_TZ=$(host_timezone)
+    if [[ -n "$HOST_TZ" ]]; then
+        sed -i.bak '/^SNFLWR_TIMEZONE=$/d' "$ENV_FILE" && rm -f "$ENV_FILE.bak"
+        printf "\n# Your time zone. Children's daily limits start again at midnight here.\nSNFLWR_TIMEZONE=%s\n" "$HOST_TZ" >> "$ENV_FILE"
+        info "Daily limits will start again at midnight, $HOST_TZ time."
+    else
+        warn "Could not tell this computer's time zone, so daily limits will start again at"
+        warn "midnight UTC. Set SNFLWR_TIMEZONE in $ENV_FILE, e.g. America/New_York."
+    fi
+fi
+
 # The chat page keeps its own copy of every chat, in a database with its own key.
 python3 "$SCRIPT_DIR/scripts/home_setup.py" chat-key --env-file "$ENV_FILE"
 
@@ -642,6 +712,14 @@ if [[ "$SETUP_EMAIL" == "true" ]]; then
     }
 else
     python3 "$SCRIPT_DIR/scripts/home_setup.py" email --env-file "$ENV_FILE"
+fi
+if [[ "$SETUP_CONTACT" == "true" ]]; then
+    python3 "$SCRIPT_DIR/scripts/home_setup.py" contact --env-file "$ENV_FILE" --force || {
+        error "No adult outside the home was named."
+        exit 1
+    }
+else
+    python3 "$SCRIPT_DIR/scripts/home_setup.py" contact --env-file "$ENV_FILE"
 fi
 
 # Export env vars for compose
@@ -1218,7 +1296,7 @@ DASHBOARD_URL="http://localhost:${API_HOST_PORT:-39150}"
 echo "  On this computer"
 echo "    Chat:              $(_bold "$(_cyan "$APP_URL")")"
 echo "    Parent dashboard:  $(_bold "$(_cyan "$DASHBOARD_URL/dashboard")")"
-echo "    Add children:      $(_bold "$(_cyan "$DASHBOARD_URL/admin")")"
+echo "    Admin page:        $(_bold "$(_cyan "$DASHBOARD_URL/admin")")"
 echo ""
 if [[ "$LAN_READY" == "true" && "${HOME_LAN_HOST:-localhost}" != "localhost" ]]; then
     echo "  On phones, tablets and laptops, open this once on each to set it up"
@@ -1247,6 +1325,11 @@ elif [[ $OWNER_RC -eq 3 ]]; then
 fi
 if [[ "${SMTP_ENABLED:-false}" != "true" ]]; then
     email_warning
+    echo ""
+elif [[ -z "${SAFETY_CONTACT_EMAIL:-}" ]]; then
+    contact_warning
+    echo ""
+elif contact_check; then
     echo ""
 fi
 if [[ "$KEYS_ADDED" == "true" ]]; then

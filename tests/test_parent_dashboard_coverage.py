@@ -194,7 +194,7 @@ class TestUnreviewedIncidentsRoute:
 class TestMarkReviewedRoute:
     def test_mark_reviewed_success(self, client):
         with patch("safety.parent_dashboard.incident_logger") as mock_logger:
-            mock_logger.resolve_incident.return_value = None
+            mock_logger.resolve_incident.return_value = True
             resp = client.post(
                 "/api/incidents/42/review",
                 headers=auth_headers(),
@@ -206,7 +206,7 @@ class TestMarkReviewedRoute:
 
     def test_mark_reviewed_no_notes(self, client):
         with patch("safety.parent_dashboard.incident_logger") as mock_logger:
-            mock_logger.resolve_incident.return_value = None
+            mock_logger.resolve_incident.return_value = True
             resp = client.post(
                 "/api/incidents/1/review",
                 headers=auth_headers(),

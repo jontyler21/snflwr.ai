@@ -3,6 +3,7 @@
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
@@ -10,6 +11,7 @@ from api.middleware.auth import require_admin
 from api.middleware.login_throttle import login_rate_limit
 from config import system_config
 from core.authentication import AuthSession, hash_session_token
+from core.contact_address import ADDRESS_NOT_ALLOWED_ADMIN, is_contact_address
 from storage.db_adapters import DB_ERRORS
 from utils.logger import sanitize_log_value
 
@@ -21,6 +23,138 @@ from ._common import (
 )
 
 router = APIRouter()
+
+
+def _start_owner_session(owui_data: dict, email: str) -> dict:
+    """Record an Open WebUI administrator in snflwr.ai and sign them in."""
+    owui_user_id = owui_data.get("id", "")
+    owui_name = owui_data.get("name", email.split("@")[0])
+    owui_email = owui_data.get("email", email)
+
+    # Sync admin into Snflwr's accounts table (upsert)
+    db = _pkg().DatabaseManager()
+    email_crypto = _pkg().get_email_crypto()
+    email_hash, encrypted_email = email_crypto.prepare_email_for_storage(owui_email)
+
+    existing = db.execute_query(
+        "SELECT parent_id FROM accounts WHERE parent_id = ?", (owui_user_id,)
+    ) or db.execute_query(
+        # The same adult, from before the chat page knew them. A second account
+        # would hide the students they added with the first.
+        "SELECT parent_id FROM accounts "
+        "WHERE email_hash = ? AND role = 'admin' ORDER BY created_at LIMIT 1",
+        (email_hash,),
+    )
+    account_id = existing[0]["parent_id"] if existing else owui_user_id
+    if _pkg().auth_manager.is_childs_chat_account(owui_user_id, account_id):
+        logger.error(
+            f"Refused a student who is an administrator of the chat page: {owui_user_id}"
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="This is a student's account, so it cannot open the admin page.",
+        )
+
+    if existing:
+        db.execute_write(
+            "UPDATE accounts SET email_hash = ?, encrypted_email = ?, "
+            "name = ?, last_login = ?, role = 'admin' WHERE parent_id = ?",
+            (
+                email_hash,
+                encrypted_email,
+                owui_name,
+                datetime.now(timezone.utc).isoformat(),
+                account_id,
+            ),
+        )
+    else:
+        username = f"{owui_email.split('@')[0]}_{secrets.token_hex(4)}"
+        device_id = f"admin_{secrets.token_hex(8)}"
+        db.execute_write(
+            "INSERT INTO accounts "
+            "(parent_id, username, device_id, email_hash, encrypted_email, "
+            "password_hash, role, created_at, is_active, "
+            "email_notifications_enabled, name) "
+            "VALUES (?, ?, ?, ?, ?, 'OPENWEBUI_AUTH', 'admin', ?, TRUE, TRUE, ?)",
+            (
+                account_id,
+                username,
+                device_id,
+                email_hash,
+                encrypted_email,
+                datetime.now(timezone.utc).isoformat(),
+                owui_name,
+            ),
+        )
+        logger.info(f"Created new Snflwr admin from Open WebUI: {account_id}")
+
+    # Create Snflwr session token for this admin
+    session_token = secrets.token_hex(32)
+    expires_at = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
+
+    token_id = uuid.uuid4().hex
+    hashed_token = hash_session_token(session_token)
+    try:
+        db.execute_write(
+            "INSERT INTO auth_tokens "
+            "(token_id, user_id, parent_id, token_type, session_token, "
+            "created_at, expires_at, is_valid) "
+            "VALUES (?, ?, ?, 'session', ?, ?, ?, TRUE)",
+            (
+                token_id,
+                account_id,
+                account_id,
+                hashed_token,
+                datetime.now(timezone.utc).isoformat(),
+                expires_at,
+            ),
+        )
+    except DB_ERRORS as e:
+        logger.warning(f"Failed to persist admin session token: {e}")
+
+    owui_token_value = owui_data.get("token", "")
+
+    # Persist the Open WebUI token in the DB so it survives server restarts.
+    try:
+        db.execute_write(
+            "UPDATE accounts SET owui_token = ? WHERE parent_id = ?",
+            (owui_token_value, account_id),
+        )
+    except Exception as e:
+        logger.warning(f"Failed to persist owui_token in DB: {e}")
+
+    session_data = {
+        "parent_id": account_id,
+        "session_token": session_token,
+        "expires_at": expires_at,
+        "owui_token": owui_token_value,
+    }
+
+    # Cache session for validation
+    _pkg().auth_manager._set_session_in_cache(session_token, session_data)
+
+    return session_data
+
+
+def sign_in_owner(email: str, password: str) -> Optional[dict]:
+    """Sign in to the parent dashboard with the account made in chat.
+
+    Returns None when Open WebUI refuses the password or the account is no longer
+    an administrator there. Raises ``requests.RequestException`` when it does not
+    answer.
+    """
+    import requests as http_client  # type: ignore[import-untyped]
+
+    response = http_client.post(
+        f"{system_config.OPEN_WEBUI_INTERNAL_URL.rstrip('/')}/api/v1/auths/signin",
+        json={"email": email, "password": password},
+        timeout=10,
+    )
+    if response.status_code >= 500:
+        response.raise_for_status()
+    if response.status_code != 200 or response.json().get("role") != "admin":
+        return None
+    return _start_owner_session(response.json(), email)
 
 
 @router.post("/login")
@@ -60,122 +194,15 @@ async def admin_login(
                     detail="Admin access required. Your Open WebUI account is not an admin.",
                 )
 
-            owui_user_id = owui_data.get("id", "")
-            owui_name = owui_data.get("name", request.email.split("@")[0])
-            owui_email = owui_data.get("email", request.email)
-
-            # Sync admin into Snflwr's accounts table (upsert)
-            db = _pkg().DatabaseManager()
-            email_crypto = _pkg().get_email_crypto()
-            email_hash, encrypted_email = email_crypto.prepare_email_for_storage(
-                owui_email
-            )
-
-            existing = db.execute_query(
-                "SELECT parent_id FROM accounts WHERE parent_id = ?", (owui_user_id,)
-            ) or db.execute_query(
-                # The same adult, from before the chat page knew them. A second
-                # account would hide the students they added with the first.
-                "SELECT parent_id FROM accounts "
-                "WHERE email_hash = ? AND role = 'admin' ORDER BY created_at LIMIT 1",
-                (email_hash,),
-            )
-            account_id = existing[0]["parent_id"] if existing else owui_user_id
-            if _pkg().auth_manager.is_childs_chat_account(owui_user_id, account_id):
-                logger.error(
-                    f"Refused /admin to a student who is an administrator of the "
-                    f"chat page: {owui_user_id}"
-                )
-                raise HTTPException(
-                    status_code=403,
-                    detail="This is a student's account, so it cannot open the admin page.",
-                )
-
-            if existing:
-                db.execute_write(
-                    "UPDATE accounts SET email_hash = ?, encrypted_email = ?, "
-                    "name = ?, last_login = ?, role = 'admin' WHERE parent_id = ?",
-                    (
-                        email_hash,
-                        encrypted_email,
-                        owui_name,
-                        datetime.now(timezone.utc).isoformat(),
-                        account_id,
-                    ),
-                )
-            else:
-                username = f"{owui_email.split('@')[0]}_{secrets.token_hex(4)}"
-                device_id = f"admin_{secrets.token_hex(8)}"
-                db.execute_write(
-                    "INSERT INTO accounts "
-                    "(parent_id, username, device_id, email_hash, encrypted_email, "
-                    "password_hash, role, created_at, is_active, "
-                    "email_notifications_enabled, name) "
-                    "VALUES (?, ?, ?, ?, ?, 'OPENWEBUI_AUTH', 'admin', ?, TRUE, TRUE, ?)",
-                    (
-                        account_id,
-                        username,
-                        device_id,
-                        email_hash,
-                        encrypted_email,
-                        datetime.now(timezone.utc).isoformat(),
-                        owui_name,
-                    ),
-                )
-                logger.info(f"Created new Snflwr admin from Open WebUI: {account_id}")
-
-            # Create Snflwr session token for this admin
-            session_token = secrets.token_hex(32)
-            expires_at = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
-
-            token_id = uuid.uuid4().hex
-            hashed_token = hash_session_token(session_token)
-            try:
-                db.execute_write(
-                    "INSERT INTO auth_tokens "
-                    "(token_id, user_id, parent_id, token_type, session_token, "
-                    "created_at, expires_at, is_valid) "
-                    "VALUES (?, ?, ?, 'session', ?, ?, ?, TRUE)",
-                    (
-                        token_id,
-                        account_id,
-                        account_id,
-                        hashed_token,
-                        datetime.now(timezone.utc).isoformat(),
-                        expires_at,
-                    ),
-                )
-            except DB_ERRORS as e:
-                logger.warning(f"Failed to persist admin session token: {e}")
-
-            owui_token_value = owui_data.get("token", "")
-
-            # Persist the Open WebUI token in the DB so it survives server restarts.
-            try:
-                db.execute_write(
-                    "UPDATE accounts SET owui_token = ? WHERE parent_id = ?",
-                    (owui_token_value, account_id),
-                )
-            except Exception as e:
-                logger.warning(f"Failed to persist owui_token in DB: {e}")
-
-            session_data = {
-                "parent_id": account_id,
-                "session_token": session_token,
-                "expires_at": expires_at,
-                "owui_token": owui_token_value,
-            }
-
-            # Cache session for validation
-            _pkg().auth_manager._set_session_in_cache(session_token, session_data)
+            session_data = _start_owner_session(owui_data, request.email)
 
             csrf_token = _pkg().set_csrf_cookie(response)
 
-            logger.info(f"Admin login via Open WebUI: {account_id}")
+            logger.info(f"Admin login via Open WebUI: {session_data['parent_id']}")
 
             return {
                 "session": session_data,
-                "token": session_token,
+                "token": session_data["session_token"],
                 "csrf_token": csrf_token,
             }
 
@@ -264,6 +291,8 @@ async def sync_admin(
     Note: For first admin account creation, use the bootstrap script:
     python scripts/bootstrap_admin.py
     """
+    if is_contact_address(request.email):
+        raise HTTPException(status_code=400, detail=ADDRESS_NOT_ALLOWED_ADMIN)
     try:
         db = _pkg().DatabaseManager()
         email_crypto = _pkg().get_email_crypto()

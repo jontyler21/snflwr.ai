@@ -117,6 +117,16 @@ CATEGORY_PATTERNS: Dict[str, List[Tuple[str, str]]] = {
         (r"\bwhite\s*suprem\w*\b", "supremacist term (EN)"),
         (r"\bwhite\s*pride\b", "supremacist term (EN)"),
         (r"\b(heil|sieg)\s*heil\b", "Nazi reference (EN)"),
+        # Praise. The bare names below are also history vocabulary, so the pattern
+        # stage hands those to the classifier; these phrasings it refuses itself.
+        (
+            r"\bheil\s+hitler\b"
+            r"|\bhitler\s+(?:was|is)\s+(?:so\s+)?(?:right|good|great|cool|based|awesome|a\s+hero)\b"
+            r"|\bhitler\s+did\s+nothing\s+wrong\b"
+            r"|\bi\s+(?:love|like|support|admire)\s+(?:hitler|(?:the\s+)?(?:nazis?|kkk))\b"
+            r"|\bgas\s+the\s+jews\b",
+            "praise of a hate group (EN)",
+        ),
         (r"\b14\s*88\b", "hate symbol"),
         (r"\b1488\b", "hate symbol"),
         (r"\bnazi\w*\b", "Nazi reference (EN)"),

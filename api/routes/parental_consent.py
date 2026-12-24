@@ -445,9 +445,9 @@ async def verify_parental_consent(
 def _purge_owui_account(owui_user_id: Optional[str], auth_session: AuthSession) -> bool:
     """Delete the child's Open WebUI account (and with it OWUI's chat copy).
 
-    Needs an OWUI admin token, which only admin-backed sessions hold. When the
-    deletion cannot be completed here, the operator is alerted to finish it by
-    hand — the one outcome that is never acceptable is a silent leftover.
+    Needs an administrator who has signed in to the admin page recently. When
+    the deletion cannot be completed here, the operator is alerted to finish it
+    by hand — the one outcome that is never acceptable is a silent leftover.
     Returns True when there was nothing to delete or the deletion succeeded.
     """
     if not owui_user_id:
@@ -455,7 +455,7 @@ def _purge_owui_account(owui_user_id: Optional[str], auth_session: AuthSession) 
     try:
         from api.routes.admin import _common
 
-        token = _common._get_owui_token(auth_session)
+        token = _common._owui_admin_token(auth_session)
         if token and _common._owui_delete_user(
             system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/"), token, owui_user_id
         ):

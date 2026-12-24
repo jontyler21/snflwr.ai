@@ -385,6 +385,17 @@ class _SystemConfig:
     # Admin email for audit failure alerts
     ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "")
 
+    # The family's or school's time zone (IANA name, e.g. America/New_York). A
+    # child's daily time limit starts again at midnight there. Empty: this
+    # machine's own zone, which is UTC inside a container. See core/local_day.py.
+    HOUSEHOLD_TIMEZONE: str = os.getenv("SNFLWR_TIMEZONE", "")
+
+    # An adult outside the home, told when a child reports harm by a parent or
+    # another caregiver. That report is held back from the parent account, so with
+    # this unset no adult is told. A school must set it: see tutor_may_open() in
+    # safety/safety_contact.py.
+    SAFETY_CONTACT_EMAIL: str = os.getenv("SAFETY_CONTACT_EMAIL", "")
+
     # JWT Authentication
     # CRITICAL: Must be set to a secure random value in production
     JWT_SECRET_KEY: str = field(default_factory=lambda: _SystemConfig._get_jwt_secret())
@@ -648,6 +659,13 @@ class _SystemConfig:
             os.getenv("SNFLWR_ENV", "").lower(),
         )
         return any(e in ("production", "prod", "staging") for e in envs)
+
+    def is_school(self) -> bool:
+        """True for the school version, on one server or on Kubernetes.
+
+        Both run in production on PostgreSQL. A home install does neither.
+        """
+        return self.is_production() and self.DB_TYPE == "postgresql"
 
     def is_production_like(self) -> bool:
         """Check if configuration suggests production-like deployment"""

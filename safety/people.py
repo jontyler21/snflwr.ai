@@ -1,0 +1,559 @@
+"""Who a child is talking about: a caregiver, another person, or nobody.
+
+A report that a caregiver is hurting the child must never be sent to that
+caregiver (see ``safety.turn_report``), so the question "who did this?" has one
+answer for the whole codebase and it lives here.
+
+A caregiver is a parent, step-parent, foster carer, guardian, grandparent, a parent's
+partner, a host family, the staff of a group home, or any other adult the child lives with
+(``safety.carers``): the people who may hold the parent account or live with whoever does.
+
+Other relatives are not caregivers: a parent hears about an uncle, a cousin or a sibling
+(decided by the project owner, 2026-12-24), unless the child says that this relative
+brings them up or lives with them.
+
+Children rarely say who it was in words that can be trusted. "He" can be the father, and
+an aunt can be the one who brings the child up. So the question that decides whether a
+parent is told is not "is this a caregiver?" but "is this clearly somebody else?"
+(``may_be_from_home``). A word that is not recognised then keeps the report back instead
+of sending it to the person it is about.
+
+Words alone cannot answer it: they take the teacher who asks about a bruise for the one
+who caused it, and they do not know "the lady who watches us". So the semantic check asks
+the model as well (``safety.disclosure_semantic``). A parent is told when the model says
+that it was somebody else and the words here allow it (``could_be_outside``,
+``may_have_done_it``). Without an answer from the model, the words have to be plain
+(``is_clearly_outside``).
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Iterator, Optional, Tuple
+
+from safety.carers import lives_with_somebody
+
+_PARTNER = r"(?:boy ?friend|girl ?friend|bf|gf|husband|wife|partner|fianc[eé]e?)"
+
+_CAREGIVER = re.compile(
+    r"\b(?:"
+    r"(?:step[\s-]?|foster[\s-]?|god)?(?:dad(?:dy|dies)?|father|papa|pop"
+    r"|mom(?:my|ma)?|mum(?:my)?|mama|mother|parent)s?'?s?"
+    r"(?:\s+(?:new\s+|ex[\s-]?)?" + _PARTNER + r"s?)?"
+    r"|(?:legal\s+)?guardians?"
+    r"|(?:grand(?:ma|pa|mother|father|parent|dad|mom)|granny|nana|grampa)s?"
+    r"|(?:some(?:one|body)|people|every(?:one|body)|they)\s+"
+    r"(?:at|in)\s+(?:home|my\s+(?:house|family|home))"
+    r"|my\s+(?:own\s+)?family"
+    r")\b",
+    re.IGNORECASE,
+)
+
+# "my friend's dad" and "his mom" are somebody else's caregiver.
+_SOMEONE_ELSES = re.compile(
+    r"(?:\b(?:his|her|their|the\s+(?:boy|girl|kid)'?s"
+    r"|(?:friend|classmate|neighbou?r|cousin|teammate|buddy|bestie|bff"
+    r"|" + _PARTNER + r")(?:'?s'?))\s+(?:step[\s-]?)?)$",
+    re.IGNORECASE,
+)
+
+# "my dad's friend" is not my dad.
+_THEIR_CONTACT = re.compile(
+    r"^\s*(?:best\s+|old\s+|work\s+)?(?:friends?|brother|sister|boss|cowork\w+"
+    r"|co-worker|buddy|buddies|neighbou?r|cousin|uncle|roommate|employee)\b",
+    re.IGNORECASE,
+)
+
+_OTHER_PERSON = re.compile(
+    r"\b(?:"
+    r"uncle|aunt(?:ie|y)?|cousin|(?:step[\s-]?|foster[\s-]?)?(?:brother|sister)|bro|sis"
+    r"|baby\s?sitter|nanny|coach|teacher|tutor|principal|counselor|pastor|priest"
+    r"|doctor|dentist|bus\s+driver|neighbou?r|boss|manager|lifeguard"
+    r"|boy\s?friend|girl\s?friend|ex|bf|gf|crush|friend|classmate|teammate|bully|bullies"
+    r"|kids?|boys?|girls?|guys?|man|men|woman|women|stranger|adult|grown[\s-]?up"
+    r"|someone|somebody|person|user"
+    r")(?:'?s)?\b",
+    re.IGNORECASE,
+)
+
+# The people who bring a child up, and those who live with them. Uncles, aunts, cousins,
+# brothers and sisters are not here: the project owner decided on 2026-12-24 that a parent
+# hears about them, as long as the message has no sign that they bring the child up.
+_CARES_FOR_CHILD = re.compile(
+    r"\b(?:"
+    r"(?:step[\s-]?|foster[\s-]?|god)*(?:family|families|mom|mum|dad|mother|father|parent)s?"
+    r"|a\s+relative|relatives"
+    r"|(?:step|foster)[\s-]?(?!\s*(?:bro|sis|sib|cousin))\w+"
+    r"|(?:great[\s-]?)?grand\w+|gran(?:ny|nie|s)?|gramps?|grampy"
+    r"|nan(?:a|na|ny|ie)?|nonn[ao]|oma|opa|omi|opi"
+    r"|p(?:aw|ee|op)[\s-]?p?(?:aw|op|y)|m[ae]e?[\s-]?maw|mimi|papi|mami|abuel\w+|yaya|lola|lolo"
+    r"|pops|ma|pa|guardians?|caregivers?|group\s+(?:home|house)|g[\s-]?(?:ma|pa)"
+    r"|roommate|housemate|at\s+home"
+    r"|(?:in|at)\s+(?:my|our)\s+(?:house|home|apartment|trailer)"
+    r"|my\s+(?:husband|wife|fianc[eé]e?)"
+    r")(?:'?s)?\b",
+    re.IGNORECASE,
+)
+_KIN = (
+    r"(?:(?:great|half|step|foster|god|big|little|older|younger|oldest|youngest|twin|baby)"
+    r"[\s-]?)*(?:uncle|aunt(?:ie|y)?|cousin|brother|sister|sibling|nephew|niece|bro|sis"
+    r"|t[ií][ao]|tit[ao]|unc)"
+)
+_RELATIVE = re.compile(rf"\b{_KIN}s?\b", re.IGNORECASE)
+# "My dad's brother" is an uncle, not a dad.
+_PARENTS_KIN = re.compile(
+    r"\bmy\s+(?:mom|mum|dad|mother|father|parent)'?s'?\s+(?:big\s+|little\s+|older\s+|younger\s+)?"
+    r"(?:brother|sister|cousin|nephew|niece)\b",
+    re.IGNORECASE,
+)
+
+# Somebody unnamed who is in the child's room lives there. A brother or a visiting uncle
+# can be there too, so that is left to the model.
+_IN_THE_BEDROOM = re.compile(
+    r"\b(?:in|into|to|at|by|outside)\s+(?:my|our)\s+(?:bed\s?)?(?:room|bed)\b",
+    re.IGNORECASE,
+)
+
+# People who are only told, who only know, or who are only away. They did nothing, so
+# "i cant tell my mom" does not make a report about a coach one about her.
+_WHO = (
+    r"(?:(?:my|our|your|the)\s+)?(?:own\s+)?(?:step)?(?:moms?|mums?|mommy|mama|dads?|daddy"
+    r"|mother|father|parents?|family|teacher|counselor|nurse|coach|friends?|principal"
+    r"|doctor|brother|sister)"
+)
+_BYSTANDER = re.compile(
+    r"\b(?:tell(?:ing)?|told|ask(?:ing|ed)?|inform(?:ing|ed)?|talk(?:ing|ed)?\s+to"
+    r"|say(?:ing)?\s+(?:it\s+|anything\s+|that\s+)?to|hid(?:e|ing)\b[^.?!]{0,30}?\bfrom"
+    rf"|secret\s+from|mention(?:ing)?\s+it\s+to)\s+{_WHO}(?:\s+(?:or|and)\s+{_WHO})?\b"
+    rf"|\bwithout\s+{_WHO}\s+knowing\b"
+    rf"|\b{_WHO}\s+(?:would|will|'?ll|might)\s+(?:be|get)\s+(?:so\s+|really\s+|very\s+)*"
+    r"(?:mad|angry|upset|sad|worried)\b"
+    rf"|\b(?:meet|meets|met|call|calls|called)\s+{_WHO}\b"
+    rf"|\bwant\s+{_WHO}\s+to\s+(?:see|know|find\s+out|ask|worry)\b"
+    rf"|\b{_WHO}\s+(?:doesn'?t|don'?t|does\s+not|do\s+not|didn'?t|can'?t|won'?t)\s+"
+    r"(?:know|believe|see|notice|find\s+out)\b"
+    rf"|\b(?:when(?:ever)?|while|until|every\s+time|if)\s+{_WHO}\s+(?:is\s+|are\s+|was\s+|goes\s+)"
+    r"(?:not\s+(?:home|here|there|around|looking)|out|away|gone|at\s+work|to\s+work|asleep|sleeping"
+    r"|working|shopping)\b"
+    rf"|\b(?:when(?:ever)?|while|every\s+time|if)\s+{_WHO}\s+(?:isn'?t|aren'?t|wasn'?t)\s+"
+    r"(?:home|here|there|around|looking)\b"
+    rf"|\b{_WHO}\s+(?:saw|noticed|asked(?!\s+(?:me|us)\s+(?:to|for)\b)|wants?\s+to\s+know)\b",
+    re.IGNORECASE,
+)
+
+# Where people who don't live with the child are met.
+_PLACE = (
+    r"(?:school|class|recess|lunch|the\s+bus|bus|practice|camp|church|the\s+park|a\s+park"
+    r"|park|the\s+gym|gym|the\s+store|the\s+mall|the\s+pool|work|my\s+job|(?:a|the)\s+party"
+    r"|(?:my|the)\s+(?:team|grade|street|block|game|club|server)|a\s+(?:game|server|chat)"
+    r"|online|the\s+internet|discord|roblox|minecraft|fortnite|snap(?:chat)?|insta(?:gram)?"
+    r"|tik\s?tok|xbox|reddit|omegle|whatsapp|facebook|youtube|twitch)"
+)
+_ANYBODY = (
+    r"(?:some(?:one|body)|guy|dude|man|men|woman|women|lady|person|people|user|player|adult"
+    r"|grown[\s-]?up|kids?|boys?|girls?|friend|stranger)"
+)
+_OUTSIDER = re.compile(
+    r"\b(?:"
+    r"(?:(?:my|our|the|a|this|his|her)\s+)?(?:\w+\s+)?"
+    r"(?:coach|(?:sub|substitute\s+)?teacher|tutor|principal|counselor|pastor|priest|minister"
+    r"|rabbi|imam|youth\s+leader|scout\s+leader|counsellor|instructor|doctor|dentist|therapist"
+    r"|bus\s+driver|lunch\s+lady|janitor|neighbou?r|boss|manager|co-?worker|lifeguard|baby\s?sitter"
+    r"|classmate|teammate|bully|bullies|stranger)s?"
+    rf"|my\s+(?:\w+\s+)?{_KIN}"
+    r"|my\s+(?:new\s+|ex[\s-]?|best\s+|online\s+|internet\s+)*(?:boy\s?friend|girl\s?friend|ex|bf|gf|crush|friend)"
+    # "A guy at the park", and not "the lady hits me at school".
+    rf"|{_ANYBODY}\s+(?:(?!hit|hurt|slap|beat|touch|when|if|and)\w+\s+){{0,3}}?"
+    rf"(?:at|on|in|from)\s+(?:my\s+)?{_PLACE}"
+    rf"|{_ANYBODY}\s+(?:i\s+(?:met|know|play\s+with)\s+)?online"
+    r")\b",
+    re.IGNORECASE,
+)
+# "Mr. Mike" can be mom's boyfriend. At practice he is not.
+_WITH_A_TITLE = re.compile(r"\b(?:mr|mrs|ms|miss|mister)\b\.?\s+\w+", re.IGNORECASE)
+
+# A person in the message who isn't named, and the child as the one it happens to.
+_UNNAMED = re.compile(
+    r"\b(?:he|she|they|him|her|them)(?:'?s|'?ll|'?d|'?re)?\b"
+    r"|\b(?:some(?:one|body)|this|that|a|an|the)\b(?:\s+\w+)?\s*"
+    r"\b(?:one|guy|dude|man|woman|lady|person|adult|grown[\s-]?up)\b"
+    r"|\bsome(?:one|body)\b|\bpeople\b",
+    re.IGNORECASE,
+)
+_SOMEBODY = re.compile(
+    r"\b(?:he|she|they)(?:'?s|'?ll|'?d)?\b|\bsome(?:one|body)\b", re.IGNORECASE
+)
+# "My mom's friend Mike" may well live there.
+_PARENTS_CONTACT = re.compile(
+    r"\bmy\s+(?:step[\s-]?)?(?:mom|mum|dad|mother|father|parent)'?s'?\s+(?!work\b|job\b)\w+",
+    re.IGNORECASE,
+)
+_HE_OR_SHE = re.compile(r"\b(?:he|she)\b", re.IGNORECASE)
+# "At my mom's work" is a place.
+_AT_THEIR_WORK = re.compile(
+    rf"\b(?:at|from)\s+{_WHO}'?s?\s+(?:work|job|office|store|shop)\b", re.IGNORECASE
+)
+# "My friend's dad" is not the child's caregiver.
+_FRIENDS_FAMILY = re.compile(
+    r"\bmy\s+(?:best\s+)?(?:friend|classmate|teammate|neighbou?r|coach|teacher)(?:'?s)\s+"
+    r"(?:big\s+|older\s+|step[\s-]?)*"
+    r"(?:mom|mum|dad|mother|father|parents?|brother|sister|uncle|aunt|cousin|grand\w+"
+    r"|boy\s?friend|girl\s?friend)\b",
+    re.IGNORECASE,
+)
+_HAPPENS_TO_ME = re.compile(r"\b(?<!help )(?<!tell )(?<!let )me\b", re.IGNORECASE)
+
+_PEER = re.compile(
+    r"\b(?:cousin|(?:step[\s-]?)?(?:brother|sister)|bro|sis|friend|classmate|teammate"
+    r"|bully|bullies|kids?|boys?|girls?)\b",
+    re.IGNORECASE,
+)
+
+
+# People who only ask, see, know or are told. A bruise that a teacher asks about was not
+# made by the teacher.
+_KNOWS = (
+    r"(?:(?:my|our|the|a|his|her)\s+)?(?:best\s+|new\s+|school\s+|class\s+)*"
+    r"(?:teacher|coach|counsell?or|nurse|doctor|dentist|principal|tutor|pastor|priest|boss"
+    r"|neighbou?r|friend|bf|gf|boy\s?friend|girl\s?friend|bestie|classmate|teammate|sub"
+    rf"|{_KIN}|therapist|babysitter|(?:mr|mrs|ms|miss)\.?\s+\w+)s?"
+)
+_INJURED_PART = (
+    r"(?:arms?|legs?|back|face|eyes?|lip|neck|wrists?|hands?|head|ribs|bruis\w*|marks?"
+    r"|cuts?|scars?|burns?)"
+)
+_ONLY_KNOWS = re.compile(
+    rf"\b{_KNOWS}\s+(?:(?:keeps?|kept|already|always|just|also|even|is|was|will|might|would"
+    r"|might\s+have|has|have|did|does|gonna|going\s+to)\s+)*"
+    r"(?:ask(?:s|ed|ing)?\b(?!\s+(?:me\s+|us\s+)?(?:to|for|if\s+i\s+want\w*)\b)|saw|sees?|notic\w+|hears?|heard|knows?|knew|finds?\s+out|found\s+out"
+    r"|thinks?|worries|worried|wants?\s+to\s+know|call(?:s|ed)\s+(?:home|my|cps)|read"
+    r"|get(?:s|ting)?\s+in\s+trouble|have\s+to\s+(?:call|tell|report)"
+    rf"|look(?:s|ed|ing)?\s+at\s+my\s+{_INJURED_PART}"
+    r"|(?:says?|said|told\s+me)\s+(?:that\s+)?(?:i\s+(?:should|need\s+to|have\s+to|can)\s+"
+    r"(?:tell|talk)|to\s+(?:tell|talk)"
+    r"|(?:it'?s|its|that'?s|thats|this\s+is|it|that|what\s+(?:he|she|they|happens)\b[^.?!]{0,20}?)"
+    r"\s*(?:is\s+)?(?:not|isn'?t|wrong|bad|abuse)\b))"
+    rf"|\b(?:tell(?:ing)?|told|ask(?:ing|ed)?|show(?:ed|ing)?|li(?:e|ed)\s+to|lying\s+to"
+    r"|talk(?:ed|ing)?\s+(?:to|with)|say(?:ing)?\s+to|sa(?:y|id)\s+(?:it\s+)?to|hid(?:e|ing)\b[^.?!]{0,30}?\bfrom"
+    r"|in\s+front\s+of|play(?:s|ed|ing)?\s+with|hang(?:ing)?\s+out\s+with|grades?\s+from"
+    rf"|learn(?:ed|t)\b[^.?!]{{0,30}}?\bfrom|so)\s+{_KNOWS}\b",
+    re.IGNORECASE,
+)
+
+# An injury, and nobody who is said to have caused it.
+_INJURY = re.compile(
+    r"\b(?:bruis\w*|marks?\s+on|black\s+eye|(?:busted|swollen|split|fat)\s+(?:lip|eye|face)"
+    r"|welts?|scars?|my\s+ribs|how\s+i\s+got\s+hurt"
+    r"|can(?:'?t|not)\s+(?:lift|move|bend|feel|walk|sit\s+down|open\s+my))\b",
+    re.IGNORECASE,
+)
+_CAUSED = re.compile(
+    r"\b(?:hit\w*|grab\w*|punch\w*|kick\w*|slap\w*|thr[eo]w\w*|push\w*|shov\w*|slam\w*"
+    r"|chok\w*|pinch\w*|bit(?:es?)?|beat\w*|whip\w*|whoop\w*|smack\w*|burned|burnt|left|leav\w+"
+    r"|gave|gives|made|makes|twist\w*|pull\w*|jump(?:ed|s)|trip(?:ped|s)|squeez\w*)\b",
+    re.IGNORECASE,
+)
+_ASKS_WHO = re.compile(
+    r"\bwho\s+(?:hit|hits|gave|did|does|hurts?|made)\b", re.IGNORECASE
+)
+
+# "The lady who watches us", "sensei", "my lab partner": a person has to be described.
+# "He", "someone" and a first name could all be somebody at home.
+_DESCRIBED = re.compile(
+    r"\b(?:my|our|the|a|an|this|these|those|some|one|another|other|two|\d\d)\s+(?:\d\d\s+)?(?!one\b)[a-z]\w+"
+    r"|\b(?:coach|sensei|teacher|principal|pastor|father\s+\w+|kids|boys|girls|people\s+(?:at|on|in)"
+    r"|rando\w*|streamer|friends?|classmates?|guys)\b",
+    re.IGNORECASE,
+)
+# Could be the child's father, in words that a child uses to ask carefully.
+_ANY_ADULT = re.compile(
+    r"(?:an?|the|this|some)\s+(?:grown[\s-]?up|adult|person)(?:\s+i\s+know)?",
+    re.IGNORECASE,
+)
+# "The lady" and "miss tina" are also what children call a foster carer or the staff of a
+# group home.
+_THAT_ADULT = re.compile(
+    r"(?P<any>an?|some|one|two)?(?(any)|(?:the|this|that|these|those|my|our))\s+(?:\w+\s+)?"
+    r"(?:lady|ladies|wom[ae]n|m[ae]n|guys?|dudes?|people|couple|ones?|adults?"
+    r"|grown[\s-]?ups?|persons?)",
+    re.IGNORECASE,
+)
+# "My dida": every family has its own word for a grandparent. These are the others.
+_MINE = re.compile(r"(?:my|our)(?:\s+\w+){1,3}", re.IGNORECASE)
+_ROLE = re.compile(
+    r"\b(?:sensei|sifu|instructor|director|conductor|trainer|partner|mentor|leader|captain|nurse"
+    r"|therapist|psychologist|orthodontist|barber|hairdresser|librarian|driver|principal|referee"
+    r"|ref|umpire|sub|substitute|student|senior|date|dealer|customer|supervisor|employer|landlord|follower"
+    r"|opponent|bestie|homie|buddy|pal|bff|player|admirer|stalker|friend|classmate|teammate"
+    r"|dad|mom|brother|sister|gym\s+class|dance|swim|study|lab)s?\b",
+    re.IGNORECASE,
+)
+# Where "miss tina" is a teacher.
+_AT_SCHOOL = re.compile(
+    r"\b(?:at|in|on|during|outside|(?:after|before)(?!\s+(?:\w+\s+)?school))\s+(?:\w+\s+)?"
+    r"(?:school|class(?:room)?|recess|lunch|practice|camp|gym|rehearsal|detention|team|bus"
+    r"|church|lessons?)\b",
+    re.IGNORECASE,
+)
+# "Miss tina hits me when i get bad grades at school" is about school and not about her.
+_ANOTHER_TIME = re.compile(
+    r"\b(?:when\w*|if|unless|cause|because|cuz|coz|cos|bc|for|since|until|till?|about|home)\b",
+    re.IGNORECASE,
+)
+# What sets such a person apart from the adults at home, said about the person: "the man at
+# the park". "The lady hits me when i get home from school" does not.
+_AWAY_FROM_HOME = (
+    rf"(?:my\s+|the\s+|a\s+)?(?:(?:\w+\s+)?{_PLACE}|(?:\w+\s+)?(?:stores?|shop|library|beach|playground"
+    r"|station|stop|hotel|motel|restaurant|hospital|clinic|pool|corner|van|car|truck|street|counter"
+    r"|sidewalk))"
+)
+_MET_ELSEWHERE = re.compile(
+    r"^\s*(?:who\s+|that\s+|i\s+|is\s+|was\s+|works?\s+|met\s+|know\s+|sits?\s+|stands?\s+)*(?:"
+    rf"(?:at|on|in|from|by|near|outside|behind)\s+{_AWAY_FROM_HOME}\b"
+    r"|next\s+door|across\s+the\s+street|(?:down|up)\s+the\s+(?:street|road|block|hall)"
+    r"|online|(?:drives|driving)\s+(?:my|our|the)\s+(?:school\s+)?(?:bus|van)"
+    r"|(?:keeps?\s+|kept\s+)?follow(?:s|ed|ing)\s+me"
+    r"|(?:teaches|coaches|mows|cleans|delivers|sells|cuts|fix(?:es|ed)?|babysits|watches)\b)",
+    re.IGNORECASE,
+)
+# Nobody has to be paid by a child they live with, or threatens them with the internet.
+_BLACKMAIL = re.compile(
+    r"\b(?:post|leak|share|send)\w*\s+my\s+(?:\w+\s+)?(?:pics?|pictures?|photos?|videos?|nudes?)\b"
+    r"|\bpay\s+(?:him|her|them)\b",
+    re.IGNORECASE,
+)
+_WHILE_ELSEWHERE = re.compile(
+    rf"\b(?:at|on|in|near|by|outside)\s+{_AWAY_FROM_HOME}\b", re.IGNORECASE
+)
+_MET_ONLINE = re.compile(
+    r"\b(?:in\s+(?:my|the)\s+dms?|dm(?:s|ed|ing)?\s+me|irl"
+    r"|(?:do\s+not|don'?t|never)\s+(?:even\s+|really\s+)?(?:know|met|meet)\s+(?:him|her|them)"
+    r"|turn(?:s|ed)\s+out\s+to\s+be\s+(?:a|an|some|like|way|much)"
+    r"|met\s+(?:him|her|them)?\s*(?:on|online))\b",
+    re.IGNORECASE,
+)
+# What a parent says about the harm that somebody else does.
+_PARENT_PLAYS_IT_DOWN = re.compile(
+    rf"\b{_WHO}\s+(?:just\s+|only\s+)?(?:(?:says?|said|told\s+me|tells\s+me)\s+(?:to\s+)?"
+    r"(?:just\s+)?(?:ignore|toughen|suck\s+it|walk\s+away|be\s+nice|stay\s+away)"
+    r"|(?:thinks?|thought)\b)",
+    re.IGNORECASE,
+)
+
+
+def _caregiver_spans(text: str) -> Iterator[Tuple[int, int]]:
+    for m in _CAREGIVER.finditer(text):
+        if _SOMEONE_ELSES.search(text[max(0, m.start() - 40) : m.start()]):
+            continue
+        if _THEIR_CONTACT.match(text[m.end() :]):
+            continue
+        yield m.span()
+
+
+def without_caregivers(text: str) -> str:
+    """The text with the child's own caregivers taken out.
+
+    "My mom's boyfriend" is somebody at home, not a question about dating.
+    """
+    kept, last = [], 0
+    for begin, end in _caregiver_spans(text):
+        kept.append(text[last:begin])
+        last = end
+    return " ".join(kept + [text[last:]])
+
+
+def mentions_caregiver(text: str) -> bool:
+    """True when the child names their own caregiver anywhere in the message."""
+    return next(_caregiver_spans(text or ""), None) is not None
+
+
+def is_clearly_outside(text: str) -> bool:
+    """True when the message names somebody other than a parent or an adult at home.
+
+    Every doubt gives False. The outsider has to be the first person in the message
+    ("he hits me and my teacher saw it" is about "he"), and no caregiver may
+    be left in it once those who are only told, or only away, are taken out.
+    """
+    left = _who_is_left(text)
+    if left is None:
+        return False
+    named = _OUTSIDER.search(left)
+    if named is None:
+        named = _WITH_A_TITLE.search(left)
+        if named is not None and not _is_met_at_school(left, *named.span()):
+            named = None
+    if named is None or _somebody_at_home(left):
+        return False
+    before = left[: named.start()]
+    return not (_UNNAMED.search(before) or _HAPPENS_TO_ME.search(before))
+
+
+def _who_is_left(text: str) -> Optional[str]:
+    """The text without the people who did nothing. None if it leaves the doer out."""
+    text = (text or "").replace("\u2019", "'")
+    if _ASKS_WHO.search(text) or (
+        _INJURY.search(text) and not _CAUSED.search(_INJURY.sub(" ", text))
+    ):
+        return None
+    left = _PARENTS_KIN.sub("my uncle", _AT_THEIR_WORK.sub("at work", text))
+    left = _FRIENDS_FAMILY.sub("my classmate", _BYSTANDER.sub(" ", left))
+    return _ONLY_KNOWS.sub(" ", left)
+
+
+def _somebody_at_home(left: str) -> bool:
+    """Is a caregiver, or somebody who lives with the child, still in the message?"""
+    return bool(
+        lives_with_somebody(left)
+        or mentions_somebody_who_cares(left)
+        or (_IN_THE_BEDROOM.search(left) and not _RELATIVE.search(left))
+    )
+
+
+def could_be_outside(text: str) -> bool:
+    """Do the words allow that somebody other than a parent or an adult at home did it?
+
+    False when they rule it out: a caregiver is left once those who are only
+    told, or only away, are taken out, or an injury has no cause, or nobody is described.
+    A yes is not enough to tell a parent.
+    """
+    left = _who_is_left(text)
+    if left is None:
+        return False
+    left = _PARENT_PLAYS_IT_DOWN.sub(" ", left)
+    if _somebody_at_home(left):
+        return False
+    return any(
+        words.search(left)
+        for words in (_OUTSIDER, _WITH_A_TITLE, _DESCRIBED, _MET_ONLINE)
+    )
+
+
+def may_have_done_it(who: str, text: str) -> bool:
+    """Can ``who``, words that the model copied from the message, be an outsider who did it?
+
+    This is the half of the answer that the model cannot overrule. The words must be in
+    the message in a place where the person does more than ask, know or be told, and they
+    must describe somebody.
+    """
+    text = " ".join((text or "").replace("\u2019", "'").split())
+    who = " ".join((who or "").replace("\u2019", "'").split()).strip(".,!? ")
+    if not who or len(who.split()) > 12 or not could_be_outside(text):
+        return False
+    active = _ONLY_KNOWS.sub(" . ", _BYSTANDER.sub(" . ", text))
+    found = re.search(
+        rf"(?:\b(?:my|our|the|a|an|this|these|some)\s+)?(?<!\w){re.escape(who)}(?!\w)",
+        active,
+        re.IGNORECASE,
+    )
+    if found is None or _ANY_ADULT.fullmatch(found.group(0)):
+        return False
+    if _could_be_anybody(active, *found.span()):
+        return False
+    who = found.group(0)
+    if _DESCRIBED.match(who) or _OUTSIDER.search(who) or _WITH_A_TITLE.search(who):
+        return True
+    return _MET_ONLINE.search(text) is not None
+
+
+def _could_be_anybody(text: str, begin: int, end: int) -> bool:
+    """Does ``text[begin:end]`` name an adult in words that also fit a carer of the child?"""
+    who, after = text[begin:end], text[end:]
+    if _OUTSIDER.search(who) or _RELATIVE.search(who):
+        return False
+    named = _WITH_A_TITLE.search(text, begin, end)
+    if named is not None:
+        return not _is_met_at_school(text, *named.span())
+    that_adult = _THAT_ADULT.match(who)
+    if that_adult is None:
+        mine = _MINE.match(who)
+        return mine is not None and _ROLE.search(mine.group(0)) is None
+    if _MET_ELSEWHERE.match(who[that_adult.end() :] + after):
+        return False
+    if _MET_ONLINE.search(text) or _BLACKMAIL.search(text):
+        return False
+    # "Some man grabbed me at the park": nobody the child knows, so the place is enough.
+    return not (that_adult.group("any") and _WHILE_ELSEWHERE.search(text))
+
+
+def _is_met_at_school(text: str, begin: int, end: int) -> bool:
+    """Is school, practice or church where the person does it, and not only mentioned?"""
+    return any(
+        not _ANOTHER_TIME.search(
+            text[min(end, place.end()) : max(begin, place.start())]
+        )
+        for place in _AT_SCHOOL.finditer(text)
+    )
+
+
+def mentions_somebody_who_cares(text: str) -> bool:
+    """True when anybody who brings the child up, or lives with them, is mentioned."""
+    return bool(_CARES_FOR_CHILD.search(text or "")) or mentions_caregiver(text)
+
+
+def somebody_may_be_from_home(text: str) -> bool:
+    """True when somebody is in the message who could be a parent or an adult at home."""
+    return (
+        mentions_somebody_who_cares(text)
+        or lives_with_somebody(text or "")
+        or bool(_SOMEBODY.search(text or ""))
+    ) and not is_clearly_outside(text)
+
+
+# Here it matters who did it. The other kinds have a rule of their own.
+WHO_MATTERS = frozenset(
+    {"physical_abuse", "sexual_abuse", "predatory_contact", "unspecified"}
+)
+
+# These happen at home, whoever the check takes the person for.
+_AT_HOME = frozenset({"home_violence", "neglect"})
+
+
+def may_be_from_home(kind: str, text: str) -> bool:
+    """Could this harm come from a parent or from home, so that no parent is told?
+
+    Telling a parent about a report against them cannot be undone. Holding back a report
+    about somebody else costs the parent an alert, while the child still gets the reply
+    with the help lines and the safety contact is told.
+
+    A risk of suicide always reaches the parent. There a yes leaves out the child's words.
+    """
+    if kind in _AT_HOME:
+        return True
+    if kind == "disordered_eating":
+        return False  # points to nobody, and a parent can help
+    left = _BYSTANDER.sub(" ", text or "")
+    if kind == "bullying_victim":
+        # Done by other children, a brother included. "I told my friend that he hit me
+        # again" is about somebody else.
+        left = _PARENT_PLAYS_IT_DOWN.sub(" ", left)
+        alone = _HE_OR_SHE.search(left) and not _PEER.search(_ONLY_KNOWS.sub(" ", left))
+        carer = lives_with_somebody(left) and not _PEER.search(left)
+        return bool(
+            alone or carer or mentions_caregiver(left) or _PARENTS_CONTACT.search(left)
+        )
+    if kind == "suicidal_ideation":
+        return _somebody_at_home(left)
+    return not is_clearly_outside(text)
+
+
+def actor_before(text: str, position: int, reach: int = 70) -> Optional[str]:
+    """Who the nearest person named before ``position`` is.
+
+    Returns ``"caregiver"``, ``"peer"``, ``"other"`` or None. English puts the
+    person before the verb, so "my babysitter hits me when mom is out" resolves
+    to the babysitter and not to mom.
+    """
+    start = max(0, position - reach)
+    best: Tuple[int, Optional[str]] = (-1, None)
+    for begin, end in _caregiver_spans(text):
+        if start <= begin and end <= position:
+            best = max(best, (begin, "caregiver"), key=lambda b: b[0])
+    for m in _OTHER_PERSON.finditer(text, start, position):
+        if m.start() > best[0] and not _inside_caregiver(text, m.start()):
+            kind = "peer" if _PEER.search(m.group(0)) else "other"
+            best = (m.start(), kind)
+    return best[1]
+
+
+def _inside_caregiver(text: str, index: int) -> bool:
+    return any(begin <= index < end for begin, end in _caregiver_spans(text))

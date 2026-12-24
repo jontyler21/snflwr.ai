@@ -36,6 +36,7 @@ on:
       - "database/**"
       # This check
       - "scripts/ci/school_stack_smoke.sh"
+      - "scripts/ci/owui_privacy_check.py"
       - ".github/workflows/school-stack-ci.yml"
   workflow_dispatch: {}
 

@@ -588,11 +588,11 @@ class TestGetIncident:
         result = logger.get_incident(999)
         assert result is None
 
-    def test_returns_none_on_db_error(self, logger, mock_db):
-        """Returns None on database error."""
+    def test_raises_db_error(self, logger, mock_db):
+        """A database error is raised, not reported as nothing there."""
         mock_db.execute_query.side_effect = sqlite3.Error("connection lost")
-        result = logger.get_incident(1)
-        assert result is None
+        with pytest.raises(sqlite3.Error):
+            logger.get_incident(1)
 
     def test_parent_notified_at_parsed(self, logger, mock_db):
         """parent_notified_at is parsed from ISO string."""
@@ -738,11 +738,11 @@ class TestGetProfileIncidents:
         results = logger.get_profile_incidents("child-001")
         assert results[0].metadata == {"source": "filter"}
 
-    def test_returns_empty_list_on_error(self, logger, mock_db):
-        """Returns empty list on DB error."""
+    def test_raises_db_error(self, logger, mock_db):
+        """A database error is raised, not reported as nothing there."""
         mock_db.execute_query.side_effect = sqlite3.Error("timeout")
-        results = logger.get_profile_incidents("child-001")
-        assert results == []
+        with pytest.raises(sqlite3.Error):
+            logger.get_profile_incidents("child-001")
 
     def test_order_by_timestamp_desc(self, logger, mock_db):
         """Results are ordered by timestamp DESC."""
@@ -877,11 +877,11 @@ class TestIncidentsBySeverity:
         assert len(results) == 1
         assert isinstance(results[0], SafetyIncident)
 
-    def test_db_error_returns_empty_list(self, logger, mock_db):
-        """DB error returns empty list."""
+    def test_db_error_is_raised(self, logger, mock_db):
+        """A database error is raised, not reported as nothing there."""
         mock_db.execute_query.side_effect = sqlite3.Error("table locked")
-        results = logger.get_incidents_by_severity("child-001", min_severity="major")
-        assert results == []
+        with pytest.raises(sqlite3.Error):
+            logger.get_incidents_by_severity("child-001", min_severity="major")
 
     def test_metadata_parsed_from_json(self, logger, mock_db):
         """Metadata string is parsed as JSON."""
@@ -1077,11 +1077,11 @@ class TestIncidentStatistics:
         first_sql = mock_db.execute_query.call_args_list[0][0][0]
         assert "profile_id = ?" in first_sql
 
-    def test_db_error_returns_empty_dict(self, logger, mock_db):
-        """DB error returns empty dict."""
+    def test_db_error_is_raised(self, logger, mock_db):
+        """A database error is raised, not reported as nothing there."""
         mock_db.execute_query.side_effect = sqlite3.Error("timeout")
-        stats = logger.get_incident_statistics()
-        assert stats == {}
+        with pytest.raises(sqlite3.Error):
+            logger.get_incident_statistics()
 
     def test_days_parameter_affects_cutoff(self, logger, mock_db):
         """days parameter controls the time window."""
@@ -1249,11 +1249,11 @@ class TestParentReport:
         sql = mock_db.execute_query.call_args_list[0][0][0]
         assert "si.profile_id = ?" in sql
 
-    def test_db_error_returns_empty_dict(self, logger, mock_db):
-        """DB error returns empty dict."""
+    def test_db_error_is_raised(self, logger, mock_db):
+        """A database error is raised, not reported as nothing there."""
         mock_db.execute_query.side_effect = sqlite3.Error("timeout")
-        report = logger.generate_parent_report("parent-001")
-        assert report == {}
+        with pytest.raises(sqlite3.Error):
+            logger.generate_parent_report("parent-001")
 
     def test_joins_child_profiles(self, logger, mock_db):
         """Report query joins safety_incidents with child_profiles."""

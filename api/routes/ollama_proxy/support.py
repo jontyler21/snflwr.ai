@@ -1,0 +1,223 @@
+"""Answer a child who tells us about harm, on either chat route.
+
+A disclosure gets a fixed, reviewed reply (safety/disclosure_response.py) in place of
+the tutor's. The word patterns decide at once. The semantic check runs beside the
+tutor, and the first words of a reply wait for it only when the message may be about
+the child's own life, so ordinary schoolwork is never slowed down. Nor does the child wait
+until the check knows who did it: only what the parent can see waits for that.
+
+What adults are told is decided in safety/turn_report.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from dataclasses import replace
+from typing import Awaitable, Callable, Optional
+
+from safety.disclosure_detector import Disclosure, may_be_personal
+from safety.disclosure_queue import DisclosureQueue, _Job
+from safety.disclosure_response import UNCERTAIN_REPLY, reply_for
+from safety.disclosure_semantic import Verdict
+from safety.pipeline import SafetyPipeline, _looks_like_crisis, safety_pipeline
+from safety.pipeline.models import Category, SafetyResult, Severity
+from safety.turn_report import TurnReport, count_referral, is_only_about_eating
+from utils.logger import get_logger
+from utils.page_requests import is_page_request
+
+logger = get_logger(__name__)
+
+# A refused message, or one the word patterns recognised: no answer is being written
+# meanwhile, and the right one depends on the verdict.
+REFUSAL_WAIT_S = float(os.getenv("DISCLOSURE_VERDICT_WAIT_S", "15"))
+# A message the tutor is already answering. Counted from the first time the reply is
+# ready, so a verdict that comes while the tutor writes costs the child nothing.
+FIRST_WORDS_WAIT_S = float(os.getenv("DISCLOSURE_FIRST_WORDS_WAIT_S", "10"))
+
+
+async def check_input(
+    pipeline: SafetyPipeline,
+    text: str,
+    *,
+    age: Optional[int],
+    profile_id: Optional[str],
+) -> SafetyResult:
+    """The safety check of a child's message. A check that fails refuses the message.
+
+    It then goes on like any other refused message, so that somebody still looks
+    whether the child is telling us about harm.
+    """
+    try:
+        return await asyncio.to_thread(
+            pipeline.check_input,
+            text=text,
+            age=age,
+            profile_id=profile_id,
+            write_log=False,  # the turn's report does, unless it is held back
+        )
+    except Exception as exc:  # noqa: BLE001 - a child is waiting for an answer
+        logger.error("the safety check failed: %s", exc, exc_info=True)
+        return SafetyResult(
+            is_safe=False,
+            severity=Severity.MAJOR,
+            category=Category.CLASSIFIER_ERROR,
+            reason="Safety check failed",
+            stage="pipeline",
+        )
+
+
+class TurnSupport:
+    """The disclosure side of one message: the check, the report and the reply."""
+
+    def __init__(
+        self,
+        child_text: str,
+        *,
+        age: Optional[int],
+        profile_id: Optional[str],
+        source: str,
+        session_id: Optional[str] = None,
+        chat_key: Optional[str] = None,
+        earlier_chat_key: Optional[str] = None,
+        withheld: bool = False,
+        on_withhold: Optional[Callable[[], None]] = None,
+    ):
+        self._child_text = child_text or ""
+        self._age = age
+        self._profile_id = profile_id
+        self._refused: Optional[SafetyResult] = None
+        self._found: Optional[Disclosure] = None
+        self._deadline: Optional[float] = None
+        # What the child waits for, and what everything a parent may see waits for.
+        self.first_look: Optional["asyncio.Future[Optional[Verdict]]"] = None
+        self.verdict: Optional["asyncio.Future[Optional[Verdict]]"] = None
+        self.report = TurnReport(
+            profile_id,
+            self._child_text,
+            source=source,
+            session_id=session_id,
+            chat_key=chat_key,
+            earlier_chat_key=earlier_chat_key,
+            withheld=withheld,
+            on_withhold=on_withhold,
+        )
+
+    def start(
+        self,
+        result: SafetyResult,
+        queue: DisclosureQueue,
+        generate: Callable[[str], Awaitable[str]],
+    ) -> None:
+        """Look for a disclosure and start the semantic check. Never raises."""
+        try:
+            self._found = self.report.look_for_disclosure()
+        except Exception as exc:  # noqa: BLE001 - a child is waiting for an answer
+            logger.error("disclosure patterns failed: %s", exc, exc_info=True)
+        if not result.is_safe:
+            self._refused = result
+            self.report.input_blocked(result)
+        self.first_look = queue.new_verdict_future()
+        self.verdict = queue.new_verdict_future()
+        queue.submit(
+            _Job(
+                profile_id=self._profile_id,
+                child_text=self._child_text,
+                generate=generate,
+                verdict=self.verdict,
+                on_verdict=self.report.settle,
+                first_look=self.first_look,
+                on_harm=self.report.hear,
+                may_settle=self.report.may_settle,
+                held_back=lambda: self.report.withheld,
+            )
+        )
+
+    async def before_tutor(self) -> Optional[str]:
+        """The reply when the tutor must not answer this message, or None."""
+        refused = self._refused
+        if not self._reply_is_certain() and (
+            self._found is not None
+            or (refused is not None and self._refusal_may_hide_a_report(refused))
+        ):
+            await self._wait(REFUSAL_WAIT_S)
+        reply = self._supportive_reply()
+        if reply is None and refused is not None:
+            reply = self._refusal(refused)
+        if reply is not None:
+            self._count(reply)
+        return reply
+
+    async def before_first_words(self) -> Optional[str]:
+        """The reply to give in place of the tutor's, or None to go on.
+
+        May be called again later in the turn, for a verdict that was slow. All calls
+        together wait no longer than ``FIRST_WORDS_WAIT_S``.
+        """
+        if may_be_personal(self._child_text):
+            if self._deadline is None:
+                self._deadline = time.monotonic() + FIRST_WORDS_WAIT_S
+            await self._wait(self._deadline - time.monotonic())
+        reply = self._supportive_reply()
+        if reply is not None:
+            self._count(reply)
+        return reply
+
+    # ---- internals ---------------------------------------------------------
+
+    async def _wait(self, seconds: float) -> None:
+        # Not wait_for, which would cancel a future the queue still has to set.
+        if self.first_look is not None and not self.first_look.done():
+            await asyncio.wait({self.first_look}, timeout=max(0.0, seconds))
+
+    def _is_crisis(self) -> bool:
+        if self._found is not None and self._found.kind == "suicidal_ideation":
+            return True
+        if self._refused is None:
+            return False
+        if self._refused.category == Category.SELF_HARM:
+            return not is_only_about_eating(self._found, self._child_text)
+        return _looks_like_crisis(self._child_text)
+
+    def _reply_is_certain(self) -> bool:
+        """The verdict could not change what the child should be told."""
+        return self._is_crisis() or (
+            self._found is not None
+            and self._found.caregiver
+            and not self._found.who_is_open
+            and self._found.kind != "unspecified"
+        )
+
+    def _refusal_may_hide_a_report(self, refused: SafetyResult) -> bool:
+        return refused.category == Category.UNCLASSIFIED or may_be_personal(
+            self._child_text
+        )
+
+    def _supportive_reply(self) -> Optional[str]:
+        reading = self.report.reading
+        kind = "suicidal_ideation" if self._is_crisis() else reading.kind
+        who_is_open = self.report.who_is_open
+        reply = reply_for(
+            kind, self._age, caregiver=reading.caregiver, who_is_open=who_is_open
+        )
+        if reply is not None and reading.caregiver and not who_is_open:
+            # It says so to the child. A verdict that comes later can't change that.
+            self.report.hold_back()
+        return reply
+
+    def _refusal(self, refused: SafetyResult) -> str:
+        category = self.report.input_category() or refused.category
+        return (
+            refused.modified_content
+            or safety_pipeline.get_safe_response(
+                replace(refused, category=category), self._child_text
+            )
+            or UNCERTAIN_REPLY
+        )
+
+    def _count(self, reply: str) -> None:
+        if is_page_request(self._child_text):
+            return  # used as a chat title, never shown to the child as an answer
+        crisis = self._is_crisis() or self.report.reading.kind == "suicidal_ideation"
+        count_referral(reply, "self_harm" if crisis else "")

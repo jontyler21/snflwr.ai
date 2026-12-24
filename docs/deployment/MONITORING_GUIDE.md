@@ -343,6 +343,10 @@ print(f"Count: {stats['count']}")
 
 **Dedicated log file:** `logs/safety_incidents.log`
 
+A line is written after the check of whom the message is about. Reports held back from the
+parent account are not in it, and neither are messages which that check could not read. The
+`safety_incidents` table is the complete record.
+
 **Format:** JSON (one incident per line)
 
 **Example:**

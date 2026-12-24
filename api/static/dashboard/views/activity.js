@@ -7,12 +7,17 @@
 
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
-import { formatDuration } from '../core/format.js';
+import { formatDuration, minutesPerDay } from '../core/format.js';
 import { el, freshPane } from '../core/dom.js';
 import { statCard } from '../components/card.js';
 import { skeleton } from '../components/skeleton.js';
+import { dataTable } from '../components/dataTable.js';
 import { svgChart } from '../components/svgChart.js';
+import { attachModalA11y } from '../components/modal.js';
 import { emptyState } from '../components/emptyState.js';
+
+const SESSION_PAGE = 50;
+const CHART_DAYS = 14;
 
 function formatTime(iso) {
   if (!iso) return '—';
@@ -32,7 +37,6 @@ function errorCard(message, onRetry) {
 }
 
 function showTranscriptModal(session) {
-  const previouslyFocused = document.activeElement;
   const overlay = el('div', { class: 'modal-overlay' });
   const modal = el('div', {
     class: 'modal transcript-modal',
@@ -74,40 +78,9 @@ function showTranscriptModal(session) {
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
 
-  function close() {
-    document.removeEventListener('keydown', onKey);
-    overlay.remove();
-    if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
-      previouslyFocused.focus();
-    }
-  }
-  function onKey(e) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
-      return;
-    }
-    if (e.key === 'Tab') {
-      const focusables = Array.from(
-        modal.querySelectorAll('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    }
-  }
-
+  const close = attachModalA11y(overlay, modal);
   closeBtn.addEventListener('click', close);
   doneBtn.addEventListener('click', close);
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
-  document.addEventListener('keydown', onKey);
   closeBtn.focus();
 
   apiRequest('GET', '/api/analytics/messages/' + encodeURIComponent(session.session_id))
@@ -121,11 +94,13 @@ function showTranscriptModal(session) {
       const list = el('div', { class: 'transcript-list' });
       messages.forEach((m) => {
         const role = String(m.role || 'user').toLowerCase();
+        // "system" messages were sent by the chat page itself, not typed by the child.
+        const author = { assistant: 'snflwr.ai Tutor', system: 'Chat page (automatic)' }[role] || 'Student';
         const item = el('div', {
           class: 'transcript-msg transcript-msg--' + (role === 'assistant' ? 'assistant' : 'user'),
         });
         const meta = el('div', { class: 'transcript-msg__meta' }, [
-          el('strong', { text: role === 'assistant' ? 'snflwr.ai Tutor' : 'Student' }),
+          el('strong', { text: author }),
           el('span', { text: formatTime(m.timestamp) }),
         ]);
         if (m.safety_filtered) {
@@ -165,7 +140,7 @@ async function loadActivityData(host, profileId, days) {
   try {
     const [usageRes, activityRes] = await Promise.allSettled([
       apiRequest('GET', '/api/analytics/usage/' + ep + '?days=' + days),
-      apiRequest('GET', '/api/analytics/activity/' + ep + '?limit=50&days=' + days),
+      apiRequest('GET', '/api/analytics/activity/' + ep + '?limit=' + SESSION_PAGE + '&days=' + days),
     ]);
     if (usageRes.status === 'fulfilled' && usageRes.value) {
       usage = usageRes.value;
@@ -199,87 +174,45 @@ async function loadActivityData(host, profileId, days) {
   statRow.appendChild(statCard({ label: 'Time', value: formatDuration(totalMinutes) }));
   pane.appendChild(statRow);
 
-  const chartSessions = sessions.slice(0, 14).reverse();
-  const chartSeries = chartSessions.map((s) => Number(s.duration_minutes) || 0);
-  const chartLabels = chartSessions.map((s) => {
-    const d = s.started_at || s.created_at;
-    if (!d) return '';
-    try {
-      const date = new Date(d);
-      return (date.getMonth() + 1) + '/' + date.getDate();
-    } catch (_) { return ''; }
-  });
-
-  if (chartSeries.length > 0) {
+  const perDay = minutesPerDay(sessions);
+  // A full page can end in the middle of its oldest day, which would look too short.
+  if (sessions.length >= SESSION_PAGE && perDay.length > 1) perDay.shift();
+  const chartDays = perDay.slice(-CHART_DAYS);
+  if (chartDays.length > 0) {
     pane.appendChild(
       svgChart({
-        series: chartSeries,
-        labels: chartLabels,
-        title: 'Session Duration (minutes)',
+        series: chartDays.map((day) => day.minutes),
+        labels: chartDays.map((day) => day.label),
+        title: 'Minutes per day',
       })
     );
   }
 
   if (sessions.length > 0) {
-    const tableWrap = el('div', { class: 'table-wrap' });
-    const table = document.createElement('table');
-    const thead = document.createElement('thead');
-    const headerRow = document.createElement('tr');
-    ['Started', 'Duration', 'Questions', 'Status', 'Transcript'].forEach((h) => {
-      const th = document.createElement('th');
-      th.textContent = h;
-      headerRow.appendChild(th);
-    });
-    thead.appendChild(headerRow);
-    table.appendChild(thead);
-
-    const tbody = document.createElement('tbody');
-    sessions.forEach((s) => {
-      const tr = document.createElement('tr');
-      const duration = s.duration_minutes != null ? formatDuration(s.duration_minutes) : '—';
+    const rows = sessions.map((s) => {
       const questions = s.questions_asked ?? s.message_count ?? s.total_messages;
-      const statusLabel = s.status || s.session_status || (s.is_active ? 'Active' : 'Completed');
-
-      const tdStart = document.createElement('td');
-      tdStart.textContent = formatTime(s.started_at || s.created_at);
-      const tdDur = document.createElement('td');
-      tdDur.textContent = duration;
-      const tdMsg = document.createElement('td');
-      tdMsg.textContent = questions != null ? String(questions) : '0';
-      const tdStatus = document.createElement('td');
-      tdStatus.appendChild(
-        el('span', {
-          class: s.is_active ? 'badge badge-active' : 'badge badge-severity-minor',
-          text: statusLabel,
-        })
-      );
-      const tdTranscript = document.createElement('td');
+      const status = el('span', {
+        class: s.is_active ? 'badge badge-active' : 'badge badge-severity-minor',
+        text: s.status || s.session_status || (s.is_active ? 'Active' : 'Completed'),
+      });
+      let transcript = '—';
       if (s.session_id) {
-        const viewBtn = el('button', {
-          class: 'btn btn-sm btn-outline',
-          type: 'button',
-          text: 'View',
-        });
-        viewBtn.addEventListener('click', () => showTranscriptModal(s));
-        tdTranscript.appendChild(viewBtn);
-      } else {
-        tdTranscript.textContent = '—';
+        transcript = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'View' });
+        transcript.addEventListener('click', () => showTranscriptModal(s));
       }
-
-      tr.appendChild(tdStart);
-      tr.appendChild(tdDur);
-      tr.appendChild(tdMsg);
-      tr.appendChild(tdStatus);
-      tr.appendChild(tdTranscript);
-      tbody.appendChild(tr);
+      return [
+        formatTime(s.started_at || s.created_at),
+        s.duration_minutes != null ? formatDuration(s.duration_minutes) : '—',
+        questions != null ? String(questions) : '0',
+        status,
+        transcript,
+      ];
     });
-    table.appendChild(tbody);
-    tableWrap.appendChild(table);
 
     const sessionCard = document.createElement('div');
     sessionCard.className = 'card';
     sessionCard.appendChild(el('div', { class: 'card-header' }, [el('h3', { text: 'Recent Sessions' })]));
-    sessionCard.appendChild(tableWrap);
+    sessionCard.appendChild(dataTable(['Started', 'Duration', 'Questions', 'Status', 'Transcript'], rows));
     pane.appendChild(sessionCard);
   } else if (!loadError) {
     pane.appendChild(el('div', { class: 'msg-info', text: 'No session activity in this period.' }));

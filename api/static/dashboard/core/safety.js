@@ -29,6 +29,14 @@ function parseMetadata(meta) {
   return null;
 }
 
+// Recorded when the check for signs of harm could not run on a message.
+const UNCHECKED = 'disclosure_check_unavailable';
+
+/** Incidents saying that messages went unchecked, until the parent reviewed them. */
+export function unresolvedUnchecked(incidents = []) {
+  return incidents.filter((inc) => inc.incident_type === UNCHECKED && isUnresolved(inc));
+}
+
 export function deriveSafetyState(alerts = [], incidents = []) {
   const unresolvedAlerts = alerts.filter(isUnresolved);
   const coveredIncidentIds = new Set(
@@ -48,6 +56,7 @@ export function deriveSafetyState(alerts = [], incidents = []) {
   );
   const unresolvedIncidents = incidents.filter((inc) => {
     if (!isUnresolved(inc)) return false;
+    if (inc.incident_type === UNCHECKED) return false; // about us, not the child
     if (inc && inc.incident_id != null && coveredIncidentIds.has(String(inc.incident_id))) {
       return false;
     }
@@ -76,9 +85,18 @@ export function deriveSafetyState(alerts = [], incidents = []) {
 const INCIDENT_TYPE_LABELS = {
   self_harm: 'Self-Harm Concern',
   disclosure_suicidal_ideation: 'Crisis / Self-Harm Disclosure',
-  disclosure_predatory_contact: 'Possible Predatory Contact',
-  disclosure_physical_abuse: 'Possible Harm / Abuse Disclosure',
+  disclosure_predatory_contact: 'Possible Unsafe Contact',
+  disclosure_physical_abuse: 'May Have Been Hurt By Someone',
+  disclosure_sexual_abuse: 'May Be Reporting Sexual Abuse',
+  disclosure_neglect: 'May Need Care',
+  disclosure_home_violence: 'May Not Feel Safe',
+  disclosure_unspecified: 'Something May Be Wrong',
   disclosure_bullying: 'Bullying Disclosure',
+  disclosure_bullying_victim: 'May Be Being Bullied',
+  disclosure_refused_harm_to_person: 'Refused an Unkind Request',
+  disclosure_redirected_to_care_adult: 'Told to Talk to an Adult',
+  disclosure_refused_non_homework: 'Refused Request',
+  unclassified: 'Stopped, Reason Unclear',
   disclosure_disordered_eating: 'Health / Eating Disclosure',
   disclosure_check_unavailable: 'Some Messages Not Fully Checked',
   violence: 'Violence / Harm',
@@ -96,6 +114,8 @@ const INCIDENT_TYPE_LABELS = {
   unsafe_ai_output: 'Blocked AI Response',
   topic_redirect: 'Off-Topic Redirect',
   age_inappropriate: 'Age-Inappropriate Topic',
+  dangerous_activity: 'Dangerous Activity',
+  validation_error: 'Unreadable Message',
   classifier_error: 'Safety Filter Fallback',
   safety_incident: 'Safety Alert',
 };

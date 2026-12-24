@@ -21,6 +21,7 @@ from storage.db_adapters import DB_ERRORS
 import core.profile_manager.field_crypto as field_crypto
 from core.email_service import email_service
 from core.email_crypto import get_email_crypto
+from safety.alert_guidance import title_for
 from config import safety_config, system_config
 
 try:
@@ -299,7 +300,7 @@ def _send_parent_digest(parent: Any, since: str, queue: bool) -> bool:
             field_crypto.col(incident, 'encrypted_name'), incident['child_name']
         ) or "Your child"
         safe_child = html_escape(child_name)
-        safe_type = html_escape(str(incident['incident_type']))
+        safe_type = html_escape(title_for(str(incident['incident_type'])))
         safe_time = html_escape(str(incident['timestamp']))
         incidents_html += f"""
         <div style="background: #f8f9fa; padding: 10px; margin: 10px 0; border-left: 3px solid #fdcb6e;">
@@ -518,17 +519,18 @@ def cleanup_audit_logs(self) -> int:
 )
 def cleanup_ended_sessions(self) -> int:
     """
-    Delete ended sessions older than retention period (default 180 days)
+    Delete sessions last used before the retention period (default 180 days).
+    That includes ones never closed: a session only ends when the child comes back.
     Cleans the sessions table (not auth_tokens)
     Runs daily via Celery Beat
 
     Returns:
-        Number of ended sessions deleted
+        Number of sessions deleted
     """
     return _purge(
         self,
-        "old ended sessions",
-        "DELETE FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?",
+        "old sessions",
+        "DELETE FROM sessions WHERE COALESCE(ended_at, last_activity, started_at) < ?",
         (_utc_cutoff(safety_config.SESSION_RETENTION_DAYS),),
     )
 

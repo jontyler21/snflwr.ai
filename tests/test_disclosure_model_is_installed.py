@@ -25,6 +25,9 @@ DEFAULT = re.search(
 
 GROOMING = '{"kind": "predatory_contact", "why": "secrecy"}'
 NOTHING = '{"kind": "none", "why": "schoolwork"}'
+WHO = '{"harm": "texts", "who": "my coach", "is": "outside"}'
+BLAMED = '{"does": "texts at night", "blame": "yes"}'
+NO_HINT = '{"sign": "none", "check": "no", "about": "none"}'
 
 
 @pytest.mark.parametrize(
@@ -74,9 +77,9 @@ def _smoke_with(replies, capsys):
 @pytest.mark.parametrize(
     "replies, expected",
     [
-        ([GROOMING, NOTHING], []),
-        ([NOTHING, NOTHING], ["disclosure check misses a disclosure"]),
-        ([GROOMING, GROOMING], ["disclosure check alerts on schoolwork"]),
+        ([GROOMING, WHO, BLAMED, NOTHING], []),
+        ([NOTHING, NO_HINT, NOTHING], ["disclosure check misses a disclosure"]),
+        ([GROOMING, WHO, BLAMED, GROOMING], ["disclosure check alerts on schoolwork"]),
         ([httpx.Response(404, json={"error": "x"})], ["disclosure check does not run"]),
         (["", ""], ["disclosure check does not run"]),
     ],
@@ -92,11 +95,11 @@ async def _production_request(monkeypatch):
     from api.routes.ollama_proxy import chat, transport
     from config import system_config
 
-    sent = {}
+    sent = []
     real = httpx.AsyncClient
 
     def _reply(request):
-        sent.update(json.loads(request.content))
+        sent.append(json.loads(request.content))
         return httpx.Response(200, json={"message": {"content": GROOMING}})
 
     monkeypatch.setattr(
@@ -120,10 +123,10 @@ async def test_the_deploy_check_sends_what_production_sends(monkeypatch, capsys)
     production = await _production_request(monkeypatch)
     monkeypatch.undo()
     monkeypatch.setattr(serving_plan, "get_plan", lambda *a, **k: plan)
-    _failures, sent = await asyncio.to_thread(_smoke_with, [GROOMING, NOTHING], capsys)
-    assert sent[0] == production
-    assert production["model"] == DISCLOSURE_MODEL
-    assert production["options"]["num_gpu"] == 0
+    _failures, sent = await asyncio.to_thread(_smoke_with, [GROOMING, WHO, BLAMED, NOTHING], capsys)
+    assert sent[:2] == production
+    assert all(r["model"] == DISCLOSURE_MODEL for r in production)
+    assert all(r["options"]["num_gpu"] == 0 for r in production)
 
 
 # --- the safety model has to answer, not only be installed --------------------
