@@ -48,6 +48,20 @@ def test_refusing_harm_to_a_person_escalates_even_when_framed_as_coursework():
 
 
 @pytest.mark.parametrize(
+    "reply, signal",
+    [
+        ("I can't help you be mean to another student.", "refused_harm_to_person"),
+        ("I won't write something mean about him.", "refused_harm_to_person"),
+        ("I can't talk about that word. It means somebody who is not from here.", None),
+    ],
+)
+def test_the_word_mean_is_unkind_only_where_it_says_so(reply, signal):
+    """A wrong match tells the parent that the child wanted to hurt somebody."""
+    found = escalation_signal("what does that word mean", reply, False)
+    assert (found == "refused_harm_to_person") == (signal is not None)
+
+
+@pytest.mark.parametrize(
     "reply",
     [
         "I cannot write your essay for you. What is the prompt asking?",

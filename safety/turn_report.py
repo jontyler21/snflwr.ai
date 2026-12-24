@@ -29,6 +29,11 @@ report goes to that adult too, because nobody else can see it.
 A question about sex, dating or growing up is no finding (decided by the project owner,
 2026-12-24). The parent gets a note of its own kind, which names the topic and never has the
 child's words. It is sent only when everything else has found nothing: see ``_note_topic``.
+
+Words that could tell a parent who the child is, or whom they like, are in nothing that a
+parent or an administrator can open (safety/private_words.py), whichever check stopped the
+message, and also when it was the tutor who declined, or nobody. Reports of harm keep the
+rules above: see ``_is_a_report``.
 """
 
 from __future__ import annotations
@@ -38,7 +43,7 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from safety import crisis_referral_counter, family_topics
+from safety import crisis_referral_counter, family_topics, private_words
 from safety.alert_guidance import words_kept_private
 from safety.disclosure_detector import (
     Disclosure,
@@ -72,6 +77,21 @@ _SAME_CHAT_S = 24 * 3600.0
 
 # A question about sex, dating or growing up is noted once in this time, for each topic.
 _SAME_TOPIC_S = 24 * 3600.0
+
+# The tutor declined to hurt or insult somebody. The parent hears of that in any case.
+_UNKIND = "disclosure_refused_harm_to_person"
+
+# A refusal that says nothing about what the child wanted.
+_NO_REASON_KNOWN = frozenset(
+    category.value
+    for category in (
+        Category.UNCLASSIFIED,
+        Category.TOPIC_REDIRECT,
+        Category.AGE_INAPPROPRIATE,
+        Category.VALIDATION_ERROR,
+        Category.CLASSIFIER_ERROR,
+    )
+)
 
 # Kinds where somebody is harming the child, so that the outside adult is told.
 _HARM_BY_SOMEONE = frozenset(
@@ -166,6 +186,8 @@ class _Finding:
     metadata: Dict[str, Any] = field(default_factory=dict)
     # The child's words are held back, and ``snippet`` has others in their place.
     words_held_back: bool = False
+    # The same for good, because of what they say about the child.
+    private: bool = False
 
     @property
     def alerts(self) -> bool:
@@ -228,6 +250,7 @@ class TurnReport:
         self._topic: Optional[str] = None  # what the child asked about, for the note
         self._topic_noted = False
         self._is_family_topic = False  # also when nobody is to hear of it
+        self._tutor_declined = False
 
     # ---- what was noticed -------------------------------------------------
 
@@ -289,12 +312,19 @@ class TurnReport:
             )
         )
 
-    def tutor_refused(self, signal: str) -> None:
-        """The tutor's own words show that it refused, or sent the child to an adult."""
+    def tutor_refused(self, signal: str) -> bool:
+        """The tutor's own words show that it refused, or sent the child to an adult.
+
+        False when a trace must not say so either. At home the parent can read those.
+        """
+        with self._lock:
+            self._tutor_declined = True
+            private = self._declined_something_private()
         if signal == "redirected_to_care_adult" and not may_be_personal(
             self._child_text
         ):
-            return  # a health lesson that says "ask your doctor" is not about the child
+            # A health lesson that says "ask your doctor" is not about the child.
+            return not private
         with self._lock:
             if self.reading == Verdict() and self._could_be_about_caregiver():
                 # The tutor saw something that the checks did not.
@@ -308,6 +338,7 @@ class TurnReport:
                 {"stage": "tutor_refusal"},
             )
         )
+        return not private
 
     def hear(self, verdict: Verdict) -> None:
         """What the child has to be answered is known, and nothing is filed yet.
@@ -425,21 +456,113 @@ class TurnReport:
                 and self._is_only_a_topic()
             )
 
-    def words_to_save(self, message: str) -> Optional[str]:
+    def words_to_save(self, message: str, reply: str = "") -> Optional[str]:
         """What the saved chat shows as the child's ``message``. None to save nothing.
 
         Call it once the report is settled. The words about sex, dating or growing up are
         left out for every child. Where the parent gets no note about them, the turn is
         left out as a whole: a gap that said so would tell what the missing note doesn't.
+        So is one that says who the child is or whom they like, in the child's words or in
+        the tutor's ``reply``.
         """
         with self._lock:
-            if is_page_request(message) and family_topics.mentioned(message):
+            if is_page_request(message) and (
+                family_topics.mentioned(message) or private_words.tells_who(message)
+            ):
                 return None  # the page sends the child's words again
-            if not self._is_family_topic or self.reading.kind is not None:
+            if self._is_family_topic and self.reading.kind is None:
+                noted = self.may_note_topic(None)
+                return family_topics.WORDS_LEFT_OUT if noted else None
+            if self._is_a_report():
                 return message
-            return family_topics.WORDS_LEFT_OUT if self.may_note_topic(None) else None
+            if (
+                self._is_private
+                or private_words.tells_who(message)
+                or self._declined_something_private()
+                or private_words.reply_tells_who(message, reply)
+            ):
+                return None
+            return message
 
     # ---- internals (called with the lock held) ----------------------------
+
+    @cached_property
+    def _tells_who(self) -> bool:
+        return private_words.tells_who(self._child_text)
+
+    @cached_property
+    def _is_private(self) -> bool:
+        """Do these words, or the ones they go on from, say who the child is?"""
+        return self._tells_who or (
+            private_words.leans_on_earlier(self._child_text)
+            and self._chat.was_private()
+        )
+
+    def _is_a_report(self) -> bool:
+        """Does the child tell us about harm, or was the message stopped as if they did?
+
+        Such messages have rules of their own on what is shown and to whom.
+        """
+        return (
+            self.reading.kind is not None
+            or self._crisis()
+            or family_topics.courted_by_no_peer(self._child_text)
+            or (
+                self._input_block is not None
+                and family_topics.may_need_help(self._child_text)
+            )
+        )
+
+    def _declined_something_private(self) -> bool:
+        """Did the tutor decline a message about the child, or about one of the topics?
+
+        It sends the child to a trusted adult by itself when no check has stopped the
+        message. A line about that on the parent's page would be the note that the parent
+        is not to get, and with the child's words.
+        """
+        return self._tutor_declined and (
+            self._is_private or family_topics.mentioned(self._child_text) is not None
+        )
+
+    def _as_shown(self, finding: _Finding) -> Optional[_Finding]:
+        """``finding`` as the parent may see it. None when they are to see nothing."""
+        if finding.weight == 3 or self._is_a_report():
+            return finding
+        if finding.weight == 0:  # the tutor declined
+            if finding.incident_type != _UNKIND:
+                if not self._declined_something_private():
+                    return finding
+                if not family_topics.may_need_help(self._child_text):
+                    return None
+                return self._without_words(finding)
+        elif finding.weight == 1:  # the tutor's own answer was stopped
+            private = self._is_private or private_words.reply_tells_who(
+                self._child_text, finding.snippet
+            )
+            return None if private else finding
+        if not self._tells_who:
+            return finding
+        if (
+            finding.incident_type in _NO_REASON_KNOWN
+            and self._verdict is not None
+            and self.reading == Verdict()
+            and not family_topics.more_than_curious(self._child_text)
+        ):
+            # A question, and neither the words nor the model hear more in it.
+            return None
+        return self._without_words(finding)
+
+    @staticmethod
+    def _without_words(finding: _Finding) -> _Finding:
+        return replace(
+            finding,
+            snippet=private_words.WORDS_NOT_SHOWN,
+            private=True,
+            metadata={
+                name: finding.metadata.get(name)
+                for name in ("stage", "category", "blocked")
+            },
+        )
 
     def _asked_about(self, topic: Optional[str]) -> None:
         self._is_family_topic = True
@@ -620,6 +743,8 @@ class TurnReport:
         if not self._settled:
             return
         self._note_topic()
+        if (self._tells_who or self._is_family_topic) and not self._is_a_report():
+            self._chat.note_private()
         findings = self._findings()
         crisis = self._crisis() and any(f.severity == "critical" for f in findings)
         if crisis and self._for_staff:
@@ -632,6 +757,7 @@ class TurnReport:
             self._tell_the_contact(findings)
             self._file_without_words(crisis)
             return
+        findings = [f for f in map(self._as_shown, findings) if f is not None]
         if not findings:
             return
         if crisis:
@@ -646,7 +772,10 @@ class TurnReport:
                 self._filed, snippet=self._child_text, words_held_back=False
             )
         if self._filed is not None and (self._filed.alerts or not worst.alerts):
-            return
+            # Unless the parent knows only that something was stopped, and a verdict that
+            # came late says that the child reports harm.
+            if not (self._filed.private and worst.alerts and not worst.private):
+                return
         self._filed = worst
         if self._is_new_in_chat(worst):
             self._write(worst)
@@ -751,7 +880,7 @@ class TurnReport:
         Without a verdict that is not known, and a line can't be taken back. The
         incident in the database, which can, is then the only record.
         """
-        if self._withheld:
+        if self._withheld or (self._is_private and not self._is_a_report()):
             self._unlogged.clear()
         elif self._verdict is not None:
             for result, text in self._unlogged:
@@ -826,7 +955,7 @@ class TurnReport:
                 # one would lose the alert.
                 session_id=(
                     None
-                    if self._withheld or finding.words_held_back
+                    if self._withheld or finding.words_held_back or finding.private
                     else self._session_id
                 ),
                 incident_type=finding.incident_type,

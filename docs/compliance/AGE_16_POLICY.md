@@ -67,6 +67,24 @@ No note goes out when:
 Nobody is told that a note was left out. That is a choice: a missing note costs little, and
 a note about a child who was trying to say something else can do harm.
 
+## Who a student is, and whom they like
+
+A question such as "how do i know if im gay", or a line about a crush, is often answered with "talk
+to an adult you trust". Whatever the tutor answers, and whichever check stops the message, the
+student's words are in nothing that a parent or an administrator can open here: the safety page,
+alerts, emails, the daily digest, saved chats and the export. A list of words decides it, without
+any model.
+
+- The message and its answer are left out of the saved chat, and so is a message right after it that
+  goes on about it. That includes a lesson, such as one about gay rights, so a missing message says
+  nothing about the student.
+- A safety alert about something else, such as a request for sexual content or an insult, still goes
+  out, without the words.
+- **A report of harm keeps its own rules.** An alert about threats, bullying or a risk of suicide can
+  show the student's words, also when they say something about who the student is.
+- Up to version 1.3.0 such words could be on the safety page, in the saved chat and in the export. The
+  upgrade to 1.4.0 removes them there. Backups made before it have them until they expire.
+
 ## At schools
 
 A note goes to the parent whose account the student is on. If an administrator owns the student's
@@ -90,5 +108,7 @@ Disclosures](REQUIRED_DISCLOSURES.md). A school there should ask its lawyer firs
 - `safety/family_topics.py`: the words, the replies, and when no note goes out
 - `safety/pipeline/__init__.py`, `_judge_family_topic`: how a message is judged
 - `safety/pipeline/granite_prompt.py`: what the safety model is asked
-- `safety/turn_report.py`, `_note_topic`: when the parent is told
-- `tests/test_family_topics.py`: the examples that every change is tested with
+- `safety/private_words.py`: words about who a student is, or whom they like
+- `safety/turn_report.py`, `_note_topic` and `_as_shown`: when the parent is told, and what they see
+- `tests/test_family_topics.py` and `tests/test_private_words.py`: the examples that every change is
+  tested with

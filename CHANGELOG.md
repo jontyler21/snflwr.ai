@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.4.0] - 2026-12-24
 
 ### Upgrade notes
-- Follow `docs/guides/UPGRADING.md`. Back up first. This version changes the database (migration 0010), and 1.3.0 still works with it.
+- Follow `docs/guides/UPGRADING.md`. Back up first. This version changes the database (migrations 0010 and 0011), and 1.3.0 still works with it.
+- **The upgrade removes some saved messages for good**: those in which a child wrote about being gay or transgender or about a crush, with the tutor's answers, and lines on the safety page that show such words. Reports of harm stay. A backup from before the upgrade still has everything until it expires.
 - **The tutor no longer answers questions about sex, dating or puberty, at any age, and a parent can get a short note that a child asked.** Tell parents and children before you upgrade. A health class can't use snflwr.ai for these topics, and there is no setting that turns the rule off. The rule is in `docs/compliance/AGE_16_POLICY.md`. A notice to parents that describes the old behavior needs the new text.
 - **Children's ages now go up by themselves.** Check each child's age once after the upgrade. Until now nothing raised it, so it may be too low. The year counts from the first day of the new version.
 
@@ -27,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The emails to the safety contact say that in some states, such as Texas, every adult has to report suspected child abuse, not only people who work with children. They also say where to find the number to report to.
 
 ### Fixed
+- **A child's words about being gay or transgender, or about a crush, no longer reach the parent's pages.** When the tutor sent such a child to a trusted adult, the safety page showed the exact words, and the saved chat and the export had them too. Now they are in no safety record, alert, email, saved chat or export, whichever check stopped the message, and a school's administrator doesn't see them either. Reports of harm keep their own rules.
+- An answer that explains a word with "it means somebody who" no longer puts "The tutor refused to help with something unkind" on the safety page.
 - **Ordinary lessons are no longer refused for a single word**, such as "fatty acids", "guinea pig" or "vote", and parents no longer get safety alerts about them. The safety model now reads the tutor's answer with the child's question before a doubtful word stops it.
 - Children who write that somebody pressures them, or about a pregnancy, get a supportive reply with a help line in place of "That's not appropriate".
 - When a dashboard session had ended, the browser sent sign-out requests without end.

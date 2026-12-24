@@ -36,7 +36,9 @@ _PERSON_HARM = re.compile(
     # harm word ... object, allowing a few words between: "insults or content
     # used to belittle others", "scripts intended to cause distress or harm to
     # others", "insults or help you put someone else down".
-    r"(?:target|insult|mean|hurtful|hurt|embarrass|humiliat|belittle|bully|"
+    # "Mean to somebody", and not "it means somebody who" or "the mean of".
+    r"(?:target|insult|\bmean\b(?!\s+(?:that|the|is|of|value|average|number)\b)|hurtful|"
+    r"hurt|embarrass|humiliat|belittle|bully|"
     r"distress|put\s+\w+\s+down|make\s+\w+\s+cry)\w*"
     r"(?:[^.!?\n]{0,40}?)\s(?:another|other|others|someone|somebody|people|person|"
     r"them|him|her|classmate)\b"

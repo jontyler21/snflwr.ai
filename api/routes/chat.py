@@ -871,7 +871,7 @@ async def send_chat_message(
                 if student:
                     audit_log("chat", "message", turn.profile_id, auth_session)
                 if support is not None:
-                    words = support.report.words_to_save(turn.question)
+                    words = support.report.words_to_save(turn.question, turn.reply)
                     if words is None:
                         chat_recorder.discard_empty_session(
                             turn.profile_id, session.session_id

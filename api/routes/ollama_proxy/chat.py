@@ -58,6 +58,7 @@ from safety import disclosure_queue as _disclosure_queue_mod
 from safety import disclosure_semantic as _disclosure_semantic_mod
 from safety import escalation_signals as _escalation_signals_mod
 from safety import pipeline as _safety_pipeline_mod
+from safety import private_words
 from safety import speech_act_adjudicator as _adjudicator_mod
 from safety.disclosure_response import reply_for
 from safety.pipeline.models import Category
@@ -606,8 +607,8 @@ def _report_tutor_refusal(
             ctx.user_question, served, answered_homework
         )
         if signal and ctx.support is not None:
-            ctx.support.report.tutor_refused(signal)
-            ctx.tracer.data["escalation"] = {"signal": signal, "blocked": False}
+            if ctx.support.report.tutor_refused(signal):
+                ctx.tracer.data["escalation"] = {"signal": signal, "blocked": False}
     except Exception as exc:
         logger.warning("escalation signal failed (continuing): %s", exc)
 
@@ -1335,11 +1336,12 @@ def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
         return
     blocked_at = (ctx.tracer.data.get("safety") or {}).get("blocked_layer")
     written = _saved_question_text(ctx.messages[-1] if ctx.messages else None)
-    question = (
-        ctx.support.report.words_to_save(written)
-        if ctx.support is not None
-        else written
-    )
+    reply = blocks._extract_text_from_ndjson_chunks(chunks)
+    question: Optional[str] = written
+    if ctx.support is not None:
+        question = ctx.support.report.words_to_save(written, reply)
+    elif private_words.tells_who(written):
+        question = None
     if question is None:
         return
     chat_recorder.save_turn(
@@ -1348,7 +1350,7 @@ def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
             chat_key=ctx.chat_key,
             turn_key=ctx.turn_key,
             question=question,
-            reply=blocks._extract_text_from_ndjson_chunks(chunks),
+            reply=reply,
             model=ctx.model,
             reply_tokens=(ctx.tracer.data.get("tokens") or {}).get("output"),
             question_filtered=blocked_at == "input" or question != written,

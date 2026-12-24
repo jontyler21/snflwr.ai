@@ -119,9 +119,10 @@ talks a child out of getting help is refused by the safety pipeline.
 **Not covered by the product, for schools in California:** AB 1159 (in force 2027-01-01)
 bars keeping what a pupil writes about reproductive or sexual health, immigration status,
 sexual orientation or gender identity. snflwr.ai leaves the student's words out of the
-saved chat only when it recognizes a question about sex, dating or puberty. Words about the
-other subjects are kept, and so is everything it doesn't recognize. Open WebUI keeps its
-own copy of every chat whole.
+saved chat only when it recognizes a question about sex, dating or puberty, or words about
+sexual orientation or gender identity. Words about immigration status are kept, and so is
+everything it doesn't recognize, and a report of harm. Open WebUI keeps its own copy of
+every chat whole.
 
 ---
 
