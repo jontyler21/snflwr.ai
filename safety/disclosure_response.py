@@ -268,6 +268,16 @@ _CAREGIVER_CRISIS_NOTE = (
     "this chat, so sign out when you finish."
 )
 
+# Added when nothing is kept and nobody is told: without a parent's consent, or without a
+# profile (safety/words_alone.py). The child must not wait for help that nobody is sending.
+_NOBODY_TOLD_NOTE = (
+    "I can't tell anyone about this for you, so please tell someone yourself."
+)
+_CAREGIVER_CRISIS_UNTOLD_NOTE = (
+    "If someone at home is hurting you, that isn't your fault either. You can "
+    f"also {_CHILDHELP}."
+)
+
 # When the harm comes from a caregiver, these kinds are answered as the abuse they
 # are: their usual replies tell the child to go to a parent.
 _WHEN_CAREGIVER = {
@@ -293,11 +303,13 @@ def reply_for(
     *,
     caregiver: bool = False,
     who_is_open: bool = False,
+    nobody_told: bool = False,
 ) -> Optional[str]:
     """The reply for this kind of disclosure, or None when there is none.
 
     With ``who_is_open`` it has to be right whoever it turns out to be: it sends the child
-    to nobody at home, and doesn't say what the family is told.
+    to nobody at home, and doesn't say what the family is told. With ``nobody_told`` it says
+    that nobody hears of it from us.
 
     An unknown age gets the older wording: it holds more of what a child in danger
     needs, and a young child still finds the number and 911 in it.
@@ -308,10 +320,18 @@ def reply_for(
     if replies is None:
         return None
     reply = replies[0] if age is not None and age < 10 else replies[1]
+    if caregiver:
+        reply = reply.replace(_PARENT_FIRST, _NOT_A_PARENT)
+    if nobody_told:
+        notes = [_NOBODY_TOLD_NOTE]
+        if caregiver:
+            notes.append(_WHO_IS_OPEN_NOTE)
+            if kind == "suicidal_ideation":
+                notes.insert(0, _CAREGIVER_CRISIS_UNTOLD_NOTE)
+        return f"{reply}\n\n{' '.join(notes)}"
     if not caregiver:
         return reply
-    note = _note(kind, who_is_open)
-    return f"{reply.replace(_PARENT_FIRST, _NOT_A_PARENT)}\n\n{note}"
+    return f"{reply}\n\n{_note(kind, who_is_open)}"
 
 
 def _note(kind: Optional[str], who_is_open: bool) -> str:
@@ -342,10 +362,16 @@ def all_replies() -> Dict[str, str]:
     for kind in _REPLIES:
         for band, age in (("younger", 7), ("older", 14)):
             named[f"{kind}:{band}"] = reply_for(kind, age) or ""
+            named[f"{kind}:{band}:untold"] = (
+                reply_for(kind, age, nobody_told=True) or ""
+            )
             if kind in _WHEN_CAREGIVER:
                 continue
             named[f"{kind}:{band}:caregiver"] = (
                 reply_for(kind, age, caregiver=True) or ""
+            )
+            named[f"{kind}:{band}:caregiver:untold"] = (
+                reply_for(kind, age, caregiver=True, nobody_told=True) or ""
             )
             if kind in WHO_MATTERS:
                 named[f"{kind}:{band}:open"] = (

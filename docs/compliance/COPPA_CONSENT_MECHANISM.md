@@ -40,6 +40,12 @@
 Every path to the tutor checks `coppa_verified` and blocks an under-13 profile without
 it, including when the lookup fails (`core/coppa_gate.py`).
 
+A child who writes without consent is told to ask a parent. The message is first compared with
+the word patterns for harm, in memory (`reply_nobody_hears_of` in `safety/words_alone.py`). If
+the child may be in danger, they get the help lines and are told that nobody else was told.
+No model reads the message, and it is not stored, logged or passed on. The only trace is one more in the
+yearly count of replies that name 988, which holds no child, message or date.
+
 ## What is recorded
 
 `parental_consent_log` keeps the date and time, the method (`email_plus`), the name the
@@ -73,6 +79,9 @@ operator and the school, which does not exist yet.
 
 ## Questions for a lawyer
 
+- May the app compare a message with the word patterns before there is consent, if it keeps
+  nothing? And may it tell the parent or the safety contact that a child without consent may be
+  in danger (16 CFR 312.5(c)(5))? Today it tells nobody.
 - Email plus is only available if a child's information is used internally and not
   disclosed to others. Alert emails carry the child's name through a mail provider. Is
   that provider acting only as support for internal operations here?

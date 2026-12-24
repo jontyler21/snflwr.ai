@@ -35,6 +35,7 @@ from core.session_manager import SessionError, SessionLimitError, session_manage
 from safety.pipeline import safety_pipeline
 from safety.safety_contact import tutor_may_open
 from safety.safety_monitor import safety_monitor
+from safety.words_alone import reply_nobody_hears_of
 from storage.conversation_store import conversation_store
 from storage.db_adapters import DB_ERRORS
 from utils.input_validation import (
@@ -416,8 +417,12 @@ async def send_chat_message(
                 request.profile_id, fallback_age=profile.age
             )
             if coppa_msg is not None:
+                # A child in danger gets help all the same. Nothing is kept or passed on.
+                reply = await asyncio.to_thread(
+                    reply_nobody_hears_of, request.message, profile.age
+                )
                 return ChatResponse(
-                    message=coppa_msg,
+                    message=reply or coppa_msg,
                     blocked=True,
                     block_reason="parental_consent_required",
                     block_category="coppa",

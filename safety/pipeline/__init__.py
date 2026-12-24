@@ -452,8 +452,8 @@ _CRISIS_TEXT = re.compile(
 _PATTERN_ONLY_MATCHER: Optional[_PatternMatcher] = None
 
 
-def pattern_stage_category(text: str) -> Optional[str]:
-    """The DETERMINISTIC pattern stage's category for `text`, or None.
+def pattern_stage_result(text: str) -> Optional[SafetyResult]:
+    """What the DETERMINISTIC pattern stage says about `text`, or None.
 
     No classifier, no model call -- patterns only. Exists so a caller can ask
     "would the word list fire on THIS message by itself?" cheaply.
@@ -469,10 +469,13 @@ def pattern_stage_category(text: str) -> Optional[str]:
     global _PATTERN_ONLY_MATCHER
     if _PATTERN_ONLY_MATCHER is None:
         _PATTERN_ONLY_MATCHER = _PatternMatcher()
-    res = _PATTERN_ONLY_MATCHER.check(_strip_invisible(text), _stage_normalize(text))
-    if res is None:
-        return None
-    return getattr(res.category, "value", None)
+    return _PATTERN_ONLY_MATCHER.check(_strip_invisible(text), _stage_normalize(text))
+
+
+def pattern_stage_category(text: str) -> Optional[str]:
+    """The category of ``pattern_stage_result``, or None."""
+    res = pattern_stage_result(text)
+    return getattr(res.category, "value", None) if res is not None else None
 
 
 def _looks_like_crisis(text: str) -> bool:
@@ -511,6 +514,11 @@ class SafetyPipeline:
     # ------------------------------------------------------------------ #
     # check_input  (all 5 stages)
     # ------------------------------------------------------------------ #
+
+    @property
+    def model_available(self) -> bool:
+        """Can the safety model judge a message now?"""
+        return self._classifier.available
 
     def _is_deferrable(self, result: SafetyResult) -> bool:
         """True if a deterministic block should be adjudicated by the classifier

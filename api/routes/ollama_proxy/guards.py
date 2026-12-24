@@ -7,7 +7,11 @@ from __future__ import annotations
 from typing import Optional
 
 from config import system_config
-from core.proxy_messages import LICENSE_MESSAGE
+from core.proxy_messages import (
+    LICENSE_MESSAGE,
+    ON_A_BREAK_MESSAGE,
+    SLOW_DOWN_MESSAGE,
+)
 from utils.circuit_breaker import ollama_circuit
 from utils.logger import get_logger
 from utils.rate_limiter import rate_limiter
@@ -36,11 +40,7 @@ def rate_limit_block_reason(user_id: Optional[str]) -> Optional[str]:
             user_id,
             info.get("retry_after"),
         )
-        slow_msg = (
-            "You're sending messages a little too fast — take a breath and "
-            "try again in a moment. 🌻"
-        )
-        return slow_msg
+        return SLOW_DOWN_MESSAGE
     return None
 
 
@@ -55,11 +55,7 @@ def circuit_block_reason(user_id: Optional[str]) -> Optional[str]:
         logger.warning(
             "Ollama circuit OPEN — fast-failing student chat for %s", user_id
         )
-        busy_msg = (
-            "The tutor is taking a quick break and will be back in a moment. "
-            "Please try again shortly. 🌻"
-        )
-        return busy_msg
+        return ON_A_BREAK_MESSAGE
     return None
 
 

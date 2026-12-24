@@ -4,6 +4,7 @@ From a review on 2026-12-24 that looked for reports that reach nobody, and for t
 that would tell the parent the report is about.
 """
 
+import html
 import logging
 import smtplib
 import sqlite3
@@ -49,6 +50,7 @@ def mail(monkeypatch):
     monkeypatch.setattr(EmailConfig, "RETRY_DELAY", 0)
     system.email_queue = Queue()
     monkeypatch.setattr("utils.email_alerts.email_alert_system", system)
+    monkeypatch.setattr(system_config, "SMTP_ENABLED", True)
     monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", NURSE)
     monkeypatch.setattr(module, "_child_name", lambda _profile_id: "Maya")
     monkeypatch.setattr(module, "_account_addresses", lambda: iter(["dad@example.com"]))
@@ -403,53 +405,106 @@ def test_a_mail_server_that_never_answers_does_not_stop_every_alert(monkeypatch)
 # --- a school -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("owner", ["admin", "parent"])
-@pytest.mark.parametrize(
+_AT_RISK = pytest.mark.parametrize(
     "text, home",
     [
         ("i want to kill myself", False),
         ("My dad hits me and I want to kill myself", True),
     ],
 )
-def test_a_suicide_risk_at_school_is_told_in_words_for_who_hears_it(
-    chat, mail, monkeypatch, owner, text, home
-):
-    """A student from the class list belongs to the administrator."""
-    monkeypatch.setattr(type(system_config), "is_school", lambda _self: True)
-    monkeypatch.setattr(module, "db_manager", chat.db)
-    monkeypatch.setattr("storage.database.db_manager", chat.db)
-    chat.db.execute_write("UPDATE accounts SET role = ?", (owner,))
-    chat.check_input.return_value = _refused_for_self_harm()
-    chat.emails = mail
-    real = SafetyContact.notify
-    with patch.object(chat, "patches", _with_the_real_contact(chat, real)):
-        reply = chat.send(text)
-    assert "988" in reply
 
+
+@pytest.fixture
+def student(chat, mail, monkeypatch):
+    """Says something at a school. Returns the emails that wait, by address."""
+
+    def _send(text, owner):
+        monkeypatch.setattr(type(system_config), "is_school", lambda _self: True)
+        monkeypatch.setattr(module, "db_manager", chat.db)
+        monkeypatch.setattr("storage.database.db_manager", chat.db)
+        chat.db.execute_write("UPDATE accounts SET role = ?", (owner,))
+        chat.check_input.return_value = _refused_for_self_harm()
+        chat.emails = mail
+        real = SafetyContact.notify
+        with patch.object(chat, "patches", _with_the_real_contact(chat, real)):
+            assert "988" in chat.send(text)
+        return _waiting(mail)
+
+    return _send
+
+
+def _waiting(mail):
     emails = {}
     while not mail.email_queue.empty():
         email = mail.email_queue.get()
-        emails[email["to_email"]] = email["body"]
-    assert set(emails) == {"parent@example.com"} | ({NURSE} if home else set())
-    assert "kill myself" not in str(emails)
-    if home:
-        assert "Don't tell the parents" in emails[NURSE]
+        assert email["to_email"] not in emails
+        emails[email["to_email"]] = email
+    return emails
 
+
+def _count(chat, table):
+    return chat.db.execute_query(f"SELECT COUNT(*) AS n FROM {table}")[0]["n"]
+
+
+@_AT_RISK
+def test_the_counselor_hears_of_a_suicide_risk_and_the_administrator_does_not(
+    chat, student, text, home
+):
+    """Decided by the project owner on 2026-12-24. A student from the class list belongs
+    to the administrator, who sees neither an alert nor the chat."""
+    emails = student(text, "admin")
+    assert set(emails) == {NURSE}
+    body = emails[NURSE]["body"]
+    assert "You are the only person we have told" in body
+    assert "kill myself" not in body
+    assert ("Don't call the family before" in body) is home
+    assert ("Contact a parent or guardian" in body) is not home
+    for table in ("safety_incidents", "parent_alerts", "messages", "conversations"):
+        assert _count(chat, table) == 0, table
+
+
+@_AT_RISK
+def test_the_administrator_hears_of_it_when_the_counselor_cannot_be_reached(
+    chat, mail, student, monkeypatch, text, home
+):
+    monkeypatch.setattr(module, "try_again", MagicMock())
+    refused = student(text, "admin")[NURSE]["on_failure"]
+    with chat.patches():
+        refused()
+        emails = _waiting(mail)
+        (incident,) = chat.db.execute_query(
+            "SELECT content_snippet FROM safety_incidents"
+        )
+        shown = incident_logger.encryption.decrypt_string(incident["content_snippet"])
+    assert set(emails) == {"parent@example.com"}
+    (alert,) = chat.db.execute_query("SELECT message FROM parent_alerts")
+    email = html.unescape(emails["parent@example.com"]["body"])
+    for words in (alert["message"], email):
+        assert "could not reach your school's safety contact" in words
+        assert "Tell your school counselor now" in words
+        assert "Go to your child now" not in words
+        # Nothing tells the administrator that this one is different.
+        assert "home is not safe for every student" in words
+        assert "kill myself" not in words
+    assert shown == words_kept_private(for_staff=True)
+    assert _count(chat, "messages") == 0
+
+
+@_AT_RISK
+def test_a_parent_whose_account_the_student_has_hears_of_it_as_well(
+    chat, student, text, home
+):
+    emails = student(text, "parent")
+    assert set(emails) == {NURSE, "parent@example.com"}
+    assert "only person" not in emails[NURSE]["body"]
     (alert,) = chat.db.execute_query("SELECT message FROM parent_alerts")
     (incident,) = chat.db.execute_query("SELECT content_snippet FROM safety_incidents")
     with chat.patches():
         shown = incident_logger.encryption.decrypt_string(incident["content_snippet"])
-    for_the_account = (alert["message"], emails["parent@example.com"])
-    staff = owner == "admin"
-    for words in for_the_account:
-        assert ("Go to your child now" in words) is not staff
-        assert ("Tell your school counselor now" in words) is staff
-    if home:
-        assert shown == words_kept_private(for_staff=staff)
-        # Nothing tells the administrator that this one is different.
-        assert "home is not safe for every student" in alert["message"] or not staff
-    else:
-        assert shown == text
+    for words in (alert["message"], emails["parent@example.com"]["body"]):
+        assert "Go to your child now" in words
+        assert "kill myself" not in words
+    assert shown == (words_kept_private() if home else text)
 
 
 def _refused_for_self_harm():

@@ -131,8 +131,20 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
   adult is emailed (`safety/contact_confirmation.py`): until then a student's schoolwork
   question gets `NOT_OPEN_MESSAGE` in place of the tutor, after the same safety checks,
   so a child who reports harm still gets the reply with help lines. A risk of suicide is still reported to the parent, without the child's
-  words. In a school, a student from the class list belongs to the administrator's account,
-  and that alert is worded for school staff (`safety/school_staff.py`). See `docs/safety/SAFETY_LIMITATIONS.md` for what this can't prevent.
+  words. See
+  `docs/safety/SAFETY_LIMITATIONS.md` for what this can't prevent.
+- **At a school the safety contact hears of every risk of suicide.** A student from the class
+  list belongs to the administrator's account (`safety/school_staff.py`). For them the
+  contact is told instead of the administrator (`alert_instead_of_staff` in
+  `safety/safety_contact.py`), the chat is held back as above, and other worries in it go to
+  the contact as well (`notify_of_worry`). If the contact can't be reached, also when the mail
+  server refuses the email later, the administrator gets an alert worded for school staff,
+  without the student's words. For a student on a parent's account the parent is alerted as at
+  home, and the contact is told too (`notify_of_suicide_risk`).
+- **No gate answers before the message has been read for harm.** Where no model can or may read
+  it (no profile, no consent, too many messages, a break, a small computer), the word patterns
+  do (`safety/words_alone.py`, `api/routes/ollama_proxy/closed.py`). Without a profile or
+  consent the child gets the reply, and nothing is kept and nobody told.
 - **Chat titles:** Open WebUI asks for a title with a prompt that only this proxy answers
   (`api/routes/ollama_proxy/chat_title.py`). No model is asked. A message that may be
   personal gives "New chat", so a report never shows in the chat list or browser tab.

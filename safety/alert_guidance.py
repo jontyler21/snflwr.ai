@@ -6,7 +6,8 @@ parent whose child wrote about suicide was told to "have a conversation about on
 safety".
 
 In a school, the alert about a student who was added by the administrator goes to that
-administrator, and ``_FOR_STAFF`` has the words for school staff. They follow the Model
+administrator, and ``_FOR_STAFF`` has the words for school staff. A risk of suicide reaches
+them only when the school's safety contact can't be told. The words follow the Model
 School District Policy on Suicide Prevention (AFSP, ASCA, NASP and The Trevor Project,
 read 2026-12-24): somebody stays with the student, a mental health professional sees them
 the same day, and that person or the principal contacts the family, unless this would
@@ -329,6 +330,8 @@ _FOR_STAFF: Dict[str, AlertGuidance] = {
         "{child} wrote something that may mean they are thinking about suicide or "
         "hurting themselves.",
         (
+            "snflwr.ai could not reach your school's safety contact by email, so please "
+            "act on this yourself.",
             "Tell your school counselor now, or the nurse or principal if you can't "
             "reach them, and follow your school's suicide prevention plan.",
             "If {child} is at school, make sure that an adult stays with them until the "

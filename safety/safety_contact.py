@@ -12,6 +12,13 @@ home a refused email leaves no trace: startup, the dashboard and ``deploy.sh --s
 warn about the address itself, whether or not a child ever reported anything. In a
 school the operator is told.
 
+A school's contact also hears of every other risk of suicide. For a student from the class
+list they hear of it instead of the administrator, whose account the student belongs to: a
+decision of the project owner (2026-12-24), so that fewer people learn something so private.
+The administrator is told after all when the contact can't be (``alert_instead_of_staff``).
+A parent whose account the student belongs to is always told. At home nobody but the parent
+hears of a risk that has nothing to do with somebody there.
+
 The email says that the child may need help and what to do. It never repeats the
 child's words, because it can be forwarded, and because on a home server it is sent
 through the family's own mail account.
@@ -21,10 +28,10 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import partial
-from typing import Iterator, Optional, Set, Tuple
+from typing import Callable, Iterator, Optional, Set, Tuple
 
 import core.profile_manager.field_crypto as field_crypto
 from config import system_config
@@ -42,6 +49,8 @@ logger = get_logger(__name__)
 
 # A child who tells us keeps talking. One message an hour is enough to act on.
 REPEAT_AFTER_S = 3600.0
+# Unless nobody else hears of it: "I took the pills" must not wait for an hour.
+REPEAT_ALONE_AFTER_S = 600.0
 
 # Failed tries in the background before a school hears that nobody could be told. By then
 # about 11 minutes have passed.
@@ -140,13 +149,80 @@ class SafetyContact:
         """
         if not profile_id:
             return False
-        notice = _Notice(profile_id, suicide_risk, parent_alerted)
+        return self._tell(_Notice(profile_id, suicide_risk, parent_alerted))
+
+    def notify_of_suicide_risk(
+        self, profile_id: Optional[str], *, by_outsider: bool = False
+    ) -> bool:
+        """Tell a school's contact about a risk of suicide that is not about home.
+
+        At home this does nothing: the parent has the alert, with the child's words.
+        ``by_outsider`` says that somebody else may be hurting the student. Never raises, and is tried again like ``notify``.
+        """
+        if not profile_id or not system_config.is_school():
+            return False
+        return self._tell(
+            _Notice(
+                profile_id,
+                suicide_risk=True,
+                parent_alerted=True,
+                may_be_home=False,
+                by_outsider=by_outsider,
+            )
+        )
+
+    def notify_of_worry(self, profile_id: Optional[str]) -> bool:
+        """Tell a school's contact of another worry in a chat that the staff can't see.
+
+        Bullying, for example, or a threat to hurt somebody. Only for students whose
+        account belongs to the staff. Never raises, and is tried again like ``notify``.
+        """
+        if not profile_id or not alerts_go_to_staff(db_manager, profile_id):
+            return False
+        return self._tell(
+            _Notice(profile_id, suicide_risk=False, parent_alerted=False, worry=True)
+        )
+
+    def alert_instead_of_staff(
+        self,
+        profile_id: Optional[str],
+        *,
+        may_be_home: bool,
+        by_outsider: bool = False,
+        if_not_told: Callable[[], None],
+    ) -> bool:
+        """Tell a school's contact, and nobody else, about a risk of suicide.
+
+        For a student whose account belongs to the staff. True when the contact is told now,
+        or was in the last minutes. False when it is certain or likely that the email won't
+        arrive: with no address, one that nobody has confirmed, or no email. The caller then
+        has to alert the staff.
+
+        ``if_not_told`` is called from another thread when the mail server refuses the
+        email afterwards. Never raises.
+        """
+        if not profile_id or self.problem() is not None:
+            return False
+        notice = _Notice(
+            profile_id,
+            suicide_risk=True,
+            parent_alerted=False,
+            may_be_home=may_be_home,
+            by_outsider=by_outsider,
+            if_not_told=if_not_told,
+        )
+        return self._outcome(notice) in (_Outcome.QUEUED, _Outcome.TOLD_ALREADY)
+
+    def _tell(self, notice: "_Notice") -> bool:
+        return self._outcome(notice) is _Outcome.QUEUED
+
+    def _outcome(self, notice: "_Notice") -> "_Outcome":
         outcome = self._send(notice)
         if outcome is _Outcome.FAILED:
             outcome = self._send(notice)  # a dropped connection is open again now
         if outcome in _TRY_AGAIN:
-            self._try_later(notice)
-        return outcome is _Outcome.QUEUED
+            self._try_later(notice.with_staff())
+        return outcome
 
     def _send(self, notice: "_Notice", tried: int = 0) -> "_Outcome":
         """One try. ``tried`` counts those in the background so far."""
@@ -163,9 +239,11 @@ class SafetyContact:
                     if system_config.is_school()
                     else _Outcome.NOT_NEEDED
                 )
-            claimed = once.claim(notice.key, REPEAT_AFTER_S)
+            claimed = once.claim(notice.key, notice.repeat_after)
             if not claimed:
-                return _Outcome.NOT_NEEDED
+                return _Outcome.TOLD_ALREADY
+            for key in notice.covers:
+                once.claim(key, notice.repeat_after)
             from utils.email_alerts import email_alert_system
 
             queued = email_alert_system.send_safety_contact_alert(
@@ -173,8 +251,12 @@ class SafetyContact:
                 _child_name(notice.profile_id),
                 suicide_risk=notice.suicide_risk,
                 parent_alerted=notice.parent_alerted,
+                may_be_home=notice.may_be_home,
+                by_outsider=notice.by_outsider,
+                worry=notice.worry,
                 child_details=_child_details(notice.profile_id),
                 staff_account=alerts_go_to_staff(db_manager, notice.profile_id),
+                told_alone=notice.alone,
                 on_failure=partial(self._not_delivered, notice, tried),
             )
             return _Outcome.QUEUED if queued else _Outcome.NOT_NEEDED
@@ -183,13 +265,18 @@ class SafetyContact:
             return _Outcome.FAILED
         finally:
             if claimed and not queued:
-                once.release(notice.key)
+                notice.release()
 
     def _not_delivered(self, notice: "_Notice", tried: int) -> None:
         """The mail server did not take the email. Runs in the email thread."""
-        once.release(notice.key)
+        notice.release()
+        if notice.if_not_told is not None:
+            try:
+                notice.if_not_told()
+            except Exception as exc:  # noqa: BLE001 - the contact is still tried again
+                logger.error("an alert could not be filed (%s)", type(exc).__name__)
         self._tell_school(_Outcome.FAILED, tried)
-        self._try_later(notice, tried)
+        self._try_later(notice.with_staff(), tried)
 
     def _try_later(self, notice: "_Notice", tried: int = 0) -> None:
         if tried >= len(WAITS_S):
@@ -246,17 +333,52 @@ class _Notice:
     profile_id: str
     suicide_risk: bool
     parent_alerted: bool
+    may_be_home: bool = True
+    by_outsider: bool = field(default=False, compare=False)
+    worry: bool = False
+    # Set when nobody else is told: what to do when this one could not be.
+    if_not_told: Optional[Callable[[], None]] = field(default=None, compare=False)
+
+    @property
+    def alone(self) -> bool:
+        return self.if_not_told is not None
+
+    @property
+    def repeat_after(self) -> float:
+        return REPEAT_ALONE_AFTER_S if self.alone else REPEAT_AFTER_S
+
+    def with_staff(self) -> "_Notice":
+        """The same, once the administrator has been told as well."""
+        if not self.alone:
+            return self
+        return replace(self, parent_alerted=True, if_not_told=None)
 
     @property
     def key(self) -> str:
-        # A risk of suicide is news, also in the hour after another report.
-        kind = "crisis" if self.suicide_risk else "harm"
+        # A risk of suicide is news, also in the hour after another report. That it may be
+        # about home is news again: the contact was told to call the family.
+        kind = "worry" if self.worry else "harm"
+        if self.suicide_risk:
+            kind = "crisis" if self.may_be_home else "suicide"
         return f"safety-contact:{kind}:{self.profile_id}"
+
+    @property
+    def covers(self) -> Tuple[str, ...]:
+        """What needs no email of its own in the hour after this one."""
+        if self.suicide_risk and self.may_be_home:
+            # It would say to call the family, right after an email that says not to.
+            return (replace(self, may_be_home=False).key,)
+        return ()
+
+    def release(self) -> None:
+        for key in (self.key, *self.covers):
+            once.release(key)
 
 
 class _Outcome(Enum):
     QUEUED = "queued"
-    NOT_NEEDED = "told already, or there is nobody to tell"
+    TOLD_ALREADY = "told a short time ago"
+    NOT_NEEDED = "there is nobody to tell"
     HAS_ACCOUNT = "somebody with an account reads that address"
     FAILED = "failed"
 

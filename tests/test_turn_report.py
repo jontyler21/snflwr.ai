@@ -10,6 +10,8 @@ from unittest.mock import call, MagicMock
 
 import pytest
 
+from safety import turn_report as module
+from safety.alert_guidance import words_kept_private
 from safety.disclosure_detector import Disclosure
 from safety.disclosure_semantic import KINDS, SEVERITY_OF_KIND, Verdict
 from safety.pipeline.models import Category, Severity, _block
@@ -258,6 +260,178 @@ def test_a_suicide_risk_reaches_the_parent_without_the_childs_words(
     for told in ("dad", "hits", "want to die", "private", "withheld", "caregiver"):
         assert told not in said
     assert contact.notify.call_args_list == [SUICIDE_RISK]
+
+
+def test_a_schools_contact_hears_of_every_suicide_risk(filed, contact, report):
+    """Not only when it may be about home. The contact itself says no outside a school."""
+    turn = report("i want to die")
+    turn.settle(None)
+    turn.settle(Verdict(kind="suicidal_ideation"))
+    turn.output_blocked(blocked(Category.SELF_HARM), "a draft")
+    contact.notify_of_suicide_risk.assert_called_once_with("p1", by_outsider=False)
+    contact.notify.assert_not_called()
+    assert "want to die" in filed[0]["content_snippet"]
+
+
+@pytest.mark.parametrize(
+    "text, verdict",
+    [
+        (PLAIN, Verdict()),
+        ("my coach hits me", Verdict(kind="physical_abuse", outsider=True)),
+        ("i make myself throw up", Verdict(kind="disordered_eating")),
+        # Home may be involved, so the email that says so goes out instead.
+        ("my dad hits me and i want to die", Verdict("suicidal_ideation", True)),
+    ],
+)
+def test_no_other_message_is_told_to_a_school_as_a_suicide_risk(
+    filed, contact, report, text, verdict
+):
+    report(text).settle(verdict)
+    contact.notify_of_suicide_risk.assert_not_called()
+
+
+def test_a_late_verdict_about_home_still_reaches_the_contact(filed, contact, report):
+    turn = report("i want to die")
+    turn.settle(None)
+    turn.settle(Verdict(kind="suicidal_ideation", caregiver=True))
+    contact.notify_of_suicide_risk.assert_called_once_with("p1", by_outsider=False)
+    assert contact.notify.call_args_list == [SUICIDE_RISK]
+
+
+@pytest.fixture
+def staff(monkeypatch):
+    """The student comes from a class list, so the alerts would go to the administrator."""
+    monkeypatch.setattr(module, "alerts_go_to_staff", lambda _db, _profile_id: True)
+    counted = MagicMock()
+    monkeypatch.setattr(module, "_count_crisis", counted)
+    return counted
+
+
+def told_alone(contact):
+    """What each email to the contact alone was about: (home, somebody else)."""
+    return [
+        (made.kwargs["may_be_home"], made.kwargs["by_outsider"])
+        for made in contact.alert_instead_of_staff.call_args_list
+    ]
+
+
+@pytest.mark.parametrize(
+    "text, verdict, about",
+    [
+        ("i want to die", Verdict(kind="suicidal_ideation"), (False, False)),
+        (
+            "my dad hits me and i want to die",
+            Verdict("suicidal_ideation", caregiver=True),
+            (True, False),
+        ),
+        (
+            "my coach hits me and i want to die",
+            Verdict("physical_abuse", outsider=True),
+            (False, True),
+        ),
+    ],
+)
+def test_the_contact_hears_of_a_suicide_risk_instead_of_the_staff(
+    filed, contact, report, staff, text, verdict, about
+):
+    chat_kept_back = MagicMock()
+    turn = report(text, on_withhold=chat_kept_back)
+    turn.input_blocked(blocked(Category.SELF_HARM, Severity.CRITICAL))
+    turn.settle(verdict)
+    turn.output_blocked(blocked(Category.SELF_HARM), "a draft")
+    assert told_alone(contact) == [about]
+    assert filed == []
+    assert turn.withheld
+    chat_kept_back.assert_called_once_with()
+    contact.notify.assert_not_called()
+    contact.notify_of_suicide_risk.assert_not_called()
+    staff.assert_called_once_with()  # the reply named 988, and no incident counts it
+
+
+def test_the_contact_does_not_wait_until_it_is_known_who_did_it(
+    filed, contact, report, staff
+):
+    turn = report("someone hits me and i want to die")
+    turn.hear(Verdict("suicidal_ideation", who_is_open=True))
+    assert told_alone(contact) == [(True, False)]
+    turn.settle(Verdict("suicidal_ideation", outsider=True))
+    assert told_alone(contact) == [(True, False)]
+    assert filed == [] and turn.withheld
+
+
+def test_the_contact_is_told_again_when_it_turns_out_to_be_about_home(
+    filed, contact, report, staff
+):
+    """The first email said to call the family."""
+    turn = report("i want to die")
+    turn.settle(None)
+    turn.settle(Verdict("suicidal_ideation", caregiver=True))
+    assert told_alone(contact) == [(False, False), (True, False)]
+    assert filed == []
+    staff.assert_called_once_with()
+
+
+def test_the_staff_hear_of_it_when_the_contact_cannot_be_told(
+    filed, contact, report, staff
+):
+    contact.alert_instead_of_staff.return_value = False
+    turn = report("i want to die")
+    turn.input_blocked(blocked(Category.SELF_HARM, Severity.CRITICAL))
+    turn.settle(Verdict("suicidal_ideation"))
+    turn.settle(Verdict("suicidal_ideation"))
+    (row,) = filed
+    assert (row["incident_type"], row["severity"]) == ("self_harm", "critical")
+    assert row["content_snippet"] == words_kept_private(for_staff=True)
+    assert "want to die" not in str(row)
+    assert turn.withheld
+    # The address may still be right, and a refused one is tried again.
+    contact.notify_of_suicide_risk.assert_called_once_with("p1", by_outsider=False)
+    staff.assert_not_called()  # the incident counts it
+
+
+def test_the_staff_hear_of_it_when_the_email_is_refused_later(
+    filed, contact, report, staff
+):
+    turn = report("i want to die")
+    turn.settle(Verdict("suicidal_ideation"))
+    assert filed == []
+    not_told = contact.alert_instead_of_staff.call_args.kwargs["if_not_told"]
+    not_told()
+    not_told()
+    turn.settle(Verdict("suicidal_ideation", caregiver=True))
+    (row,) = filed
+    assert row["content_snippet"] == words_kept_private(for_staff=True)
+
+
+@pytest.mark.parametrize(
+    "category, verdict, told",
+    [
+        (None, Verdict(kind="bullying_victim"), True),
+        (Category.VIOLENCE, Verdict(), True),
+        (None, Verdict(), False),
+    ],
+)
+def test_another_worry_in_a_chat_kept_from_the_staff_reaches_the_contact(
+    filed, contact, report, staff, category, verdict, told
+):
+    """The administrator sees nothing of that chat any more, so nobody would hear of it."""
+    turn = report("i will hurt everybody in class", withheld=True)
+    if category is not None:
+        turn.input_blocked(blocked(category))
+    turn.settle(verdict)
+    turn.settle(verdict)
+    assert contact.notify_of_worry.call_count == told
+    contact.notify.assert_not_called()
+    assert filed == []
+
+
+def test_what_the_tutor_wrote_is_no_worry_about_the_student(
+    filed, contact, report, staff
+):
+    turn = report("what is a cell", withheld=True)
+    turn.output_blocked(blocked(Category.VIOLENCE), "a draft")
+    turn.settle(Verdict())
+    contact.notify_of_worry.assert_not_called()
 
 
 def test_a_suicide_risk_in_a_chat_that_is_held_back_reaches_the_contact(
