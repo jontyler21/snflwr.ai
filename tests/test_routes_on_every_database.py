@@ -26,13 +26,16 @@ from api.server import app
 from core.coppa_gate import coppa_consent_block_reason
 from core.email_service import email_service
 from core.session_manager import session_manager
+from core.study_vault import study_vault
 from safety.incident_logger import incident_logger
 from safety.safety_monitor import safety_monitor
+from storage.conversation_store import conversation_store
 from storage.database import DatabaseManager, db_manager
 from utils.rate_limiter import RateLimiter
 
 ADMIN_EMAIL = "admin@school.example.com"
 PARENT_EMAIL = "ana@family.example.com"
+STRANGER_EMAIL = "ben@family.example.com"
 PASSWORD = "SecureP@ss123!"
 
 
@@ -59,6 +62,7 @@ def db(each_database, monkeypatch):
     monkeypatch.setitem(DatabaseManager._instances, "default", db_manager)
     for holder in (
         authentication.auth_manager,
+        conversation_store,
         email_service,
         incident_logger,
         safety_monitor,
@@ -191,15 +195,25 @@ def admin(loop, chat_app):
     return Caller(loop, "/api/admin/login", ADMIN_EMAIL)
 
 
-@pytest.fixture
-def parent(loop):
+def _sign_up(loop, email):
     reply = Browser(loop).request(
         "POST",
         "/api/auth/register",
-        {"email": PARENT_EMAIL, "password": PASSWORD, "verify_password": PASSWORD},
+        {"email": email, "password": PASSWORD, "verify_password": PASSWORD},
     )
     assert reply.status_code == 200, reply.text
-    return Caller(loop, "/api/auth/login", PARENT_EMAIL)
+    return Caller(loop, "/api/auth/login", email)
+
+
+@pytest.fixture
+def parent(loop):
+    return _sign_up(loop, PARENT_EMAIL)
+
+
+@pytest.fixture
+def stranger(loop):
+    """A parent of another family."""
+    return _sign_up(loop, STRANGER_EMAIL)
 
 
 def _roster(*ages):
@@ -562,3 +576,196 @@ def test_a_wrongly_blocked_message_is_reported_and_reviewed(db, admin, parent):
         {"reviewed_by": ADMIN_EMAIL},
     )
     assert admin("GET", "/api/admin/false-positives")["count"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Nobody reaches another family's child
+# ---------------------------------------------------------------------------
+
+# Every route that is told which child, or which record about a child, to work on,
+# with the bodies to try. "own" is the caller's child; the rest is another family's.
+_NO_BODY = (None,)
+FAMILY_ROUTES = {
+    "POST /api/chat/send": (
+        {"profile_id": "{child}", "message": "Go on"},
+        {"profile_id": "{child}", "session_id": "{session}", "message": "Go on"},
+        {"profile_id": "{own}", "session_id": "{session}", "message": "Go on"},
+    ),
+    "POST /api/chat/end-session?session_id={session_id}": _NO_BODY,
+    "POST /api/profiles/": (
+        {"parent_id": "{parent}", "name": "Mia", "age": 9, "grade_level": "4th"},
+    ),
+    "GET /api/profiles/parent/{parent_id}": _NO_BODY,
+    "GET /api/profiles/{profile_id}": _NO_BODY,
+    "PATCH /api/profiles/{profile_id}": ({"name": "Mia"},),
+    "DELETE /api/profiles/{profile_id}": _NO_BODY,
+    "POST /api/profiles/{profile_id}/reactivate": _NO_BODY,
+    "GET /api/profiles/{profile_id}/stats": _NO_BODY,
+    "GET /api/profiles/{profile_id}/export": _NO_BODY,
+    "GET /api/safety/alerts/{parent_id}": _NO_BODY,
+    "POST /api/safety/alerts/{alert_id}/acknowledge": _NO_BODY,
+    "GET /api/safety/incidents/{profile_id}": _NO_BODY,
+    "GET /api/safety/stats/{profile_id}": _NO_BODY,
+    "POST /api/safety/incidents/{incident_id}/resolve": ({"resolution_notes": "x"},),
+    "POST /api/safety/false-positive": (
+        {"profile_id": "{child}", "message_text": "volcano", "block_reason": "x"},
+    ),
+    "GET /api/analytics/usage/{profile_id}": _NO_BODY,
+    "GET /api/analytics/activity/{profile_id}": _NO_BODY,
+    "GET /api/analytics/messages/{session_id}": _NO_BODY,
+    "POST /api/parental-consent/request": (
+        {
+            "profile_id": "{child}",
+            "parent_email": STRANGER_EMAIL,
+            "child_name": "Elena",
+            "child_age": 9,
+        },
+    ),
+    "POST /api/parental-consent/revoke": ({"profile_id": "{child}"},),
+    "GET /api/parental-consent/status/{profile_id}": _NO_BODY,
+    "GET /api/vault/{profile_id}/notes": _NO_BODY,
+    "POST /api/vault/{profile_id}/notes": (
+        {"title": "Cells", "content": "Cells are the basic unit of life."},
+    ),
+    "GET /api/vault/{profile_id}/search?q=cells": _NO_BODY,
+    "GET /api/vault/{profile_id}/notes/{note_id}": _NO_BODY,
+    "DELETE /api/vault/{profile_id}/notes/{note_id}": _NO_BODY,
+    "DELETE /api/vault/{profile_id}": _NO_BODY,
+    "GET /api/vault/{profile_id}/flashcards": _NO_BODY,
+    "GET /api/vault/{profile_id}/flashcards/export": _NO_BODY,
+}
+
+# These take an id too, but prove who is asking in another way.
+OTHER_ROUTES = {
+    "GET /api/auth/validate/{session_id}": "a sign-in token, not a child's session",
+    "POST /api/parental-consent/verify": "the emailed token belongs to one child",
+    "GET /api/internal/profile-for-user/{user_id}": "only the server's own key",
+}
+
+
+def _routes_that_take_an_id():
+    """Method and path of every route with an id in its path, query or body."""
+    api = app.openapi()
+    for path, methods in api["paths"].items():
+        for method, route in methods.items():
+            names = [p["name"] for p in route.get("parameters", ())]
+            for content in route.get("requestBody", {}).get("content", {}).values():
+                model = content["schema"].get("$ref", "").rpartition("/")[2]
+                schema = api["components"]["schemas"].get(model, content["schema"])
+                names += schema.get("properties", {"ids": None})
+            if any(re.search("(^|_)ids?$", name) for name in names):
+                yield f"{method.upper()} {path}"
+
+
+def test_every_route_that_takes_an_id_is_checked_here():
+    """A new route has to be added to one of the lists above, or be admin only."""
+    found = {r for r in _routes_that_take_an_id() if " /api/admin/" not in r}
+    listed = {route.partition("?")[0] for route in FAMILY_ROUTES}
+    assert found == listed | set(OTHER_ROUTES)
+
+
+@pytest.fixture
+def family(db, parent, tmp_path, monkeypatch):
+    """A child with a chat, an alert and a study note, by the names routes use."""
+    monkeypatch.setenv("VAULT_PATH", str(tmp_path / "vault"))
+    child = _add_child(parent, datetime.now().year - 10)
+    incident = _alert(db, parent.id, child)
+    session = session_manager.create_session(child, parent.id).session_id
+    chat = conversation_store.create_conversation(session, child).conversation_id
+    conversation_store.add_message(chat, "user", "I am scared of the dark")
+    note, _ = study_vault.save_note(
+        child, title="Cells", content="Cells are the basic unit of life."
+    )
+    return {
+        "child": child,
+        "profile_id": child,
+        "parent": parent.id,
+        "parent_id": parent.id,
+        "session": session,
+        "session_id": session,
+        "incident_id": incident,
+        "alert_id": db.execute_query("SELECT alert_id FROM parent_alerts")[0][
+            "alert_id"
+        ],
+        "note_id": note.note_id,
+    }
+
+
+def _ask(caller, route, body, ids):
+    method, path = route.format(**ids).split(" ")
+    if body is not None:
+        body = {
+            k: v.format(**ids) if isinstance(v, str) else v for k, v in body.items()
+        }
+    return caller.request(method, path, body)
+
+
+def _everything_saved(db, tmp_path):
+    """All rows and study notes, without the log of who asked for what."""
+    tables = ("child_profiles", "sessions", "conversations", "messages")
+    tables += ("safety_incidents", "parent_alerts", "safety_false_positives")
+    tables += ("parental_consent_log", "auth_tokens")
+    rows = {
+        table: sorted(str(dict(r)) for r in db.execute_query(f"SELECT * FROM {table}"))
+        for table in tables
+    }
+    notes = {p: p.read_text() for p in (tmp_path / "vault").rglob("*.md")}
+    return rows, notes
+
+
+def test_a_parent_cannot_reach_another_familys_child(
+    db, family, stranger, mailbox, tmp_path
+):
+    family["own"] = _add_child(stranger, datetime.now().year - 10, name="Mia")
+    before = _everything_saved(db, tmp_path)
+
+    answers = {
+        f"{route} {body or ''}": _ask(stranger, route, body, family).status_code
+        for route, bodies in FAMILY_ROUTES.items()
+        for body in bodies
+    }
+
+    assert {k: v for k, v in answers.items() if v != 403} == {}
+    assert _everything_saved(db, tmp_path) == before
+    assert mailbox == []
+
+
+def test_only_admins_reach_the_admin_routes(stranger):
+    ids = dict.fromkeys(("parent_id", "profile_id", "admin_id"), "x") | {"fp_id": 1}
+    for path, methods in app.openapi()["paths"].items():
+        if path.startswith("/api/admin/") and path != "/api/admin/login":
+            for method in methods:
+                reply = stranger.request(method.upper(), path.format(**ids))
+                assert reply.status_code == 403, f"{method} {path}: {reply.text}"
+
+
+def test_an_admin_reaches_every_child(admin, family):
+    for route in FAMILY_ROUTES:
+        if route.startswith("GET") and "flashcards/export" not in route:
+            reply = _ask(admin, route, None, family)
+            assert reply.status_code == 200, f"{route}: {reply.text}"
+    (report,) = FAMILY_ROUTES["POST /api/safety/false-positive"]
+    reply = _ask(admin, "POST /api/safety/false-positive", report, family)
+    assert reply.status_code == 200, reply.text
+
+
+def test_the_chat_apps_key_cannot_report_for_a_child(db, loop, family):
+    """That key passes on chat messages. It has no say over a child's records."""
+    from config import INTERNAL_API_KEY
+
+    chat_app = Browser(loop)
+    chat_app.http.headers["Authorization"] = f"Bearer {INTERNAL_API_KEY}"
+    (report,) = FAMILY_ROUTES["POST /api/safety/false-positive"]
+    reply = _ask(chat_app, "POST /api/safety/false-positive", report, family)
+    assert reply.status_code == 403
+    assert _count(db, "safety_false_positives") == 0
+
+
+def test_a_chat_continues_only_the_childs_own_session(parent, family):
+    message = {"message": "Go on", "session_id": family["session"]}
+    # This child is still waiting for consent, so the answer needs no tutor.
+    reply = parent("POST", "/api/chat/send", {"profile_id": family["child"], **message})
+    assert reply["session_id"] == family["session"]
+
+    sibling = _add_child(parent, datetime.now().year - 9, name="Leo")
+    parent("POST", "/api/chat/send", {"profile_id": sibling, **message}, expect=403)
