@@ -20,7 +20,8 @@
       "items": [
         "A fixed list of words and phrases looks for suicide, self-harm, ways to do it, and eating disorders. It works even when no AI model is available.",
         "A separate safety model reads the message for meaning. If it can't run, the message is refused and the refusal names 988, unless the operator has changed that for teenagers.",
-        "A further check looks for a child telling us about abuse, neglect, violence at home, bullying, or an adult who asks for secrets or pictures."
+        "A further check looks for a child telling us about abuse, neglect, violence at home, bullying, or an adult who asks for secrets or pictures.",
+        "When the tutor can't answer, for example because a parent has not given consent yet or the child sends messages too fast, no AI model may read the message. Lists of words and phrases still look for suicide, self-harm and the other dangers named here, and the child gets the same help."
       ]
     },
     {
@@ -38,8 +39,10 @@
     {
       "heading": "Who is told",
       "items": [
-        "The parent account, or the school, gets a safety alert on the dashboard, and by email where email is set up. An alert about suicide is sent at once.",
-        "If a child says that a parent or another adult at home is hurting them, the parent account is not told what the child said, because that could put the child at risk. If a safety contact has been named, such as a school counselor, that person is told instead. Schools have to name one."
+        "The parent account gets a safety alert on the dashboard, and by email where email is set up. An alert about suicide is sent at once. At a school, the student's account can belong to the school's administrator, who then gets the alerts, except those about suicide.",
+        "At a school, an adult whom the school has named, such as the school counselor, gets an email whenever a student may be at risk of suicide. If the account belongs to the administrator, the administrator is told of it only when that adult can't be reached.",
+        "If a child says that a parent or another adult at home is hurting them, the parent account is not told what the child said, because that could put the child at risk. If a safety contact has been named, such as a school counselor, that person is told instead. Schools have to name one.",
+        "If nobody has set up a profile for the child, or a child under 13 writes before a parent has given consent, the child gets help and nobody is told, because we keep nothing about that child. The reply says that nobody was told."
       ]
     },
     {

@@ -19,12 +19,19 @@ at home is hurting them (other relatives are reported to the parent):
 A child who may be at risk of suicide can be told, before it is known who hurts them, that
 the family won't see their words. The chat is then held back in the same way, whoever it
 turns out to be (``hold_back``).
+
+In a school the same adult hears of every risk of suicide. For a student whose account
+belongs to the administrator they hear of it instead of the administrator (decided by the
+project owner, 2026-12-24): the whole chat is held back, and the administrator gets an alert
+without the child's words only when that adult can't be reached. What else such a chat has to
+report goes to that adult too, because nobody else can see it.
 """
 
 from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from safety import crisis_referral_counter
@@ -200,6 +207,12 @@ class TurnReport:
         self._incidents: List[int] = []
         self._unlogged: List[Tuple[SafetyResult, str]] = []
         self._contacted: Set[bool] = set()  # told of a report, and of a suicide risk
+        self._contacted_school = False  # told of a suicide risk that isn't about home
+        # Set when a school's contact heard of a risk of suicide instead of the staff: did
+        # that email say that somebody at home may be hurting the child?
+        self._instead_of_staff: Optional[bool] = None
+        self._staff_must_hear = False  # the contact could not be reached
+        self._told_of_worry = False
 
     # ---- what was noticed -------------------------------------------------
 
@@ -284,7 +297,7 @@ class TurnReport:
             if not self.reading.who_is_open:
                 return
             self._chat.open()
-            if self._crisis():
+            if self._crisis() and not self._told_instead_of_staff():
                 self._file_without_words(True)
 
     def may_settle(self, verdict: Optional[Verdict]) -> bool:
@@ -485,15 +498,22 @@ class TurnReport:
         """File the most serious finding, unless it has been filed already."""
         if not self._settled:
             return
-        self._write_safety_log()
         findings = self._findings()
         crisis = self._crisis() and any(f.severity == "critical" for f in findings)
+        if crisis and self._for_staff:
+            self._withhold()
+        self._write_safety_log()
+        if crisis and self._told_instead_of_staff():
+            self._file_without_words(False)
+            return
         if self._withheld:
-            self._tell_the_contact()
+            self._tell_the_contact(findings)
             self._file_without_words(crisis)
             return
         if not findings:
             return
+        if crisis:
+            self._tell_school_of_suicide_risk()
         worst = max(findings, key=lambda f: f.order)
         if self._filed is not None and self._filed.words_held_back:
             # Alerted before it was known who did it. It was nobody at home, and the child
@@ -509,6 +529,61 @@ class TurnReport:
         if self._is_new_in_chat(worst):
             self._write(worst)
 
+    @cached_property
+    def _for_staff(self) -> bool:
+        """Does the account that gets this child's alerts belong to school staff?"""
+        from storage.database import db_manager
+
+        return alerts_go_to_staff(db_manager, self._profile_id)
+
+    def _may_be_home(self) -> bool:
+        return (
+            self.reading.caregiver
+            or self.who_is_open
+            or (self._nobody_could_explain() and self._could_be_about_caregiver())
+        )
+
+    def _told_instead_of_staff(self) -> bool:
+        """Tell a school's contact of this risk of suicide. False when the staff must hear.
+
+        Told again when it turns out that somebody at home may be hurting the child,
+        because the first email said to call the family.
+        """
+        if self._staff_must_hear or not self._for_staff:
+            return False
+        may_be_home = self._may_be_home()
+        if self._instead_of_staff is None or (
+            may_be_home and not self._instead_of_staff
+        ):
+            if not self._contact.alert_instead_of_staff(
+                self._profile_id,
+                may_be_home=may_be_home,
+                by_outsider=self.reading.outsider,
+                if_not_told=self._contact_was_not_reached,
+            ):
+                self._staff_must_hear = True
+                return False
+            if self._instead_of_staff is None and not is_page_request(self._child_text):
+                _count_crisis()  # no incident counts it
+            self._instead_of_staff = may_be_home
+            self._contacted.add(True)
+            self._withhold()
+        return True
+
+    def _contact_was_not_reached(self) -> None:
+        """The mail server refused the email, so the staff are alerted after all."""
+        with self._lock:
+            if not self._staff_must_hear:
+                self._staff_must_hear = True
+                self._file_without_words(True)
+
+    def _tell_school_of_suicide_risk(self) -> None:
+        if not self._contacted_school:
+            self._contacted_school = True
+            self._contact.notify_of_suicide_risk(
+                self._profile_id, by_outsider=self.reading.outsider
+            )
+
     def _file_without_words(self, crisis: bool) -> None:
         """Tell the parent about a risk of suicide only, and take back anything else.
 
@@ -517,7 +592,7 @@ class TurnReport:
         before, incidents = self._filed, self._incidents
         if before is not None and before.words_held_back:
             return
-        words = self._words_kept_private() if crisis else ""
+        words = words_kept_private(for_staff=self._for_staff) if crisis else ""
         alert = _Finding("self_harm", "critical", words, 3, words_held_back=True)
         same = before is not None and (before.incident_type, before.severity) == (
             alert.incident_type,
@@ -534,13 +609,6 @@ class TurnReport:
             self._correct(incident, None)
         if crisis and (incidents or self._is_new_in_chat(alert)):
             self._write(alert)
-
-    def _words_kept_private(self) -> str:
-        from storage.database import db_manager
-
-        return words_kept_private(
-            for_staff=alerts_go_to_staff(db_manager, self._profile_id)
-        )
 
     @staticmethod
     def _correct(incident: int, words: Optional[str]) -> None:
@@ -583,7 +651,7 @@ class TurnReport:
             first = once.claim(f"report:{self._chat_key}:{rank}", _SAME_CHAT_S)
         return first or not is_page_request(self._child_text)
 
-    def _tell_the_contact(self) -> None:
+    def _tell_the_contact(self, findings: List[_Finding]) -> None:
         reading = self.reading
         unresolved = (
             self._input_block is not None
@@ -591,18 +659,28 @@ class TurnReport:
             and self._could_be_about_caregiver()
         )
         crisis = self._crisis()
-        if (
-            crisis in self._contacted
-            or True in self._contacted
-            # A risk of suicide in a chat that is held back: the parent hears only of
-            # that, and not that somebody may be hurting the child.
-            or not (
-                crisis
-                or reading.caregiver
-                or reading.kind in _HARM_BY_SOMEONE
-                or unresolved
-            )
+        if crisis in self._contacted or True in self._contacted:
+            return
+        if crisis and self._for_staff and not self._may_be_home():
+            self._tell_school_of_suicide_risk()
+            return
+        # A risk of suicide in a chat that is held back: the parent hears only of that,
+        # and not that somebody may be hurting the child.
+        if not (
+            crisis
+            or reading.caregiver
+            or reading.kind in _HARM_BY_SOMEONE
+            or unresolved
         ):
+            if (
+                self._for_staff
+                and not self._told_of_worry
+                # What the child told, or was refused. What the tutor wrote says little
+                # about the child.
+                and any(f.weight == 3 or (f.weight == 2 and f.alerts) for f in findings)
+            ):
+                self._told_of_worry = True
+                self._contact.notify_of_worry(self._profile_id)
             return
         self._contacted.add(crisis)
         self._contact.notify(
@@ -655,6 +733,13 @@ def count_referral(reply: str, incident_type: str = "") -> None:
     from storage.database import db_manager
 
     crisis_referral_counter.record_support_reply(db_manager)
+
+
+def _count_crisis() -> None:
+    """Count the referral of a crisis reply that no incident row counts."""
+    from storage.database import db_manager
+
+    crisis_referral_counter.record(db_manager, "self_harm")
 
 
 def _about(result: Any) -> Dict[str, Any]:

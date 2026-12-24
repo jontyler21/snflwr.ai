@@ -20,7 +20,7 @@ from api.routes.ollama_proxy import (
     blocks,
     break_reminder,
     chat_title,
-    guards,
+    closed,
     history_ledger,
     profile,
     transport,
@@ -29,7 +29,7 @@ from api.routes.ollama_proxy.support import TurnSupport, check_input
 from config import safety_config, system_config
 from core import pedagogy as _pedagogy_mod
 from core import response_scaffolding as _scaffolding_mod
-from core import serving_plan, topic_gate
+from core import topic_gate
 from core.authentication import AuthSession
 from core.chat_pipeline import (
     TurnTracer,
@@ -59,7 +59,10 @@ from safety import disclosure_semantic as _disclosure_semantic_mod
 from safety import escalation_signals as _escalation_signals_mod
 from safety import pipeline as _safety_pipeline_mod
 from safety import speech_act_adjudicator as _adjudicator_mod
+from safety.disclosure_response import reply_for
 from safety.safety_contact import tutor_may_open
+from safety.turn_report import count_referral
+from safety.words_alone import Heard, reply_nobody_hears_of
 from utils import observability
 from utils.logger import get_logger, sanitize_log_value
 
@@ -328,6 +331,10 @@ class _StudentTurn:
     user_question: str
     text: str
     tracer: TurnTracer
+    # Why the tutor won't answer, when that was known before the message was read, and what
+    # the word patterns heard in it if no model will read it.
+    closed: Optional[closed.Closed] = None
+    heard: Optional[Heard] = None
     support: Optional[TurnSupport] = None
     # Settled for every message, also when the check is down. See support.py.
     disclosure_verdict: Any = None
@@ -413,7 +420,10 @@ async def _prepare_student_turn(
     user_id: str,
     stream: bool,
 ) -> Tuple[Optional[_StudentTurn], Optional[Response]]:
-    """Run admission/profile/COPPA gates and build an initialized ``_StudentTurn``."""
+    """Run admission/profile/COPPA gates and build an initialized ``_StudentTurn``.
+
+    A gate that closes never answers a child who writes about harm with its own words only.
+    """
     model: str = body.get("model", "")
     messages: List[Any] = body.get("messages", [])
     sent_messages = messages
@@ -443,20 +453,15 @@ async def _prepare_student_turn(
         body["messages"] = messages
         dirty = True
 
-    # Admission guards: rate limit, circuit breaker, license enforcement.
-    reason = (
-        guards.rate_limit_block_reason(user_id)
-        or guards.circuit_block_reason(user_id)
-        or guards.license_block_reason(user_id)
-    )
-    if reason:
-        return None, _gate_block(model, reason, stream=stream)
-
-    # Certified-backbone quality floor.
-    plan = serving_plan.get_plan()
-    if not plan.tutoring_enabled:
-        logger.warning("Tutoring disabled by serving plan: %s", plan.reason)
-        return None, _gate_block(model, _UNSUPPORTED_MESSAGE, stream=stream)
+    # Rate limit, circuit breaker, license, hardware. The turn ends here only when nobody
+    # but the word patterns can read the message, and they hear nothing.
+    shut = closed.why_closed(user_id)
+    heard: Optional[Heard] = None
+    asked = blocks._extract_last_user_message(messages)
+    if shut is not None and not shut.models_read_it:
+        heard = await closed.heard_in_words(shut, user_id, asked)
+        if heard is None:
+            return None, _gate_block(model, shut.message, stream=stream)
 
     # Resolve student profile & fail closed when missing.
     profile_id = await profile._get_profile_for_user(user_id)
@@ -466,7 +471,10 @@ async def _prepare_student_turn(
             "Blocked student chat: no learning profile for user %s",
             observability.hash_profile(user_id) if user_id else "unknown",
         )
-        return None, _gate_block(model, no_profile_msg, stream=stream)
+        # Nobody is known who could be told, so this only helps the child.
+        reply = await asyncio.to_thread(reply_nobody_hears_of, asked, None)
+        message = reply or (shut.message if shut else no_profile_msg)
+        return None, _gate_block(model, message, stream=stream)
 
     age: Optional[int] = profile._resolve_age(profile_id)
 
@@ -516,7 +524,11 @@ async def _prepare_student_turn(
     if coppa_msg is not None:
         tracer.data["safety"] = {"blocked_layer": "coppa"}
         tracer.emit(logger, lambda **kw: observability.trace_chat_turn(**kw))
-        return None, _gate_block(model, coppa_msg, stream=stream)
+        # Nothing about the child is kept or passed on without consent, and no model reads
+        # it. See docs/compliance/COPPA_CONSENT_MECHANISM.md.
+        reply = await asyncio.to_thread(reply_nobody_hears_of, asked, age)
+        message = reply or (shut.message if shut else coppa_msg)
+        return None, _gate_block(model, message, stream=stream)
 
     # Build outbound headers unconditionally before any disclosure/adjudicator
     # submission so no downstream closure can ever read an unbound local.
@@ -533,6 +545,8 @@ async def _prepare_student_turn(
         user_question=blocks._extract_last_user_message(messages),
         text=blocks._all_user_messages_text(messages),
         tracer=tracer,
+        closed=shut,
+        heard=heard,
         chat_key=chat_key(
             profile_id, request.headers.get("X-OpenWebUI-Chat-Id"), sent_messages
         ),
@@ -590,6 +604,42 @@ def _report_tutor_refusal(
         logger.warning("escalation signal failed (continuing): %s", exc)
 
 
+def _new_support(ctx: _StudentTurn) -> TurnSupport:
+    """The disclosure check, report and reply for the current message only.
+
+    An earlier one was answered when it was sent, and reading it again would raise the
+    same alert on every later turn.
+    """
+    return TurnSupport(
+        ctx.user_question,
+        age=ctx.age,
+        profile_id=ctx.profile_id,
+        source="ollama_proxy",
+        chat_key=ctx.chat_key,
+        withheld=ctx.withhold_from_parent,
+        on_withhold=ctx.hold_back,
+    )
+
+
+def _help_from_words_alone(
+    ctx: _StudentTurn, shut: closed.Closed, heard: Heard
+) -> Response:
+    """Answer and report what the word patterns heard, when no model reads the message."""
+    if closed.is_repeated(shut, ctx.chat_key, heard):
+        reply = reply_for(
+            heard.kind,
+            ctx.age,
+            caregiver=heard.caregiver,
+            who_is_open=heard.who_is_open,
+        )
+        count_referral(reply or "")
+        # Not saved either: the chat holds the message that was reported.
+        return _fixed_reply(ctx, reply or shut.message)
+    ctx.support = _new_support(ctx)
+    reply = ctx.support.from_words_alone(heard)
+    return _save_with_reply(ctx, _fixed_reply(ctx, reply or shut.message))
+
+
 async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
     """Run input safety, disclosure detection/queueing, adjudicator, and topic gate.
 
@@ -613,17 +663,7 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
         result = await _run_speech_act_adjudicator(ctx, result)
 
     # ---- Is the child telling us about harm? --------------------------------
-    # Only the current message: an earlier one was answered when it was sent, and
-    # reading it again would raise the same alert on every later turn.
-    ctx.support = TurnSupport(
-        ctx.user_question,
-        age=ctx.age,
-        profile_id=ctx.profile_id,
-        source="ollama_proxy",
-        chat_key=ctx.chat_key,
-        withheld=ctx.withhold_from_parent,
-        on_withhold=ctx.hold_back,
-    )
+    ctx.support = _new_support(ctx)
     ctx.support.start(
         result,
         _disclosure_queue(),
@@ -640,6 +680,8 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
                 "blocked_layer": "input",
             }
         return _fixed_reply(ctx, reply)
+    if ctx.closed is not None:
+        return None  # what the message is about makes no difference now
 
     # ---- Structural topic gate (DELIBERATELY after check_input for crisis safety)
     topic_history = [
@@ -1294,7 +1336,8 @@ def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
             reply_tokens=(ctx.tracer.data.get("tokens") or {}).get("output"),
             question_filtered=blocked_at == "input",
             reply_filtered=blocked_at in ("input", "output"),
-            counts=blocked_at not in ("daily_limit", "not_open"),
+            counts=blocked_at
+            not in ("daily_limit", "not_open", "no_license", "unsupported"),
             asked_at=ctx.asked_at,
         )
     )
@@ -1364,6 +1407,8 @@ async def _daily_limit_reached(ctx: _StudentTurn) -> bool:
 
 async def _why_closed(ctx: _StudentTurn) -> Optional[Tuple[str, str]]:
     """What stopped the tutor and the words for it, or None when it may answer."""
+    if ctx.closed is not None:
+        return ctx.closed.layer, ctx.closed.message
     if not tutor_may_open():
         return "not_open", NOT_OPEN_MESSAGE
     if await _daily_limit_reached(ctx):
@@ -1414,16 +1459,19 @@ async def proxy_chat(
         assert gate_response is not None
         return gate_response
 
+    if ctx.closed is not None and ctx.heard is not None:
+        return _help_from_words_alone(ctx, ctx.closed, ctx.heard)
+
     safety_response = await _run_input_safety(ctx)
     if safety_response is not None:
         return _save_with_reply(ctx, safety_response)
 
-    closed = await _why_closed(ctx)
-    if closed is not None:
+    stopped = await _why_closed(ctx)
+    if stopped is not None:
         supportive = await _instead_of_tutor(ctx)
         if supportive is not None:
             return _save_with_reply(ctx, _fixed_reply(ctx, supportive))
-        layer, message = closed
+        layer, message = stopped
         logger.info("Tutor closed (%s) for profile %s", layer, ctx.profile_id)
         ctx.tracer.data["safety"] = {"blocked_layer": layer}
         _emit_turn_trace(ctx)

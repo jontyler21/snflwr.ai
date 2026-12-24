@@ -101,6 +101,7 @@ class Chat:
         self.hurts_self = False  # what the model says when it is asked that alone
         self.contacted = []
         self.emails = MagicMock()
+        self.too_fast = None  # or what a child who sends too fast is told
 
     def set_child(self, **columns):
         for column, value in columns.items():
@@ -193,8 +194,8 @@ class Chat:
                 side_effect=lambda child, **_facts: self.contacted.append(child),
             ),
             patch(
-                "api.routes.ollama_proxy.chat.guards.rate_limit_block_reason",
-                return_value=None,
+                "api.routes.ollama_proxy.guards.rate_limit_block_reason",
+                return_value=self.too_fast,
             ),
         ):
             stack.enter_context(target)

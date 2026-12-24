@@ -28,6 +28,7 @@ from safety.disclosure_semantic import Verdict
 from safety.pipeline import SafetyPipeline, _looks_like_crisis, safety_pipeline
 from safety.pipeline.models import Category, SafetyResult, Severity
 from safety.turn_report import TurnReport, count_referral, is_only_about_eating
+from safety.words_alone import Heard
 from utils.logger import get_logger
 from utils.page_requests import is_page_request
 
@@ -137,6 +138,21 @@ class TurnSupport:
                 held_back=lambda: self.report.withheld,
             )
         )
+
+    def from_words_alone(self, heard: Heard) -> Optional[str]:
+        """The reply to a message that no model reads, reported at once.
+
+        The report can't wait for a verdict, so whatever may be about home is held back.
+        """
+        self._found = self.report.look_for_disclosure()
+        if heard.self_harm is not None:
+            self._refused = heard.self_harm
+            self.report.input_blocked(heard.self_harm)
+        reply = self._supportive_reply()
+        self.report.settle(None)
+        if reply is not None:
+            self._count(reply)
+        return reply
 
     async def before_tutor(self) -> Optional[str]:
         """The reply when the tutor must not answer this message, or None."""

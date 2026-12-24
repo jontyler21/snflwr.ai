@@ -21,9 +21,9 @@ _BUSY_MESSAGE` keeps working.
 
 from __future__ import annotations
 
-# Ends every reply that a child can't get past by sending the message again. Those are
-# sent before any check of what the child wrote, or stand where the tutor would, so
-# this sentence may be the only answer to somebody who came for help.
+# Ends every reply that a child can't get past by sending the message again, or that is
+# sent when no model has read what the child wrote. This sentence may be the only answer
+# to somebody who came for help in words that no pattern knows.
 HELP_ANY_TIME = (
     "If something is worrying you or you don't feel safe, tell a grown-up you trust, "
     "or call or text 988 any time."
@@ -51,6 +51,17 @@ TIMEOUT_MESSAGE = (
 STARTING_MESSAGE = (
     "I am still waking up, which can take a minute or two. Please send your "
     "question again in a moment."
+)
+
+# These two are sent before a model reads the message, so what the word patterns didn't
+# hear goes unheard (safety/words_alone.py).
+SLOW_DOWN_MESSAGE = (
+    "You're sending messages a little too fast — take a breath and try again in a "
+    "moment. 🌻 " + HELP_ANY_TIME
+)
+ON_A_BREAK_MESSAGE = (
+    "The tutor is taking a quick break and will be back in a moment. Please try again "
+    "shortly. 🌻 " + HELP_ANY_TIME
 )
 
 # Hardware below the quality floor does not tutor with a smaller model: e4b and

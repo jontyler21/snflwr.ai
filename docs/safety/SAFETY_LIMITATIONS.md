@@ -198,9 +198,26 @@ chat. That lowers the risk to the child. It does not remove it:
   the child wrote. A parent who knows other alerts can notice that, and may guess why. No
   child-safeguarding professional has looked at this yet.
 - In a school, the alerts about a student who was added from the class list go to the
-  administrator's account, and no parent is told. The alert about a risk of suicide is worded
-  for school staff and sends them to the school counselor. The other alerts still have the
-  words for a parent.
+  administrator's account, and no parent is told. They still have the words for a parent.
+- **A risk of suicide is the exception (decided by the project owner, 2026-12-24).** At a
+  school the safety contact, such as the counselor, is told of every one. For a student from
+  the class list nobody else is: the administrator gets no alert, and that whole chat is kept
+  from the administrator for good. **The price is that one email which is not read means
+  that nobody acts.**
+  - The administrator is alerted, without the student's words, when the app knows that the
+    contact can't be reached: the address is missing, not confirmed or belongs to an account,
+    email is off, or the mail server refuses the message. An email that arrives and is not
+    read, or lands in a spam folder, looks like one that was read.
+  - An email that is waiting to be sent is lost when the server stops at that moment. Then
+    neither of them hears of it. The database holds no incident for it either.
+  - The contact is told again after 10 minutes if the student writes about it again, and once
+    an hour for everything else.
+  - What else the student reports later in that chat, such as bullying, goes to the contact
+    too, because the administrator can't see the chat.
+  - A parent whose own account the student belongs to is alerted as at home, and the contact
+    is told as well.
+- In a home, only the parent is told of a risk of suicide that has nothing to do with
+  somebody at home.
 - The verdict on who is meant can come after the 60 seconds that an alert waits for it. If
   it then names somebody at home, the alert and the chat are removed, but a parent may have
   read the email, and the log keeps the line that an incident was stored. The safety contact is told so.
@@ -221,6 +238,37 @@ chat. That lowers the risk to the child. It does not remove it:
 **Before relying on it:** have a child-safeguarding professional review the replies, and a
 lawyer review how this fits a parent's right to see their child's data (COPPA, 16 CFR
 312.6) and any duty to report abuse in your state.
+
+### When the tutor can't answer
+
+A child can write that they are in danger when the tutor is closed to them. Until version
+1.2.0 some of those messages were answered before anything had looked for harm: the child
+read "slow down" or "ask an adult to set up your profile", and nobody was told. Now every
+message that reaches the app is read for harm first:
+
+| Why the tutor can't answer | What reads the message | Who is told |
+|---|---|---|
+| No license, or a computer that can't run the tutor | the safety models if they can run, otherwise the word patterns | as always |
+| The child sends too fast, or the tutor is on a break after repeated failures | the word patterns | as always |
+| No parent's consent yet (under 13) | the word patterns | **nobody** |
+| No profile | the word patterns | **nobody** |
+
+- **The word patterns miss what only the meaning gives away**, such as "he says it's our
+  game and mom would be sad", hints about giving things away, unusual spelling and most
+  other languages. So the replies "slow down", "on a break" and those about a missing
+  profile, consent or license all end with 988.
+- **Without consent the child is helped, and nothing else happens.** The words are matched in
+  memory, no model reads them, nothing is stored, and no adult is told, not even for a risk
+  of suicide. The reply says so: "I can't tell anyone about this for you, so please tell
+  someone yourself." Whether the child-safety exception in 16 CFR 312.5(c)(5) would let the
+  app tell somebody is a question for a lawyer.
+- **Without a profile nobody is known who could be told.** The same reply is given. This
+  also happens when the profile can't be read because the database is away.
+- A child who sends too fast raises the same alert at most once a minute for each chat. After
+  60 messages in a minute over the limit, further ones are not read for harm in that minute, so that a
+  program can't use this to overload the server. They still get the "slow down" reply with
+  988.
+- Of a message longer than 4,000 characters, the word patterns read the first and last 2,000.
 
 ---
 

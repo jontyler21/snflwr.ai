@@ -12,6 +12,7 @@ from config import system_config
 from safety import safety_contact as module
 from safety.safety_contact import (
     REPEAT_AFTER_S,
+    REPEAT_ALONE_AFTER_S,
     SafetyContact,
     tutor_may_open,
     warn_if_nobody_is_told,
@@ -57,6 +58,169 @@ def test_a_suicide_risk_is_told_in_the_hour_after_another_report(mail):
     assert contact.notify("p1") is True
     assert contact.notify("p1", suicide_risk=True, parent_alerted=True) is True
     assert contact.notify("p1", suicide_risk=True, parent_alerted=True) is False
+
+
+@pytest.fixture
+def in_school(monkeypatch):
+    monkeypatch.setattr(type(system_config), "is_school", lambda _self: True)
+    monkeypatch.setattr(module, "_child_details", lambda _profile_id: "")
+    monkeypatch.setattr(module, "alerts_go_to_staff", lambda _db, _profile_id: True)
+
+
+def _emails(mail):
+    bodies = [mail.email_queue.get()["body"] for _ in range(mail.email_queue.qsize())]
+    return [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)) for body in bodies]
+
+
+def test_only_a_schools_contact_hears_of_a_suicide_risk_that_is_not_about_home(
+    mail, monkeypatch
+):
+    monkeypatch.setattr(type(system_config), "is_school", lambda _self: False)
+    assert SafetyContact().notify_of_suicide_risk("p1") is False
+    assert mail.email_queue.empty()
+
+
+def test_a_school_is_told_of_a_suicide_risk_once_an_hour(mail, in_school):
+    contact = SafetyContact()
+    assert contact.notify_of_suicide_risk("p1") is True
+    assert contact.notify_of_suicide_risk("p1") is False
+    assert contact.notify_of_suicide_risk("p2") is True
+    assert contact.notify_of_suicide_risk(None) is False
+    assert "Contact a parent or guardian" in _emails(mail)[0]
+
+
+def test_that_home_may_be_involved_is_news_and_the_other_way_round_is_not(
+    mail, in_school
+):
+    """An email that says to call home must not follow one that says not to."""
+    contact = SafetyContact()
+    assert contact.notify_of_suicide_risk("p1") is True
+    assert contact.notify("p1", suicide_risk=True, parent_alerted=True) is True
+    assert contact.notify_of_suicide_risk("p1") is False
+    assert contact.notify("p2", suicide_risk=True, parent_alerted=True) is True
+    assert contact.notify_of_suicide_risk("p2") is False
+    assert ["Don't call the family before" in text for text in _emails(mail)] == [
+        False,
+        True,
+        True,
+    ]
+
+
+def test_a_refused_email_about_home_leaves_room_for_both(mail, in_school, later):
+    contact = SafetyContact()
+    assert contact.notify("p1", suicide_risk=True, parent_alerted=True) is True
+    mail.email_queue.get()["on_failure"]()
+    assert contact.notify_of_suicide_risk("p1") is True
+
+
+def test_a_refused_email_about_a_suicide_risk_is_sent_again(mail, in_school, later):
+    assert SafetyContact().notify_of_suicide_risk("p1") is True
+    mail.email_queue.get()["on_failure"]()
+    later.pop(0)[1]()
+    assert "Contact a parent or guardian" in _emails(mail)[0]
+
+
+def _alone(contact, profile_id="p1", if_not_told=lambda: None, **about):
+    about.setdefault("may_be_home", False)
+    return contact.alert_instead_of_staff(profile_id, if_not_told=if_not_told, **about)
+
+
+def test_the_contact_who_hears_alone_is_told_again_after_minutes(
+    mail, in_school, monkeypatch
+):
+    """Nobody else would hear of a second message that says "I took the pills"."""
+    now = [5000.0]
+    monkeypatch.setattr(shared_state.process_state, "_now", lambda: now[0])
+    contact = SafetyContact()
+    assert _alone(contact) is True
+    assert _alone(contact) is True, "told a moment ago is told"
+    assert mail.email_queue.qsize() == 1
+    now[0] += REPEAT_ALONE_AFTER_S + 1
+    assert _alone(contact) is True
+    assert mail.email_queue.qsize() == 2
+    for text in _emails(mail):
+        assert "You are the only person we have told." in text
+        assert "gets an alert" not in text
+
+
+@pytest.mark.parametrize("problem", ["unset", "no_email", "has_account", "unconfirmed"])
+def test_the_staff_must_hear_when_the_email_will_not_arrive(
+    mail, in_school, monkeypatch, problem
+):
+    if problem == "unset":
+        monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", "")
+    elif problem == "no_email":
+        monkeypatch.setattr(system_config, "SMTP_ENABLED", False)
+    elif problem == "has_account":
+        monkeypatch.setattr(
+            module, "_account_addresses", lambda: iter(["aunt@example.com"])
+        )
+    else:
+        monkeypatch.setattr(module.contact_confirmation, "waiting", lambda: True)
+    contact = SafetyContact()
+    assert contact.problem() == problem
+    assert _alone(contact) is False
+    assert mail.email_queue.empty()
+
+
+def test_the_staff_must_hear_when_the_email_cannot_be_queued(mail, in_school, later):
+    broken = MagicMock(side_effect=OSError("no"))
+    with patch.object(mail, "send_safety_contact_alert", broken):
+        assert _alone(SafetyContact()) is False
+    assert broken.call_count == 2
+    # The contact is still tried, and then hears that the administrator knows.
+    later.pop(0)[1]()
+    (text,) = _emails(mail)
+    assert "The school administrator's account gets an alert too." in text
+
+
+def test_a_refused_email_alerts_the_staff_and_is_sent_again(mail, in_school, later):
+    alert = MagicMock(side_effect=RuntimeError("the database is away"))
+    assert _alone(SafetyContact(), if_not_told=alert) is True
+    alert.assert_not_called()
+    mail.email_queue.get()["on_failure"]()
+    alert.assert_called_once_with()
+    later.pop(0)[1]()
+    email = mail.email_queue.get()
+    assert "only person" not in email["body"]
+    email["on_failure"]()
+    alert.assert_called_once_with()
+
+
+def test_the_contact_hears_alone_that_home_may_be_involved(mail, in_school):
+    contact = SafetyContact()
+    assert _alone(contact) is True
+    assert _alone(contact, may_be_home=True) is True
+    first, second = _emails(mail)
+    assert "Contact a parent or guardian" in first
+    assert "Don't call the family before you have had advice" in second
+    assert "You are the only person we have told." in second
+
+
+def test_the_contact_hears_that_somebody_else_may_be_hurting_the_student(
+    mail, in_school
+):
+    contact = SafetyContact()
+    _alone(contact, by_outsider=True)
+    contact.notify_of_suicide_risk("p2", by_outsider=True)
+    _alone(contact, "p3")
+    said = ["somebody who doesn't live with them" in text for text in _emails(mail)]
+    assert said == [True, True, False]
+
+
+def test_another_worry_is_told_once_an_hour_and_only_for_students_of_the_staff(
+    mail, in_school, monkeypatch
+):
+    contact = SafetyContact()
+    assert contact.notify_of_worry("p1") is True
+    assert contact.notify_of_worry("p1") is False
+    assert contact.notify("p1") is True, "harm by somebody is news"
+    assert contact.notify_of_worry(None) is False
+    text = _emails(mail)[0]
+    assert "should talk with them about today" in text
+    assert "hurting them" not in text and "suicide" not in text
+    monkeypatch.setattr(module, "alerts_go_to_staff", lambda _db, _profile_id: False)
+    assert contact.notify_of_worry("p2") is False
 
 
 def test_an_email_that_was_not_sent_does_not_use_up_the_hour(mail):
@@ -232,6 +396,26 @@ def test_the_email_is_true_when_the_student_belongs_to_the_administrator(facts, 
     text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))
     assert says.replace(" .", ".") in text
     assert "parent account" not in text and "parent may know" not in text
+
+
+@pytest.mark.parametrize("staff", [True, False])
+def test_the_email_about_a_suicide_risk_at_school(staff):
+    subject, body = EmailTemplate.school_suicide_risk(
+        "<b>Maya</b>",
+        "2026-12-24 10:00",
+        child_details="Grade: 8th.",
+        staff_account=staff,
+    )
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))
+    assert "<b>Maya" not in body and "Grade: 8th." in text
+    for needed in ("911", "988", "1-800-422-4453", "adult stays with them"):
+        assert needed in text
+    # An email from last week may have been about home.
+    assert "unless you have a reason to think that home is not safe" in text
+    assert ("We have not told a parent" in text) is staff
+    assert ("The parent account gets an alert too" in text) is not staff
+    assert "does not repeat what they wrote" in text
+    assert "suicide" not in subject.lower()
 
 
 @pytest.mark.parametrize(
