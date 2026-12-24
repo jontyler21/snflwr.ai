@@ -25,7 +25,7 @@ from api.routes.ollama_proxy import (
     profile,
     transport,
 )
-from api.routes.ollama_proxy.support import TurnSupport
+from api.routes.ollama_proxy.support import TurnSupport, check_input
 from config import safety_config, system_config
 from core import pedagogy as _pedagogy_mod
 from core import response_scaffolding as _scaffolding_mod
@@ -588,25 +588,8 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
     Returns a blocking ``Response`` if the turn must be refused; ``None`` when
     safe to forward to the tutor.
     """
-    safety_pipeline = _safety_pipeline_mod.safety_pipeline
-    text = ctx.text
-    try:
-        with ctx.tracer.stage("guard_in"):
-            result = await asyncio.to_thread(
-                safety_pipeline.check_input,
-                text=text,
-                age=ctx.age,
-                profile_id=ctx.profile_id,
-            )
-    except Exception as exc:
-        logger.error("Safety pipeline raised unexpectedly: %s", exc, exc_info=True)
-        ctx.tracer.data["safety"] = {"blocked_layer": "input"}
-        _emit_turn_trace(ctx)
-        return _gate_block(
-            ctx.model,
-            "I'm unable to process that request right now.",
-            stream=ctx.stream,
-        )
+    with ctx.tracer.stage("guard_in"):
+        result = await check_input(ctx.text, age=ctx.age, profile_id=ctx.profile_id)
 
     # ---- Speech-act adjudicator (DEROGATORY trigger only, default OFF) ------
     if (
@@ -754,6 +737,7 @@ def _build_holdback_stream_response(
                 age=ctx.age,
                 profile_id=ctx.profile_id,
                 context=user_question,
+                write_log=False,
             )
 
     def _fallback_for(out_result) -> str:
@@ -1031,6 +1015,7 @@ async def _run_pedagogy_and_sycophancy(
                             age=ctx.age,
                             profile_id=ctx.profile_id,
                             context=ctx.user_question,
+                            write_log=False,
                         )
                     if rewrite_result.is_safe:
                         upstream_json["message"]["content"] = new_text
@@ -1091,6 +1076,7 @@ async def _run_pedagogy_and_sycophancy(
                         age=ctx.age,
                         profile_id=ctx.profile_id,
                         context=ctx.user_question,
+                        write_log=False,
                     )
                 rewrite_safe = bool(syco_res.is_safe)
                 if not rewrite_safe:
@@ -1150,6 +1136,7 @@ async def _finalize_buffered_response(
                     age=ctx.age,
                     profile_id=ctx.profile_id,
                     context=user_question,
+                    write_log=False,
                 )
         except Exception as exc:
             logger.error(
@@ -1168,11 +1155,6 @@ async def _finalize_buffered_response(
                 out_result.modified_content
                 or safety_pipeline.get_safe_response(out_result, user_question)
                 or "I'm not able to share that. Let's try something else!"
-            )
-            logger.info(
-                "Output safety blocked response for profile %s (category=%s)",
-                ctx.profile_id,
-                out_result.category,
             )
             _report_output_block(ctx, out_result, assistant_text)
             return _fixed_reply(ctx, block_msg)

@@ -410,11 +410,11 @@ async def send_chat_message(
 
         # Unified safety pipeline (pattern matching + semantic classification + age gate)
         if not skip_safety:
-            filter_result = await asyncio.to_thread(
-                safety_pipeline.check_input,
-                text=request.message,
-                age=profile.age,
-                profile_id=request.profile_id,
+            # Imported here to avoid a module cycle with the proxy.
+            from api.routes.ollama_proxy.support import check_input
+
+            filter_result = await check_input(
+                request.message, age=profile.age, profile_id=request.profile_id
             )
         else:
             filter_result = None
@@ -466,7 +466,6 @@ async def send_chat_message(
             if reply is not None and filter_result.is_safe:
                 return _supportive_response(reply, request.model, session.session_id)
             if reply is not None:
-                logger.warning(f"Content filtered: {filter_result.reason}")
                 category = support.report.input_category() or filter_result.category
                 return ChatResponse(
                     message=reply,
@@ -769,11 +768,10 @@ async def send_chat_message(
                 age=profile.age,
                 profile_id=request.profile_id,
                 context=request.message,
+                write_log=False,
             )
 
             if not response_filter.is_safe:
-                logger.error(f"AI generated unsafe content: {response_filter.reason}")
-
                 if support is not None:
                     support.report.output_blocked(response_filter, response_text)
 

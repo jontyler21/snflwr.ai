@@ -383,16 +383,20 @@ def test_the_deploy_script_asks_for_every_secret():
 
 
 @pytest.mark.parametrize(
-    "address, goes_on",
+    "address, email, missing",
     [
-        ('""   # EDIT', False),
-        ('"the counselor"', False),
-        ('"counselor@school.org"   # EDIT', True),
-        ("counselor@school.org", True),
+        ('""   # EDIT', '"true"', "SAFETY_CONTACT_EMAIL"),
+        ('"the counselor"', '"true"', "SAFETY_CONTACT_EMAIL"),
+        ('"counselor@school.org"   # EDIT', '"false"', "SMTP_ENABLED"),
+        ('"counselor@school.org"   # EDIT', '"true"', None),
+        ("counselor@school.org", '"true"', None),
     ],
 )
-def test_the_deploy_script_stops_before_it_changes_anything(tmp_path, address, goes_on):
-    """A school has to name the adult who hears about reports from home."""
+def test_the_deploy_script_stops_before_it_changes_anything(
+    tmp_path, address, email, missing
+):
+    """A school has to name the adult who hears about reports from home, and needs
+    email to tell that adult anything."""
     script = tmp_path / "scripts/k8s_deploy.sh"
     settings = tmp_path / "enterprise/k8s/configmap.yaml"
     for path in (script, settings):
@@ -402,7 +406,9 @@ def test_the_deploy_script_stops_before_it_changes_anything(tmp_path, address, g
         re.sub(
             r"(?m)^  SAFETY_CONTACT_EMAIL:.*$",
             f"  SAFETY_CONTACT_EMAIL: {address}",
-            settings.read_text(),
+            settings.read_text().replace(
+                '  SMTP_ENABLED: "true"', f"  SMTP_ENABLED: {email}"
+            ),
         )
     )
     kubectl = tmp_path / "bin/kubectl"
@@ -418,8 +424,8 @@ def test_the_deploy_script_stops_before_it_changes_anything(tmp_path, address, g
         check=False,
     )
     assert result.returncode == 1
-    assert (tmp_path / "asked").exists() is goes_on
-    assert ("SAFETY_CONTACT_EMAIL" in result.stderr) is not goes_on
+    assert (tmp_path / "asked").exists() is (missing is None)
+    assert (missing or "kubectl") in result.stderr
 
 
 # --- Models ------------------------------------------------------------------

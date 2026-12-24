@@ -394,7 +394,7 @@ async def _by_an_outsider(text: str, generate: Callable[[str], Awaitable[str]]) 
             await _ask(_DID_THEY.replace("<<WHO>>", who), text, generate) or ""
         )
     except DisclosureClassifierUnavailable as exc:
-        logger.warning("Could not ask who a report is about: %s", exc.reason)
+        logger.warning("The disclosure check could not finish: %s", exc.reason)
         return False
     return blame is not None and blame.group(1).lower() == "yes"
 

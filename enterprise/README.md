@@ -63,7 +63,7 @@ python3 scripts/setup_production.py
 Choose the **school** setup. It asks for:
 - Domain name and admin email
 - Database. Keep PostgreSQL and the copy included in the stack, unless you run your own.
-- SMTP provider (SendGrid, Mailgun, or custom)
+- SMTP provider (SendGrid, Mailgun, or custom). Students cannot use the tutor until email is on, because the safety contact is told by email.
 - The email address of the safety contact, described below
 - Redis. Keep the copy included in the stack, unless you run your own. The app does not start in production without Redis.
 
@@ -76,14 +76,18 @@ If you edit `.env.production` by hand, put single quotes around any value that c
 When a child writes that a parent, grandparent or another adult at home is hurting them, or doesn't say who it was, the parent account is told nothing, because telling could put the child at risk. The person in `SAFETY_CONTACT_EMAIL` gets an email instead. It names the child and says what to do, and never repeats what the child wrote.
 
 - Name somebody who can act on it, such as a school counselor, and ask them first. A mailbox that several counselors read works too.
-- They must not have an account here, so an administrator can't be the contact. No email goes to an address that somebody can sign in with.
-- **The school version needs it.** Without it, Docker Compose stops with `required variable SAFETY_CONTACT_EMAIL is missing`. If the app is started another way, it runs, but answers students' schoolwork with "The tutor isn't open at your school yet". A child who reports harm still gets help lines.
+- They must not have an account here, so an administrator can't be the contact. The app refuses to make an account with the contact's address. If an account already has it, no email goes out, and `ADMIN_EMAIL` is told.
+- Send the contact a test email yourself and ask whether it arrived. The app does not notice a typing mistake in the address.
+- **The school version needs it, and needs email.** Without `SAFETY_CONTACT_EMAIL` or `SMTP_ENABLED`, Docker Compose stops with `required variable ... is missing`. If `SMTP_ENABLED` is not `true`, or if the app is started another way, it runs, but answers students' schoolwork with "The tutor isn't open at your school yet". A child who reports harm still gets help lines.
 
-**Upgrading a school that has not named anybody:** add this line to `.env.production` before you run the start command. Until you do, Compose changes nothing, and the version that is running keeps running.
+**Upgrading a school that has not named anybody:** add these lines to `.env.production`, with your mail server's `SMTP_` settings, before you run the start command. Until you do, Compose changes nothing, and the version that is running keeps running.
 
 ```bash
 SAFETY_CONTACT_EMAIL=counselor@your-school.org
+SMTP_ENABLED=true
 ```
+
+**Parents can't sign up by themselves.** The administrator makes their accounts on the admin page. If parents signed up at your school before this version, their accounts keep working. To allow sign-up again, set `PARENT_REGISTRATION_ENABLED=true`.
 
 ### 2. Build Docker Images
 

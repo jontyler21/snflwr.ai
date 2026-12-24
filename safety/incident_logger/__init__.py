@@ -204,6 +204,37 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
                 )
             return False, None
 
+    def delete_incident(self, incident_id: int) -> bool:
+        """Remove an incident and its alert. False when the database failed.
+
+        For a report that turned out to be about the parent after it was filed.
+        """
+        try:
+            self.db.execute_write(
+                "DELETE FROM parent_alerts WHERE related_incident_id = ?",
+                (incident_id,),
+            )
+            self.db.execute_write(
+                "DELETE FROM safety_incidents WHERE incident_id = ?", (incident_id,)
+            )
+            return True
+        except DB_ERRORS as e:
+            logger.error("An incident could not be changed (%s)", type(e).__name__)
+            return False
+
+    def replace_words(self, incident_id: int, words: str) -> bool:
+        """Put ``words`` in place of what the child wrote. False when that failed."""
+        try:
+            self.db.execute_write(
+                "UPDATE safety_incidents SET content_snippet = ?, metadata = NULL "
+                "WHERE incident_id = ?",
+                (self.encryption.encrypt_string(words), incident_id),
+            )
+            return True
+        except DB_ERRORS as e:
+            logger.error("An incident could not be changed (%s)", type(e).__name__)
+            return False
+
     def mark_parent_notified(self, incident_id: int) -> bool:
         """
         Mark incident as parent-notified

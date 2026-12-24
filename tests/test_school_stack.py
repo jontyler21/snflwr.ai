@@ -320,6 +320,13 @@ def test_example_file_holds_every_required_setting():
 def test_the_stack_does_not_start_before_the_school_names_an_adult(service):
     setting = environment(service)["SAFETY_CONTACT_EMAIL"]
     assert setting.startswith("${SAFETY_CONTACT_EMAIL:?") and "counselor" in setting
+    # Without email that adult could not be told.
+    assert environment(service)["SMTP_ENABLED"].startswith("${SMTP_ENABLED:?")
+
+
+def test_nobody_can_sign_up_at_a_school_by_themselves():
+    setting = environment("snflwr-api")["PARENT_REGISTRATION_ENABLED"]
+    assert setting == "${PARENT_REGISTRATION_ENABLED:-false}"
 
 
 # ---------------------------------------------------------------------------

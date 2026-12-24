@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from api.middleware.auth import require_admin
 from core.authentication import AuthSession
+from core.contact_address import ADDRESS_NOT_ALLOWED_ADMIN, is_contact_address
 from storage.db_adapters import DB_ERRORS
 from utils.logger import sanitize_log_value
 
@@ -182,6 +183,8 @@ async def update_account(
             params.append(request.name)
 
         if request.email is not None:
+            if is_contact_address(request.email):
+                raise HTTPException(status_code=400, detail=ADDRESS_NOT_ALLOWED_ADMIN)
             email_crypto = _pkg().get_email_crypto()
             email_hash, encrypted_email = email_crypto.prepare_email_for_storage(
                 request.email
@@ -371,6 +374,8 @@ async def create_account(
     request: CreateAccountRequest, session: AuthSession = Depends(require_admin)
 ):
     """Create a new parent account (Snflwr dashboard only — no Open WebUI user)"""
+    if is_contact_address(request.email):
+        raise HTTPException(status_code=400, detail=ADDRESS_NOT_ALLOWED_ADMIN)
     try:
         db = _pkg().DatabaseManager()
         email_crypto = _pkg().get_email_crypto()

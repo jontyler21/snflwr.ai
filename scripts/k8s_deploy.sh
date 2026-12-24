@@ -35,6 +35,10 @@ grep -Eq '^  SAFETY_CONTACT_EMAIL: *"?[^@"[:space:]]+@[^@"[:space:]]+\.[^@"[:spa
     || fail "SAFETY_CONTACT_EMAIL in enterprise/k8s/configmap.yaml is not an email address.
 Name the adult who is told when a child reports harm by a parent, such as the school
 counselor. It must be somebody who has no account here. Nothing was changed."
+grep -Eq '^  SMTP_ENABLED: *"?true' "${K8S}/configmap.yaml" \
+    || fail "SMTP_ENABLED in enterprise/k8s/configmap.yaml is not \"true\".
+Without email that adult can't be told anything, and students cannot use the tutor.
+Nothing was changed."
 
 step "Checking the cluster"
 command -v kubectl >/dev/null || fail "kubectl is not installed."

@@ -118,7 +118,17 @@ def validate_safety_contact():
     from safety.safety_contact import safety_contact, tutor_may_open
 
     problem = safety_contact.problem()
-    if not tutor_may_open():
+    if problem == "no_email":
+        (warnings if tutor_may_open() else issues).append(
+            "SMTP_ENABLED is not true, so the adult in SAFETY_CONTACT_EMAIL can't be "
+            "told when a child reports harm by a parent"
+            + (
+                ""
+                if tutor_may_open()
+                else " - students cannot use the tutor until it is"
+            )
+        )
+    elif not tutor_may_open():
         issues.append(
             "SAFETY_CONTACT_EMAIL is not set to an email address - students cannot use "
             "the tutor until it names the adult who is told when a child reports harm "

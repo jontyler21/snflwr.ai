@@ -111,17 +111,23 @@ chat. That lowers the risk to the child. It does not remove it:
 - The chat page's administrator (at home, the parent who set it up) can't open, export or
   search children's chats: every setup turns that off. A person who runs the server can
   turn it back on, or open the chat database and the logs directly.
-- With no `SAFETY_CONTACT_EMAIL`, no adult is told. The child gets the help lines only. A
-  school can't open the tutor to students without it. A home can.
+- With no `SAFETY_CONTACT_EMAIL`, or with email off, no adult is told. The child gets the
+  help lines only. A school can't open the tutor to students without both. A home can.
 - Nobody who has an account here is told as the safety contact, because a parent could name
-  themselves. The address is compared with every account before each email. A parent who
-  uses a mailbox that no account here knows can still name it as the contact, and a parent
-  who changes their account to the contact's address stops the emails. The dashboard, the
-  API log at startup and `./deploy.sh --status` then say that the contact isn't used.
-- If the database or the mail queue fails while the safety contact is being told, it is tried
-  three more times in about ten minutes. After that a school's operator is told that a report
-  could not be delivered. At home only the log says that a message could not be sent, because
-  the operator there is a parent. A restart in those ten minutes ends the attempts.
+  themselves. Accounts refuse the contact's address, and it is compared with every account
+  before each email, because an account can be older than the setting. A school's operator
+  is told when that stops an email. At home the dashboard, the API log at startup and
+  `./deploy.sh --status` say that the contact isn't used. A parent who uses a mailbox that
+  no account here knows can still name it as the contact.
+- If the database, the mail queue or the mail server fails while the safety contact is being
+  told, it is tried again for about five hours. After about eleven minutes a school's
+  operator is told that a report could not be delivered. At home only the log says that a
+  message could not be sent, because the operator there is a parent. A restart ends the
+  attempts.
+- **An address with a typing mistake is not noticed.** Setup checks its form and does not
+  write to it. The mail server accepts such an email, and the message that it could not be
+  delivered goes to the sending mailbox, which at home can be the parent's, often with the
+  whole email in it. Ask the contact to confirm that a test email arrived.
 - The email to the safety contact goes through the configured mail account. If that is a
   parent's own mailbox, a copy can show up in its Sent folder.
 - The parent is told only when the message clearly names somebody who isn't raising the
@@ -138,7 +144,17 @@ chat. That lowers the risk to the child. It does not remove it:
   not its no. Without an answer from the model, only plain sentences ("my coach hits me")
   reach the parent. All of this can still be wrong in both directions.
 - When the risk is suicide, the parent is alerted without the child's words, and the safety
-  contact is told that the parent was.
+  contact is told that the parent was. The alert shows a fixed sentence where other alerts
+  show what the child wrote. A parent who knows other alerts can notice that, and may guess
+  why. No child-safeguarding professional has looked at this yet.
+- The verdict on who is meant can come after the 60 seconds that an alert waits for it. If
+  it then names somebody at home, the alert and the chat are removed, but a parent may have
+  read the email. The safety contact is told so.
+- If the database fails while a chat is being removed, it is tried again for about five
+  hours, and with the child's next message. The earlier messages of that chat can be read
+  until then, and after a restart in that time.
+- `safety_incidents.log` leaves out messages that are held back, and refused messages that the
+  model gave no verdict on. The incidents in the database are the complete record.
 - Bullying by a brother or sister and worries about eating are still shown to the parent.
 - The chat list shows the start of a child's first message as the title, unless the
   message may be personal. The title is chosen by word patterns, so a hint without any

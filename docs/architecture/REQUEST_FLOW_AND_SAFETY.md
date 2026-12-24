@@ -108,12 +108,13 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
   parent account**, and so is harm by somebody the child doesn't clearly describe, because
   it could be a parent. Harm by other relatives and by outsiders is reported to the parent. For a report of abuse the model is asked who the person is, and then whether
   the message really says so. The parent is told only if both answers and the word rules
-  in `safety/people.py` agree. Held back means no incident, alert, email, digest line or export row. The whole chat is left out of the
+  in `safety/people.py` agree. Held back means no incident, alert, email, digest line, export row or line in
+  `safety_incidents.log`. An incident filed before a late verdict is removed. The whole chat is left out of the
   chats saved for the parent, the earlier messages too, also when the model answers
   after it was saved (`core/chat_recorder.py`). The adult in
   `SAFETY_CONTACT_EMAIL` is told, without the child's words, at most once an hour for each
   child. If it is unset, or belongs to somebody with an account here, no adult is told. A
-  school (production on PostgreSQL) must set it: until then a student's schoolwork
+  school (production on PostgreSQL) must set it and have email on: until then a student's schoolwork
   question gets `NOT_OPEN_MESSAGE` in place of the tutor, after the same safety checks,
   so a child who reports harm still gets the reply with help lines. A risk of suicide is still reported to the parent, without the child's
   words. See `docs/safety/SAFETY_LIMITATIONS.md` for what this can't prevent.

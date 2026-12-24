@@ -6,6 +6,7 @@ Production-ready email system for safety incidents and system alerts
 
 import html
 import os
+import re
 import smtplib
 import ssl
 import threading
@@ -15,7 +16,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
 from queue import Queue
-from typing import Dict, Optional
+from typing import Callable, Dict, Optional
 
 from safety.alert_guidance import guidance_for
 from storage.database import db_manager
@@ -39,6 +40,11 @@ def _mask_email(email: str) -> str:
     local, domain = raw.split("@", 1)
     head = local[:2] if len(local) > 2 else (local[:1] or "*")
     return f"{head}***@{domain}"
+
+
+def _without_addresses(error: Exception) -> str:
+    """The error's text. Mail servers repeat the recipient's address in it."""
+    return re.sub(r"[^\s<>'\"(){},:;]+@[^\s<>'\"(){},:;]+", "<address>", str(error))
 
 
 def _dashboard_url(fragment: str = "") -> str:
@@ -251,6 +257,7 @@ class EmailTemplate:
         *,
         suicide_risk: bool = False,
         parent_alerted: bool = False,
+        child_details: str = "",
     ) -> tuple:
         """For the adult named at setup, when a report is held back from the parent.
 
@@ -293,7 +300,7 @@ class EmailTemplate:
         <p>Hello,</p>
 
         <p>You were named as the adult to contact if {safe_child} may be unsafe.
-        {safe_child} uses the snflwr.ai tutor.</p>
+        {safe_child} uses the snflwr.ai tutor. {html.escape(child_details)}</p>
 
         <p>{what}</p>
 
@@ -548,10 +555,13 @@ class EmailAlertSystem:
         *,
         suicide_risk: bool = False,
         parent_alerted: bool = False,
+        child_details: str = "",
+        on_failure: Optional[Callable[[], None]] = None,
     ) -> bool:
         """Tell the outside adult that a report was held back from the parent.
 
         Returns False when email is off, so the caller knows nobody was told.
+        ``on_failure`` is called later, when the email could not be sent.
         """
         if not self.config.ENABLE_EMAIL_ALERTS:
             return False
@@ -560,6 +570,7 @@ class EmailAlertSystem:
             datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
             suicide_risk=suicide_risk,
             parent_alerted=parent_alerted,
+            child_details=child_details,
         )
         self.email_queue.put(
             {
@@ -568,6 +579,9 @@ class EmailAlertSystem:
                 "body": body,
                 "is_html": True,
                 "priority": "high",
+                # Written for one reason only, and at home the parent reads the log.
+                "unlogged": True,
+                "on_failure": on_failure,
             }
         )
         return True
@@ -612,6 +626,16 @@ class EmailAlertSystem:
 
     def _send_email_with_retry(self, email_data: Dict) -> bool:
         """Send email with retry logic"""
+        sent = False
+        try:
+            sent = self._try_to_send(email_data)
+        finally:
+            on_failure = email_data.get("on_failure")
+            if not sent and on_failure is not None:
+                on_failure()
+        return sent
+
+    def _try_to_send(self, email_data: Dict) -> bool:
         for attempt in range(self.config.MAX_RETRIES):
             try:
                 success = self._send_email(
@@ -622,19 +646,24 @@ class EmailAlertSystem:
                 )
 
                 if success:
-                    logger.info(
-                        f"Email sent successfully to {_mask_email(email_data['to_email'])}"
-                    )
+                    if not email_data.get("unlogged"):
+                        logger.info(
+                            f"Email sent successfully to {_mask_email(email_data['to_email'])}"
+                        )
                     return True
 
             except (smtplib.SMTPException, ConnectionError, OSError) as e:
-                logger.error(f"Email send attempt {attempt + 1} failed: {e}")
+                logger.error(
+                    f"Email send attempt {attempt + 1} failed: {_without_addresses(e)}"
+                )
 
                 if attempt < self.config.MAX_RETRIES - 1:
                     time.sleep(self.config.RETRY_DELAY)
 
+        # Without the address for every email. If only some lines had it, the others
+        # would give away the emails that are not to be seen in the log.
         logger.error(
-            f"Failed to send email to {_mask_email(email_data['to_email'])} after {self.config.MAX_RETRIES} attempts"
+            f"Failed to send an email after {self.config.MAX_RETRIES} attempts"
         )
         return False
 
@@ -698,7 +727,7 @@ class EmailAlertSystem:
             return True
 
         except (smtplib.SMTPException, ConnectionError, OSError) as e:
-            logger.error(f"SMTP error: {e}")
+            logger.error(f"SMTP error: {_without_addresses(e)}")
             raise
 
     def test_connection(self) -> bool:

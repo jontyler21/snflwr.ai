@@ -328,7 +328,9 @@ def step_email(admin_email):
     if not enable_email:
         print(
             _yellow(
-                "\n  Email alerts disabled. You can enable them later by re-running this setup."
+                "\n  Email is off. Students cannot use the tutor until it is on, because nobody"
+                "\n  could be told when a child reports harm by a parent. Run this setup again"
+                "\n  when you have an email service."
             )
         )
         return {"smtp_enabled": False}

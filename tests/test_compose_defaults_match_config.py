@@ -53,8 +53,8 @@ def _config_defaults() -> dict:
 DELIBERATE_EMPTY_OVERRIDES = {"SMTP_HOST", "SMTP_FROM_EMAIL", "SMTP_FROM_NAME"}
 
 # Deliberate differences: {name: (compose, config)}. At home the family's admin
-# adds parents, so open registration on the dashboard only helps a stranger. Other
-# deployments keep the behaviour they have, where parents register themselves.
+# adds parents and a school adds its families, so open registration on the dashboard
+# only helps a stranger.
 DELIBERATE_OVERRIDES = {"PARENT_REGISTRATION_ENABLED": ("false", "true")}
 
 

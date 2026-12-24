@@ -279,8 +279,11 @@ services:
       # every visitor looks like nginx, so all address-based limits are shared by
       # everyone and consent records store the wrong address.
       - FORWARDED_ALLOW_IPS=${SNFLWR_NETWORK_PREFIX:-172.20}.255.10
+      # The school makes the accounts. Anybody who could sign up would have an account
+      # at the school without being checked.
+      - PARENT_REGISTRATION_ENABLED=${PARENT_REGISTRATION_ENABLED:-false}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - SMTP_ENABLED=${SMTP_ENABLED:-false}
+      - SMTP_ENABLED=${SMTP_ENABLED:?Set it to true in .env.production, with the other SMTP settings. Without email nobody is told when a child reports harm by a parent, and students cannot use the tutor (see enterprise/README.md)}
       - SMTP_HOST=${SMTP_HOST}
       - SMTP_PORT=${SMTP_PORT}
       - SMTP_USERNAME=${SMTP_USERNAME}
@@ -569,7 +572,7 @@ services:
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
       - ENCRYPT_CONVERSATIONS=true
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
-      - SMTP_ENABLED=${SMTP_ENABLED:-false}
+      - SMTP_ENABLED=${SMTP_ENABLED:?Set it to true in .env.production, with the other SMTP settings. Without email nobody is told when a child reports harm by a parent, and students cannot use the tutor (see enterprise/README.md)}
       - SMTP_HOST=${SMTP_HOST}
       - SMTP_PORT=${SMTP_PORT}
       - SMTP_USERNAME=${SMTP_USERNAME}
