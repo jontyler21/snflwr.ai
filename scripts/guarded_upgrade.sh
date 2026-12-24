@@ -39,9 +39,9 @@ SMOKE_TIMEOUT=180
 DB_IN_CONTAINER="/app/backend/data/webui.db"
 # The rollback point holds the children's chats, so it stays in the volume beside the
 # database and never reaches this computer's own folders. It is deleted when the
-# upgrade, or going back, has worked. Timestamped so a second run can never overwrite
-# the rollback point of the first.
-DB_BACKUP="${DB_IN_CONTAINER}.pre-upgrade.$(date +%Y%m%d-%H%M%S)"
+# upgrade, or going back, has worked. Its name is new in every run, so that none overwrites
+# the rollback point of another.
+DB_BACKUP="${DB_IN_CONTAINER}.pre-upgrade.$(date +%Y%m%d-%H%M%S)-$$"
 SNAPSHOT_TAKEN=no
 # The wrapper model this deployment actually SERVES, and the tag we snapshot it
 # to. Both are resolved at runtime by served_model(), never hardcoded.

@@ -165,6 +165,10 @@ def test_a_copy_that_is_still_needed_is_kept_and_named(upgrade):
 
 
 def test_a_copy_kept_by_an_earlier_upgrade_is_named_and_not_deleted(upgrade):
+    # Also when both upgrades start in the same second.
+    clock = upgrade.folder / "bin/date"
+    clock.write_text("#!/bin/sh\necho 20261224-155143\n")
+    clock.chmod(0o755)
     upgrade(NEW_VERSION_FAILS="1", RESTORE_FAILS="1")
     kept = _copies(upgrade.folder)
     result = upgrade()
