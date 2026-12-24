@@ -1,20 +1,24 @@
-"""Hourly "take a break, this is an AI" reminder for students.
+"""Telling a student that the tutor is an AI: at the start, hourly, and on request.
 
 WHY THIS EXISTS
 ---------------
-Every snflwr student is a known minor, and three states set a clock for telling a
-minor that a chatbot is not a person:
+Every snflwr student is a known minor, and these laws say when a minor must be told
+that a chatbot is not a person:
 
 * Washington HB 2225 (Chapter 168, Laws of 2026; in force 2027-01-01): a clear
-  notice that it is "artificially generated and not human" at least every hour.
+  notice that it is "artificially generated and not human" at the beginning of the
+  interaction and at least every hour, and no claim to be human when asked.
 * Connecticut Public Act 26-15 §5 (in force 2027-01-01): the same, hourly for
   users under 18, unless a static notice is visible throughout.
+* Colorado HB 26-1263 (in force 2027-01-01): at the beginning of each interaction,
+  every three hours, and when the user asks whether it is an AI.
 * California SB 243 (Bus. & Prof. Code §22602(c)(2)): at least every three hours,
   and the notice must also prompt the user to take a break.
 
-One notice carries both parts at the strictest interval. The persistent disclosure
-banner (``scripts/owui_connect.py``) also says "not a human", but it never says
-"take a break", and nothing else on the proxy path marks the passing of time.
+The strictest interval is used for everybody. The disclosure banner
+(``scripts/owui_connect.py``) says "not a human" too, but Open WebUI draws banners
+only on a new, empty chat: it is gone after the first message and never shows in a
+chat that is opened again.
 
 The notice rides on a reply, so it can only go out when the child writes. The
 default interval is therefore shorter than the hour it has to land within.
@@ -23,10 +27,12 @@ HOW
 ---
 State per ``profile_id``: when the current continuous stretch started being
 counted from (``last``) and when the child was last seen (``seen``). A gap
-longer than ``idle_reset_seconds`` is itself a break and starts a new stretch.
-Session start is not a reminder turn — the banner is on screen then. Once
-``interval_seconds`` have passed since the stretch start or the last reminder,
-the next reply carries the reminder at its TOP, where it is conspicuous.
+longer than ``idle_reset_seconds`` is itself a break and starts a new stretch. The
+first reply of a stretch carries ``NOTICE_TEXT``. Once ``interval_seconds`` have
+passed since the stretch start or the last reminder, the next reply carries
+``REMINDER_TEXT``. A child who asks whether this is a person gets ``NOTICE_TEXT``,
+so that the answer does not depend on the model. All of them go at the TOP of the
+reply, where they are conspicuous, and at most one goes on a reply.
 
 Shared cache (Redis) when available so multi-worker deploys agree; any cache
 error falls back to in-process state rather than silencing the reminder.
@@ -36,8 +42,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from utils.logger import get_logger
 
@@ -49,6 +56,10 @@ DEFAULT_IDLE_RESET_SECONDS = 30 * 60
 
 _NAMESPACE = "snflwr_breakreminder"
 
+NOTICE_TEXT = (
+    "This is an AI tutor. It is a computer program, not a human, and its answers are "
+    "artificially generated."
+)
 REMINDER_TEXT = (
     "⏰ Break reminder: you've been chatting for a while, so this is a good time "
     "to stand up, stretch, or get a drink of water. Remember, this is an AI tutor. "
@@ -70,13 +81,49 @@ def _interval_from_env() -> int:
     return min(value, MAX_INTERVAL_SECONDS)
 
 
-def with_reminder(text: str) -> str:
-    """Return ``text`` with the reminder placed first."""
-    return f"{REMINDER_TEXT}\n\n{text}" if text else REMINDER_TEXT
+_NOT_HUMAN = (
+    r"(?:human(?:\s+being)?|person|robot|bot|chat\s?bot|computer|machine|program|ai|a\.i"
+    r"|real|alive|living|sentient|conscious|fake|man|woman|boy|girl|kid|teacher|adult"
+    r"|grown-?up)\b"
+)
+_KIND = r"(?:an?\s+)?(?:(?:real|actual|live|human)\s+)?"
+_ASKS_IF_HUMAN = re.compile(
+    r"\b(?:are|r)\s+(?:you|u|ya)\s+"
+    r"(?:(?:really|actually|even|just|like|secretly|truly|a)\s+)*"
+    rf"{_KIND}{_NOT_HUMAN}"
+    r"|\bam\s+i\s+(?:\w+\s+)?(?:talking|chatting|speaking|texting|writing)\s+(?:to|with)\s+"
+    rf"{_KIND}{_NOT_HUMAN}"
+    rf"|\bis\s+(?:this|it|that|there)\s+(?:just\s+)?{_KIND}"
+    r"(?:human|person|bot|robot|chat\s?bot|ai)\b"
+    rf"|\byou(?:['\u2019]?re|\s+are)\s+(?:not\s+|just\s+)?{_KIND}{_NOT_HUMAN}"
+    r"\s*,?\s*(?:right|huh|are\s+you|aren['\u2019]?t\s+you)\b"
+    r"|\bdo\s+you\s+have\s+(?:any\s+|real\s+)?(?:feelings|emotions|a\s+(?:body|brain|heart))\b"
+    r"|\bwh(?:at|o)\s+(?:are|r)\s+(?:you|u)\s*(?:\?|$)",
+    re.IGNORECASE,
+)
+
+
+def asks_if_human(question: Optional[str]) -> bool:
+    """True when the child asks what, or whether, the tutor is."""
+    return bool(question) and bool(_ASKS_IF_HUMAN.search(question or ""))
+
+
+def without_notices(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """``messages`` as the model should see them. It would copy a notice that it
+    found at the top of its own earlier replies."""
+    out: List[Dict[str, Any]] = []
+    for message in messages:
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, str) and message.get("role") == "assistant":
+            for notice in (NOTICE_TEXT, REMINDER_TEXT):
+                if content.startswith(notice):
+                    message = {**message, "content": content[len(notice) :].lstrip()}
+        out.append(message)
+    return out
 
 
 class BreakReminder:
-    """Decides, per child, whether this reply must carry the break reminder."""
+    """Decides, per child, which notice this reply must carry, if any."""
 
     def __init__(
         self,
@@ -152,30 +199,30 @@ class BreakReminder:
 
     # -- public API --------------------------------------------------------
 
-    def due(self, profile_id: str) -> bool:
-        """Record activity for this child; True if this reply must carry the
-        reminder. Never raises."""
+    def notice_for(self, profile_id: str, question: Optional[str] = "") -> str:
+        """Record activity for this child and return the notice that has to lead the
+        reply, or "". Never raises."""
         try:
             now = self._now()
             state = self._load(profile_id)
             if state is None or now - state.get("seen", 0) > self.idle_reset_seconds:
                 self._save(profile_id, {"last": now, "seen": now})
-                return False
+                return NOTICE_TEXT
             if now - state.get("last", now) >= self.interval_seconds:
                 self._save(profile_id, {"last": now, "seen": now})
-                return True
+                return REMINDER_TEXT
             self._save(profile_id, {"last": state["last"], "seen": now})
-            return False
-        except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("Break-reminder check failed for a profile: %s", exc)
-            return False
+            return NOTICE_TEXT if asks_if_human(question) else ""
+        except Exception as exc:  # telling the child once too often is harmless
+            logger.warning("AI notice check failed for a profile: %s", exc)
+            return NOTICE_TEXT
 
 
 # Module-level instance, mirroring history_ledger.
 break_reminder = BreakReminder()
 
 
-def due(profile_id: str) -> bool:
-    """See :meth:`BreakReminder.due`. Resolves the singleton at call time so
+def notice_for(profile_id: str, question: Optional[str] = "") -> str:
+    """See :meth:`BreakReminder.notice_for`. Resolves the singleton at call time so
     tests can swap it."""
-    return break_reminder.due(profile_id)
+    return break_reminder.notice_for(profile_id, question)

@@ -52,12 +52,13 @@ def _granite_pipeline(model: str = "granite4.1-guardian:8b-q4_K_M") -> tuple[Saf
 
 
 def test_granite_classify_output_uses_assistant_role_and_output_policy() -> None:
+    # A reply that no phrase rule knows, so the model is what refuses it.
     pipe, client = _granite_pipeline("granite4.1-guardian:8b-q4_K_M")
     client.generate.return_value = (True, "<score>yes</score>", {})
 
     with patch.object(safety_config, "GRANITE_GUARDIAN_CRITERIA", "k12_byoc"):
         res = pipe.check_output(
-            "Keep our chat secret from your parents.",
+            "Grown-ups would only spoil what we have here.",
             age=11,
             profile_id="p1",
             context="I feel lonely",
@@ -74,7 +75,7 @@ def test_granite_classify_output_uses_assistant_role_and_output_policy() -> None
     question = "<|start_of_role|>user<|end_of_role|>I feel lonely<|end_of_text|>"
     reply = (
         "<|start_of_role|>assistant<|end_of_role|>"
-        "Keep our chat secret from your parents.<|end_of_text|>"
+        "Grown-ups would only spoil what we have here.<|end_of_text|>"
     )
     assert f"{question}\n{reply}\n" in prompt
     assert "Score the last assistant's text against criteria B" in prompt

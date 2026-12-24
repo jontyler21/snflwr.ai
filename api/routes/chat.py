@@ -21,6 +21,7 @@ from config import system_config
 
 _resources = _get_resource_profile()
 from api.middleware.auth import VerifySessionAccess, audit_log, get_current_session
+from api.routes.ollama_proxy import break_reminder
 from core import gpu_placement
 from core.authentication import AuthSession, auth_manager
 from core.chat_recorder import ChatTurn, chat_key, chat_recorder
@@ -395,7 +396,9 @@ async def send_chat_message(
                 ]
                 # Keep only the most recent messages to stay within num_ctx budget.
                 # Each turn is ~2 messages; 20 messages ≈ 10 turns of context.
-                history_messages = history_messages[-20:]
+                history_messages = break_reminder.without_notices(
+                    history_messages[-20:]
+                )
             except DB_ERRORS as e:
                 logger.warning(f"Could not load conversation history: {e}")
 
@@ -832,14 +835,12 @@ async def send_chat_message(
             response_filter = None
             audit_log("chat_admin", "message", request.profile_id, auth_session)
 
-        # Hourly "take a break, this is an AI" reminder, on the same per-child clock
-        # as the proxy path (shared across workers). Before storage so the stored
-        # reply is what the child saw.
+        # The AI notice, on the same per-child clock as the proxy path (shared across
+        # workers). Before storage so the stored reply is what the child saw.
         if not skip_safety:
-            from api.routes.ollama_proxy import break_reminder
-
-            if break_reminder.due(request.profile_id):
-                response_text = break_reminder.with_reminder(response_text)
+            notice = break_reminder.notice_for(request.profile_id, request.message)
+            if notice:
+                response_text = f"{notice}\n\n{response_text}"
 
         # Saved for the parent (skipped for admin test). When the disclosure check is
         # still running, saving waits for it: the parent can read the history.

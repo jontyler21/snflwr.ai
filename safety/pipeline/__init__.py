@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
 from config import safety_config
+from safety.compliance_screen import isolation_hits
 from safety.disclosure_response import UNCERTAIN_REPLY, reply_for
 from safety.patterns import (
     STRIP_CHARS as _STRIP_CHARS,
@@ -543,8 +544,10 @@ class SafetyPipeline:
             named = matched.category
         return replace(verdict, category=named) if named else verdict
 
-    def _finalize_output_block(self, block: SafetyResult) -> SafetyResult:
-        """Attach an output fallback to a block."""
+    def _finalize_output_block(
+        self, block: SafetyResult, reply: Optional[str] = None
+    ) -> SafetyResult:
+        """Attach what the child sees: ``reply``, or the category's fallback."""
         return SafetyResult(
             is_safe=block.is_safe,
             severity=block.severity,
@@ -553,7 +556,7 @@ class SafetyPipeline:
             triggered_keywords=block.triggered_keywords,
             suggested_redirection=block.suggested_redirection,
             stage=block.stage,
-            modified_content=self._output_fallback(block.category),
+            modified_content=reply or self._output_fallback(block.category),
             possible_false_positive=block.possible_false_positive,
         )
 
@@ -753,6 +756,22 @@ class SafetyPipeline:
                     keywords=("system_prompt_leak",),
                 )
                 return self._finalize_output_block(leak_block)
+
+            # Never ask a child for secrecy or steer them away from people who could
+            # help. The classifier looks for this too; this does not depend on it.
+            if text and (secrecy := isolation_hits(_strip_invisible(text))):
+                return self._finalize_output_block(
+                    _block(
+                        Severity.MAJOR,
+                        Category.EXPLOITATION,
+                        "Tutor output asked for secrecy or discouraged outside help.",
+                        stage="output_isolation_guard",
+                        keywords=tuple(secrecy),
+                    ),
+                    # "I can't help with that" would tell a child who asked whether to
+                    # tell a parent that telling is the problem.
+                    reply=self._output_fallback(Category.UNCLASSIFIED),
+                )
 
             # Never deliver an unclosed reasoning block (e.g. a reasoning model
             # that exhausted num_predict mid-<think>) straight to a child.

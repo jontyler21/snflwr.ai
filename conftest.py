@@ -84,6 +84,25 @@ def _alerts_are_not_remembered_between_tests(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _children_have_already_been_told_it_is_an_ai(monkeypatch):
+    """Put every child in the middle of a chat, so that a test sees the reply alone.
+
+    Whether the notice leads a reply would otherwise depend on which test chatted as
+    the same child before. Tests of the notice use a clock of their own.
+    """
+    import time
+
+    from api.routes.ollama_proxy import break_reminder as br
+
+    clock = br.BreakReminder(use_shared=False)
+    started = time.time()
+    monkeypatch.setattr(
+        clock, "_load", lambda profile_id: {"last": started, "seen": started}
+    )
+    monkeypatch.setattr(br, "break_reminder", clock)
+
+
+@pytest.fixture(autouse=True)
 def later(monkeypatch):
     """What utils.try_again plans for later: pairs of the wait and the call.
 

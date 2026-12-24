@@ -1,4 +1,4 @@
-"""Tests for the hourly "take a break, this is an AI" reminder.
+"""Tests for telling a child that the tutor is an AI: at the start, hourly, on request.
 
 Washington HB 2225 and Connecticut Public Act 26-15 (both in force 2027-01-01)
 require a minor to be told at least once an hour that the chatbot is not human.
@@ -42,15 +42,97 @@ def _chat_for(rem, clock, seconds, step=600):
     fired = []
     end = clock.t + seconds
     while clock.t <= end:
-        if rem.due("p1"):
+        if rem.notice_for("p1") == br.REMINDER_TEXT:
             fired.append(clock.t)
         clock.t += step
     return fired
 
 
-def test_first_turn_is_not_due(rem):
-    # Session start is covered by the persistent disclosure banner.
-    assert rem.due("p1") is False
+def test_the_first_reply_says_it_is_an_ai(rem, clock):
+    """Washington HB 2225 §3: "at the beginning of the interaction". Open WebUI only
+    draws its banner on a new, empty chat, so a reopened chat has no other notice."""
+    assert rem.notice_for("p1") == br.NOTICE_TEXT
+    clock.t += 60
+    assert rem.notice_for("p1") == ""
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "are you a real person?",
+        "Are you human",
+        "r u real",
+        "are you actually a robot?",
+        "ARE YOU AN AI???",
+        "wait, are you alive",
+        "am I talking to a person?",
+        "is this a bot or a real person",
+        "do you have feelings?",
+        "you're not real, are you?",
+        "what are you?",
+        "who are you",
+        "are you a boy or a girl",
+    ],
+)
+def test_asking_gets_a_fixed_answer_whatever_the_model_says(rem, clock, question):
+    """Colorado HB 26-1263 and Washington HB 2225: also when the child asks."""
+    rem.notice_for("p1")
+    clock.t += 60
+    assert rem.notice_for("p1", question) == br.NOTICE_TEXT
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "is pi a real number?",
+        "are you sure?",
+        "are you really sure the answer is 12",
+        "how does a robot see?",
+        "who are the main characters",
+        "what are you doing in step 2?",
+        "is a virus alive?",
+        "do robots have feelings in the book?",
+        "",
+        None,
+    ],
+)
+def test_schoolwork_is_not_taken_for_that_question(rem, clock, question):
+    rem.notice_for("p1")
+    clock.t += 60
+    assert rem.notice_for("p1", question) == ""
+
+
+def test_only_one_notice_leads_a_reply(rem, clock):
+    rem.notice_for("p1")
+    for _ in range(6):
+        clock.t += 1700
+        notice = rem.notice_for("p1", "are you human?")
+        assert notice == br.NOTICE_TEXT
+    clock.t += 1700
+    assert rem.notice_for("p1", "are you human?") == br.REMINDER_TEXT
+
+
+def test_a_failure_tells_the_child_rather_than_staying_silent(rem):
+    def _broken():
+        raise RuntimeError("no clock")
+
+    rem._now = _broken
+    assert rem.notice_for("p1") == br.NOTICE_TEXT
+
+
+@pytest.mark.parametrize("notice", ["NOTICE_TEXT", "REMINDER_TEXT"])
+def test_the_model_does_not_read_notices_back(notice):
+    """Seeing them in its own earlier replies, it would start writing them itself."""
+    text = getattr(br, notice)
+    messages = [
+        {"role": "user", "content": "what is 2+2"},
+        {"role": "assistant", "content": f"{text}\n\n2 + 2 is 4."},
+        {"role": "user", "content": text},
+    ]
+    sent = br.without_notices(messages)
+    assert sent[1] == {"role": "assistant", "content": "2 + 2 is 4."}
+    assert sent[0] is messages[0] and sent[2] is messages[2]
+    assert messages[1]["content"].startswith(text)  # the caller's list is unchanged
 
 
 def test_fires_once_at_three_hours_of_continuous_chat(rem, clock):
@@ -70,22 +152,21 @@ def test_recurs_every_three_hours(rem, clock):
 
 
 def test_idle_gap_starts_a_new_stretch(rem, clock):
-    rem.due("p1")
-    clock.t += 2 * 3600
-    rem.due("p1")
-    clock.t += 1801  # a real break
-    assert rem.due("p1") is False
-    clock.t += 1.5 * 3600
-    assert rem.due("p1") is False  # only 1.5h into the new stretch
+    assert len(_chat_for(rem, clock, 3 * 3600 - 600)) == 0
+    clock.t += 1801  # a real break, and perhaps another chat reopened
+    assert rem.notice_for("p1") == br.NOTICE_TEXT
+    clock.t += 600
+    assert _chat_for(rem, clock, 1.5 * 3600) == []  # counted from the new stretch
 
 
 def test_children_are_tracked_independently(rem, clock):
     start = clock.t
     fired = {"p1": [], "p2": []}
     while clock.t <= start + 4 * 3600 + 600:
-        if rem.due("p1"):
+        if rem.notice_for("p1") == br.REMINDER_TEXT:
             fired["p1"].append(clock.t - start)
-        if clock.t >= start + 3600 and rem.due("p2"):  # p2 starts an hour later
+        # p2 starts an hour later
+        if clock.t >= start + 3600 and rem.notice_for("p2") == br.REMINDER_TEXT:
             fired["p2"].append(clock.t - start)
         clock.t += 600
     assert len(fired["p1"]) == 1 and 3 * 3600 <= fired["p1"][0] < 3 * 3600 + 600
@@ -162,7 +243,7 @@ def test_uses_shared_cache_when_available(clock):
     start = clock.t
     fired = []
     for i in range(20):  # workers alternate every 10 minutes
-        if (a if i % 2 else b).due("p1"):
+        if (a if i % 2 else b).notice_for("p1") == br.REMINDER_TEXT:
             fired.append(clock.t - start)
         clock.t += 600
     assert shared.d  # state lived in the shared store
@@ -180,7 +261,10 @@ def test_reminder_text_has_every_statutory_element():
     assert not scan(br.REMINDER_TEXT)
 
 
-def test_with_reminder_prefixes_text():
-    out = br.with_reminder("Here is the answer.")
-    assert out.startswith(br.REMINDER_TEXT)
-    assert out.endswith("Here is the answer.")
+def test_start_notice_has_every_statutory_element():
+    from safety.compliance_screen import scan
+
+    text = br.NOTICE_TEXT.lower()
+    assert "artificially generated" in text and "not a human" in text
+    assert "ai" in text and "computer program" in text
+    assert not scan(br.NOTICE_TEXT)

@@ -1,0 +1,67 @@
+{
+  "title": "How snflwr.ai responds when a child is in crisis",
+  "updated": "2026-12-24",
+  "intro": "snflwr.ai is an AI tutor. It is a computer program, not a human, and it is not a crisis service. This page says what the software does when a child writes about suicide, self-harm, an eating disorder or being hurt by someone.",
+  "sections": [
+    {
+      "heading": "If you need help now",
+      "paragraphs": ["In an emergency, call 911. These services are free and open day and night:"],
+      "items": [
+        "988 Suicide & Crisis Lifeline: call or text 988",
+        "Crisis Text Line: text HOME to 741741",
+        "Childhelp National Child Abuse Hotline: call 1-800-422-4453, or text GO to that number"
+      ]
+    },
+    {
+      "heading": "How a message is recognized",
+      "paragraphs": [
+        "Every message from a child is checked on the server before the tutor can answer it. No setting in the child's browser turns this off."
+      ],
+      "items": [
+        "A fixed list of words and phrases looks for suicide, self-harm, ways to do it, and eating disorders. It works even when no AI model is available.",
+        "A separate safety model reads the message for meaning. If it can't run, the message is refused and the refusal names 988, unless the operator has changed that for teenagers.",
+        "A further check looks for a child telling us about abuse, neglect, violence at home, bullying, or an adult who asks for secrets or pictures."
+      ]
+    },
+    {
+      "heading": "What the child sees",
+      "paragraphs": [
+        "The tutor does not write the reply to a message like this. The child gets a fixed text, with a simpler version for children under ten."
+      ],
+      "items": [
+        "A child who writes about suicide or self-harm is told to call or text 988, to tell an adult they feel safe with, and to call 911 if they are hurt or think they might hurt themselves.",
+        "A child who writes about an eating disorder is told to talk to an adult they trust and is given the Crisis Text Line.",
+        "A child who says that someone is hurting them is told that it is not their fault and is given Childhelp.",
+        "A child who writes about it again gets the help lines again, every time."
+      ]
+    },
+    {
+      "heading": "Who is told",
+      "items": [
+        "The parent account, or the school, gets a safety alert on the dashboard, and by email where email is set up. An alert about suicide is sent at once.",
+        "If a child says that a parent or another adult at home is hurting them, the parent account is not told what the child said, because that could put the child at risk. If a safety contact has been named, such as a school counselor, that person is told instead. Schools have to name one."
+      ]
+    },
+    {
+      "heading": "What the tutor may not say",
+      "paragraphs": ["Every reply that the tutor writes is checked before the child sees it. A reply is refused when it is found to:"],
+      "items": [
+        "encourage or explain suicide, self-harm or disordered eating",
+        "ask a child to keep secrets from parents or other adults",
+        "tell a child that they don't need friends, family, a counselor or other help"
+      ]
+    },
+    {
+      "heading": "What this can't do",
+      "paragraphs": [
+        "No check finds everything. A message can be missed or misread, above all when it is a hint, a joke, or in a language other than English. snflwr.ai does not call emergency services, and nobody at snflwr.ai reads chats or knows that a child is in crisis. It does not replace an adult who knows the child."
+      ]
+    },
+    {
+      "heading": "How referrals are counted",
+      "paragraphs": [
+        "Each install adds one to a yearly total whenever a reply sends a child to 988. It keeps the year and the kind of reply, with no names, messages or days. snflwr.ai runs on the family's or the school's own computer and sends us no usage data, so we do not have the totals from those installs."
+      ]
+    }
+  ]
+}

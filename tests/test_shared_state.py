@@ -98,7 +98,7 @@ def test_break_reminder_clock_survives_a_worker_switch(db):
     fired = []
     start = t[0]
     for i in range(20):  # a turn every 10 minutes, each on a different worker
-        if workers[(i * 3) % 8].due("p1"):
+        if workers[(i * 3) % 8].notice_for("p1") == br.REMINDER_TEXT:
             fired.append(t[0] - start)
         t[0] += 600
     assert fired == [3 * 3600]
