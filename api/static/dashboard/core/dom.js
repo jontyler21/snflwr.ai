@@ -22,3 +22,16 @@ export function el(tag, attrs = {}, children = []) {
   }
   return node;
 }
+
+/**
+ * Replace everything in `host` with a new, empty pane and return the pane.
+ *
+ * Anything that loads into `host` should call this first and draw only into the
+ * pane it gets back. If a newer load takes over `host`, the older pane is no
+ * longer on the page, so a slow response cannot overwrite what is shown now.
+ */
+export function freshPane(host) {
+  const pane = el('div');
+  host.replaceChildren(pane);
+  return pane;
+}

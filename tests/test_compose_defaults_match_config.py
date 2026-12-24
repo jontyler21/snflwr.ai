@@ -52,6 +52,11 @@ def _config_defaults() -> dict:
 # disagree about where email is meant to go. Not changed here; out of scope.
 DELIBERATE_EMPTY_OVERRIDES = {"SMTP_HOST", "SMTP_FROM_EMAIL", "SMTP_FROM_NAME"}
 
+# Deliberate differences: {name: (compose, config)}. At home the family's admin
+# adds parents, so open registration on the dashboard only helps a stranger. Other
+# deployments keep the behaviour they have, where parents register themselves.
+DELIBERATE_OVERRIDES = {"PARENT_REGISTRATION_ENABLED": ("false", "true")}
+
 
 def test_compose_and_config_agree_on_every_shared_default():
     compose, config = _compose_defaults(), _config_defaults()
@@ -62,6 +67,7 @@ def test_compose_and_config_agree_on_every_shared_default():
         for name in shared
         if compose[name].strip() != config[name].strip()
         and not (name in DELIBERATE_EMPTY_OVERRIDES and compose[name].strip() == "")
+        and (compose[name], config[name]) != DELIBERATE_OVERRIDES.get(name)
     }
     assert not mismatched, (
         "compose default wins over config.py, so these silently override the code: "

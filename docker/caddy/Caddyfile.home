@@ -1,0 +1,116 @@
+# snflwr.ai home HTTPS gateway (Caddy, Apache 2.0)
+#
+# Started by docker/compose/docker-compose.home.yml as `snflwr-gateway`. This is
+# the only way other devices in the home reach snflwr.ai on a new install; the
+# computer running it also has http://localhost:3000 and http://localhost:39150.
+#
+#   :3443  chat              (Open WebUI)
+#   :3444  parent dashboard  (snflwr-api, allowlisted paths only)
+#   :3080  "set up this device" page, plain HTTP, hands out the PUBLIC home
+#          certificate. Nothing private is served here.
+#
+# Chat and dashboard are separate origins on purpose. Open WebUI and snflwr-api
+# both own /api/* and /admin, and a separate origin keeps a page rendered in a
+# child's chat from reading the parent's dashboard session.
+#
+# No Strict-Transport-Security header, also on purpose: HSTS covers a whole host
+# regardless of port, so it would break http://localhost:3000 on this computer.
+#
+# GATEWAY_*_SITES and HOME_LAN_HOST are written by scripts/home_setup.py, which
+# ./deploy.sh runs every time, so a changed home address is picked up there.
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	# Browsers send no server name when the address is a bare IP.
+	default_sni {$HOME_LAN_HOST:localhost}
+	pki {
+		ca local {
+			name "snflwr.ai Home"
+			intermediate_cn "snflwr.ai Home Intermediate"
+			# Created by scripts/home_gateway_ca.py. Name-constrained, so a
+			# device that trusts it trusts it for home addresses only.
+			root {
+				cert /data/snflwr-ca/public/snflwr-home.crt
+				key /data/snflwr-ca/private/root.key
+			}
+		}
+	}
+}
+
+(common_headers) {
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
+
+# The apps also serve http://localhost, so they cannot set Secure themselves.
+(secure_cookies) {
+	header_down Set-Cookie "^(.*)$" "$1; Secure"
+}
+
+# --- Chat --------------------------------------------------------------------
+{$GATEWAY_CHAT_SITES:https://localhost:3443}, https://:3443 {
+	tls internal
+	encode zstd gzip
+	import common_headers
+	reverse_proxy open-webui:8080 {
+		import secure_cookies
+	}
+}
+
+# --- Parent and admin dashboards ---------------------------------------------
+{$GATEWAY_DASHBOARD_SITES:https://localhost:3444}, https://:3444 {
+	tls internal
+	encode zstd gzip
+	import common_headers
+
+	redir / /dashboard
+
+	# First-run setup creates the owner. Only this computer may do that.
+	@owner_setup path /api/system/setup
+	handle @owner_setup {
+		respond "First-time setup is only available on the computer running snflwr.ai." 403
+	}
+
+	# What the two dashboards and emailed links use, and nothing else. The model
+	# proxy, internal and metrics endpoints share this API and stay private.
+	@dashboard path /dashboard /dashboard/* /admin /admin/* /static/fonts/* /favicon.ico /verify-email /reset-password /preferences/* /health /api/admin/* /api/analytics/* /api/apps/* /api/auth/* /api/billing/* /api/parental-consent/* /api/profiles/* /api/safety/* /api/system/setup-status /api/vault/* /api/ws/*
+	handle @dashboard {
+		reverse_proxy snflwr-api:39150 {
+			import secure_cookies
+		}
+	}
+
+	handle {
+		respond "Not found" 404
+	}
+}
+
+# --- Set up this device ------------------------------------------------------
+http://:3080 {
+	import common_headers
+	header Cache-Control "no-store"
+
+	handle /snflwr-home.crt {
+		root * /data/snflwr-ca/public
+		header Content-Type "application/x-x509-ca-cert"
+		header Content-Disposition "attachment; filename=snflwr-home.crt"
+		file_server
+	}
+	handle /fingerprint.txt {
+		root * /data/snflwr-ca/public
+		file_server
+	}
+	handle / {
+		root * /srv/connect
+		header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		templates
+		file_server
+	}
+	handle {
+		respond "Not found" 404
+	}
+}

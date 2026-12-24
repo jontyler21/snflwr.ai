@@ -87,9 +87,13 @@ function renderAlerts(container, alerts, profiles, onAlertAcknowledged) {
 function renderIncidents(container, profileId, profileName) {
   container.textContent = '';
 
+  const summaryEl = el('p', {
+    id: 'incidents-summary',
+    text: 'History of flagged content for this child',
+  });
   const header = el('div', { class: 'page-header' }, [
     el('h2', { text: 'Safety Incidents: ' + profileName }),
-    el('p', { id: 'incidents-summary', text: 'History of flagged content for this child' }),
+    summaryEl,
   ]);
 
   const headerActions = el('div', { class: 'header-actions' });
@@ -104,6 +108,7 @@ function renderIncidents(container, profileId, profileName) {
   let selectedDays = 30;
   let selectedSeverity = 'all';
   let loadedIncidents = [];
+  let latestRequest = 0;
 
   // Filter controls: time range + severity filter
   const filtersBar = el('div', { class: 'incident-filters' });
@@ -152,13 +157,10 @@ function renderIncidents(container, profileId, profileName) {
         ? loadedIncidents
         : loadedIncidents.filter((inc) => String(inc.severity || '').toLowerCase() === selectedSeverity);
 
-    const summaryEl = document.getElementById('incidents-summary');
-    if (summaryEl) {
-      const incWord = filtered.length === 1 ? 'incident' : 'incidents';
-      summaryEl.textContent =
-        filtered.length + ' ' + incWord + ' in the last ' + selectedDays + ' days' +
-        (selectedSeverity !== 'all' ? ' (' + selectedSeverity + ')' : '');
-    }
+    const incWord = filtered.length === 1 ? 'incident' : 'incidents';
+    summaryEl.textContent =
+      filtered.length + ' ' + incWord + ' in the last ' + selectedDays + ' days' +
+      (selectedSeverity !== 'all' ? ' (' + selectedSeverity + ')' : '');
 
     if (filtered.length === 0) {
       bodyArea.appendChild(
@@ -275,6 +277,9 @@ function renderIncidents(container, profileId, profileName) {
   }
 
   function fetchIncidents() {
+    // Only the newest request may draw, so a slow answer for a range the parent
+    // has left is never shown under the range now selected.
+    const request = ++latestRequest;
     bodyArea.textContent = '';
     bodyArea.appendChild(
       el('div', { class: 'loading' }, [
@@ -285,10 +290,12 @@ function renderIncidents(container, profileId, profileName) {
 
     apiRequest('GET', '/api/safety/incidents/' + encodeURIComponent(profileId) + '?days=' + selectedDays)
       .then((data) => {
+        if (request !== latestRequest) return;
         loadedIncidents = (data && data.incidents) || [];
         drawTable();
       })
       .catch((err) => {
+        if (request !== latestRequest) return;
         bodyArea.textContent = '';
         bodyArea.appendChild(
           errorCard(

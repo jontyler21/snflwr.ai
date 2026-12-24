@@ -30,6 +30,7 @@ from pydantic import BaseModel
 
 from api import __version__
 from api.middleware.csrf_protection import set_csrf_cookie
+from config import system_config
 from core.system_setup import (
     SetupAlreadyCompletedError,
     SetupInternalError,
@@ -105,6 +106,7 @@ async def setup_status(_rate=Depends(_check_setup_rate_limit)):
     return {
         "initialized": has_accounts,
         "needs_setup": not has_accounts,
+        "registration_open": system_config.PARENT_REGISTRATION_ENABLED,
     }
 
 
