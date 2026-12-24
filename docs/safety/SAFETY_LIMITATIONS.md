@@ -97,12 +97,13 @@ been blocked) without actually blocking, for audit purposes.
 
 ## 6. A Report About a Parent Can Still Be Found by That Parent
 
-**Affected component:** `safety/turn_report.py`, `safety/safety_contact.py`
+**Affected component:** `safety/turn_report.py`, `safety/safety_contact.py`,
+`core/chat_recorder.py`
 
 **Description:**
 When a child says that a parent, or someone at home, is hurting them, the message is kept
-out of the parent's alerts, emails, digest, dashboard and export. That lowers the risk to
-the child. It does not remove it:
+out of the parent's alerts, emails, digest, dashboard and export, and so is the rest of that
+chat. That lowers the risk to the child. It does not remove it:
 
 - The chat page keeps its own copy of every chat, for the child to come back to. A parent
   who knows the child's password, or sets a new one, can sign in as the child and read it.

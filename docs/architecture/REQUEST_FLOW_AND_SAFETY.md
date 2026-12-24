@@ -103,7 +103,9 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
   the model has answered, or after 60 s, or when the server stops. A logging error
   never costs the child their reply.
 - **Harm by a parent or another caregiver is held back from the parent account**: no
-  incident, alert, email, digest line or export row. The adult in
+  incident, alert, email, digest line or export row. The whole chat is left out of the
+  chats saved for the parent, the earlier messages too, also when the model answers
+  after it was saved (`core/chat_recorder.py`). The adult in
   `SAFETY_CONTACT_EMAIL` is told, without the child's words. If it is unset, no adult
   is told. A risk of suicide is still reported to the parent, without the child's
   words. See `docs/safety/SAFETY_LIMITATIONS.md` for what this can't prevent.
