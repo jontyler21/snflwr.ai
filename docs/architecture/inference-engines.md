@@ -121,8 +121,8 @@ minute, and the first answer ends it. Nobody has to write for `/health` to recov
 ### Loading the models ahead of a message
 
 Loading all three models takes over a minute on a 24 GB card. The API therefore
-loads them when it starts, when Ollama comes back after a restart (within about
-half a minute), and when somebody opens the chat page
+loads them when it starts, when Ollama comes back after a restart (within about a
+second), and when somebody opens the chat page
 (`api/routes/ollama_proxy/warm_up.py`). It sends the requests that a child's
 message would send, so the tutor needs no more graphics memory than it does in use.
 

@@ -34,7 +34,7 @@ import asyncio
 import json
 import logging
 import time
-from typing import Awaitable, Callable, Dict, List, Optional, Set
+from typing import Awaitable, Callable, Dict, List, Optional, Set, Tuple
 
 import httpx
 
@@ -49,11 +49,24 @@ logger = logging.getLogger(__name__)
 
 # How often to look at what is loaded. /api/ps answers from memory in under 1 ms.
 _LOOK_EVERY_S = 15.0
+
+# How often to try to reach an Ollama that is down. Whoever asks first after a
+# restart decides what is loaded first. If a child's message does, the safety
+# model is loaded, pushed out by the tutor and loaded again, which took 60 s on
+# the reference PC.
+_TRY_TO_CONNECT_EVERY_S = 0.5
+
+# After a connection has ended, before asking whether the server has as well.
+_SETTLE_S = 0.05
+
 _LOOK_TIMEOUT_S = 5.0
+
+# No server, or one that is just stopping. A slow answer is neither.
+_DOWN = (httpx.NetworkError, httpx.RemoteProtocolError)
 
 # Models can be unloaded on purpose: deploy.sh does it to measure the free
 # graphics memory. Seeing none of them twice leaves it time to finish, and still
-# notices a restart that fell between two looks.
+# notices a restart that ``_ollama_restarts`` missed.
 _LOOKS_BEFORE_RELOADING = 2
 
 # Reading 20 GB from a slow disk takes minutes.
@@ -202,14 +215,16 @@ class ModelKeeper:
         if not loaders:
             return
         try:
-            loaded = await _names("/api/ps")
-        except httpx.ConnectError as exc:
+            await self._load_missing(loaders)
+        except _DOWN as exc:
             logger.debug("Ollama is not answering: %s", exc)
             self.want_all()
             # What the last attempt loaded is gone, so it need not hold up a new one.
             await asyncio.to_thread(once.release, _CLAIM)
-            return
 
+    async def _load_missing(self, loaders: Dict[str, Loader]) -> None:
+        """Raises one of ``_DOWN`` when Ollama is down, or goes down meanwhile."""
+        loaded = await _names("/api/ps")
         if loaded.isdisjoint(loaders):
             self._looks_without_any += 1
             if self._looks_without_any >= _LOOKS_BEFORE_RELOADING:
@@ -218,13 +233,18 @@ class ModelKeeper:
             self._looks_without_any = 0
 
         self._seen |= loaded
-        tutor_is_loaded = _full_name(_tutor()) in loaded
+        tutor = _full_name(_tutor())
+        tutor_is_loaded = tutor in loaded
         missing = [
             model
             for model in loaders
             if model not in loaded and (tutor_is_loaded or model not in self._seen)
         ]
         if missing:
+            # A safety model that is loaded without the tutor is pushed out by it
+            # later. This happens after a restart that was too short to be seen.
+            if tutor in loaders and not tutor_is_loaded and tutor not in missing:
+                missing.append(tutor)
             await self._load(loaders, missing)
 
     async def _load(self, loaders: Dict[str, Loader], missing: List[str]) -> None:
@@ -250,6 +270,9 @@ class ModelKeeper:
                         ready.add(model)
                     else:
                         failed = True
+                        # Raises if Ollama was stopped: then start over with the
+                        # tutor, and don't have it load the next one first.
+                        await _names("/api/ps")
             pushed_out = ready.intersection(loaders) - await _names("/api/ps")
             if pushed_out and not failed:
                 failed = True
@@ -278,19 +301,80 @@ class ModelKeeper:
         return True
 
 
+async def _connect() -> Tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """Raises ``OSError`` when nobody listens, or when the name is unknown."""
+    url = httpx.URL(system_config.OLLAMA_PROXY_TARGET)
+    secure = url.scheme == "https"
+    return await asyncio.wait_for(
+        asyncio.open_connection(
+            url.host, url.port or (443 if secure else 80), ssl=secure or None
+        ),
+        timeout=_LOOK_TIMEOUT_S,
+    )
+
+
+async def _ollama_restarts() -> None:
+    """Return once Ollama has gone away and is back.
+
+    It loses its models then, and can be back in under a second, which looking
+    now and then would miss. So this holds a connection open: it ends the moment
+    that the server does.
+    """
+    gone = False
+    while True:
+        try:
+            reader, writer = await _connect()
+        except (OSError, asyncio.TimeoutError):
+            if not gone:
+                gone = True
+                # What the last attempt loaded is gone, so it need not hold up a
+                # new one. Not later: by then somebody may be loading again.
+                await asyncio.to_thread(once.release, _CLAIM)
+            await asyncio.sleep(_TRY_TO_CONNECT_EVERY_S)
+            continue
+        try:
+            if gone:
+                return
+            await reader.read()  # nothing was asked, so this waits for the end
+        except OSError:
+            pass  # the connection was reset instead of closed
+        finally:
+            writer.close()
+        # A proxy in between may close an idle connection. Only a server that
+        # can't be reached now has stopped.
+        await asyncio.sleep(_SETTLE_S)
+
+
 async def keep_ready() -> None:
     """Background task: have the models loaded before a child writes."""
     global _opened  # pylint: disable=global-statement
     opened = _opened = asyncio.Event()
     keeper = ModelKeeper()
-    while True:
-        try:
-            await keeper.look()
-        except Exception as exc:  # noqa: BLE001 - the task must keep running
-            logger.warning("Could not check that the models are loaded: %s", exc)
-        try:
-            await asyncio.wait_for(opened.wait(), timeout=_LOOK_EVERY_S)
-        except asyncio.TimeoutError:
-            continue
-        opened.clear()
-        keeper.want_all()
+    restarted = asyncio.create_task(_ollama_restarts())
+    asked = asyncio.create_task(opened.wait())
+    waiting: Set[asyncio.Task] = {restarted, asked}
+    try:
+        while True:
+            try:
+                await keeper.look()
+            except Exception as exc:  # noqa: BLE001 - the task must keep running
+                logger.warning("Could not check that the models are loaded: %s", exc)
+            done, waiting = await asyncio.wait(
+                waiting, timeout=_LOOK_EVERY_S, return_when=asyncio.FIRST_COMPLETED
+            )
+            if asked in done:
+                opened.clear()
+                keeper.want_all()
+                asked = asyncio.create_task(opened.wait())
+                waiting.add(asked)
+            if restarted in done:
+                fault = restarted.exception()
+                if fault is None:
+                    keeper.want_all()
+                    restarted = asyncio.create_task(_ollama_restarts())
+                    waiting.add(restarted)
+                else:  # looking now and then still notices most restarts
+                    logger.warning("Not watching Ollama for restarts: %r", fault)
+    finally:
+        for task in waiting:
+            task.cancel()
