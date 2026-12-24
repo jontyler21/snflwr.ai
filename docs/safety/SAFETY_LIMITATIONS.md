@@ -118,6 +118,10 @@ chat. That lowers the risk to the child. It does not remove it:
   uses a mailbox that no account here knows can still name it as the contact, and a parent
   who changes their account to the contact's address stops the emails. The dashboard, the
   API log at startup and `./deploy.sh --status` then say that the contact isn't used.
+- If the database or the mail queue fails while the safety contact is being told, it is tried
+  three more times in about ten minutes. After that a school's operator is told that a report
+  could not be delivered. At home only the log says that a message could not be sent, because
+  the operator there is a parent. A restart in those ten minutes ends the attempts.
 - The email to the safety contact goes through the configured mail account. If that is a
   parent's own mailbox, a copy can show up in its Sent folder.
 - The parent is told only when the message clearly names somebody who isn't raising the

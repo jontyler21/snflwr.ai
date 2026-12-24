@@ -36,6 +36,10 @@ logger = get_logger(__name__)
 # A child who tells us keeps talking. One message an hour is enough to act on.
 REPEAT_AFTER_S = 3600.0
 
+# Waits before trying again when the database or the mail queue fails. Nobody else hears
+# of the report.
+_RETRY_AFTER_S = (5.0, 60.0, 600.0)
+
 _ADDRESS = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
@@ -119,8 +123,11 @@ class SafetyContact:
         *,
         suicide_risk: bool = False,
         parent_alerted: bool = False,
+        _failures: int = 0,
     ) -> bool:
         """Tell the contact about this child. True when an email was queued.
+
+        A failure is tried again in the background.
 
         Never raises, and logs nothing that says a child told us something: on a
         home server the parent can read the logs. That includes a refused address.
@@ -130,7 +137,7 @@ class SafetyContact:
             return False
         # A risk of suicide is news, also in the hour after another report.
         key = f"safety-contact:{'crisis' if suicide_risk else 'harm'}:{profile_id}"
-        claimed = sent = False
+        claimed = sent = failed = False
         try:
             if belongs_to_an_account(address):
                 return False
@@ -147,9 +154,44 @@ class SafetyContact:
             )
         except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
             logger.error("a message could not be queued (%s)", type(exc).__name__)
+            failed = True
         if claimed and not sent:
             once.release(key)
+        if failed:
+            self._after_failure(profile_id, suicide_risk, parent_alerted, _failures)
         return sent
+
+    def _after_failure(
+        self, profile_id: str, suicide_risk: bool, parent_alerted: bool, failures: int
+    ) -> None:
+        """Try again later, and say so to a school when that is no use."""
+        if failures < len(_RETRY_AFTER_S):
+            again = threading.Timer(
+                _RETRY_AFTER_S[failures],
+                self.notify,
+                args=(profile_id,),
+                kwargs={
+                    "suicide_risk": suicide_risk,
+                    "parent_alerted": parent_alerted,
+                    "_failures": failures + 1,
+                },
+            )
+            again.daemon = True  # must not keep the server from stopping
+            again.start()
+        elif system_config.is_school():
+            # At home the operator is the parent, who may be the one it is about. With
+            # one child in the family, even "a report exists" would give the child away.
+            from safety.incident_logger.escalation import tell_operator
+
+            tell_operator(
+                subject="A safety report could not be delivered",
+                description=(
+                    "A child's report could not be sent to the adult named in "
+                    "SAFETY_CONTACT_EMAIL, because of a database or email failure. "
+                    "Check the database and the email settings, and ask that adult to "
+                    "look out for the students."
+                ),
+            )
 
 
 def _child_name(profile_id: str) -> str:

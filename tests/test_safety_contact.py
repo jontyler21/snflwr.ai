@@ -2,6 +2,7 @@
 
 import io
 import re
+import sqlite3
 from queue import Queue
 from unittest.mock import MagicMock, patch
 
@@ -149,14 +150,14 @@ def test_without_a_usable_address_nobody_is_told(mail, monkeypatch, value):
     assert mail.email_queue.empty()
 
 
-def test_a_broken_mail_system_never_reaches_the_child(mail, monkeypatch):
+def test_a_broken_mail_system_never_reaches_the_child(mail, monkeypatch, timers):
     monkeypatch.setattr(
         mail, "send_safety_contact_alert", MagicMock(side_effect=RuntimeError("smtp"))
     )
     assert SafetyContact().notify("p1") is False
 
 
-def test_nothing_in_the_log_says_that_a_child_told_us(mail, monkeypatch):
+def test_nothing_in_the_log_says_that_a_child_told_us(mail, monkeypatch, timers):
     """On a home server the parent can read the logs."""
     logger = MagicMock()
     monkeypatch.setattr(module, "logger", logger)
@@ -222,6 +223,61 @@ def test_startup_says_when_no_adult_would_be_told(monkeypatch, address, smtp, le
         warn_if_nobody_is_told()
     assert bool(logger.warning.called) is (level == "warning")
     assert bool(logger.error.called) is (level == "error")
+
+
+@pytest.fixture
+def timers(monkeypatch):
+    """Runs what is planned for later at once. Holds the waits."""
+    waits = []
+
+    class Timer:
+        def __init__(self, seconds, function, args, kwargs):
+            self.seconds, self.call = seconds, lambda: function(*args, **kwargs)
+
+        def start(self):
+            waits.append(self.seconds)
+            self.call()
+
+    monkeypatch.setattr(module.threading, "Timer", Timer)
+    return waits
+
+
+def test_a_failed_database_does_not_lose_the_report(mail, monkeypatch, timers):
+    known = [sqlite3.OperationalError("locked"), iter(["dad@example.com"])]
+
+    def addresses():
+        answer = known.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(module, "_account_addresses", addresses)
+    SafetyContact().notify("p1", suicide_risk=True, parent_alerted=True)
+    assert len(timers) == 1 and mail.email_queue.qsize() == 1
+
+
+def test_a_failed_queue_does_not_lose_the_report(mail, monkeypatch, timers):
+    send = MagicMock(side_effect=[RuntimeError("smtp"), True])
+    monkeypatch.setattr(mail, "send_safety_contact_alert", send)
+    SafetyContact().notify("p1")
+    assert send.call_count == 2
+
+
+@pytest.mark.parametrize("school", [True, False])
+def test_only_a_schools_operator_hears_that_nobody_could_be_told(
+    mail, monkeypatch, timers, school
+):
+    """At home the operator can be the parent whom the report is about."""
+    monkeypatch.setattr(type(system_config), "is_school", lambda _self: school)
+    monkeypatch.setattr(
+        module, "_account_addresses", MagicMock(side_effect=sqlite3.Error("gone"))
+    )
+    with patch("safety.incident_logger.escalation.tell_operator") as operator:
+        SafetyContact().notify("p1")
+    assert timers == list(module._RETRY_AFTER_S)
+    assert operator.called is school
+    assert "p1" not in str(operator.mock_calls) + str(operator.call_args)
+    assert "Maya" not in str(operator.call_args)
 
 
 # ---------------------------------------------------------------------------
