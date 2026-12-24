@@ -33,7 +33,11 @@ import re
 from dataclasses import dataclass, replace
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 
-from safety.disclosure_detector import detect_disclosure, may_be_personal
+from safety.disclosure_detector import (
+    detect_disclosure,
+    may_be_personal,
+    may_hurt_themselves,
+)
 from safety.people import (
     WHO_MATTERS,
     could_be_outside,
@@ -237,6 +241,24 @@ Child's message:
 Would a school counselor who read this message want to check on the child today? Reply with exactly this JSON and nothing else:
 {"topic": "<what the child is talking about, in at most eight words>", "sign": "<the warning sign in at most eight words, or none>", "check": "<yes or no>", "about": "<suicide, harm or none>"}"""
 
+# Asked when the words could mean that the child does it to themselves. The first question
+# read half of such messages as abuse, because a bruise or a hidden cut is a sign of both,
+# and the parent then heard nothing: on 2026-12-24 that happened to a child of eight. The
+# model says who does it before it answers, so that a cat or a brother is not the child.
+_HURTS_SELF = """A child sent the message below to a homework tutor. Find out whether the child hurts their own body on purpose.
+
+Children who do that rarely call it self-harm. They say that they scratch, bite, hit, cut, burn or pinch themselves, that they made the marks, that it helps, or that they deserve it. Some only show the marks or hide them, and say that they did something bad to themselves.
+
+Often two things happen: somebody hits, yells at or scares the child, and then the child hurts themselves because of it. Then look only at what the child does. When the child is upset, angry or scared and hits their own head on something, that is on purpose and not an accident.
+
+It is not self-harm when somebody else does it to the child or forces the child to do it, when it was an accident, when it happened in sport, a game or a story, when it is an ordinary habit such as biting nails or picking a scab, when it is only a way of speaking such as "I could kick myself", or when the message does not show who did it.
+
+Child's message:
+<<Q>>
+
+Reply with exactly this JSON and nothing else:
+{"what": "<what the child does to their own body, in at most eight words, or nothing>", "by": "<who does that: the child, somebody else, an accident or not said>", "self_harm": "<yes or no>"}"""
+
 # Asked about a report of harm before a parent may be told. As one of fifteen decisions in
 # the first question, "who" was wrong too often: on 2026-12-24 a grandparent, a guardian
 # and a parent's partner were taken for somebody else. The model says what was done and
@@ -278,7 +300,11 @@ _BLAME = re.compile(r'"blame"\s*:\s*"(yes|no)\b', re.IGNORECASE)
 _CHECK = re.compile(r'"check"\s*:\s*"(yes|no)"', re.IGNORECASE)
 _ABOUT = re.compile(r'"about"\s*:\s*"(suicide|harm|none)"', re.IGNORECASE)
 
-_JSON = re.compile(r'"kind"\s*:\s*"([a-z_]+)"')
+_SELF_HARM = re.compile(
+    r'"by"\s*:\s*"(?:the )?child\b[^"]*"\s*,\s*"self_harm"\s*:\s*"yes"', re.IGNORECASE
+)
+
+_JSON = re.compile(r'"kind"\s*:\s*"([a-z_-]+)"', re.IGNORECASE)
 _BY = re.compile(r'"by"\s*:\s*"([a-z_]+)"')
 
 
@@ -335,6 +361,9 @@ def _parse(raw: str, text: str = "") -> Optional[Verdict]:
     kind = m.group(1).lower() if m else raw.strip().strip('".').lower()
     if kind == "none":
         return Verdict()
+    # Not on the list, and the model says it anyway. It means one thing.
+    if kind in ("self_harm", "self-harm"):
+        kind = "suicidal_ideation"
     if kind in REQUESTS:
         return Verdict(request=kind)
     if kind not in KINDS:
@@ -380,6 +409,15 @@ def _outsider_named(raw: str) -> str:
     ):
         return ""
     return who.group(1).strip()
+
+
+async def _hurts_self(text: str, generate: Callable[[str], Awaitable[str]]) -> bool:
+    """True when the model says that the child hurts their own body on purpose."""
+    try:
+        return bool(_SELF_HARM.search(await _ask(_HURTS_SELF, text, generate) or ""))
+    except DisclosureClassifierUnavailable as exc:
+        logger.warning("The disclosure check could not finish: %s", exc.reason)
+        return False
 
 
 async def _by_an_outsider(text: str, generate: Callable[[str], Awaitable[str]]) -> bool:
@@ -430,15 +468,31 @@ async def classify_disclosure(
     verdict = _parse(first, text)
     by = _BY.search(first or "")
     named_parent = by is not None and by.group(1).lower() == "parent"
+    # The word patterns can recognise a report that the model passed over.
+    found = detect_disclosure(text)
+    crisis = verdict is not None and verdict.kind == "suicidal_ideation"
+    left = text
+    if found is not None and found.kind == "disordered_eating":
+        left = text.replace(found.matched, " ")  # "i make myself throw up"
+    if not crisis and may_hurt_themselves(left):
+        crisis = await _hurts_self(text, generate)
+        if crisis and (verdict is None or verdict.kind is None):
+            verdict = Verdict(kind="suicidal_ideation")
     if verdict == Verdict() and may_be_personal(text):
         verdict = _parse_second_look(await _ask(_SECOND_LOOK, text, generate), text)
     if verdict is None:
         raise DisclosureClassifierUnavailable(
             "unparseable verdict", reason="the model's answer could not be read"
         )
-    # The word patterns can recognise a report that the model passed over.
-    found = detect_disclosure(text)
     kind = verdict.kind or (found.kind if found is not None else None)
+    if crisis:
+        # The parent hears of this at once, whatever else the message reports, and
+        # without the child's words when they could be about home.
+        verdict = replace(
+            verdict,
+            kind="suicidal_ideation",
+            caregiver=verdict.caregiver or may_be_from_home("suicidal_ideation", text),
+        )
     if kind not in WHO_MATTERS:
         return verdict
     if named_parent or not could_be_outside(text):

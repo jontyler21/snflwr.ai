@@ -9,9 +9,9 @@
 import { el } from '../core/dom.js';
 
 export const NO_CONTACT_TEXT =
-  'If a child says that a parent, grandparent or another adult at home is hurting them, snflwr.ai does not tell the parent account, because that could put the child at risk. Nobody else is named, so no adult would be told. This note is about your setup and does not mean that a child reported something.';
+  'If a child says that a parent, grandparent or another adult at home is hurting them, snflwr.ai does not tell the parent account, because that could put the child at risk. The same happens to about half of the reports about other people, such as a coach or an uncle, because it is often unclear who did it. Nobody else is named, so no adult would be told about any of these. This note is about your setup and does not mean that a child reported something.';
 export const HAS_ACCOUNT_TEXT =
-  'If a child says that a parent, grandparent or another adult at home is hurting them, snflwr.ai does not tell any parent account, because that could put the child at risk. The adult who was named has an account here, so they would not be told either. This note is about your setup and does not mean that a child reported something.';
+  'If a child says that a parent, grandparent or another adult at home is hurting them, snflwr.ai does not tell any parent account, because that could put the child at risk. The same happens to about half of the reports about other people, such as a coach or an uncle, because it is often unclear who did it. The adult who was named has an account here, so they would not be told either. This note is about your setup and does not mean that a child reported something.';
 
 /** True only when the server says so, and only where an email could be sent. */
 export function safetyContactMissing(account) {

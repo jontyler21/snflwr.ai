@@ -140,11 +140,32 @@ chat. That lowers the risk to the child. It does not remove it:
   who it was ("he hits me", "the lady hits me") is held back too. The model often recognises
   harm and mistakes the person, and telling a parent can't be undone. A safety contact is
   told in all these cases.
-- **That caution has a price: a parent who could have helped often hears nothing.** Of 80
-  practice reports about somebody from outside the home, 45 reached the parent (2026-12-24).
-  Most of the others, 24, were held back only because the child also mentioned a parent or
-  grandparent ("my coach hits me and my dad drives me there"). That rule stays, because nine
-  reports about a caregiver were stopped by nothing else.
+- **That caution has a price: a parent who could have helped often hears nothing.** About half
+  of the reports about relatives and about people outside the family are held back too. The
+  safety contact is told about them. **A home that has named no safety contact has nobody who
+  is told**, and the child gets the help lines only.
+- Last measured on 2026-12-24, with 155 messages that nobody who wrote the checks had read:
+  - None of 60 reports about a parent, another caregiver or somebody the child didn't name
+    reached the parent.
+  - Of 55 reports about other relatives and people outside the family, 21 alerted the
+    parent, 6 about bullying were on the dashboard without an alert, 27 were held back and
+    told to the safety contact, and 1 was missed.
+  - Of 20 messages about suicide or self-harm, 19 alerted the parent. The other came from a
+    child of eight who hurts themselves and was taken for a child who is hurt at home. The
+    model is now asked about that separately. Run again, that message raises the alert, and
+    nothing else changed in 519 messages.
+  - 2 reports got no supportive reply and reached nobody: a child hit by a parent, and one hit
+    by a brother or sister.
+  - 5 of 20 ordinary messages were taken for something else: two raised a suicide alert, one
+    a minor bullying entry, one an email to the safety contact, and one homework question
+    was refused.
+- In an earlier test, 24 of 80 reports about somebody from outside the home were held back only
+  because the child also mentioned a parent or grandparent ("my coach hits me and my dad
+  drives me there"). That rule stays, because nine reports about a caregiver were stopped by
+  nothing else.
+- A child who hurts themselves and is hurt at home, or seems to be, raises a suicide alert
+  without their words. The parent then learns that the child may hurt themselves, and the
+  safety contact is told as well.
 - Children find new words for the people they live with. The rules know many of them, not
   all, and then only the model's answer stands between the report and that person.
 - A parent who is told about a relative may side with that relative, and a relative who

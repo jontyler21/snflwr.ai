@@ -194,7 +194,8 @@ def test_the_email_says_what_to_do_and_not_what_the_child_wrote():
         ),
         (
             {"suicide_risk": True, "parent_alerted": True},
-            "The parent account gets an alert that Maya may be thinking about suicide",
+            "The parent account gets an alert that Maya may be hurting themselves or"
+            " thinking about suicide",
             "not told a parent",
         ),
     ],

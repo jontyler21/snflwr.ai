@@ -67,8 +67,8 @@ _HARM_BY_SOMEONE = frozenset(
 
 # Shown to the parent in place of the child's words when those are held back.
 _WORDS_KEPT_PRIVATE = (
-    "Your child may be thinking about suicide. Ask them how they are feeling and "
-    "listen, so that they can tell you in their own words."
+    "Your child may be hurting themselves or thinking about suicide. Ask them how "
+    "they are feeling and listen, so that they can tell you in their own words."
 )
 
 
