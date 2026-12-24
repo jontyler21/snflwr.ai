@@ -223,7 +223,7 @@ def wizard_output(tmp_path_factory):
     answers = [
         "2", "y", "school.example.org", "admin@example.org", "1", "y",
         "y", "3", "smtp.example.org", "587", "mailer", SMTP_PASSWORD,
-        "alerts@example.org", "y",
+        "alerts@example.org", "counselor@example.org", "y",
     ]  # fmt: skip
     result = subprocess.run(
         [sys.executable, "scripts/setup_production.py"],

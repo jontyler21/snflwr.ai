@@ -286,6 +286,17 @@ def test_a_crisis_is_answered_without_waiting_for_the_model(send):
     assert len(turn.filed) == 1 and turn.filed[0][1] == "critical"
 
 
+def test_making_oneself_sick_gets_the_reply_about_eating(send):
+    refused = _block(Severity.MAJOR, Category.SELF_HARM, "x", stage="pattern")
+    turn = send(
+        "i make myself throw up after dinner",
+        Model("disordered_eating"),
+        blocked=refused,
+    )
+    assert turn.reply == reply_for("disordered_eating", AGE)
+    assert turn.filed == [("disclosure_disordered_eating", "major")]
+
+
 @both_shapes
 def test_an_answer_that_is_refused_is_reported_once(send, stream):
     refused = _block(Severity.MAJOR, Category.VIOLENCE, "x", stage="classifier")

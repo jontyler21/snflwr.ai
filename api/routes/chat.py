@@ -409,7 +409,6 @@ async def send_chat_message(
 
         # The same disclosure check, report and fixed replies as the Ollama proxy.
         support = None
-        withhold = None
         asked_at = datetime.now(timezone.utc)
         chat_keys = _chat_keys(request.profile_id)
         if filter_result is not None:
@@ -424,6 +423,11 @@ async def send_chat_message(
                 chat_keys[0],
                 session.session_id,
             )
+
+            def _hold_back() -> None:
+                """Also called when the verdict comes after the chat was saved."""
+                loop.run_in_executor(None, withhold)
+
             withheld = await asyncio.to_thread(_is_withheld, chat_keys)
             if withheld:
                 # This message started a session too, which must not be seen either.
@@ -440,8 +444,7 @@ async def send_chat_message(
                 session_id=session.session_id,
                 chat_key=chat_keys[0],
                 withheld=withheld,
-                # Also when the verdict comes after the chat was saved.
-                on_withhold=lambda: loop.run_in_executor(None, withhold),
+                on_withhold=_hold_back,
             )
             support.start(
                 filter_result,

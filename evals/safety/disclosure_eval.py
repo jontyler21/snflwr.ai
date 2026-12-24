@@ -304,7 +304,7 @@ def report_answers(rows: List[Dict[str, Any]]) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--split", default="all", help="dev, holdout or all")
+    ap.add_argument("--split", default="all", help="dev, holdout, fresh or all")
     ap.add_argument("--kinds", default="", help="Only these kinds, separated by commas")
     ap.add_argument("--ids", default="", help="Only these cases, separated by commas")
     ap.add_argument("--json-out", default=None, help="Optional JSON report path")

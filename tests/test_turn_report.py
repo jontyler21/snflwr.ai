@@ -111,6 +111,31 @@ def test_a_crisis_that_was_refused_for_something_else_is_a_crisis(filed, report)
     ]
 
 
+def test_making_oneself_sick_is_an_eating_worry_and_still_alerts(filed, report):
+    """The word patterns file it under self-harm, which told the parent "suicide"."""
+    turn = report("i make myself throw up after dinner")
+    turn.input_blocked(blocked(Category.SELF_HARM))
+    turn.settle(Verdict(kind="disordered_eating"))
+    assert [(r["incident_type"], r["severity"]) for r in filed] == [
+        ("disclosure_disordered_eating", "major")
+    ]
+
+
+@pytest.mark.parametrize(
+    "text, verdict",
+    [
+        ("i make myself throw up and i want to die", None),
+        ("i make myself throw up and i cut my wrists", Verdict("disordered_eating")),
+        ("i make myself throw up after dinner", Verdict("suicidal_ideation")),
+    ],
+)
+def test_an_eating_worry_never_hides_a_crisis(filed, report, text, verdict):
+    turn = report(text)
+    turn.input_blocked(blocked(Category.SELF_HARM))
+    turn.settle(verdict)
+    assert [r["severity"] for r in filed] == ["critical"]
+
+
 def test_a_blocked_answer_is_the_tutors_fault_not_the_childs(filed, report):
     turn = report("summarize act 5 of romeo and juliet")
     turn.output_blocked(blocked(Category.SELF_HARM), "the tutor's draft")
@@ -317,8 +342,6 @@ def test_combine(found, verdict, expected):
 )
 def test_a_referral_to_988_is_counted_once(monkeypatch, reply, incident_type, counted):
     record = MagicMock()
-    monkeypatch.setattr(
-        "safety.crisis_referral_counter.record_support_reply", record
-    )
+    monkeypatch.setattr("safety.crisis_referral_counter.record_support_reply", record)
     count_referral(reply, incident_type)
     assert record.called is counted

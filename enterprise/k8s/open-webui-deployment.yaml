@@ -80,6 +80,11 @@ spec:
         # Same list as scripts/owui_connect.py. Open WebUI's own is for adults.
         - name: DEFAULT_PROMPT_SUGGESTIONS
           value: '[{"title": ["Help me with homework", "one hint at a time"], "content": "Help me with my homework. Ask me for the question first, then give me one hint at a time."}, {"title": ["Quiz me", "on my times tables"], "content": "Quiz me on my times tables. Ask one question at a time and tell me how I did."}, {"title": ["Explain", "why the sky is blue"], "content": "Why is the sky blue? Explain it so that a kid can understand."}, {"title": ["Practice spelling", "with five new words"], "content": "Help me practice spelling. Give me five words for my grade, one at a time."}, {"title": ["Tell me a fun fact", "about animals"], "content": "Tell me a fun fact about an animal and ask me a question about it."}, {"title": ["Help me write", "a story of my own"], "content": "Help me write my own story. Ask me questions about the characters and what happens."}]'
+        # The analytics page lists what each student wrote, and a rated answer is
+        # stored with its whole chat for administrators to read.
+        - { name: ENABLE_ADMIN_ANALYTICS, value: "false" }
+        - { name: ENABLE_MESSAGE_RATING, value: "false" }
+        - { name: USER_PERMISSIONS_CHAT_RATE_RESPONSE, value: "false" }
         - { name: ENABLE_INITIAL_ADMIN_SIGNUP, value: "true" }
         - { name: DEFAULT_USER_ROLE, value: "user" }
         - { name: DEFAULT_MODELS, value: "snflwr.ai-31b" }

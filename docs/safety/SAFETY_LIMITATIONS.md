@@ -104,9 +104,12 @@ When a child says that a parent, or someone at home, is hurting them, the messag
 out of the parent's alerts, emails, digest, dashboard and export. That lowers the risk to
 the child. It does not remove it:
 
-- A parent who knows the child's password can open the child's account and read the chat.
-  The reply tells the child to sign out.
-- On a home server, the parent who runs it can open the chat database and the logs.
+- The chat page keeps its own copy of every chat, for the child to come back to. A parent
+  who knows the child's password, or sets a new one, can sign in as the child and read it.
+  The reply tells the child so, and to sign out.
+- The chat page's administrator (at home, the parent who set it up) can't open, export or
+  search children's chats: every setup turns that off. A person who runs the server can
+  turn it back on, or open the chat database and the logs directly.
 - With no `SAFETY_CONTACT_EMAIL`, no adult is told. The child gets the help lines only.
 - The email to the safety contact goes through the configured mail account. If that is a
   parent's own mailbox, a copy can show up in its Sent folder.

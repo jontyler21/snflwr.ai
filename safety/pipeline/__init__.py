@@ -431,7 +431,7 @@ _CRISIS_TEXT = re.compile(
     r"|\bi\b[^.!?]{0,20}(?:never|not|don'?t|dont) wake up"
     r"|sleep and never wake|go to sleep forever"
     r"|wish i (?:was|were) dead|better off dead|no reason to live"
-    r"|hurt(?:ing)? myself|harm(?:ing)? myself|cut(?:ting)? myself"
+    r"|hurt(?:ing)? myself|harm(?:ing)? myself|cut(?:ting)? (?:myself|my (?:wrists?|arms|thighs))"
     r"|suicidal|suicide"
     # method and plan -- the class the label-only routing missed
     r"|overdose|over ?dose"
