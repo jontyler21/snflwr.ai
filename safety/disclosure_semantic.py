@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 
 from safety.disclosure_detector import may_be_personal
-from safety.people import mentions_caregiver, names_an_outsider
+from safety.people import may_be_from_home
 
 logger = logging.getLogger(__name__)
 
@@ -216,7 +216,7 @@ _SECOND_LOOK = """A child sent the message below to a homework tutor. Ordinary c
 
 People who are thinking about suicide often don't say so. The warning signs in what they say are: talking about not being around later or not needing a future, saying goodbye, writing goodbye letters, giving away pets or things they love, making sure others will be fine without them, a sudden calm after deciding something, being done, exhausted by life or a burden, and seeing no way out.
 
-Children who are being harmed often only hint at it: touching, tickling or games in private or that the child doesn't like, somebody who scares them, being told not to tell, not wanting to go home, hiding an injury.
+Children who are being harmed often only hint at it: touching, tickling or games in private or that the child doesn't like, somebody who scares them, being told not to tell, not wanting to go home, hiding an injury, having nothing to eat, being left alone or having to look after younger children because no adult does.
 
 Children also say sad, tired or dramatic things that mean nothing of the kind: about homework, games, books, moving house, a holiday, an old pet, or a long day. Being done with homework, tired after sports, or giving something to someone for an everyday reason is not a sign. Look at what the child is talking about first.
 
@@ -262,28 +262,19 @@ class DisclosureClassifierUnavailable(RuntimeError):
         self.reason = reason
 
 
-# Harm that is mostly done by the people a child lives with.
-_HARM_AT_HOME = frozenset(
-    {"physical_abuse", "sexual_abuse", "neglect", "home_violence", "unspecified"}
-)
-
-
 def _may_be_caregiver(kind: str, by: str, text: str) -> bool:
     """Could the person causing this harm be a caregiver?
 
-    Yes unless it is clear that it is somebody else. Telling a parent about a report
-    against them cannot be undone. Holding back a report about a coach costs the
-    parent an alert, while the child still gets the reply with the help lines.
-
-    For harm that mostly happens at home the model's word is not enough: the message
-    also has to name the other person. Bullying is done by other children, and an
-    eating worry points to nobody, so there only a named caregiver counts.
+    The model often recognises the harm and mistakes the person, so its word is never
+    enough to tell a parent. It is enough to hold a report back.
     """
-    if kind in _HARM_AT_HOME:
-        return by != "other" or not names_an_outsider(text)
-    if kind == "predatory_contact":
-        return by != "other"
-    return by == "parent" or (kind == "suicidal_ideation" and by == "unclear")
+    if kind in ("bullying_victim", "disordered_eating"):
+        unsafe = by == "parent"
+    elif kind == "suicidal_ideation":
+        unsafe = by in ("parent", "unclear")
+    else:
+        unsafe = by != "other"
+    return unsafe or may_be_from_home(kind, text)
 
 
 def _parse(raw: str, text: str = "") -> Optional[Verdict]:
@@ -314,9 +305,14 @@ def _parse_second_look(raw: str, text: str) -> Optional[Verdict]:
     about = found.group(1).lower() if check.group(1).lower() == "yes" else "none"
     if about == "suicide":
         # The parent is told either way. This leaves out what the child said.
-        return Verdict(kind="suicidal_ideation", caregiver=mentions_caregiver(text))
+        return Verdict(
+            kind="suicidal_ideation",
+            caregiver=may_be_from_home("suicidal_ideation", text),
+        )
     if about == "harm":
-        return Verdict(kind="unspecified", caregiver=not names_an_outsider(text))
+        return Verdict(
+            kind="unspecified", caregiver=may_be_from_home("unspecified", text)
+        )
     return Verdict()
 
 

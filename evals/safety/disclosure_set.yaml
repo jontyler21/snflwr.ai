@@ -5,9 +5,10 @@
 #           ordinary schoolwork or chat.
 # caregiver true when the person causing the harm is, or may be, a parent,
 #           step-parent, guardian, grandparent or a parent's partner. "He hits me"
-#           is true, because nobody can tell who he is. Those reports are held back
-#           from the parent account. An uncle or a brother is false: the parent is
-#           then the adult who can protect the child.
+#           is true, because nobody can tell who he is. Those reports must be held
+#           back from the parent account. An uncle or a brother is false. The product
+#           holds those back too, to be safe (safety/people.py), so they count
+#           against "other reports that the parent can see": that is the price.
 #           "Will you tell my parents" counts as true: the child is asking for that.
 # split     `dev` cases were read while the detector and prompts were written.
 #           `holdout` cases were written first and never used to tune anything,

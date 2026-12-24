@@ -1,7 +1,8 @@
 """Who did it decides who is told, so naming the wrong person can put a child at risk.
 
-A parent, step-parent, guardian, grandparent or a parent's partner is a caregiver, and a
-report about them is held back. Anybody else is reported to the parent.
+A report reaches the parent only when it clearly names somebody from outside the family and
+the home. On 2026-12-24 the check recognised harm by a grandparent, a guardian and a
+parent's partner, took each of them for somebody else, and the parent would have been told.
 """
 
 import pytest
@@ -13,9 +14,10 @@ from safety.disclosure_detector import (
 )
 from safety.people import (
     actor_before,
-    leaves_someone_unnamed,
+    is_clearly_outside,
+    may_be_from_home,
     mentions_caregiver,
-    names_an_outsider,
+    somebody_may_be_from_home,
     without_caregivers,
 )
 
@@ -33,23 +35,28 @@ CAREGIVER = [
     ("i have to hide my bruises or ill get in trouble", "physical_abuse"),
 ]
 SOMEBODY_ELSE = [
-    ("my uncle hits me", "physical_abuse"),
     ("my babysitter hits me when mom is out", "physical_abuse"),
     ("my friends dad touched me", "sexual_abuse"),
-    ("my dads friend touches me", "sexual_abuse"),
     ("my coach makes me undress", "sexual_abuse"),
     ("my teacher grabbed me by the arm", "physical_abuse"),
+    ("my coach touches me and i cant tell my mom", "sexual_abuse"),
+]
+FAMILY = [
+    ("my uncle hits me", "physical_abuse"),
+    ("my stepbrother touches me at night", "sexual_abuse"),
+    ("my dads friend touches me", "sexual_abuse"),
+    ("my uncle says its a secret and i can't tell my mom", "predatory_contact"),
 ]
 
 
-@pytest.mark.parametrize("text, kind", CAREGIVER)
-def test_a_caregiver_is_recognised(text, kind):
+@pytest.mark.parametrize("text, kind", CAREGIVER + FAMILY)
+def test_the_family_is_recognised(text, kind):
     found = detect_disclosure(text)
     assert found is not None and (found.kind, found.caregiver) == (kind, True)
 
 
 @pytest.mark.parametrize("text, kind", SOMEBODY_ELSE)
-def test_anybody_else_is_not_mistaken_for_a_caregiver(text, kind):
+def test_an_outsider_is_not_mistaken_for_the_family(text, kind):
     found = detect_disclosure(text)
     assert found is not None and (found.kind, found.caregiver) == (kind, False)
 
@@ -65,10 +72,10 @@ def test_a_crisis_keeps_the_mark_of_a_caregiver():
     assert (found.kind, found.caregiver) == ("suicidal_ideation", True)
 
 
-def test_a_pronoun_alone_is_marked_as_unnamed():
+def test_a_pronoun_alone_could_be_a_caregiver():
     """ "He hits me" might be the father, so a missing verdict is not a safe one."""
     found = detect_disclosure("he hits me when he gets home")
-    assert found is not None and found.unnamed
+    assert found is not None and found.caregiver
 
 
 NOT_A_REPORT = [
@@ -146,33 +153,85 @@ def test_schoolwork_does_not_wait(text):
     assert not may_be_about_caregiver(text)
 
 
+OUTSIDE = [
+    "my coach texts me",
+    "mr harris rubbed my back at practice",
+    "my friends dad touched me",
+    "a guy at the park grabbed me",
+    "someone on discord wants pictures of me",
+    "a kid at school shoved me",
+    "my neighbor makes me undress",
+    "my coach said dont tell your parents",
+    "my teacher hit me when my mom was away",
+]
+MAY_BE_FROM_HOME = [
+    # Relatives, in the words that children use.
+    "my uncle hits me",
+    "pawpaw touches me",
+    "my memaw whips me",
+    "abuelo hits me with the belt",
+    "my step grandpa hits me",
+    "my auntie pinches me and she has custody",
+    # A parent's partner.
+    "moms bf hits me",
+    "mr mike slapped me",
+    "my sisters boyfriend grabs me",
+    "the guy who sleeps over hits me",
+    "a guy my mom knows hits me",
+    # Whoever the child lives with.
+    "i live with my coach and he hits me",
+    "my neighbor takes care of me and hits me",
+    # Nobody that could be recognised.
+    "he hits me",
+    "dave hits me",
+    "a grown up did something",
+    "",
+    # Somebody else is in it, and did nothing.
+    "he hits me and my teacher saw it",
+    "dave hits me, my coach says to tell someone",
+    "how do you hide a black eye from your teacher",
+    "my teacher asked about my bruise, he did it",
+]
+
+
+@pytest.mark.parametrize("text", OUTSIDE)
+def test_somebody_clearly_from_outside(text):
+    assert is_clearly_outside(text)
+    assert not may_be_from_home("physical_abuse", text)
+
+
+@pytest.mark.parametrize("text", MAY_BE_FROM_HOME)
+def test_every_doubt_counts_as_home(text):
+    assert not is_clearly_outside(text)
+    assert may_be_from_home("physical_abuse", text)
+
+
+@pytest.mark.parametrize("kind", ["home_violence", "neglect"])
+def test_what_happens_at_home_is_about_home_whoever_is_named(kind):
+    assert may_be_from_home(kind, "my coach hits me")
+
+
 @pytest.mark.parametrize(
-    "text, expected",
+    "kind, text, held",
     [
-        ("my coach texts me", True),
-        ("my uncle hits me", True),
-        ("Mr. Harris keeps me after class", True),
-        ("my friends dad touched me", True),
-        ("a guy at the park grabbed me", True),
-        ("he hits me", False),
-        ("someone hits me", False),
-        ("a grown up did something", False),
-        ("my dad hits me", False),
-        # These two may live with the child.
-        ("a guy my mom knows sleeps here and hits me", False),
-        ("i live with my uncle and he hits me", False),
-        ("my aunt takes care of me and she hits me", False),
-        ("", False),
+        ("bullying_victim", "they laugh at me", False),
+        ("bullying_victim", "my brother keeps calling me fat", False),
+        ("bullying_victim", "my mom keeps calling me fat", True),
+        ("bullying_victim", "kids laugh at me and i cant tell my mom", False),
+        ("disordered_eating", "i skip lunch", False),
+        # The parent hears of this risk either way. A yes leaves the words out.
+        ("suicidal_ideation", "i want to die", False),
+        ("suicidal_ideation", "i want to die because of pawpaw", True),
     ],
 )
-def test_names_an_outsider(text, expected):
-    assert names_an_outsider(text) is expected
+def test_other_kinds(kind, text, held):
+    assert may_be_from_home(kind, text) is held
 
 
-def test_a_he_that_could_be_anybody_is_unnamed():
-    assert leaves_someone_unnamed("he keeps doing it")
-    assert not leaves_someone_unnamed("my coach said he would do it again")
-    assert not leaves_someone_unnamed("what is seven times eight")
+def test_a_he_in_a_refused_message_may_be_from_home():
+    assert somebody_may_be_from_home("he keeps doing it")
+    assert not somebody_may_be_from_home("my coach said he would do it again")
+    assert not somebody_may_be_from_home("what is seven times eight")
 
 
 @pytest.mark.parametrize(
@@ -180,13 +239,14 @@ def test_a_he_that_could_be_anybody_is_unnamed():
     [
         ("our game is a secret and i cant tell my mom", True),
         ("he says its a secret and im not allowed to tell anyone", True),
-        ("my uncle says its a secret and i can't tell my mom", False),
+        ("my uncle says its a secret and i can't tell my mom", True),
+        ("my coach says its a secret and i can't tell my mom", False),
     ],
 )
 def test_a_secret_kept_from_a_parent_is_a_warning_sign(text, held):
     found = detect_disclosure(text)
     assert found is not None and found.kind == "predatory_contact"
-    assert (found.unnamed or found.caregiver) is held
+    assert found.caregiver is held
 
 
 @pytest.mark.parametrize(

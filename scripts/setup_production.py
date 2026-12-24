@@ -379,9 +379,13 @@ def step_email():
     smtp_password = ask(f"{d['user_prompt']}", validator=validate_env_text)
     from_email = ask("Send emails from this address", default="noreply@snflwr.ai")
 
-    print("\n  If a child says that a parent or someone at home is hurting them, no")
-    print("  parent is told. Name one adult outside the home who should be, such as")
-    print("  a relative or a school counselor. Leave empty and no adult is told.")
+    print(
+        "\n  If a child says that someone in the family or at home is hurting them, or"
+    )
+    print("  does not say who it was, no parent is told. Name one adult outside the")
+    print(
+        "  family who should be, such as a school counselor. Leave empty and no adult is told."
+    )
     safety_contact = ask(
         "Their email address",
         required=False,

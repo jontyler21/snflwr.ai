@@ -10,6 +10,7 @@ set up:
               and the links in emails, at it
     owner     make sure the owner account exists before the network is let in
     email     offer to turn on safety alert emails, and prove that they work
+    contact   ask for an adult outside the family who hears about harm in the family
 
 The settings live in .env.home. That file is read by bash (`source`) and by
 Docker Compose, whose quoting rules differ, so every value written here is in a
@@ -562,6 +563,55 @@ def configure_email(env: EnvFile, force: bool) -> int:
             return EXIT_FAILED if force else EXIT_OK
 
 
+# --- outside adult ------------------------------------------------------------
+
+
+def configure_contact(env: EnvFile, force: bool) -> int:
+    """Ask for the adult who is told what the parent account must not be told."""
+    named = bool(env.get("SAFETY_CONTACT_EMAIL"))
+    if named and not force:
+        info("An adult outside the home is named.")
+        return EXIT_OK
+    if env.get("SMTP_ENABLED", "false").lower() != "true":
+        if force:
+            warn("Set up email first: ./deploy.sh --setup-email")
+            return EXIT_FAILED
+        return EXIT_OK
+    if not interactive():
+        if force:
+            warn("--setup-safety-contact asks a question, so it needs a terminal.")
+            return EXIT_FAILED
+        return EXIT_OK  # deploy.sh ends with the warning
+
+    own = {env.get(key).lower() for key in ("ADMIN_EMAIL", "SMTP_FROM_EMAIL")}
+
+    def problem(address: str) -> Optional[str]:
+        if not address:
+            return None
+        if address.lower() in own:
+            return "That is your own address. It has to be somebody else's."
+        return email_problem(address)
+
+    print()
+    print(
+        "      If a child says that someone in the family or at home is hurting them,"
+    )
+    print("      the parent account is not told, because that could put the child at")
+    print("      risk. Name one adult outside the family who should be told, such as a")
+    print("      school counselor or a doctor. Ask them first.")
+    print("      The email never repeats what the child wrote.")
+    print()
+    skip = "keep the one that is set" if named else "skip"
+    address = _ask(f"Their email address (leave empty to {skip})", problem)
+    if not address:
+        if not named:
+            warn("Nobody is named, so no adult will hear about such a report.")
+        return EXIT_OK
+    env.update({"SAFETY_CONTACT_EMAIL": address})
+    info("Saved. They get an email only when a child may need help.")
+    return EXIT_OK
+
+
 # --- command line ------------------------------------------------------------
 
 
@@ -578,6 +628,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     email = commands.add_parser("email")
     email.add_argument("--env-file", type=Path, required=True)
     email.add_argument("--force", action="store_true")
+    contact = commands.add_parser("contact")
+    contact.add_argument("--env-file", type=Path, required=True)
+    contact.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
 
     try:
@@ -587,6 +640,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return configure_network(EnvFile(args.env_file))
         if args.command == "owner":
             return ensure_owner(args.webui_url.rstrip("/"), args.api_url.rstrip("/"))
+        if args.command == "contact":
+            return configure_contact(EnvFile(args.env_file), args.force)
         return configure_email(EnvFile(args.env_file), args.force)
     except (EOFError, KeyboardInterrupt):
         print()

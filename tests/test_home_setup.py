@@ -350,6 +350,37 @@ def test_no_terminal_never_blocks_a_deploy(env, monkeypatch):
     assert hs.configure_email(env, force=True) == hs.EXIT_FAILED
 
 
+def test_an_adult_outside_the_family_is_asked_for(env, typed):
+    env.update({"SMTP_ENABLED": "true", "ADMIN_EMAIL": "pat@gmail.com"})
+    typed(["Pat@gmail.com", "nurse", "nurse@school.org"])
+    assert hs.configure_contact(env, force=False) == hs.EXIT_OK
+    assert env.get("SAFETY_CONTACT_EMAIL") == "nurse@school.org"
+
+    typed()  # asked once: another prompt would raise StopIteration
+    assert hs.configure_contact(env, force=False) == hs.EXIT_OK
+    typed([""])
+    assert hs.configure_contact(env, force=True) == hs.EXIT_OK
+    assert env.get("SAFETY_CONTACT_EMAIL") == "nurse@school.org"
+
+
+def test_skipping_the_outside_adult_says_what_it_means(env, typed, capsys):
+    env.update({"SMTP_ENABLED": "true"})
+    typed([""])
+    assert hs.configure_contact(env, force=False) == hs.EXIT_OK
+    assert env.get("SAFETY_CONTACT_EMAIL") == ""
+    assert "no adult will hear" in capsys.readouterr().out
+
+
+def test_the_outside_adult_needs_email_and_a_terminal(env, typed, monkeypatch):
+    typed()
+    assert hs.configure_contact(env, force=False) == hs.EXIT_OK
+    assert hs.configure_contact(env, force=True) == hs.EXIT_FAILED
+    env.update({"SMTP_ENABLED": "true"})
+    monkeypatch.setattr(hs, "interactive", lambda: False)
+    assert hs.configure_contact(env, force=False) == hs.EXIT_OK
+    assert hs.configure_contact(env, force=True) == hs.EXIT_FAILED
+
+
 def test_ctrl_c_at_the_owner_prompt_keeps_the_network_out(monkeypatch):
     def interrupt(*_):
         raise KeyboardInterrupt

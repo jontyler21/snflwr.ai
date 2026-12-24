@@ -114,11 +114,13 @@ chat. That lowers the risk to the child. It does not remove it:
 - With no `SAFETY_CONTACT_EMAIL`, no adult is told. The child gets the help lines only.
 - The email to the safety contact goes through the configured mail account. If that is a
   parent's own mailbox, a copy can show up in its Sent folder.
-- An uncle, sibling, coach or stranger is not a caregiver. The parent is told about them,
-  because the parent is then the adult who can protect the child.
-- When it isn't clear who did the harm ("he hits me", "someone touched me"), the report is
-  held back too. The parent then hears nothing, also when the person was a stranger. A
-  safety contact is told in both cases.
+- The parent is told only when the message clearly names somebody from outside the family
+  and the home, such as a coach, a classmate or a stranger online. A report about an uncle
+  or a brother is held back, and so is one that doesn't say who it was ("he hits me"). The
+  model often recognises harm and mistakes the person, and telling a parent can't be
+  undone. The price is that a parent who could have helped hears nothing. A safety contact
+  is told in all these cases.
+- Bullying by a brother or sister and worries about eating are still shown to the parent.
 - The chat list shows the start of a child's first message as the title, unless the
   message may be personal. The title is chosen by word patterns, so a hint without any
   personal words can still be shown there.

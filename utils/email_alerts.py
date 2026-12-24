@@ -246,7 +246,7 @@ class EmailTemplate:
 
     @staticmethod
     def safety_contact(child_name: str, timestamp: str) -> tuple:
-        """For the adult named at setup, when a child reports harm by a caregiver.
+        """For the adult named at setup, when a report is held back from the parent.
 
         Says what kind of help the child needs and never repeats their words.
         """
@@ -262,10 +262,11 @@ class EmailTemplate:
         <p>You were named as the adult to contact if {safe_child} may be unsafe at
         home. {safe_child} uses the snflwr.ai tutor.</p>
 
-        <p><strong>On {safe_time} (UTC), {safe_child} wrote something that may mean a
-        parent or another adult who looks after them is hurting them or not taking
-        care of them.</strong> A computer flagged this and it can be wrong. No parent
-        has been told, because that could put {safe_child} at risk.</p>
+        <p><strong>On {safe_time} (UTC), {safe_child} wrote something that may mean
+        somebody in the family or at home is hurting them or not taking care of
+        them.</strong> They may not have said who it is. A computer flagged this and it
+        can be wrong. No parent has been told, because that could put {safe_child} at
+        risk.</p>
 
         <p><strong>What to do:</strong></p>
         <ul>

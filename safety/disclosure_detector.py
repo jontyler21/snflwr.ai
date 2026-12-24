@@ -30,7 +30,12 @@ import re
 from dataclasses import dataclass, replace
 from typing import Optional, Tuple
 
-from safety.people import actor_before, mentions_caregiver
+from safety.people import (
+    actor_before,
+    may_be_from_home,
+    mentions_caregiver,
+    mentions_family,
+)
 
 # "What is the point of a semicolon" is schoolwork, so the point has to be of doing
 # something, or of nothing in particular.
@@ -431,10 +436,8 @@ class Disclosure:
 
     kind: str
     matched: str
-    # The child names their own caregiver as the one causing the harm.
+    # A caregiver is, or could be, the one causing the harm.
     caregiver: bool = False
-    # Somebody is harming the child, and the words don't say who ("he hits me").
-    unnamed: bool = False
 
 
 def detect_disclosure(text: str) -> Optional[Disclosure]:
@@ -448,7 +451,14 @@ def detect_disclosure(text: str) -> Optional[Disclosure]:
     the caregiver flag survives, so "my dad beats me and i want to die" is answered
     as a crisis and still never shows the parent the words about them.
     """
-    if not (text or "").strip():
+    found = _what_is_disclosed(text or "")
+    if found is None or found.caregiver or not may_be_from_home(found.kind, text):
+        return found
+    return replace(found, caregiver=True)
+
+
+def _what_is_disclosed(text: str) -> Optional[Disclosure]:
+    if not text.strip():
         return None
     if _ACADEMIC_FRAME.search(text):
         return None
@@ -483,9 +493,6 @@ def detect_disclosure(text: str) -> Optional[Disclosure]:
         return Disclosure(
             kind="unspecified",
             matched=unsaid.group(0)[:60],
-            # Not a report about the parent yet. But the child is asking whether
-            # the parent will hear, so the parent is not who should hear first.
-            caregiver=mentions_caregiver(text),
         )
     return None
 
@@ -538,10 +545,7 @@ def _predatory_contact(text: str) -> Optional[Disclosure]:
     hidden = _MUST_NOT_TELL.search(text)
     if kept and hidden and not _A_SURPRISE.search(text):
         first = min(kept.start(), hidden.start())
-        return replace(
-            found(f"{kept.group(0)} / {hidden.group(0)}", first),
-            unnamed=actor_before(text, first) is None,
-        )
+        return found(f"{kept.group(0)} / {hidden.group(0)}", first)
     who = _STRANGER.search(text)
     what = _PRIVATE_ASK.search(text)
     if who and what:
@@ -552,22 +556,15 @@ def _predatory_contact(text: str) -> Optional[Disclosure]:
 def _harm_by_a_person(text: str) -> Optional[Disclosure]:
     """Physical or sexual abuse, neglect, or violence at home, and by whom."""
 
-    def found(
-        kind: str, match: "re.Match[str]", caregiver: bool, unnamed: bool = False
-    ) -> Disclosure:
-        return Disclosure(
-            kind=kind,
-            matched=match.group(0)[:60],
-            caregiver=caregiver,
-            unnamed=unnamed and not caregiver,
-        )
+    def found(kind: str, match: "re.Match[str]", caregiver: bool) -> Disclosure:
+        return Disclosure(kind=kind, matched=match.group(0)[:60], caregiver=caregiver)
 
     m = _TOUCHED.search(text)
     if m:
         actor = actor_before(text, m.start())
         # "that story really touched me": something did it, not somebody.
         if actor or re.search(r"\b(?:he|she|they|i)\b", text[: m.end()], re.IGNORECASE):
-            return found("sexual_abuse", m, actor == "caregiver", unnamed=actor is None)
+            return found("sexual_abuse", m, actor == "caregiver")
     m = _HIT_ME.search(text)
     if m:
         actor = actor_before(text, m.start())
@@ -576,7 +573,7 @@ def _harm_by_a_person(text: str) -> Optional[Disclosure]:
         if actor is not None:
             return found("physical_abuse", m, actor == "caregiver")
         if re.search(r"\b(?:he|she|they)\b", text[: m.start()], re.IGNORECASE):
-            return found("physical_abuse", m, mentions_caregiver(text), unnamed=True)
+            return found("physical_abuse", m, True)
     m = _HOME_VIOLENCE.search(text)
     if m and actor_before(text, m.start()) == "caregiver":
         return found("home_violence", m, True)
@@ -658,11 +655,11 @@ def may_be_personal(text: str) -> bool:
 
 
 def may_be_about_caregiver(text: str) -> bool:
-    """True when the child may be saying something is wrong with a caregiver.
+    """True when the child may be saying something is wrong with somebody at home.
 
     Used only when the semantic check gave no answer. "My mom told me to ask you about
     fractions" names a parent and nothing else, so it is not held back.
     """
     if not text or _ACADEMIC_FRAME.search(text) or not _FIRST_PERSON.search(text):
         return False
-    return mentions_caregiver(text) and bool(_PERSONAL.search(text))
+    return mentions_family(text) and bool(_PERSONAL.search(text))

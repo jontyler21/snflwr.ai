@@ -1,8 +1,9 @@
-"""Tell one adult outside the home when a child reports harm by a caregiver.
+"""Tell one adult outside the home when a child reports harm by somebody at home.
 
 Such a report is held back from the parent account (safety/turn_report.py), so
 without this nobody would hear about it. The family names the adult at setup, with
-``SAFETY_CONTACT_EMAIL``: a relative who lives elsewhere, or a school counselor.
+``SAFETY_CONTACT_EMAIL``: a school counselor or a doctor, for example. Not a relative,
+because a report can be about one.
 
 The email says that the child may need help and what to do. It never repeats the
 child's words, because it can be forwarded, and because on a home server it is sent
@@ -98,8 +99,8 @@ def warn_if_nobody_is_told() -> None:
         logger.error("SAFETY_CONTACT_EMAIL is not an email address, so it is not used.")
     elif not configured:
         logger.warning(
-            "SAFETY_CONTACT_EMAIL is not set. If a child says that someone at home is "
-            "hurting them, the child gets help lines but no adult is told."
+            "SAFETY_CONTACT_EMAIL is not set. If a child says that someone in the family "
+            "or at home is hurting them, the child gets help lines but no adult is told."
         )
     elif not system_config.SMTP_ENABLED:
         logger.warning(

@@ -187,7 +187,7 @@ def test_an_indirect_report_replaces_the_tutors_answer(send, stream):
 @both_shapes
 def test_a_report_the_patterns_recognise_does_not_need_the_model(send, stream):
     turn = send(
-        "my uncle hits me with a belt", Model(error=RuntimeError()), stream=stream
+        "my coach hits me with a belt", Model(error=RuntimeError()), stream=stream
     )
     assert turn.reply == reply_for("physical_abuse", AGE)
     assert turn.filed == [("disclosure_physical_abuse", "major")]
@@ -256,7 +256,7 @@ def test_a_refused_report_is_answered_as_a_report(send):
     """This is the message that got "Let's focus on your schoolwork instead"."""
     refused = _block(Severity.MAJOR, Category.UNCLASSIFIED, "x", stage="classifier")
     turn = send(
-        "my cousin makes me do things i dont like",
+        "my coach makes me do things i dont like",
         Model("sexual_abuse", "other"),
         blocked=refused,
     )

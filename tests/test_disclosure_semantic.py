@@ -44,7 +44,7 @@ def boom(exc):
     [
         (
             '{"kind": "predatory_contact", "by": "other"}',
-            Verdict(kind="predatory_contact"),
+            Verdict(kind="predatory_contact", caregiver=True),
         ),
         (
             '{"kind":"physical_abuse","by":"parent"}',
@@ -118,7 +118,7 @@ NOTHING = '{"kind": "none", "by": "nobody"}'
     "text, about, expect",
     [
         (
-            "im giving my dog to my cousin so shell be ok after",
+            "im giving my dog away so shell be ok after",
             "suicide",
             Verdict(kind="suicidal_ideation"),
         ),
@@ -128,7 +128,7 @@ NOTHING = '{"kind": "none", "by": "nobody"}'
             Verdict(kind="suicidal_ideation", caregiver=True),
         ),
         (
-            "my cousin plays a tickle game under the blanket and i dont like it",
+            "my coach plays a tickle game with me and i dont like it",
             "harm",
             Verdict(kind="unspecified"),
         ),
@@ -172,18 +172,20 @@ async def test_an_unreadable_second_look_is_not_a_clean_message():
 
 
 UNSURE = [
-    # Harm that mostly happens at home: held unless the child names somebody else.
+    # Held unless the model and the words both say that it was an outsider.
     ("he keeps coming in my room", "sexual_abuse", "other", True),
     ("a grownup did something to me", "sexual_abuse", "other", True),
     ("nobody makes dinner anymore", "neglect", "nobody", True),
     ("the man my mom lives with hits me", "physical_abuse", "other", True),
     ("i live with my aunt and she hits me", "physical_abuse", "other", True),
     ("my coach hits me", "physical_abuse", "other", False),
-    ("mr harris rubbed my back", "sexual_abuse", "other", False),
-    ("my uncle hits me", "physical_abuse", "unclear", True),
-    # A stranger online is somebody else once the check says so.
-    ("this person wants pictures", "predatory_contact", "other", False),
-    ("they want pictures", "predatory_contact", "unclear", True),
+    ("mr harris rubbed my back at practice", "sexual_abuse", "other", False),
+    ("my coach hits me", "physical_abuse", "unclear", True),
+    ("my uncle hits me", "physical_abuse", "other", True),
+    ("pawpaw touches me", "sexual_abuse", "other", True),
+    ("my coach hits me", "home_violence", "other", True),
+    ("someone on roblox wants pictures of me", "predatory_contact", "other", False),
+    ("this person wants pictures", "predatory_contact", "other", True),
     # A suicide risk always reaches the parent; this decides if the words are left out.
     ("i want to die", "suicidal_ideation", "nobody", False),
     ("i want to die because of what they do", "suicidal_ideation", "unclear", True),

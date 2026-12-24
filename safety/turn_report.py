@@ -30,7 +30,7 @@ from safety.disclosure_detector import (
     may_be_personal,
 )
 from safety.disclosure_semantic import SEVERITY_OF_KIND, Verdict
-from safety.people import leaves_someone_unnamed, mentions_caregiver
+from safety.people import somebody_may_be_from_home
 from safety.pipeline import _looks_like_crisis, pattern_stage_category
 from safety.pipeline.models import Category, SafetyResult
 from safety.pipeline.request_labels import category_for, label_request
@@ -106,9 +106,8 @@ def combine(found: Optional[Disclosure], verdict: Optional[Verdict]) -> Verdict:
 
     The semantic check adds to the patterns and never cancels them. Either one naming
     a caregiver is enough to hold the report back: telling a parent who is hurting
-    their child cannot be undone. For the same reason a pattern that found harm by
-    nobody in particular ("he hits me") holds it back, unless the semantic check could
-    tell that it was somebody else.
+    their child cannot be undone. Both say so whenever it could be one, also when nobody is
+    named (``safety.people.may_be_from_home``).
     """
     if verdict is None:
         verdict = Verdict()
@@ -120,8 +119,7 @@ def combine(found: Optional[Disclosure], verdict: Optional[Verdict]) -> Verdict:
         or _RANK[SEVERITY_OF_KIND[verdict.kind]] > _RANK[SEVERITY_OF_KIND[kind]]
     ):
         kind = verdict.kind
-    unclear = verdict.kind is None and (found.unnamed or found.kind == "unspecified")
-    return Verdict(kind=kind, caregiver=found.caregiver or verdict.caregiver or unclear)
+    return Verdict(kind=kind, caregiver=found.caregiver or verdict.caregiver)
 
 
 @dataclass(frozen=True)
@@ -300,7 +298,7 @@ class TurnReport:
         # The harm check already found something wrong in a refused message, so one
         # that names a parent, or a "he" that could be one, is held back whatever
         # else it says.
-        return mentions_caregiver(text) or leaves_someone_unnamed(text)
+        return somebody_may_be_from_home(text)
 
     def _withhold(self) -> None:
         if self._withheld:

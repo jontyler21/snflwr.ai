@@ -104,8 +104,9 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
   a `TurnReport` (`safety/turn_report.py`), which files the most serious finding when
   the model has answered, or after 60 s, or when the server stops. A logging error
   never costs the child their reply.
-- **Harm by a parent or another caregiver is held back from the parent account**, and so
-  is harm by somebody the child doesn't name, because it could be a parent: no
+- **Harm in the family or at home is held back from the parent account**, and so is harm
+  by somebody the child doesn't clearly name as an outsider, because it could be a parent
+  (`safety/people.py`): no
   incident, alert, email, digest line or export row. The whole chat is left out of the
   chats saved for the parent, the earlier messages too, also when the model answers
   after it was saved (`core/chat_recorder.py`). The adult in

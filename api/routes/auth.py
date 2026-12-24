@@ -20,6 +20,7 @@ from core.authentication import (
 )
 from core.email_crypto import get_email_crypto
 from core.email_service import email_service
+from safety.safety_contact import SafetyContact
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger
 from utils.rate_limiter import rate_limiter
@@ -310,6 +311,9 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             # False on an install with no mail provider: neither safety alerts nor
             # the under-13 consent email can reach the parent.
             "email_ready": bool(email_service.enabled),
+            # False when no adult would hear of a report that is held back from the
+            # parent (safety/safety_contact.py).
+            "safety_contact_ready": SafetyContact.address() is not None,
         }
 
     except HTTPException:

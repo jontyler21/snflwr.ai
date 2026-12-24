@@ -219,7 +219,10 @@ def test_the_semantic_check_alone_is_enough_to_hold_it_back(filed, contact, repo
 
 @pytest.mark.parametrize(
     "text",
-    ["my uncle hits me when nobody is home", "my babysitter hits me when mom is out"],
+    [
+        "my coach hits me when nobody is looking",
+        "my babysitter hits me when mom is out",
+    ],
 )
 def test_a_report_about_anybody_else_does_reach_the_parent(
     filed, contact, report, text
@@ -345,7 +348,7 @@ def test_a_turn_can_start_out_withheld(filed, report):
 
 
 def _found(kind, caregiver=False):
-    return Disclosure(kind=kind, matched="x", caregiver=caregiver, unnamed=False)
+    return Disclosure(kind=kind, matched="x", caregiver=caregiver)
 
 
 @pytest.mark.parametrize(

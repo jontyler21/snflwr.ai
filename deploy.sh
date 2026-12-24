@@ -15,6 +15,8 @@
 #                                # the user-facing chat model is always snflwr.ai
 #   ./deploy.sh --port <port>    # override web UI port (default: 3000)
 #   ./deploy.sh --setup-email    # set up (or change) safety alert emails
+#   ./deploy.sh --setup-safety-contact
+#                                # name (or change) an adult outside the home
 #   ./deploy.sh --stop           # stop all services
 #   ./deploy.sh --update         # pull latest images and restart
 #   ./deploy.sh --upgrade <owui|ollama|model> [target]
@@ -70,6 +72,14 @@ email_warning() {
     echo "  Until email is set up, check the parent dashboard often."
     echo "  Children under 13 also cannot chat until you confirm by email."
     echo "  Turn alerts on:  $(_bold './deploy.sh --setup-email')"
+}
+
+# The parent account is told nothing about harm in the family or at home.
+contact_warning() {
+    echo "  $(_bold "$(_yellow 'NO ADULT OUTSIDE THE HOME IS NAMED')")"
+    echo "  If a child says that someone in the family or at home is hurting them, the"
+    echo "  child gets help lines, but no adult is told."
+    echo "  Name someone:  $(_bold './deploy.sh --setup-safety-contact')"
 }
 
 # --- Port availability check -------------------------------------------------
@@ -146,6 +156,7 @@ OLLAMA_MODEL_ARG=""
 WEBUI_PORT_ARG=""
 ACTION="start"        # start | stop | update | logs | status | upgrade
 SETUP_EMAIL=false     # --setup-email: ask even if email is already on
+SETUP_CONTACT=false   # --setup-safety-contact: ask even if somebody is named
 UPGRADE_COMPONENT=""  # owui | ollama | model  (for --upgrade)
 UPGRADE_ARGS=()       # remaining args forwarded to the guarded upgrader
 
@@ -157,6 +168,7 @@ while [[ $# -gt 0 ]]; do
         --model)      shift; OLLAMA_MODEL_ARG="$1" ;;
         --port)       shift; WEBUI_PORT_ARG="$1" ;;
         --setup-email) SETUP_EMAIL=true ;;
+        --setup-safety-contact) SETUP_CONTACT=true ;;
         --stop)       ACTION=stop ;;
         --update)     ACTION=update ;;
         --upgrade)
@@ -224,6 +236,9 @@ if [[ "$ACTION" == "status" ]]; then
     if ! grep -Eiq '^SMTP_ENABLED=["'"'"']?true' "$ENV_FILE" 2>/dev/null; then
         echo ""
         email_warning
+    elif ! grep -Eq '^SAFETY_CONTACT_EMAIL=["'"'"']?[^"'"'"'[:space:]]' "$ENV_FILE" 2>/dev/null; then
+        echo ""
+        contact_warning
     fi
     exit 0
 fi
@@ -552,10 +567,11 @@ SMTP_ENABLED=false
 # SMTP_PASSWORD=your-app-password
 # SMTP_FROM_EMAIL=snflwr@yourdomain.com
 # ADMIN_EMAIL=parent@yourdomain.com
-# An adult outside the home, such as a relative or a school counselor. If a child
-# says that a parent or someone at home is hurting them, this person gets an email
-# and the parent account is told nothing. Left empty, no adult is told. Mail sent from
-# a parent's own mailbox can show up in its Sent folder, so use a separate one.
+# An adult outside the family and the home, such as a school counselor. If a child says
+# that someone in the family or at home is hurting them, or does not say who it was,
+# this person gets an email and the parent account is told nothing. Left empty, no adult
+# is told. Mail sent from a parent's own mailbox can show up in its Sent folder, so use
+# a separate one.
 # SAFETY_CONTACT_EMAIL=
 EOF
     info "Created $ENV_FILE"
@@ -671,6 +687,14 @@ if [[ "$SETUP_EMAIL" == "true" ]]; then
     }
 else
     python3 "$SCRIPT_DIR/scripts/home_setup.py" email --env-file "$ENV_FILE"
+fi
+if [[ "$SETUP_CONTACT" == "true" ]]; then
+    python3 "$SCRIPT_DIR/scripts/home_setup.py" contact --env-file "$ENV_FILE" --force || {
+        error "No adult outside the home was named."
+        exit 1
+    }
+else
+    python3 "$SCRIPT_DIR/scripts/home_setup.py" contact --env-file "$ENV_FILE"
 fi
 
 # Export env vars for compose
@@ -1276,6 +1300,9 @@ elif [[ $OWNER_RC -eq 3 ]]; then
 fi
 if [[ "${SMTP_ENABLED:-false}" != "true" ]]; then
     email_warning
+    echo ""
+elif [[ -z "${SAFETY_CONTACT_EMAIL:-}" ]]; then
+    contact_warning
     echo ""
 fi
 if [[ "$KEYS_ADDED" == "true" ]]; then
