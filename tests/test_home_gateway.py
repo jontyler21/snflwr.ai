@@ -218,3 +218,11 @@ def test_network_is_let_in_last():
 def test_ca_script_is_in_the_image():
     dockerfile = (ROOT / "docker/Dockerfile").read_text()
     assert "scripts/home_gateway_ca.py ./scripts/home_gateway_ca.py" in dockerfile
+
+
+def test_api_knows_the_chat_addresses_it_shows_to_parents():
+    api = _env("snflwr-api")
+    assert api["OPEN_WEBUI_URL"] == (
+        "${OPEN_WEBUI_URL:-http://localhost:${WEBUI_PORT:-3000}}"
+    )
+    assert api["WEBUI_PORT"] == "${WEBUI_PORT:-3000}"

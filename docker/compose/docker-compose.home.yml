@@ -76,6 +76,10 @@ services:
       # bridge, profile sync, family provisioning). OWUI is reachable on the
       # compose network at snflwr-frontend:8080; OPEN_WEBUI_URL stays browser-facing.
       - OPEN_WEBUI_INTERNAL_URL=${OPEN_WEBUI_INTERNAL_URL:-http://snflwr-frontend:8080}
+      # Where a child opens the chat page, shown to parents with the child's login.
+      # scripts/home_setup.py sets the first; the port is for this computer itself.
+      - OPEN_WEBUI_URL=${OPEN_WEBUI_URL:-http://localhost:${WEBUI_PORT:-3000}}
+      - WEBUI_PORT=${WEBUI_PORT:-3000}
       - OLLAMA_DEFAULT_MODEL=${OLLAMA_DEFAULT_MODEL:-}
       # Hold-back streaming (better TTFT; ~+1 output-classifier call/turn). Safe
       # to enable on a GPU box with headroom; default off keeps the buffered path.

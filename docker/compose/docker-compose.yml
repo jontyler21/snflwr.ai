@@ -169,6 +169,9 @@ services:
       # bridge, profile sync, family provisioning). OWUI is reachable on the
       # compose network at snflwr-frontend:8080; OPEN_WEBUI_URL stays browser-facing.
       - OPEN_WEBUI_INTERNAL_URL=${OPEN_WEBUI_INTERNAL_URL:-http://snflwr-frontend:8080}
+      # Where a child opens the chat page, shown to parents with the child's login.
+      # nginx serves it at the same address as the dashboard.
+      - OPEN_WEBUI_URL=${OPEN_WEBUI_URL:-${BASE_URL:-http://localhost:3000}}
       # --- Inference engine / serving plan -------------------------------
       # Must be passed through: the installer probes the context window and
       # writes INFERENCE_NUM_CTX to the env file, and the serving plan reads the

@@ -211,16 +211,24 @@ def configure_network(env: EnvFile) -> int:
         ),
     }
 
-    # Links in alert and consent emails. Follow the address while it is ours to
-    # manage, and leave a value the family set themselves alone.
-    port = env.get("GATEWAY_DASHBOARD_PORT") or str(_DASHBOARD_PORT)
-    current = env.get("BASE_URL")
+    # Addresses shown to parents. Follow the address while it is ours to manage,
+    # and leave a value the family set themselves alone.
     previous = env.get("HOME_LAN_HOST")
-    managed = not current or (
-        bool(previous) and current.startswith(f"https://{previous}:")
-    )
+
+    def managed(key: str) -> bool:
+        current = env.get(key)
+        return not current or (
+            bool(previous) and current.startswith(f"https://{previous}:")
+        )
+
+    if primary != "localhost" and managed("OPEN_WEBUI_URL"):
+        chat_port = env.get("GATEWAY_CHAT_PORT") or str(_CHAT_PORT)
+        values["OPEN_WEBUI_URL"] = f"https://{primary}:{chat_port}"
+
+    # Links in alert and consent emails.
+    port = env.get("GATEWAY_DASHBOARD_PORT") or str(_DASHBOARD_PORT)
     blocker = strict_mode_blocker(env)
-    if primary != "localhost" and managed:
+    if primary != "localhost" and managed("BASE_URL"):
         if blocker:
             warn(f"Links in emails will only open on this computer: {blocker}.")
         else:

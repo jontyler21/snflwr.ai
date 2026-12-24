@@ -1122,7 +1122,7 @@ DASHBOARD_URL="http://localhost:${API_HOST_PORT:-39150}"
 echo "  On this computer"
 echo "    Chat:              $(_bold "$(_cyan "$APP_URL")")"
 echo "    Parent dashboard:  $(_bold "$(_cyan "$DASHBOARD_URL/dashboard")")"
-echo "    Add children:      $(_bold "$(_cyan "$DASHBOARD_URL/admin")")"
+echo "    Admin page:        $(_bold "$(_cyan "$DASHBOARD_URL/admin")")"
 echo ""
 if [[ "$LAN_READY" == "true" && "${HOME_LAN_HOST:-localhost}" != "localhost" ]]; then
     echo "  On phones, tablets and laptops, open this once on each to set it up"

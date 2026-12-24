@@ -105,6 +105,18 @@ def test_network_keeps_a_base_url_the_family_set(env, lan):
     assert env.get("BASE_URL") == "https://learn.example.org"
 
 
+def test_network_sets_the_chat_address_shown_to_parents(env, lan, monkeypatch):
+    hs.configure_network(env)
+    assert env.get("OPEN_WEBUI_URL") == "https://192.168.1.50:3443"
+    env.update({"GATEWAY_CHAT_PORT": "8443"})
+    monkeypatch.setattr(hs, "detect_lan_ip", lambda: "192.168.1.77")
+    hs.configure_network(env)
+    assert env.get("OPEN_WEBUI_URL") == "https://192.168.1.77:8443"
+    env.update({"OPEN_WEBUI_URL": "https://chat.example.org"})
+    hs.configure_network(env)
+    assert env.get("OPEN_WEBUI_URL") == "https://chat.example.org"
+
+
 def test_network_honours_home_host_and_rejects_nonsense(env, lan):
     env.update({"HOME_HOST": "tutor.lan"})
     hs.configure_network(env)

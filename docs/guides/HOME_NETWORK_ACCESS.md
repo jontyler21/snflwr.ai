@@ -10,8 +10,8 @@ For homes that installed snflwr.ai with `./deploy.sh`.
 `./deploy.sh` prints the exact addresses when it finishes. With `192.168.1.50`
 as the address of the computer that runs snflwr.ai, they are:
 
-| From | Chat | Parent dashboard | Add children |
-|------|------|------------------|--------------|
+| From | Chat | Parent dashboard | Admin page |
+|------|------|------------------|------------|
 | That computer | `http://localhost:3000` | `http://localhost:39150/dashboard` | `http://localhost:39150/admin` |
 | Any other device | `https://192.168.1.50:3443` | `https://192.168.1.50:3444` | `https://192.168.1.50:3444/admin` |
 
@@ -38,12 +38,38 @@ certificate. We have not tested managed devices. See
 ## The owner account
 
 The first account made in chat owns the install, so `./deploy.sh` asks you to
-create it before it lets any other device connect. Use the same email and
-password at the "Add children" address. The owner adds parents and children
-there; nobody can sign up on their own.
+create it before it lets any other device connect. The same email and password
+open the parent dashboard and the admin page. Nobody can sign up on their own;
+the owner adds other parents on the admin page.
 
 If `./deploy.sh` ran without a terminal, other devices stay blocked until you run
 it again and create the account.
+
+## Add a child
+
+In the parent dashboard, choose **Children**, then **Add Child**. You get the
+child's chat login: the address, a sign-in name such as `maya@snflwr.local`, and
+a password made of three words. Write it down, because the password is shown only
+once. **New Chat Password** on the same page makes another one and signs the child
+out on every device.
+
+For a young child, sign in for them. The device stays signed in for about four
+weeks. Children under 13 can chat once a parent has confirmed consent by email.
+
+If the dashboard says that the person who runs snflwr.ai has to sign in first, the
+owner opens the admin page and signs in. This is needed again when the owner has
+not signed in there or to the dashboard for four weeks.
+
+## Daily time limit
+
+Each child has a limit of 120 minutes a day, which you can change under
+**Children**, **Edit**. It counts the time a child spends chatting and starts again
+at midnight. `./deploy.sh` takes the time zone from the computer. To set another
+one, add it to `.env.home` and run `./deploy.sh` again:
+
+```bash
+SNFLWR_TIMEZONE=America/New_York
+```
 
 ## Email alerts
 
