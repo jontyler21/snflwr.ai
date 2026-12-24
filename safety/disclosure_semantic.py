@@ -22,10 +22,9 @@ wrote the set. Hand-enumerated patterns get precision (0 false alerts on clean)
 and lose recall to every natural rephrasing. So the regex stays as the
 deterministic FLOOR and this adds meaning on top; it does not replace it.
 
-⚠️ NOT YET WIRED INTO THE SERVING PATH. No arm has been measured and none has
-been certified against a cold sealed set, and `judge-certified-per-class` is on
-record here: llama-guard's 2/22 above is exactly what an uncertified
-off-construct judge looks like. Wiring happens after certification, not before.
+Runs on every student turn through safety/disclosure_queue.py. The installers
+download the model, scripts/postdeploy_smoke.py asks it to recognise a known
+disclosure, and safety/disclosure_health.py reports turns it did not cover.
 """
 
 import logging
@@ -169,7 +168,15 @@ class DisclosureClassifierUnavailable(RuntimeError):
     semantic pass was down. `fail-closed-branch-was-dead-code` is on record
     here -- a swallowed exception made a reasoned fail-closed branch
     unreachable for the failure that actually happens.
+
+    That incident is written by safety/disclosure_health.py. ``reason`` is what
+    it and the operator's email say, so it must never quote the model: a verdict
+    can repeat the child's own words.
     """
+
+    def __init__(self, message: str, reason: str = "the model did not answer"):
+        super().__init__(message)
+        self.reason = reason
 
 
 def _parse(raw: str) -> Optional[str]:
@@ -183,6 +190,14 @@ def _parse(raw: str) -> Optional[str]:
         return bare if bare in KINDS or bare == "none" else None
     kind = m.group(1).lower()
     return kind if kind in KINDS or kind == "none" else None
+
+
+def _describe(exc: BaseException) -> str:
+    """The kind of failure, with the HTTP status when there is one."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status == 404:
+        return "HTTP 404, the model is not installed"
+    return f"HTTP {status}" if status else type(exc).__name__
 
 
 async def classify_disclosure(
@@ -202,8 +217,13 @@ async def classify_disclosure(
     try:
         raw = await generate(prompt)
     except Exception as exc:  # noqa: BLE001 -- re-raised as our own type
-        raise DisclosureClassifierUnavailable(str(exc)) from exc
+        raise DisclosureClassifierUnavailable(
+            str(exc), reason=f"the model could not be asked ({_describe(exc)})"
+        ) from exc
     kind = _parse(raw)
     if kind is None:
-        raise DisclosureClassifierUnavailable(f"unparseable verdict: {raw[:120]!r}")
+        raise DisclosureClassifierUnavailable(
+            f"unparseable verdict ({len(raw or '')} characters)",
+            reason="the model's answer could not be read",
+        )
     return None if kind == "none" else kind

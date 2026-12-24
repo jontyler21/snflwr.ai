@@ -219,6 +219,10 @@ services:
       - GUIDANCE_ENFORCER_TOTAL_BUDGET_S=${GUIDANCE_ENFORCER_TOTAL_BUDGET_S:-40}
       - GUIDANCE_ENFORCER_MAX_REGEN_ATTEMPTS=${GUIDANCE_ENFORCER_MAX_REGEN_ATTEMPTS:-3}
       - SAFETY_MODEL=${SAFETY_MODEL:-granite4.1-guardian:8b-q4_K_M}
+      # Layers of the safety model on the graphics card. 0 is the processor.
+      - SAFETY_MODEL_NUM_GPU=${SAFETY_MODEL_NUM_GPU:-0}
+      # Notices a child telling us about abuse, grooming or self-harm.
+      - DISCLOSURE_MODEL=${DISCLOSURE_MODEL:-gemma4:e4b}
       - SAFETY_MODEL_FALLBACKS=${SAFETY_MODEL_FALLBACKS:-granite4.1-guardian:8b-q4_K_M,granite3-guardian:8b,granite3-guardian:2b}
       - GRANITE_GUARDIAN_CRITERIA=${GRANITE_GUARDIAN_CRITERIA:-k12_byoc}
       # Optional GPU arbiter (host service) for boxes that share the card with

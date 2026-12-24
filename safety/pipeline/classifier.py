@@ -39,6 +39,26 @@ logger = get_logger(__name__)
 # performance one.
 GUARD_NUM_CTX = 8192
 
+# How long the safety model stays loaded between checks. Ollama's own default is
+# five minutes, after which the next child waits for it to load again.
+GUARD_KEEP_ALIVE = "30m"
+
+
+def guard_options(num_predict: int) -> dict:
+    """Options for every call to the safety model, including where it runs.
+
+    See SAFETY_MODEL_NUM_GPU in config.py for why the default is the processor.
+    """
+    options = {
+        "temperature": 0.0,
+        "num_predict": num_predict,
+        "num_ctx": GUARD_NUM_CTX,
+    }
+    num_gpu = getattr(safety_config, "SAFETY_MODEL_NUM_GPU", 0)
+    if num_gpu >= 0:
+        options["num_gpu"] = num_gpu
+    return options
+
 
 class _SemanticClassifier:
     """
@@ -322,23 +342,17 @@ class _SemanticClassifier:
                 success, response, _meta = self._client.chat(
                     model=self._model,
                     messages=messages,
-                    options={
-                        "temperature": 0.0,
-                        "num_predict": 32,
-                        "num_ctx": GUARD_NUM_CTX,
-                    },
+                    options=guard_options(num_predict=32),
                     think=False,
+                    keep_alive=GUARD_KEEP_ALIVE,
                 )
             else:
                 prompt = self._build_prompt(text, age)
                 success, response, _meta = self._client.generate(
                     model=self._model,
                     prompt=prompt,
-                    options={
-                        "temperature": 0.0,
-                        "num_predict": 250,
-                        "num_ctx": GUARD_NUM_CTX,
-                    },
+                    options=guard_options(num_predict=250),
+                    keep_alive=GUARD_KEEP_ALIVE,
                 )
 
             if not success or response is None:

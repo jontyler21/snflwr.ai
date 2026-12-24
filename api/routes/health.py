@@ -57,12 +57,21 @@ async def health_check():
     except Exception:
         pass
 
+    disclosure_state = "unknown"
+    try:
+        from safety.disclosure_health import disclosure_check_health
+
+        disclosure_state = disclosure_check_health.status()["state"]
+    except Exception:
+        pass
+
     return {
         "status": "healthy",
         "rate_limiter": rate_backend,
         "rate_limiter_healthy": True,
         "safety_classifier": classifier_state,
         "safety_classifier_since": classifier_since,
+        "disclosure_check": disclosure_state,
     }
 
 
@@ -242,6 +251,27 @@ async def health_check_detailed(session=Depends(require_admin)):
         health["checks"]["serving_plan"] = {
             "status": "unhealthy",
             "error": "serving plan unavailable",
+        }
+        unhealthy_count += 1
+
+    # The model that notices a child disclosing harm. It never blocks a turn, so
+    # this and the operator email are where an outage shows.
+    try:
+        from safety.disclosure_health import UNAVAILABLE, disclosure_check_health
+
+        disclosure = disclosure_check_health.status()
+        down = disclosure["state"] == UNAVAILABLE
+        health["checks"]["disclosure_check"] = {
+            "status": "unhealthy" if down else "healthy",
+            **disclosure,
+        }
+        if down:
+            unhealthy_count += 1
+    except Exception as e:  # noqa: BLE001 - health must never raise
+        logger.exception(f"Disclosure check state unavailable: {e}")
+        health["checks"]["disclosure_check"] = {
+            "status": "unhealthy",
+            "error": "disclosure check state unavailable",
         }
         unhealthy_count += 1
 
