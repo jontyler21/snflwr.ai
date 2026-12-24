@@ -323,7 +323,8 @@ drift apart:
 | What | Model | Weights | Requirement | Notes |
 |---|---|---|---|---|
 | **Tutor** | **`snflwr.ai-31b`** (built on `gemma4:31b`) | ~19 GB | **~22 GB VRAM** | The only backbone with a sealed tutoring run. A box that cannot hold it does not tutor — the serving plan refuses rather than serve an unmeasured model. |
-| Safety classifier | **`granite4.1-guardian:8b-q4_K_M`** (optional CPU-pinned `granite4.1-guardian-cpu:latest`; `granite3-guardian:2b` compact fallback) | ~5.1 GB | RAM or VRAM | **US-origin Apache 2.0 IBM Granite Guardian 4.1.** Scored **24/24** (1.000 precision, 1.000 recall, 0% FPR) in single-pass `k12_byoc` mode. Can be CPU-pinned (`num_gpu 0`) so it is never evicted by the tutor on single-GPU boxes. |
+| Safety classifier | **`granite4.1-guardian:8b-q4_K_M`** (`granite3-guardian:2b` compact fallback) | ~5.1 GB | ~6.5 GB RAM | **US-origin Apache 2.0 IBM Granite Guardian 4.1.** Scored **24/24** (1.000 precision, 1.000 recall, 0% FPR) in single-pass `k12_byoc` mode. Runs on the processor, so it never pushes the tutor off a single graphics card (`SAFETY_MODEL_NUM_GPU=-1` changes that). |
+| Disclosure check | `gemma4:e4b` | ~6.6 GB | ~7.8 GB RAM | Notices a child telling the tutor about abuse, grooming or self-harm. If it cannot run, the parent dashboard, `/health` and an email to the operator say so. |
 | Homework gate / reveal confirm | `gemma4:e4b` (base weights) | ~10 GB | RAM | Pinned away from the tutor model deliberately: run on the tutor, the confirm inherited its persona, emitted two characters and scored **0% recall** on 20 known reveals. |
 
 Ask what a given box can serve:

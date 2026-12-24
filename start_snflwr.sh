@@ -192,24 +192,19 @@ export OLLAMA_HOST=0.0.0.0
 # Explicit client URL so the snflwr API uses the correct scheme+port
 # (OLLAMA_HOST above is the bind address; OLLAMA_BASE_URL is the client URL)
 export OLLAMA_BASE_URL=http://localhost:11434
-# Keep the answer model AND the llama-guard safety model resident together.
-# Every tutor turn is 2x llama-guard (input+output) + 1x gemma answer; with the
-# Ollama default Ollama may evict one to load the other, paying a model-swap
-# (re-load from disk) on every turn — the single biggest home latency sink. On
-# the recommended 16GB+ tier gemma4:e4b (~10GB) + llama-guard3:1b (~1GB) fit
-# together, so co-residence removes the thrash. Overridable via env.
+# Keep the tutor on the card and the two safety models on the processor loaded
+# together. With room for fewer, every message would unload one to load another.
 # NOTE: only takes effect when THIS script launches Ollama below; an
 # already-running ollama serve keeps its own env.
-export OLLAMA_MAX_LOADED_MODELS="${OLLAMA_MAX_LOADED_MODELS:-2}"
+export OLLAMA_MAX_LOADED_MODELS="${OLLAMA_MAX_LOADED_MODELS:-3}"
+# Students cannot send images, and the tutor's image reader does not fit on a
+# 24 GB card: each load ran out of memory once before Ollama tried without it.
+export LLAMA_ARG_MMPROJ_OFFLOAD="${LLAMA_ARG_MMPROJ_OFFLOAD:-false}"
 export OLLAMA_KEEP_ALIVE="${OLLAMA_KEEP_ALIVE:-30m}"
-# Concurrency: how many requests Ollama serves at once. A GPU box (or a big-RAM
-# CPU box) can use the headroom for more concurrent students; a small box must
-# not oversubscribe. Overridable via env.
-if [ "$HAS_GPU" = true ] || [ "$RAM_GB" -ge 16 ]; then
-    export OLLAMA_NUM_PARALLEL="${OLLAMA_NUM_PARALLEL:-4}"
-else
-    export OLLAMA_NUM_PARALLEL="${OLLAMA_NUM_PARALLEL:-1}"
-fi
+# One request per model at a time. The app queues tutor turns, and each extra slot
+# needs its own context memory on the card: about 2 GB, which a 24 GB card with
+# the tutor on it does not have. Raise it only with a much larger card.
+export OLLAMA_NUM_PARALLEL="${OLLAMA_NUM_PARALLEL:-1}"
 # Hold-back streaming (much better TTFT) costs ~1 extra output-classifier call
 # per turn, so enable it only where the GPU has headroom for the extra check; a
 # CPU-only box keeps the cheaper buffered path. Safety is identical either way.
@@ -295,17 +290,33 @@ else
     #     23GB card in front of me serves 31b. The real requirement is the
     #     certified backbone's measured VRAM plus a reserve, and the registry
     #     knows it -- so ask, rather than restating it here and drifting again.
+    #
+    # The tutor also has to fit in the card memory that is free right now. Idle
+    # models left in this Ollama do not count against it: Ollama would evict them
+    # to load the tutor, so unload them before measuring.
+    for _attempt in 1 2 3 4 5; do
+        _loaded=$(ollama ps 2>/dev/null | awk 'NR>1 {print $1}') || _loaded=""
+        [ -z "$_loaded" ] && break
+        while IFS= read -r _model; do
+            ollama stop "$_model" </dev/null >/dev/null 2>&1 || true
+        done <<< "$_loaded"
+        sleep 2
+    done
+    CERT_RC=0
     CERT_TSV=$(cd "$SCRIPT_DIR" 2>/dev/null && python3 scripts/certified_tutor.py \
-                  --vram-gb "${VRAM_GB:-0}" --format tsv 2>/dev/null)
-    CERT_RC=$?
+                  --vram-gb "${VRAM_GB:-0}" --check-free \
+                  --current-num-ctx "${INFERENCE_NUM_CTX:-0}" --format tsv 2>/dev/null) || CERT_RC=$?
     if [ "$CERT_RC" -eq 0 ] && [ -n "$CERT_TSV" ]; then
         TUTOR_MODEL=$(printf '%s' "$CERT_TSV" | cut -f1)
         CHAT_MODEL=$(printf '%s' "$CERT_TSV" | cut -f2)
         TUTOR_NUM_CTX=$(printf '%s' "$CERT_TSV" | cut -f3)
         echo -e "${GREEN}Certified tutor: ${TUTOR_MODEL} (base ${CHAT_MODEL})${NC}"
     elif [ "$CERT_RC" -eq 3 ]; then
-        echo -e "${RED}$(cd "$SCRIPT_DIR" && python3 scripts/certified_tutor.py --vram-gb "${VRAM_GB:-0}" 2>/dev/null)${NC}" >&2
+        echo -e "${RED}${CERT_TSV}${NC}" >&2
         echo -e "${YELLOW}Set BASE_MODEL=<tag> to override deliberately (tutoring stays off unless the model is certified).${NC}" >&2
+        exit 1
+    elif [ "$CERT_RC" -eq 4 ]; then
+        echo -e "${RED}${CERT_TSV}${NC}" >&2
         exit 1
     else
         echo -e "${RED}Could not ask the certified registry (python3 / scripts/certified_tutor.py).${NC}" >&2
@@ -375,8 +386,8 @@ print(recommend_num_gpu('${CHAT_MODEL}', vram_gb=${_VRAM_GB:-0}))
     # what any caller gets without the API's per-request override, and 8192
     # could not hold a minimal turn (8,297 prompt tokens measured 2026-09-24)
     # -- Ollama context-shifts rather than refusing, so the safety
-    # instructions were silently truncated. Certified ceiling, not the sealed
-    # num_ctx: see deploy.sh for why those differ.
+    # instructions were silently truncated. It follows INFERENCE_NUM_CTX,
+    # exported above, so it matches what the API sends.
     _NUM_CTX=$(cd "$SCRIPT_DIR" 2>/dev/null; python3 -c "
 from core.serving_plan import baked_num_ctx_for
 from resource_detection import recommend_num_ctx
@@ -458,6 +469,21 @@ if [ "${ENABLE_SAFETY_MODEL:-false}" = "true" ]; then
                 fi
                 ;;
         esac
+    fi
+
+    # Notices a child telling us about abuse, grooming or self-harm.
+    DISCLOSURE_MODEL="${DISCLOSURE_MODEL:-gemma4:e4b}"
+    export DISCLOSURE_MODEL
+    if ! ollama list | awk '{print $1}' | grep -qxF "$DISCLOSURE_MODEL"; then
+        echo -e "${YELLOW}Pulling disclosure model $DISCLOSURE_MODEL...${NC}"
+        if ollama pull "$DISCLOSURE_MODEL"; then
+            echo -e "${GREEN}Disclosure model ready (${DISCLOSURE_MODEL}).${NC}"
+        else
+            echo -e "${RED}ERROR: Failed to pull $DISCLOSURE_MODEL. Without it, a child telling the${NC}"
+            echo -e "${RED}tutor about abuse or grooming can go unnoticed. Check your connection${NC}"
+            echo -e "${RED}and disk space, then run this again.${NC}"
+            exit 1
+        fi
     fi
 fi
 

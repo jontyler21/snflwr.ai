@@ -379,6 +379,8 @@ def choose_model(total_ram_gb: Optional[float] = None) -> str:
         GPU_RESERVE_GB,
         _certified_for,
         _detect_vram_gb,
+        detect_free_vram_gb,
+        free_vram_refusal,
     )
 
     try:
@@ -395,6 +397,10 @@ def choose_model(total_ram_gb: Optional[float] = None) -> str:
             "this box has a card that fits the certified backbone, because the "
             "serving plan refuses to tutor with a model that has no sealed run."
         )
+
+    free_gb = detect_free_vram_gb()
+    if free_gb is not None and not entry.windows_that_fit(free_gb):
+        raise UnsupportedHardwareError(free_vram_refusal(entry, free_gb))
 
     print_info(
         f"Tutor: {entry.model} (certified {entry.sealed_on}), built on {entry.base}.\n"
@@ -501,6 +507,8 @@ def setup_safety_model(ollama_available: bool = True) -> bool:
     Returns True if the safety model should be enabled.
     """
     safety_model = os.getenv("SAFETY_MODEL", "granite4.1-guardian:8b-q4_K_M")
+    # Notices a child telling us about abuse, grooming or self-harm.
+    disclosure_model = os.getenv("DISCLOSURE_MODEL", "gemma4:e4b")
     print_header("Child Safety Configuration")
 
     print(
@@ -508,51 +516,71 @@ def setup_safety_model(ollama_available: bool = True) -> bool:
 snflwr.ai includes a multi-layer content safety pipeline that filters
 every message for age-inappropriate content, PII, and harmful material.
 
-If children will be using this system, an additional AI safety model
-({safety_model}) can be installed. This model adds a semantic classification
-layer on top of the existing pattern-matching filters for stronger protection.
+If children will be using this system, it also needs two AI safety models.
+{safety_model} checks every message and reply for harmful content.
+{disclosure_model} notices when a child is telling the tutor about abuse,
+grooming or self-harm, so that a parent can be told.
     """
     )
 
     enable = ask_yes_no("Will children be using this system?", default=True)
 
     if not enable:
-        print_info("Safety model will not be downloaded.")
+        print_info("Safety models will not be downloaded.")
         print_info("Deterministic content filters are still active.")
         return False
 
     if not ollama_available:
         print_warning(
-            "Ollama is not available - safety model cannot be downloaded now."
+            "Ollama is not available - safety models cannot be downloaded now."
         )
-        print_info(f"After installing Ollama, run:  ollama pull {safety_model}")
+        print_info("After installing Ollama, run:")
+        print_info(f"  ollama pull {safety_model}")
+        print_info(f"  ollama pull {disclosure_model}")
         return True  # Mark as enabled so .env records it for startup scripts
 
     print_info(f"Downloading safety model ({safety_model})...")
     if pull_default_model(safety_model):
         print_success("Safety model installed - semantic content classifier is active")
     else:
-        print_warning("Safety model download failed.")
-        print_info(f"You can retry later with:  ollama pull {safety_model}")
+        print_warning("Safety model download failed. Children cannot chat without it.")
+
+    print_info(f"Downloading disclosure model ({disclosure_model})...")
+    if not pull_default_model(disclosure_model):
+        print_warning(
+            "Disclosure model download failed. Without it, a child telling the "
+            "tutor about abuse or grooming can go unnoticed."
+        )
 
     return True
 
 def probe_context_window(model: str, base_url: str = "http://localhost:11434") -> Optional[int]:
     """Largest context window this machine can actually serve, or None.
 
-    Runs after the model is built, when it is already resident, so the first
-    candidate is usually the only load that happens. Each failed candidate costs
-    one load attempt; at install time that is a fine trade for a number that is
-    true of this hardware rather than of a spreadsheet.
+    Only windows that leave the card some room are tried: loading one that does
+    not can freeze the desktop the installer is running on. Each is then loaded
+    for real, because a window that fits on paper may still fail.
     """
     try:
         from core.context_probe import DEFAULT_CANDIDATES, OllamaContextEngine, probe
+        from core.serving_plan import CERTIFIED_BACKBONES, detect_free_vram_gb
     except ImportError:  # installer running without the app package on the path
         return None
 
+    candidates = DEFAULT_CANDIDATES
+    entry = next((e for e in CERTIFIED_BACKBONES if e.model == model), None)
+    free_gb = detect_free_vram_gb()
+    if entry is not None and free_gb is not None:
+        candidates = entry.windows_that_fit(free_gb)
+        if not candidates:
+            # Most likely the tutor itself is loaded. The default is the smallest
+            # certified window, so there is nothing safer to measure.
+            print_info("Graphics memory is in use; the default context window will be used")
+            return None
+
     print_info("Measuring the largest context window this machine can serve...")
     try:
-        found = probe(OllamaContextEngine(base_url), model, DEFAULT_CANDIDATES)
+        found = probe(OllamaContextEngine(base_url), model, candidates)
     except Exception as exc:  # noqa: BLE001 - never fail an install over this
         print_warning(f"Context probe failed ({exc}); the default window will be used")
         return None

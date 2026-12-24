@@ -23,11 +23,14 @@ and the shell asks it instead of keeping its own opinion. Same reason the ladder
 itself was consolidated after five hardcoded copies drifted apart (2026-09-10).
 
 Usage:
-    certified_tutor.py [--vram-gb N] [--format tsv|env|model|base]
+    certified_tutor.py [--vram-gb N] [--check-free [--current-num-ctx N]]
+                       [--format tsv|env|model|base]
 
 Exit codes:
     0  a certified backbone fits; details on stdout
     3  nothing certified fits this hardware; the requirement is on stdout
+    4  the card is large enough but too full right now (--check-free only);
+       what to do about it is on stdout
     2  usage error
 """
 
@@ -54,6 +57,8 @@ with contextlib.redirect_stdout(io.StringIO()):
         GPU_RESERVE_GB,
         _certified_for,
         _detect_vram_gb,
+        detect_free_vram_gb,
+        free_vram_refusal,
     )
 
 
@@ -64,6 +69,18 @@ def main(argv: list | None = None) -> int:
         type=float,
         default=None,
         help="VRAM to size against; detected when omitted",
+    )
+    ap.add_argument(
+        "--check-free",
+        action="store_true",
+        help="also require enough FREE card memory, and size the window to it; "
+        "unload this machine's own tutor first",
+    )
+    ap.add_argument(
+        "--current-num-ctx",
+        type=int,
+        default=0,
+        help="window already configured here; kept if it is certified and fits",
     )
     ap.add_argument(
         "--engine",
@@ -96,6 +113,17 @@ def main(argv: list | None = None) -> int:
         )
         return 3
 
+    num_ctx = entry.num_ctx
+    free_gb = detect_free_vram_gb() if args.check_free else None
+    if free_gb is not None:
+        windows = entry.windows_that_fit(free_gb)
+        if not windows:
+            print(free_vram_refusal(entry, free_gb))
+            return 4
+        num_ctx = (
+            args.current_num_ctx if args.current_num_ctx in windows else windows[0]
+        )
+
     if args.format == "model":
         print(entry.model)
     elif args.format == "base":
@@ -103,9 +131,9 @@ def main(argv: list | None = None) -> int:
     elif args.format == "env":
         print(f"OLLAMA_DEFAULT_MODEL={entry.model}")
         print(f"BASE_MODEL={entry.base}")
-        print(f"INFERENCE_NUM_CTX={entry.num_ctx}")
+        print(f"INFERENCE_NUM_CTX={num_ctx}")
     else:
-        print(f"{entry.model}\t{entry.base}\t{entry.num_ctx}")
+        print(f"{entry.model}\t{entry.base}\t{num_ctx}")
     return 0
 
 

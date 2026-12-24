@@ -35,10 +35,10 @@ bullying-plus-ideation case that motivated it.
 
 import asyncio
 import logging
-import time as _time
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Dict, Optional
 
+from safety.disclosure_health import DisclosureCheckHealth, disclosure_check_health
 from safety.disclosure_semantic import (
     DisclosureClassifierUnavailable,
     classify_disclosure,
@@ -73,9 +73,9 @@ DEFAULT_WORKERS = 1
 # lag nobody sees.
 DEFAULT_MAXSIZE = 64
 
-# A sustained shed is the dangerous state; a burst is not. Rate-limited so the
-# operator marker cannot flood the log.
-_OPERATOR_ALERT_EVERY_S = 600.0
+# Stopping waits this long for reports of messages that went unchecked. Short,
+# because it comes on top of the drain, inside the limit in api/lifecycle.py.
+_REPORT_DRAIN_S = 1.0
 
 # Kinds whose incident is MAJOR and therefore raises a parent alert. Mirrors
 # api.routes.ollama_proxy.blocks.ALERTING_DISCLOSURE_KINDS; imported lazily in
@@ -187,6 +187,7 @@ class DisclosureQueue:
         recorder: Optional[Callable[..., bool]] = None,
         workers: int = DEFAULT_WORKERS,
         maxsize: int = DEFAULT_MAXSIZE,
+        health: DisclosureCheckHealth = disclosure_check_health,
     ):
         self._generate = generate
         self._recorder = recorder
@@ -194,8 +195,10 @@ class DisclosureQueue:
         self._maxsize = max(1, maxsize)
         self._queue: Optional["asyncio.Queue[_Job]"] = None
         self._tasks: list = []
+        # Told about every turn, checked or not, so that an outage reaches an
+        # adult instead of a log. See safety/disclosure_health.py.
+        self._health = health
         self._in_progress = 0
-        self._last_operator_alert = 0.0
         self.stats = _Stats()
         # Surface the residency footgun at construction, not in a postmortem.
         try:
@@ -228,7 +231,8 @@ class DisclosureQueue:
         """Stop the workers, first giving queued turns `drain_timeout` seconds.
 
         The queue lives in memory, so a turn left behind loses its semantic
-        check. What the regex found was already recorded by the route.
+        check. What the regex found was already recorded by the route, and the
+        parent is told that the message was not fully checked.
         """
         if self._queue is None:
             return
@@ -246,9 +250,15 @@ class DisclosureQueue:
             t.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
         while not self._queue.empty():
-            self._settle(self._queue.get_nowait(), None)
+            job = self._queue.get_nowait()
+            self._settle(job, None)
+            self._left_at_shutdown(job)
         self._tasks = []
         self._queue = None
+        try:
+            await asyncio.wait_for(self._health.drain(), _REPORT_DRAIN_S)
+        except asyncio.TimeoutError:
+            logger.error("Stopping before every unchecked message was reported")
 
     # ---- submission (called from the request path) ----------------------
 
@@ -299,15 +309,15 @@ class DisclosureQueue:
             self.stats.submitted += 1
             return True
         except asyncio.QueueFull:
-            self._shed("queue full (maxsize=%d)" % self._maxsize)
+            self._shed(job, "queue full (maxsize=%d)" % self._maxsize)
             self._settle(job, None)
             return False
         except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
-            self._shed("submit failed: %s" % exc)
+            self._shed(job, "submit failed: %s" % type(exc).__name__)
             self._settle(job, None)
             return False
 
-    def _shed(self, why: str) -> None:
+    def _shed(self, job: _Job, why: str) -> None:
         """Count and SHOUT. The regex row is already written by the route."""
         self.stats.shed += 1
         # ERROR, not WARNING: a sustained shed means disclosures are going
@@ -320,18 +330,21 @@ class DisclosureQueue:
             self.stats.shed,
             self.stats.submitted,
         )
-        now = _time.monotonic()
-        if now - self._last_operator_alert >= _OPERATOR_ALERT_EVERY_S:
-            self._last_operator_alert = now
-            # Rate-limited so a burst cannot flood, but loud enough that a
-            # sustained shed is visible. ⚠️ FOLLOW-UP: this is a log marker,
-            # not a page -- wiring it to the operator alert path is a separate
-            # change and is named here so it is not mistaken for done.
-            logger.error(
-                "OPERATOR_ALERT disclosure_queue_shedding shed=%d submitted=%d",
-                self.stats.shed,
-                self.stats.submitted,
-            )
+        self._not_checked(job, "too many messages are waiting to be checked")
+
+    def _not_checked(self, job: _Job, reason: str) -> None:
+        """Report a turn the semantic pass did not cover. Never raises."""
+        try:
+            self._health.turn_not_checked(job.profile_id, reason)
+        except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
+            logger.error("could not report an unchecked disclosure turn: %s", exc)
+
+    def _left_at_shutdown(self, job: _Job) -> None:
+        """Report a turn dropped because the process is stopping. Never raises."""
+        try:
+            self._health.turn_left_at_shutdown(job.profile_id)
+        except Exception as exc:  # noqa: BLE001 - shutdown must continue
+            logger.error("could not report a disclosure turn left behind: %s", exc)
 
     # ---- worker ---------------------------------------------------------
 
@@ -344,11 +357,13 @@ class DisclosureQueue:
                 await self._run_one(job)
             except asyncio.CancelledError:
                 self._settle(job, None)
+                self._left_at_shutdown(job)
                 raise
             except (
                 Exception
             ) as exc:  # noqa: BLE001 - one bad turn must not kill the pool
                 logger.error("disclosure worker %d: %s", n, exc, exc_info=True)
+                self._not_checked(job, f"unexpected error ({type(exc).__name__})")
             finally:
                 # Backstop: idempotent, so it fires only on a path that did not
                 # settle -- e.g. a crash between dequeue and classification.
@@ -375,9 +390,11 @@ class DisclosureQueue:
                 # row stands; count it rather than failing silently.
                 self.stats.unavailable += 1
                 logger.error("disclosure job had no generate and no default")
+                self._not_checked(job, "the check has no model to ask")
                 return
             kind = await classify_disclosure(job.child_text, gen)
             self.stats.classified += 1
+            self._health.turn_checked()
             # Settled HERE, before the recording logic below, so the route
             # waits the minimum. The recording decisions (upgrade, lateral,
             # duplicate) concern the incident ROW and are irrelevant to what
@@ -387,8 +404,8 @@ class DisclosureQueue:
             # NOT a negative verdict -- that conflation is how a safety layer
             # reports success while doing nothing. Nothing is written here: the
             # route's inline regex row (if any) already stands, and there is no
-            # semantic verdict to add. Counted so an outage is visible instead
-            # of looking like a quiet corpus.
+            # semantic verdict to add. Reported so an outage reaches an adult
+            # instead of looking like a quiet corpus.
             self.stats.unavailable += 1
             logger.warning(
                 "disclosure classifier unavailable (%s); this turn was NOT "
@@ -396,6 +413,7 @@ class DisclosureQueue:
                 exc,
                 self.stats.unavailable,
             )
+            self._not_checked(job, exc.reason)
             # An outage is NOT a negative verdict for the ROW, but for the
             # ROUTE it means "no override" -- today's behaviour.
             self._settle(job, None)
