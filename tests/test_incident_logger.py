@@ -1287,60 +1287,6 @@ class TestParentReport:
         assert preview.endswith("...")
 
 
-# =========================================================================
-# cleanup_old_incidents
-# =========================================================================
-
-
-class TestCleanup:
-    """Tests for IncidentLogger.cleanup_old_incidents."""
-
-    def test_uses_provided_retention_days(self, logger, mock_db):
-        """Uses the explicitly provided retention_days value."""
-        logger.cleanup_old_incidents(retention_days=60)
-
-        sql, params = mock_db.execute_write.call_args[0]
-        assert "DELETE FROM safety_incidents" in sql
-        assert "resolved = TRUE" in sql
-        cutoff = datetime.fromisoformat(params[0])
-        diff = datetime.now(timezone.utc) - cutoff
-        assert 59 < diff.days < 61
-
-    @patch.object(_incident_logger_mod, "safety_config")
-    def test_uses_config_default_when_no_retention_days(
-        self, mock_safety_config, logger, mock_db
-    ):
-        """Falls back to safety_config.SAFETY_LOG_RETENTION_DAYS when not specified."""
-        mock_safety_config.SAFETY_LOG_RETENTION_DAYS = 90
-
-        logger.cleanup_old_incidents()
-
-        sql, params = mock_db.execute_write.call_args[0]
-        cutoff = datetime.fromisoformat(params[0])
-        diff = datetime.now(timezone.utc) - cutoff
-        assert 89 < diff.days < 91
-
-    def test_deletes_only_resolved(self, logger, mock_db):
-        """Only resolved incidents are deleted."""
-        logger.cleanup_old_incidents(retention_days=30)
-
-        sql = mock_db.execute_write.call_args[0][0]
-        assert "resolved = TRUE" in sql
-
-    def test_deletes_older_than_cutoff(self, logger, mock_db):
-        """DELETE uses resolved_at < cutoff condition."""
-        logger.cleanup_old_incidents(retention_days=30)
-
-        sql = mock_db.execute_write.call_args[0][0]
-        assert "resolved_at < ?" in sql
-
-    def test_db_error_handled(self, logger, mock_db):
-        """DB error is caught without raising."""
-        mock_db.execute_write.side_effect = sqlite3.Error("cannot delete")
-        # Should not raise
-        logger.cleanup_old_incidents(retention_days=30)
-
-
 class TestCrisisIncidentNotDropped:
     """A major/critical incident that fails to persist must never be silently
     dropped. Two distinct DB-failure shapes are covered:

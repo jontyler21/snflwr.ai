@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 import core.profile_manager.field_crypto as field_crypto
 from api.middleware.auth import require_admin
 from config import system_config
-from core import chat_page_copy, child_login
+from core import child_deletion, child_login
 from core.age_verification import AgeVerificationManager
 from core.authentication import AuthSession
 from storage.database import DatabaseManager
@@ -461,32 +461,21 @@ async def delete_profile(
     try:
         db = _pkg().DatabaseManager()
         existing = db.execute_query(
-            "SELECT profile_id, owui_user_id FROM child_profiles WHERE profile_id = ?",
+            "SELECT profile_id FROM child_profiles WHERE profile_id = ?",
             (profile_id,),
         )
         if not existing:
             raise HTTPException(status_code=404, detail="Profile not found")
         _refuse_to_leave_chat_logins(db, session, [profile_id])
-        chat_accounts = chat_page_copy.request_deletion(
-            db, [existing[0]["owui_user_id"]]
-        )
-        db.execute_write(
-            "DELETE FROM child_profiles WHERE profile_id = ?", (profile_id,)
-        )
-        # COPPA/FERPA: wipe Study Vault Markdown files on disk for this profile
-        try:
-            from core.study_vault import study_vault
-
-            study_vault.wipe_profile_vault(profile_id)
-        except Exception as vault_exc:
-            logger.warning(
-                "Study Vault wipe failed after admin profile delete %r: %s",
-                sanitize_log_value(profile_id),
-                vault_exc,
-            )
-        chats_removed = await _delete_chat_accounts(db, chat_accounts)
+        deletion = child_deletion.delete_children(db, [profile_id])
+        chats_removed = await _delete_chat_accounts(db, deletion.chat_accounts)
         _pkg().audit_log("delete", "profile", profile_id, session)
-        return {"success": True, "deleted": profile_id, "chats_removed": chats_removed}
+        return {
+            "success": True,
+            "deleted": profile_id,
+            "chats_removed": chats_removed,
+            "notes_removed": deletion.notes_removed,
+        }
     except HTTPException:
         raise
     except DB_ERRORS as e:
@@ -511,32 +500,15 @@ async def batch_delete_profiles(
     try:
         db = _pkg().DatabaseManager()
         _refuse_to_leave_chat_logins(db, session, ids)
-        placeholders = ",".join("?" * len(ids))
-        rows = db.execute_query(
-            f"SELECT owui_user_id FROM child_profiles WHERE profile_id IN ({placeholders})",
-            tuple(ids),
-        )
-        chat_accounts = chat_page_copy.request_deletion(
-            db, [r["owui_user_id"] for r in rows]
-        )
-        db.execute_write(
-            f"DELETE FROM child_profiles WHERE profile_id IN ({placeholders})",
-            tuple(ids),
-        )
-        # COPPA/FERPA: wipe Study Vault Markdown files on disk for deleted profiles
-        try:
-            from core.study_vault import study_vault
-
-            for pid in ids:
-                study_vault.wipe_profile_vault(pid)
-        except Exception as vault_exc:
-            logger.warning(
-                "Study Vault wipe failed after admin batch profile delete: %s",
-                vault_exc,
-            )
-        chats_removed = await _delete_chat_accounts(db, chat_accounts)
+        deletion = child_deletion.delete_children(db, ids)
+        chats_removed = await _delete_chat_accounts(db, deletion.chat_accounts)
         _pkg().audit_log("delete", "profiles_batch", f"count={len(ids)}", session)
-        return {"success": True, "deleted": len(ids), "chats_removed": chats_removed}
+        return {
+            "success": True,
+            "deleted": len(ids),
+            "chats_removed": chats_removed,
+            "notes_removed": deletion.notes_removed,
+        }
     except HTTPException:
         raise
     except DB_ERRORS as e:

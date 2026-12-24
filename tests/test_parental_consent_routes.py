@@ -535,27 +535,26 @@ class TestVerifyParentalConsent:
 class TestRevokeConsent:
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("notes_removed", [True, False])
     async def test_parent_can_revoke_own_child(
-        self, parent_session, mock_auth_manager, mock_audit, mock_db
+        self, parent_session, mock_auth_manager, mock_audit, mock_db, notes_removed
     ):
         from api.routes.parental_consent import revoke_parental_consent, ConsentRevocation
+        from core.child_deletion import Deletion
 
         mock_db.execute_query.return_value = [{'parent_id': 'parent123'}]
-        # Wire up the transaction/cursor mocks so the cascade-delete succeeds:
-        # pre-flight finds the row, DELETE affects exactly one row.
-        mock_cursor = MagicMock()
-        mock_cursor.fetchone.return_value = (1,)
-        mock_cursor.rowcount = 1
-        mock_db.transaction.return_value.__enter__.return_value.cursor.return_value = mock_cursor
+        revocation = ConsentRevocation(profile_id="prof1", reason="Testing revocation")
+        with patch(
+            "core.age_verification.delete_children",
+            return_value=Deletion(["prof1"], [], notes_removed),
+        ), patch("api.routes.parental_consent.email_service") as mail:
+            result = await revoke_parental_consent(revocation, parent_session)
 
-        revocation = ConsentRevocation(
-            profile_id="prof1",
-            reason="Testing revocation",
-        )
-
-        result = await revoke_parental_consent(revocation, parent_session)
         assert result["status"] == "success"
-        assert "permanently deleted" in result["message"]
+        assert result["notes_removed"] is notes_removed
+        assert ("permanently deleted" in result["message"]) is notes_removed
+        assert ("notes could not be deleted yet" in result["message"]) is not notes_removed
+        assert mail.send_operator_alert.called is not notes_removed
 
     @pytest.mark.asyncio
     async def test_wrong_parent_cannot_revoke(
@@ -1148,7 +1147,7 @@ class TestRevokeConsentErrorHandlers:
     async def test_revoke_fails_returns_500(
         self, parent_session, mock_auth_manager, mock_db
     ):
-        """When revoke_parental_consent returns False, 500 is raised (line 383)."""
+        """When nothing could be deleted, 500 is raised (line 383)."""
         from api.routes.parental_consent import revoke_parental_consent, ConsentRevocation
 
         mock_db.execute_query.return_value = [{'parent_id': 'parent123'}]
@@ -1157,7 +1156,7 @@ class TestRevokeConsentErrorHandlers:
             "api.routes.parental_consent.AgeVerificationManager"
         ) as mock_avm:
             mock_avm_instance = MagicMock()
-            mock_avm_instance.revoke_parental_consent.return_value = False
+            mock_avm_instance.revoke_parental_consent.return_value = None
             mock_avm.return_value = mock_avm_instance
 
             revocation = ConsentRevocation(profile_id="prof1")

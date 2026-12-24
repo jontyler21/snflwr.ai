@@ -205,7 +205,7 @@ Examples:
             print("=" * 70)
             print()
             print(
-                "[INFO]  Note: Resolved incidents are automatically deleted after retention period"
+                "[INFO]  Note: The periods count from different moments, see docs/compliance/SECURITY_COMPLIANCE.md"
             )
             print(
                 "[INFO]  Parents can export data before deletion through the dashboard"
@@ -297,8 +297,23 @@ Examples:
         categories: list[dict[str, Any]] = [
             {
                 "name": "Safety Incidents (resolved)",
-                "query": "SELECT COUNT(*) as count FROM safety_incidents WHERE resolved = TRUE AND resolved_at < ?",
+                "query": "SELECT COUNT(*) as count FROM safety_incidents WHERE resolved = TRUE AND COALESCE(resolved_at, timestamp) < ?",
                 "retention_days": safety_config.SAFETY_LOG_RETENTION_DAYS,
+            },
+            {
+                "name": "Safety Incidents (never resolved: a 30-day warning comes first)",
+                "query": "SELECT COUNT(*) as count FROM safety_incidents WHERE COALESCE(resolved, FALSE) = FALSE AND timestamp < ?",
+                "retention_days": safety_config.OPEN_INCIDENT_RETENTION_DAYS,
+            },
+            {
+                "name": "Reports of wrongly blocked messages",
+                "query": "SELECT COUNT(*) as count FROM safety_false_positives WHERE created_at < ?",
+                "retention_days": safety_config.FALSE_POSITIVE_RETENTION_DAYS,
+            },
+            {
+                "name": "Recorded errors",
+                "query": "SELECT COUNT(*) as count FROM error_tracking WHERE last_seen < ?",
+                "retention_days": safety_config.ERROR_RETENTION_DAYS,
             },
             {
                 "name": "Audit Logs",

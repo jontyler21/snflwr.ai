@@ -85,7 +85,10 @@ function renderAlerts(container, alerts, profiles, onAlertAcknowledged) {
   });
 }
 
-function renderIncidents(container, profileId, profileName) {
+// The server deletes records long before this, so it asks for all there are.
+const ALL_DAYS = 3650;
+
+function renderIncidents(container, profileId, profileName, firstDays) {
   container.textContent = '';
 
   const summaryEl = el('p', {
@@ -106,7 +109,7 @@ function renderIncidents(container, profileId, profileName) {
   header.appendChild(headerActions);
   container.appendChild(header);
 
-  let selectedDays = 30;
+  let selectedDays = firstDays;
   let selectedSeverity = 'all';
   let loadedIncidents = [];
   let latestRequest = 0;
@@ -114,8 +117,8 @@ function renderIncidents(container, profileId, profileName) {
   // Filter controls: time range + severity filter
   const filtersBar = el('div', { class: 'incident-filters' });
   const dayGroup = el('div', { class: 'day-selector' });
-  [7, 30, 90].forEach((d) => {
-    const btn = el('button', { type: 'button', text: d + ' days' });
+  [7, 30, 90, ALL_DAYS].forEach((d) => {
+    const btn = el('button', { type: 'button', text: d === ALL_DAYS ? 'All dates' : d + ' days' });
     if (d === selectedDays) btn.classList.add('active');
     btn.addEventListener('click', () => {
       dayGroup.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
@@ -160,7 +163,7 @@ function renderIncidents(container, profileId, profileName) {
 
     const incWord = filtered.length === 1 ? 'incident' : 'incidents';
     summaryEl.textContent =
-      filtered.length + ' ' + incWord + ' in the last ' + selectedDays + ' days' +
+      filtered.length + ' ' + incWord + (selectedDays === ALL_DAYS ? ' in all' : ' in the last ' + selectedDays + ' days') +
       (selectedSeverity !== 'all' ? ' (' + selectedSeverity + ')' : '');
 
     if (filtered.length === 0) {
@@ -283,7 +286,12 @@ export async function render(container, params) {
   container.textContent = '';
 
   if (params && params.profileId) {
-    renderIncidents(container, params.profileId, params.profileName || 'Child');
+    renderIncidents(
+      container,
+      params.profileId,
+      params.profileName || 'Child',
+      params.days === 'all' ? ALL_DAYS : 30
+    );
     return;
   }
 

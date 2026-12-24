@@ -99,6 +99,13 @@ celery_app.conf.update(
         "tasks.background_tasks.cleanup_old_messages": {"queue": "maintenance"},
         "tasks.background_tasks.cleanup_old_sessions": {"queue": "maintenance"},
         "tasks.background_tasks.cleanup_old_incidents": {"queue": "maintenance"},
+        "tasks.background_tasks.cleanup_false_positives": {"queue": "maintenance"},
+        "tasks.background_tasks.cleanup_errors": {"queue": "maintenance"},
+        "tasks.background_tasks.cleanup_study_notes": {"queue": "maintenance"},
+        "tasks.background_tasks.cleanup_profiles_without_consent": {
+            "queue": "maintenance"
+        },
+        "tasks.background_tasks.send_deletion_notices": {"queue": "email"},
         "tasks.background_tasks.cleanup_audit_logs": {"queue": "maintenance"},
         "tasks.background_tasks.cleanup_ended_sessions": {"queue": "maintenance"},
         "tasks.background_tasks.cleanup_analytics": {"queue": "maintenance"},
@@ -147,6 +154,31 @@ celery_app.conf.update(
             "task": "tasks.background_tasks.cleanup_old_incidents",
             "schedule": timedelta(days=1),  # Daily
             "options": {"queue": "maintenance"},
+        },
+        "cleanup-false-positives": {
+            "task": "tasks.background_tasks.cleanup_false_positives",
+            "schedule": timedelta(days=1),  # Daily
+            "options": {"queue": "maintenance"},
+        },
+        "cleanup-errors": {
+            "task": "tasks.background_tasks.cleanup_errors",
+            "schedule": timedelta(days=1),  # Daily
+            "options": {"queue": "maintenance"},
+        },
+        "cleanup-study-notes": {
+            "task": "tasks.background_tasks.cleanup_study_notes",
+            "schedule": timedelta(days=1),  # Daily
+            "options": {"queue": "maintenance"},
+        },
+        "cleanup-profiles-without-consent": {
+            "task": "tasks.background_tasks.cleanup_profiles_without_consent",
+            "schedule": timedelta(days=1),  # Daily
+            "options": {"queue": "maintenance"},
+        },
+        "send-deletion-notices": {
+            "task": "tasks.background_tasks.send_deletion_notices",
+            "schedule": timedelta(days=1),  # Daily
+            "options": {"queue": "email"},
         },
         "send-daily-safety-digests": {
             "task": "tasks.background_tasks.send_daily_safety_digests",

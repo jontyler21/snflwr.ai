@@ -251,6 +251,8 @@ for /f "tokens=5" %%p in ('netstat -ano 2^>nul ^| findstr ":39150.*LISTENING"') 
 )
 
 echo Starting snflwr.ai API server...
+:: Nothing else here deletes data that is past its retention period.
+set "MAINTENANCE_IN_API=true"
 start "snflwr.ai API" /min cmd /c "python -m api.server > logs\api.log 2>&1"
 
 :: Wait for API to start

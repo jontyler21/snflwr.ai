@@ -1,6 +1,33 @@
 ---
-title: Upgrading to 1.2.0
+title: Upgrading
 ---
+
+# Upgrading from 1.2.0 to a later version
+
+> **Back up first. The first cleanup after this upgrade deletes for good what 1.2.0 kept without an end date.**
+> At home, `docker exec -u snflwr snflwr-backup-cron python /app/scripts/backup_database.py backup` makes a backup. For a school, follow step 1 under [School](#school). Copy it to another computer.
+
+The first cleanup deletes:
+
+- safety records that were resolved more than 90 days ago. 1.2.0 counted from the day they were written, so some now stay longer
+- alerts left over from records or children that are already gone
+- reports of wrongly blocked messages older than 180 days
+- recorded errors that last happened more than 90 days ago
+- on installs that start with `start_snflwr`, also everything in the 1.1.0 list below, because no cleanup ran there before. **There it starts five minutes after snflwr.ai does**, so back up before you start it, with `python scripts/backup_database.py backup`
+- notes of children who were deleted earlier, 30 days after the first run
+
+These get a warning first and go 30 days after it at the earliest: safety records that nobody resolved for a year, study notes that nobody changed for a year, and profiles of children under 13 whose parent never consented. Parents see the dates on the dashboard, and by email if it is on.
+
+**Look for children under 13 without consent now.** Children who were added before 1.2.0 may have no saved consent record, and their chats and safety records go with the profile. The parent dashboard marks them **COPPA Pending**. Consent needs email, so set that up first.
+
+To see the numbers before the first cleanup, run `docker exec -u snflwr snflwr-api python -m utils.data_retention_cli cleanup --dry-run` right after the upgrade.
+
+Also new:
+
+- The periods are settings, listed in [How Long Data Is Kept](DATA_RETENTION.md). `SAFETY_LOG_RETENTION_DAYS`, `AUDIT_LOG_RETENTION_DAYS` and `SESSION_RETENTION_DAYS` were in the example files before but had no effect. **Check the values in your settings file: they count from now on.** snflwr.ai doesn't start with a value that is out of range, and names it.
+- Log files older than 30 days are deleted.
+- Installs that start with `start_snflwr` now also send the daily digest to parents who asked for it, if email is on. They still make no backup by themselves.
+- Going back to 1.2.0 needs the backup only for data that was deleted. The database works with both.
 
 # Upgrading from 1.1.0 to 1.2.0
 

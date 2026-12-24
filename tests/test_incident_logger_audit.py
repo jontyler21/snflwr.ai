@@ -398,40 +398,6 @@ class TestGenerateParentReport:
 
 
 # --------------------------------------------------------------------------
-# cleanup_old_incidents — Data Retention
-# --------------------------------------------------------------------------
-
-class TestCleanup:
-
-    def test_cleanup_uses_config_default(self, logger, mock_db):
-        mock_db.execute_write.return_value = None
-
-        with patch.object(_incident_logger_mod, "safety_config") as cfg:
-            cfg.SAFETY_LOG_RETENTION_DAYS = 90
-            logger.cleanup_old_incidents()
-
-        query = mock_db.execute_write.call_args[0][0]
-        assert "resolved = TRUE" in query  # Only deletes resolved
-
-    def test_cleanup_custom_retention(self, logger, mock_db):
-        mock_db.execute_write.return_value = None
-        logger.cleanup_old_incidents(retention_days=30)
-        mock_db.execute_write.assert_called_once()
-
-    def test_cleanup_only_deletes_resolved(self, logger, mock_db):
-        """COPPA/FERPA: Unresolved incidents must NOT be deleted."""
-        mock_db.execute_write.return_value = None
-        logger.cleanup_old_incidents(retention_days=1)
-        query = mock_db.execute_write.call_args[0][0]
-        assert "resolved = TRUE" in query
-
-    def test_cleanup_db_error(self, logger, mock_db):
-        mock_db.execute_write.side_effect = sqlite3.Error("fail")
-        # Should not raise
-        logger.cleanup_old_incidents(retention_days=30)
-
-
-# --------------------------------------------------------------------------
 # _send_parent_alert
 # --------------------------------------------------------------------------
 

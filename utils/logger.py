@@ -11,6 +11,7 @@ Features:
 - Log rotation with configurable size limits
 """
 
+import contextlib
 import contextvars
 import json
 import logging
@@ -19,9 +20,10 @@ import os
 import re
 import sys
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Iterator, List, Optional
 
 from config import system_config
 
@@ -387,6 +389,44 @@ class ProcessSafeRotatingFileHandler(logging.handlers.RotatingFileHandler):
         except Exception:
             self.handleError(record)
 
+    def close_stream(self) -> None:
+        """Let go of the file. The next line opens it again."""
+        if self.stream is not None:
+            self.stream.close()
+            self.stream = None  # type: ignore[assignment]
+
+    def put_aside(self) -> None:
+        """Start a new file now. Call it with ``_file_lock`` held."""
+        self.close_stream()
+        if os.path.exists(self.baseFilename) and os.path.getsize(self.baseFilename):
+            self.doRollover()
+
+
+@contextlib.contextmanager
+def _file_lock(path: Path) -> Iterator[None]:
+    """The lock that ProcessSafeRotatingFileHandler takes for this file."""
+    if _fcntl is None:
+        yield
+        return
+    with open(f"{path}.lock", "a") as lock:
+        _fcntl.flock(lock, _fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            _fcntl.flock(lock, _fcntl.LOCK_UN)
+
+
+def _is_due(path: Path, days: int) -> bool:
+    """Whether the file was started ``days`` ago, or nobody knows when."""
+    try:
+        return os.path.getmtime(f"{path}.since") < time.time() - days * 86400
+    except FileNotFoundError:
+        return True
+
+
+def _mark_start(path: Path) -> None:
+    Path(f"{path}.since").touch()
+
 
 class SafetyLogger:
     """Special logger for child safety incidents"""
@@ -437,6 +477,14 @@ class SafetyLogger:
                 Exception
             ) as e:  # Intentional catch-all: incident logger must not crash
                 self.logger.error(f"Failed to log safety incident: {e}")
+
+    def put_aside(self) -> None:
+        """Start a new file now. Other processes open the file for each line."""
+        with self._lock:
+            path = Path(self.log_file)
+            if path.exists() and path.stat().st_size:
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+                path.rename(f"{path}.{stamp}")
 
 
 class PerformanceLogger:
@@ -507,6 +555,7 @@ class LoggerManager:
         self._initialized = True
         self.log_level = getattr(logging, system_config.LOG_LEVEL.upper())
         self.log_dir = self._usable_log_dir()
+        self.file_handlers: List[ProcessSafeRotatingFileHandler] = []
 
         # Initialize loggers
         self._setup_root_logger()
@@ -648,6 +697,67 @@ class LoggerManager:
         library_handler.addFilter(correlation_filter)
         library_handler.addFilter(pii_sanitizer)
         logging.getLogger().addHandler(library_handler)
+        self.file_handlers = [
+            file_handler,
+            json_handler,
+            error_handler,
+            library_handler,
+        ]
+
+    def delete_old_logs(self, days: int) -> int:
+        """Delete log lines after about ``days`` days. Returns the files deleted.
+
+        A file in use has lines of any age, so it is put aside several times in that
+        period, and a file that was put aside is deleted by its last line. When a file
+        was started is the date of ``<file>.since``. Raises OSError when a file cannot
+        be deleted, after trying the others.
+        """
+        put_aside_after = max(1, days // 4)
+        # Its first line is older than its last, by that and the time between two runs.
+        delete_after = max(1, days - put_aside_after - 1)
+        by_path: Dict[Path, List[ProcessSafeRotatingFileHandler]] = {}
+        for handler in self.file_handlers:
+            by_path.setdefault(Path(handler.baseFilename), []).append(handler)
+
+        for path, handlers in by_path.items():
+            # Emitting takes the handler's lock first, then the file's.
+            for handler in handlers:
+                handler.acquire()
+            try:
+                with _file_lock(path):
+                    if _is_due(path, put_aside_after):
+                        for other in handlers[1:]:
+                            other.close_stream()
+                        handlers[0].put_aside()
+                        _mark_start(path)
+            finally:
+                for handler in handlers:
+                    handler.release()
+
+        safety = Path(self.safety_logger.log_file)
+        with _file_lock(safety):
+            if _is_due(safety, put_aside_after):
+                self.safety_logger.put_aside()
+                _mark_start(safety)
+
+        deleted = 0
+        errors = []
+        cutoff = time.time() - delete_after * 86400
+        for path in [*by_path, safety]:
+            for old in path.parent.glob(f"{path.name}.*"):
+                if old.suffix in (".lock", ".since"):
+                    continue
+                try:
+                    if old.stat().st_mtime < cutoff:
+                        old.unlink()
+                        deleted += 1
+                except FileNotFoundError:
+                    continue  # another process was faster
+                except OSError as exc:
+                    errors.append(str(exc))
+        if errors:
+            raise OSError("Old log files could not be deleted: " + "; ".join(errors))
+        return deleted
 
     def get_logger(self, name: str) -> logging.Logger:
         """Get a logger instance"""

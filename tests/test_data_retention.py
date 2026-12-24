@@ -67,46 +67,6 @@ class TestDataRetentionManagerInit:
             mgr.stop_scheduler()  # Should not raise
 
 
-class TestCleanupSafetyIncidents:
-    """COPPA: Only resolved incidents past retention period are deleted"""
-
-    def _make_mgr(self, mock_db):
-        from utils.data_retention import DataRetentionManager
-        mgr = DataRetentionManager.__new__(DataRetentionManager)
-        mgr.db = mock_db
-        mgr.running = False
-        mgr.scheduler_thread = None
-        mgr._stop_event = MagicMock()
-        return mgr
-
-    def test_deletes_old_resolved_incidents(self):
-        mock_db = MagicMock()
-        mock_db.execute_query.return_value = [{'count': 5}]
-        mgr = self._make_mgr(mock_db)
-        result = mgr.cleanup_safety_incidents()
-        assert result == 5
-        # Should execute DELETE
-        assert mock_db.execute_write.call_count >= 1
-        delete_call = mock_db.execute_write.call_args_list[0]
-        assert "DELETE FROM safety_incidents" in delete_call[0][0]
-        assert "resolved = TRUE" in delete_call[0][0]
-
-    def test_no_delete_when_zero_records(self):
-        mock_db = MagicMock()
-        mock_db.execute_query.return_value = [{'count': 0}]
-        mgr = self._make_mgr(mock_db)
-        result = mgr.cleanup_safety_incidents()
-        assert result == 0
-        mock_db.execute_write.assert_not_called()
-
-    def test_empty_query_result(self):
-        mock_db = MagicMock()
-        mock_db.execute_query.return_value = []
-        mgr = self._make_mgr(mock_db)
-        result = mgr.cleanup_safety_incidents()
-        assert result == 0
-
-
 class TestCleanupAuditLogs:
     """Audit logs have longer retention (365 days default)"""
 

@@ -229,7 +229,7 @@ Interactive wizard generating `.env.production`. Good secure token generation. *
 - Age verification required (`AGE_VERIFICATION_REQUIRED = True`)
 - Parental consent flow with request/verify/revoke (api/routes/parental_consent.py)
 - Under-13 age gate with partial index (`idx_profiles_underage WHERE age < 13`)
-- Data retention policies configured (90-day safety logs, 365-day audit)
+- [Data retention periods](guides/DATA_RETENTION.md) configured
 - Data export and deletion capabilities
 
 ### FERPA

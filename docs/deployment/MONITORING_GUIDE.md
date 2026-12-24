@@ -1187,7 +1187,6 @@ Complete production setup:
 import os
 from utils.error_tracking import error_tracker, track_exceptions
 from utils.email_alerts import email_alert_system
-from utils.data_retention import data_retention_manager
 
 # Load environment variables
 from dotenv import load_dotenv
@@ -1197,10 +1196,6 @@ load_dotenv()
 if os.getenv('ENABLE_EMAIL_ALERTS', 'false').lower() == 'true':
     email_alert_system.start_worker()
     print("✅ Email alert system started")
-
-# Start data retention scheduler
-data_retention_manager.start_scheduler()
-print("✅ Data retention scheduler started")
 
 # Application code with error tracking
 @track_exceptions(severity='critical')
@@ -1240,8 +1235,8 @@ error = error_tracker.get_error_details(error_id)
 # Mark resolved
 error_tracker.mark_resolved(error_id, resolution_notes)
 
-# Cleanup old errors
-count = error_tracker.cleanup_old_errors(retention_days=90)
+# Errors are deleted ERROR_RETENTION_DAYS (90) after they last happened, by the daily
+# cleanup: see docs/guides/DATA_RETENTION.md
 ```
 
 ### Email Alerts

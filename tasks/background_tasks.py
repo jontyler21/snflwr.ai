@@ -7,7 +7,7 @@ Improves API response times by offloading work to background workers
 import asyncio
 from datetime import datetime, timedelta, timezone
 from html import escape as html_escape
-from typing import List, Dict, Any, Optional
+from typing import Any, Callable, Dict, List, Optional
 import json
 
 import smtplib
@@ -20,10 +20,11 @@ from utils.logger import get_logger, mask_email
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 import core.profile_manager.field_crypto as field_crypto
-from core import chat_page_copy
+from core import chat_page_copy, child_deletion, retention
 from core.chat_recorder import EXPORT_NOTE
 from core.email_service import email_service
 from core.email_crypto import get_email_crypto
+from core.study_vault import study_vault
 from safety.alert_guidance import title_for
 from config import safety_config, system_config
 
@@ -431,6 +432,18 @@ def _purge(task, description: str, query: str, params: tuple) -> int:
     return count
 
 
+def _clean_up(task, description: str, job: Callable[[Any], int]) -> int:
+    """Run a cleanup from core/retention.py, with the same rules as ``_purge``."""
+    try:
+        count = job(db_manager)
+    except Exception as e:
+        logger.exception(f"Error cleaning up {description}: {e}")
+        raise task.retry(exc=e, countdown=300)
+
+    logger.info(f"Deleted {count} {description}")
+    return count
+
+
 @celery_app.task(
     name='tasks.background_tasks.cleanup_old_messages',
     bind=True,
@@ -480,18 +493,115 @@ def cleanup_old_sessions(self) -> int:
 )
 def cleanup_old_incidents(self) -> int:
     """
-    Delete resolved safety incidents older than retention period (default 90 days)
+    Delete safety incidents and their alerts: resolved ones 90 days after that, open
+    ones after a year and a warning (core/retention.py)
     Runs daily via Celery Beat
 
     Returns:
         Number of incidents deleted
     """
-    return _purge(
-        self,
-        "old resolved incidents",
-        "DELETE FROM safety_incidents WHERE resolved = TRUE AND timestamp < ?",
-        (_utc_cutoff(safety_config.SAFETY_LOG_RETENTION_DAYS),),
+    return _clean_up(self, "old safety incidents", retention.delete_old_incidents)
+
+
+@celery_app.task(
+    name='tasks.background_tasks.cleanup_false_positives',
+    bind=True,
+    max_retries=2
+)
+def cleanup_false_positives(self) -> int:
+    """
+    Delete reports of wrongly blocked messages (default 180 days)
+    Runs daily via Celery Beat
+
+    Returns:
+        Number of reports deleted
+    """
+    return _clean_up(
+        self, "old reports of blocked messages", retention.delete_old_reports
     )
+
+
+@celery_app.task(
+    name='tasks.background_tasks.cleanup_errors',
+    bind=True,
+    max_retries=2
+)
+def cleanup_errors(self) -> int:
+    """
+    Delete recorded errors that did not happen again (default 90 days)
+    Runs daily via Celery Beat
+
+    Returns:
+        Number of errors deleted
+    """
+    return _clean_up(self, "old recorded errors", retention.delete_old_errors)
+
+
+@celery_app.task(
+    name='tasks.background_tasks.cleanup_study_notes',
+    bind=True,
+    max_retries=2
+)
+def cleanup_study_notes(self) -> int:
+    """
+    Delete study notes unchanged for a year and a warning, and the folders of deleted
+    children that are still on disk
+    Runs daily via Celery Beat
+
+    Returns:
+        Number of notes deleted
+    """
+    count = _clean_up(self, "old study notes", retention.delete_old_notes)
+    left = child_deletion.finish_folder_deletions(
+        db_manager, stray_after=timedelta(days=retention.WARNING_DAYS)
+    )
+    if left and once.claim('study-notes-not-deleted', 86400 - 3600):
+        sent, _ = email_service.send_operator_alert(
+            subject="Study notes of deleted children are still on disk",
+            description=(
+                f"snflwr.ai could not remove {len(left)} folder(s) in {study_vault.root_dir}: "
+                f"{', '.join(left)}. Check who owns the files. snflwr.ai tries again "
+                "every day."
+            ),
+        )
+        if not sent:
+            once.release('study-notes-not-deleted')
+    return count
+
+
+@celery_app.task(
+    name='tasks.background_tasks.cleanup_profiles_without_consent',
+    bind=True,
+    max_retries=2
+)
+def cleanup_profiles_without_consent(self) -> int:
+    """
+    Delete profiles of children under 13 whose parent did not consent (default 30 days
+    after consent was asked for)
+    Runs daily via Celery Beat
+
+    Returns:
+        Number of profiles deleted
+    """
+    return _clean_up(
+        self,
+        "profiles without parental consent",
+        retention.delete_profiles_without_consent,
+    )
+
+
+@celery_app.task(name='tasks.background_tasks.send_deletion_notices')
+def send_deletion_notices() -> int:
+    """
+    Record what will be deleted soon, and warn the parents
+    Runs daily via Celery Beat. Not retried as a whole: the next day's run finds whom
+    it still has to tell.
+
+    Returns:
+        Number of emails sent
+    """
+    retention.record_notices(db_manager)
+    return retention.send_notices(db_manager)
 
 
 @celery_app.task(
@@ -880,38 +990,9 @@ def delete_user_data(self, user_id: str, grace_period_days: int = 30) -> bool:
         logger.info(f"User {user_id} still in grace period (ends {grace_end})")
         return False
 
-    chat_page_copy.request_deletion(
-        db_manager,
-        [
-            row['owui_user_id']
-            for row in db_manager.execute_read(
-                "SELECT owui_user_id FROM child_profiles WHERE parent_id = ?", (user_id,)
-            )
-        ],
-    )
-
-    # Grace period passed - permanently delete, children before parents. Rows in
-    # the remaining per-child tables go with their profile (ON DELETE CASCADE).
-    ph = db_manager.adapter.get_placeholder()
-    children = f"(SELECT profile_id FROM child_profiles WHERE parent_id = {ph})"
-    statements = (
-        f"DELETE FROM messages WHERE conversation_id IN "
-        f"(SELECT conversation_id FROM conversations WHERE profile_id IN {children})",
-        f"DELETE FROM conversations WHERE profile_id IN {children}",
-        f"DELETE FROM safety_incidents WHERE profile_id IN {children}",
-        # sessions reference both with ON DELETE SET NULL, which would leave
-        # anonymous rows behind.
-        f"DELETE FROM sessions WHERE profile_id IN {children}",
-        f"DELETE FROM sessions WHERE parent_id = {ph}",
-        f"DELETE FROM child_profiles WHERE parent_id = {ph}",
-        f"DELETE FROM auth_tokens WHERE parent_id = {ph}",
-        f"DELETE FROM accounts WHERE parent_id = {ph}",
-    )
+    # Grace period passed. The hourly job deletes the chat page's own copy.
     try:
-        with db_manager.transaction() as conn:
-            cursor = conn.cursor()
-            for statement in statements:
-                cursor.execute(statement, (user_id,))
+        child_deletion.delete_families(db_manager, [user_id])
     except Exception as exc:
         logger.exception(f"Error deleting user data: {exc}")
         raise
@@ -930,6 +1011,11 @@ __all__ = [
     'cleanup_old_messages',
     'cleanup_old_sessions',
     'cleanup_old_incidents',
+    'cleanup_false_positives',
+    'cleanup_errors',
+    'cleanup_study_notes',
+    'cleanup_profiles_without_consent',
+    'send_deletion_notices',
     'cleanup_audit_logs',
     'cleanup_ended_sessions',
     'cleanup_analytics',

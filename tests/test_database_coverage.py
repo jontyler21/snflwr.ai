@@ -6,7 +6,6 @@ Covers uncovered paths:
 - transaction context manager
 - begin/commit/rollback_transaction
 - execute_read, execute_write, execute_update, execute_many
-- cleanup_old_data
 - get_database_stats
 - backup_database
 - close
@@ -303,39 +302,6 @@ class TestCloseDatabase:
     def test_close_does_not_raise(self, db_manager):
         """Closing should not raise."""
         db_manager.close()
-
-
-class TestCleanupOldData:
-    """Test cleanup_old_data."""
-
-    def test_cleanup_runs_without_error(self, db_manager):
-        """Cleanup should run without raising exceptions."""
-        # Just verify it runs without error on empty DB
-        try:
-            db_manager.cleanup_old_data(retention_days=90)
-        except Exception as e:
-            # If DB schema doesn't have all tables, that's okay for this test
-            pass
-
-    def test_cleanup_removes_old_sessions(self, db_manager):
-        """Old ended sessions should be removed."""
-        old_date = "2020-01-01T00:00:00+00:00"
-        # Insert an old session
-        try:
-            db_manager.execute_write(
-                "INSERT INTO sessions (session_id, started_at, ended_at) "
-                "VALUES ('old_session', ?, ?)",
-                (old_date, old_date)
-            )
-            db_manager.cleanup_old_data(retention_days=1)
-
-            # Check it was cleaned up
-            rows = db_manager.execute_query(
-                "SELECT session_id FROM sessions WHERE session_id = 'old_session'"
-            )
-            assert rows == []
-        except Exception:
-            pass  # Sessions table might have constraints we can't satisfy in test
 
 
 class TestInitializeDatabase:

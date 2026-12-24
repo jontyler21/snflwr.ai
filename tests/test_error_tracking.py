@@ -585,36 +585,6 @@ class TestMarkResolved:
 
 
 # ===========================================================================
-# cleanup_old_errors
-# ===========================================================================
-
-class TestCleanupOldErrors:
-    def test_returns_zero_when_no_old_errors(self, tracker, mock_db):
-        mock_db.execute_query.return_value = [{'count': 0}]
-        count = tracker.cleanup_old_errors()
-        assert count == 0
-        # execute_write should NOT have been called
-        mock_db.execute_write.assert_not_called()
-
-    def test_deletes_and_returns_count(self, tracker, mock_db):
-        mock_db.execute_query.return_value = [{'count': 7}]
-        count = tracker.cleanup_old_errors(retention_days=30)
-        assert count == 7
-        mock_db.execute_write.assert_called_once()
-
-    def test_returns_zero_when_count_result_empty(self, tracker, mock_db):
-        mock_db.execute_query.return_value = []
-        count = tracker.cleanup_old_errors()
-        assert count == 0
-        mock_db.execute_write.assert_not_called()
-
-    def test_custom_retention_days(self, tracker, mock_db):
-        mock_db.execute_query.return_value = [{'count': 3}]
-        count = tracker.cleanup_old_errors(retention_days=180)
-        assert count == 3
-
-
-# ===========================================================================
 # track_exceptions decorator
 # ===========================================================================
 

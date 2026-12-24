@@ -15,6 +15,7 @@ child's information is used internally and not disclosed to others, and step 4 i
 what makes it verifiable: without a delivered confirmation the profile stays closed.
 """
 
+import asyncio
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
@@ -25,7 +26,7 @@ from pydantic import BaseModel, EmailStr
 from api.middleware.auth import audit_log, get_current_session, is_genuine_admin
 from api.routes.admin._common import _delete_chat_accounts
 from config import system_config
-from core import chat_page_copy
+from core import retention
 from core.age_verification import (
     AgeVerificationError,
     AgeVerificationManager,
@@ -201,6 +202,8 @@ async def request_parental_consent(
         except Exception as name_err:
             logger.warning(f"Could not look up parent name: {name_err}")
 
+        # The email says when the profile goes without consent, so this comes first.
+        retention.consent_requested(auth_manager.db, request_data.profile_id)
         email_sent = await email_service.send_parental_consent_request(
             to_email=account_email,
             parent_name=parent_name,
@@ -210,6 +213,7 @@ async def request_parental_consent(
         )
 
         if not email_sent:
+            retention.consent_email_failed(auth_manager.db, request_data.profile_id)
             raise HTTPException(
                 status_code=500,
                 detail="Failed to send verification email. Please try again.",
@@ -468,6 +472,21 @@ async def _finish_chat_deletion(chat_accounts: List[str]) -> bool:
     return False
 
 
+def _tell_operator_about_notes() -> None:
+    """Whoever runs the computer can look why the files cannot be deleted."""
+    try:
+        email_service.send_operator_alert(
+            subject="A child's study notes are not deleted yet",
+            description=(
+                "A parent withdrew consent. snflwr.ai deleted the child's data, but "
+                "some study notes could not be removed from the disk. snflwr.ai tries "
+                "again every day. The log says which folder it is."
+            ),
+        )
+    except Exception as exc:
+        logger.error(f"Could not tell the operator about study notes: {exc}")
+
+
 @router.post("/revoke")
 async def revoke_parental_consent(
     revocation: ConsentRevocation,
@@ -487,7 +506,7 @@ async def revoke_parental_consent(
 
         # Verify parent owns this profile
         profile_rows = auth_manager.db.execute_query(
-            "SELECT parent_id, owui_user_id FROM child_profiles WHERE profile_id = ?",
+            "SELECT parent_id FROM child_profiles WHERE profile_id = ?",
             (revocation.profile_id,),
         )
 
@@ -496,10 +515,6 @@ async def revoke_parental_consent(
 
         row = profile_rows[0]
         parent_id = row["parent_id"] if isinstance(row, dict) else row[0]
-        try:
-            owui_user_id = row["owui_user_id"] if isinstance(row, dict) else row[1]
-        except (KeyError, IndexError):
-            owui_user_id = None
 
         if parent_id != auth_session.user_id:
             raise HTTPException(
@@ -507,18 +522,14 @@ async def revoke_parental_consent(
                 detail="Access denied: You can only revoke consent for your own children",
             )
 
-        # Open WebUI keeps its OWN copy of the child's chats, which the cascade below
-        # cannot reach. §312.6(a)(4) deletion is incomplete until that is gone too.
-        chat_accounts = chat_page_copy.request_deletion(auth_manager.db, [owui_user_id])
-
-        # Revoke consent
-        success = age_manager.revoke_parental_consent(
+        # The reason that came with the request is not kept: it can name the child,
+        # and the audit log outlives this deletion.
+        deletion = age_manager.revoke_parental_consent(
             profile_id=revocation.profile_id,
             parent_id=auth_session.user_id,
-            reason=revocation.reason,
         )
 
-        if not success:
+        if deletion is None:
             # Distinguish 'nothing to revoke' from server error: the profile
             # row either never existed or was already deleted.
             still_exists = auth_manager.db.execute_query(
@@ -535,24 +546,38 @@ async def revoke_parental_consent(
         # Audit log
         audit_log("revoke", "parental_consent", revocation.profile_id, auth_session)
 
-        chats_removed = await _finish_chat_deletion(chat_accounts)
+        # Open WebUI keeps its OWN copy of the child's chats, which the database
+        # cannot reach. §312.6(a)(4) deletion is incomplete until that is gone too.
+        chats_removed = await _finish_chat_deletion(deletion.chat_accounts)
+        if not deletion.notes_removed:
+            await asyncio.to_thread(_tell_operator_about_notes)
 
         logger.warning(
             f"Parental consent revoked for profile {sanitize_log_value(revocation.profile_id)!r}"
         )
 
+        message = (
+            "Parental consent revoked. The child profile and all "
+            "associated data have been permanently deleted."
+        )
+        if not (chats_removed and deletion.notes_removed):
+            message = "Parental consent revoked. The child profile is deleted."
+        if not chats_removed:
+            message += (
+                " The chat page still has a copy of the chats, which will be deleted "
+                "as soon as it can be reached."
+            )
+        if not deletion.notes_removed:
+            message += (
+                " Some study notes could not be deleted yet. This is tried again "
+                "every day."
+            )
         return {
             "status": "success",
-            "message": (
-                "Parental consent revoked. The child profile and all "
-                "associated data have been permanently deleted."
-                if chats_removed
-                else "Parental consent revoked. The child profile is deleted. The "
-                "chat page still has a copy of the chats, which will be deleted as "
-                "soon as it can be reached."
-            ),
+            "message": message,
             "profile_id": revocation.profile_id,
             "chat_account_removed": chats_removed,
+            "notes_removed": deletion.notes_removed,
         }
 
     except HTTPException:

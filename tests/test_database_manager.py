@@ -198,68 +198,6 @@ class TestTransactions:
 
 
 # ---------------------------------------------------------------------------
-# cleanup_old_data
-# ---------------------------------------------------------------------------
-
-
-class TestCleanupOldData:
-    def _insert_session(self, db, session_id, ended_at):
-        db.execute_write(
-            "INSERT INTO sessions (session_id, started_at, ended_at) VALUES (?, ?, ?)",
-            (session_id, datetime.now(timezone.utc).isoformat(), ended_at),
-        )
-
-    def _insert_audit(self, db, timestamp):
-        db.execute_write(
-            "INSERT INTO audit_log (timestamp, event_type, user_id, user_type, action, ip_address, success) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (timestamp, "test", "sys", "system", "test action", "127.0.0.1", 1),
-        )
-
-    def _insert_incident(self, db, resolved, resolved_at):
-        db.execute_write(
-            "INSERT INTO safety_incidents (profile_id, incident_type, severity, timestamp, resolved, resolved_at) VALUES (?, ?, ?, ?, ?, ?)",
-            ("profile1", "test", "minor", datetime.now(timezone.utc).isoformat(), resolved, resolved_at),
-        )
-
-    def test_deletes_old_ended_sessions(self, db):
-        old = (datetime.now(timezone.utc) - timedelta(days=100)).isoformat()
-        self._insert_session(db, "s1", old)
-        self._insert_session(db, "s2", None)  # active session
-        db.cleanup_old_data(retention_days=90)
-        result = db.execute_query("SELECT session_id FROM sessions")
-        ids = [r["session_id"] for r in result]
-        assert "s1" not in ids
-        assert "s2" in ids
-
-    def test_deletes_old_audit_logs(self, db):
-        old = (datetime.now(timezone.utc) - timedelta(days=100)).isoformat()
-        recent = datetime.now(timezone.utc).isoformat()
-        self._insert_audit(db, old)
-        self._insert_audit(db, recent)
-        db.cleanup_old_data(retention_days=90)
-        result = db.execute_query("SELECT COUNT(*) as count FROM audit_log")
-        assert result[0]["count"] == 1
-
-    def test_only_deletes_resolved_incidents(self, db):
-        # First we need a profile
-        db.execute_write(
-            "INSERT INTO accounts (parent_id, username, password_hash, device_id, created_at) VALUES (?, ?, ?, ?, ?)",
-            ("parent1", "p1user", "hash", "dev1", datetime.now(timezone.utc).isoformat()),
-        )
-        db.execute_write(
-            "INSERT INTO child_profiles (profile_id, parent_id, name, age, grade, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            ("profile1", "parent1", "Child", 10, "5th", datetime.now(timezone.utc).isoformat()),
-        )
-
-        old = (datetime.now(timezone.utc) - timedelta(days=100)).isoformat()
-        self._insert_incident(db, 1, old)  # resolved + old → delete
-        self._insert_incident(db, 0, None)  # unresolved → keep
-        db.cleanup_old_data(retention_days=90)
-        result = db.execute_query("SELECT COUNT(*) as count FROM safety_incidents")
-        assert result[0]["count"] == 1  # only unresolved remains
-
-
-# ---------------------------------------------------------------------------
 # get_database_stats
 # ---------------------------------------------------------------------------
 
