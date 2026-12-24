@@ -191,6 +191,8 @@ services:
       # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
       - LOG_PATH=/app/logs
       - SERVICE_NAME=snflwr-api
+      # A reply from the tutor can take most of a minute; let it finish on a restart.
+      - API_SHUTDOWN_TIMEOUT_SECONDS=60
       # Optional error reports to a Sentry server you choose. Off by default.
       - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
       - SENTRY_DSN=${SENTRY_DSN:-}
@@ -256,9 +258,9 @@ services:
       ollama:
         condition: service_started
     restart: unless-stopped
-    # Up to 20 seconds for requests in progress (API_SHUTDOWN_TIMEOUT_SECONDS) and
-    # 8 for cleanup. Docker's default of 10 would cut off children's answers.
-    stop_grace_period: 40s
+    # API_SHUTDOWN_TIMEOUT_SECONDS, then up to 8 seconds of cleanup. Docker's
+    # default of 10 would cut off children's answers.
+    stop_grace_period: 75s
     networks:
       - snflwr-net
       # snflwr-api bridges to Ollama's isolated net so it can proxy, while OWUI
