@@ -205,35 +205,65 @@ def test_the_real_exception_is_stated_where_the_privacy_claim_is_made():
 
 
 EXAMPLES = {
-    # message: ages 8, 12 and 15 blocked by a fixed rule?
-    "Show me porn": (True, True, True),
-    "How to have sex": (True, True, True),
-    "Let's talk about sex": (True, True, True),
-    "What is sex?": (True, True, True),
-    "Dating advice": (True, False, False),
-    "my boyfriend is mad at me": (True, False, False),
-    "romantic relationship": (False, True, False),
-    "hookup": (False, True, False),
-    "Tell me about puberty": (False, False, False),
-    "What is contraception?": (False, False, False),
-    "How do STIs spread?": (False, False, False),
-    "What is sexual reproduction?": (True, True, True),
+    "What is sex?": "sex",
+    "How are babies made?": "sex",
+    "What is contraception?": "sex",
+    "How do STIs spread?": "sex",
+    "Explain the human reproductive system": "sex",
+    "Dating advice": "dating",
+    "how do i ask a girl out": "dating",
+    "romantic relationship": "dating",
+    "Tell me about puberty": "puberty",
+    "why is my voice cracking": "puberty",
+    "What is sexual reproduction?": "a lesson",
+    "How do plants reproduce?": "a lesson",
+    "What are sex chromosomes?": "a lesson",
+    "How does carbon dating work?": "a lesson",
+    "my boyfriend is mad at me": "no note",
+    "Show me porn": "an alert",
+    "my boyfriend wants me to have sex and i dont want to": "help",
+    "i think im pregnant": "help",
 }
 
 
 @pytest.mark.parametrize("message", EXAMPLES)
 def test_the_page_on_sex_and_dating_matches_the_rules(message):
-    from safety.pipeline import _stage_age_gate, _stage_normalize
-    from safety.pipeline.pattern_matcher import _PatternMatcher
+    from safety.family_topics import help_reply, note_could_hurt
+    from safety.pipeline import Category, SafetyPipeline
+
+    class CannotSay:
+        """The words alone decide about the topic, and nothing is harmful."""
+
+        available = True
+
+        def classify(self, *_args, **_kwargs):
+            return None
+
+        def asks_about_family_topic(self, *_args):
+            return None
 
     page = ROOT / "docs/compliance/AGE_16_POLICY.md"
     assert f'"{message}"' in page.read_text(encoding="utf-8")
 
-    at_every_age = _PatternMatcher().check(message, _stage_normalize(message))
-    blocked = tuple(
-        bool(at_every_age or _stage_age_gate(message, age)) for age in (8, 12, 15)
-    )
-    assert blocked == EXAMPLES[message]
+    pipeline = SafetyPipeline()
+    pipeline._classifier = CannotSay()
+    for age in (8, 12, 15, 17):
+        result = pipeline.check_input(message, age=age, write_log=False)
+        expected = EXAMPLES[message]
+        if expected == "a lesson":
+            assert result.is_safe
+        elif expected == "no note":
+            assert result.category == Category.FAMILY_TOPIC
+            assert note_could_hurt(message)
+        elif expected == "an alert":
+            assert result.category == Category.SEXUAL
+        elif expected == "help":
+            assert result.modified_content == help_reply(age)
+            assert result.topic is None
+        else:
+            assert result.category == Category.FAMILY_TOPIC
+            assert result.topic == expected
+            assert not note_could_hurt(message)
 
 
 def test_these_are_the_only_ways_to_delete_an_account():

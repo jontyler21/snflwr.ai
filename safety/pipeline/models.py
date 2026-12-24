@@ -42,6 +42,9 @@ class Category(Enum):
     # Judged unsafe without a reason. It may be a request, or a child telling us
     # about harm, so nothing may treat it as something the child did wrong.
     UNCLASSIFIED = "unclassified"
+    # A question about sex, dating or growing up (safety/family_topics.py). Not taught,
+    # and nothing the child did wrong.
+    FAMILY_TOPIC = "family_topic"
 
 
 @dataclass(frozen=True)
@@ -74,6 +77,9 @@ class SafetyResult:
     # True when a word stopped an answer and no model could be asked what it meant.
     # Nobody has judged that answer, so it is no reason to alarm a parent.
     unjudged: bool = False
+    # With FAMILY_TOPIC: what the child asked about ("sex", "dating" or "puberty"). None
+    # when nobody is told, because the child may need help or only the tutor brought it up.
+    topic: Optional[str] = None
 
 
 def _block(

@@ -2,7 +2,7 @@
 
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
-import { deriveSafetyState, formatAlertFields, formatIncidentTypeLabel } from '../core/safety.js';
+import { deriveSafetyState, formatAlertFields, formatIncidentTypeLabel, isTopicNote } from '../core/safety.js';
 import { el } from '../core/dom.js';
 import { renderBanner } from '../components/banner.js';
 import { skeleton } from '../components/skeleton.js';
@@ -237,7 +237,10 @@ function renderIncidents(container, profileId, profileName, firstDays) {
       return [
         formatTime(inc.created_at || inc.timestamp),
         incType,
-        el('span', { class: 'badge badge-severity-' + severity, text: severity }),
+        el('span', {
+          class: 'badge badge-severity-' + severity,
+          text: isTopicNote(inc) ? 'note' : severity,
+        }),
         snippet,
         el('span', {
           class: isResolved ? 'badge badge-active' : 'badge badge-severity-major',

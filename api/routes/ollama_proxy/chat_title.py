@@ -16,6 +16,7 @@ import json
 from typing import Any, Dict, Optional
 
 from safety.disclosure_detector import detect_disclosure, may_be_personal
+from safety.family_topics import mentioned
 from safety.pipeline import _looks_like_crisis, pattern_stage_category
 
 # The first line of the prompt that Open WebUI sends. The child's message follows it.
@@ -51,6 +52,7 @@ def title_for(message: str) -> str:
         or may_be_personal(words)
         or _looks_like_crisis(words)
         or detect_disclosure(words) is not None
+        or mentioned(words) is not None
         or pattern_stage_category(words) is not None
     ):
         return NEUTRAL_TITLE

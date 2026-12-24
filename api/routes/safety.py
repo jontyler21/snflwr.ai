@@ -18,6 +18,8 @@ from api.middleware.auth import (
     get_current_session,
 )
 from core.authentication import AuthSession, auth_manager
+from safety.alert_guidance import is_topic_note
+from safety.family_topics import incidents_shown_to
 from safety.incident_logger import incident_logger
 from safety.safety_monitor import safety_monitor
 from storage.db_adapters import DB_ERRORS
@@ -39,6 +41,8 @@ async def get_parent_alerts(
     """
     try:
         alerts = safety_monitor.get_pending_alerts(parent_id)
+        if parent_id != session.user_id:
+            alerts = [a for a in alerts if not is_topic_note(a.alert_type)]
 
         # Audit log
         audit_log("read", "safety_alerts", parent_id, session)
@@ -93,7 +97,12 @@ async def get_profile_incidents(
     [LOCKED] SECURED: Parents can only view their own children's incidents, admins can view all
     """
     try:
-        incidents = incident_logger.get_profile_incidents(profile_id, days=days)
+        incidents = incidents_shown_to(
+            incident_logger.get_profile_incidents(profile_id, days=days),
+            auth_manager.db,
+            profile_id,
+            session.user_id,
+        )
 
         # Audit log
         audit_log("read", "safety_incidents", profile_id, session)

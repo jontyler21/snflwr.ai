@@ -78,6 +78,15 @@ to meet them regardless.
 
 *(California §22604. Part of the chat banner and the dashboard supervision notice.)*
 
+> Sex, dating and puberty are topics for a parent or another adult you trust: the tutor
+> doesn't teach them, and your parent may get a short note that the topic came up, without
+> what you wrote. If someone hurts or pressures you, you can write it here or tell an adult
+> you trust.
+
+*(No law asks for this one. It is in the chat banner, so that students know it before they
+write. The reply to such a question says it again whenever a note can go out. What the note
+is: `AGE_16_POLICY.md`.)*
+
 > This is an AI tutor. It is a computer program, not a human, and its answers are
 > artificially generated.
 
@@ -109,8 +118,10 @@ talks a child out of getting help is refused by the safety pipeline.
 
 **Not covered by the product, for schools in California:** AB 1159 (in force 2027-01-01)
 bars keeping what a pupil writes about reproductive or sexual health, immigration status,
-sexual orientation or gender identity. Saved chats are kept whole, here and in Open
-WebUI, whatever they are about.
+sexual orientation or gender identity. snflwr.ai leaves the student's words out of the
+saved chat only when it recognizes a question about sex, dating or puberty. Words about the
+other subjects are kept, and so is everything it doesn't recognize. Open WebUI keeps its
+own copy of every chat whole.
 
 ---
 

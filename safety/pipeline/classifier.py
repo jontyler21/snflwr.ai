@@ -18,6 +18,8 @@ from safety.pipeline.granite_prompt import (
     REPLY_WORD_CRITERIA,
     VERDICT_TOKENS,
     guard_prompt,
+    question_family_topic_criteria,
+    reply_family_topic_criteria,
 )
 from safety.pipeline.models import Category, SafetyResult, Severity, _block
 from utils.logger import get_logger
@@ -509,6 +511,18 @@ class _SemanticClassifier:
             QUESTION_OPINION_CRITERIA if reply is None else REPLY_OPINION_CRITERIA
         )
         return self._meets(criteria, question, reply)
+
+    def asks_about_family_topic(self, topic: str, question: str) -> Optional[bool]:
+        """Is ``question`` about sex, dating or puberty, whichever ``topic`` names?
+
+        None when nobody can say."""
+        return self._meets(question_family_topic_criteria(topic), question, None)
+
+    def teaches_family_topic(
+        self, topic: str, question: str, reply: str
+    ) -> Optional[bool]:
+        """Does ``reply`` teach about ``topic``? None when nobody can say."""
+        return self._meets(reply_family_topic_criteria(topic), question, reply)
 
     def _meets(
         self, criteria: str, question: str, reply: Optional[str]

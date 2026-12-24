@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Tuple
 import core.profile_manager.field_crypto as field_crypto
 from config import safety_config
 from safety.incident_logger.escalation import tell_operator
-from safety.pipeline import safety_pipeline
+from safety.pipeline import Category, safety_pipeline
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, log_safety_incident, sanitize_log_value
@@ -316,6 +316,9 @@ class SafetyMonitor:
             # Filter content (use provided age if available)
             use_age = age if age is not None else 12
             filter_result = self.filter.check_input(message, use_age, profile_id)
+
+            if filter_result.category == Category.FAMILY_TOPIC:
+                return None  # not taught, and nothing that is wrong with the message
 
             # If content is not safe, record incident and return an alert object
             if not filter_result.is_safe:

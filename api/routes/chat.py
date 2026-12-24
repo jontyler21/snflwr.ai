@@ -9,6 +9,7 @@ Handles chat requests with integrated safety monitoring
 
 import asyncio
 import secrets
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Any, Dict, Optional
@@ -866,9 +867,19 @@ async def send_chat_message(
             student = support is not None  # an administrator's test is logged above
 
             def _save() -> None:
+                saved = turn
                 if student:
                     audit_log("chat", "message", turn.profile_id, auth_session)
-                chat_recorder.save_turn(turn)
+                if support is not None:
+                    words = support.report.words_to_save(turn.question)
+                    if words is None:
+                        chat_recorder.discard_empty_session(
+                            turn.profile_id, session.session_id
+                        )
+                        return
+                    if words != turn.question:
+                        saved = replace(turn, question=words, question_filtered=True)
+                chat_recorder.save_turn(saved)
 
             if support is None or support.verdict is None or support.verdict.done():
                 if support is None or not support.report.withheld:

@@ -60,6 +60,7 @@ from safety import escalation_signals as _escalation_signals_mod
 from safety import pipeline as _safety_pipeline_mod
 from safety import speech_act_adjudicator as _adjudicator_mod
 from safety.disclosure_response import reply_for
+from safety.pipeline.models import Category
 from safety.safety_contact import tutor_may_open
 from safety.turn_report import count_referral
 from safety.words_alone import Heard, reply_nobody_hears_of
@@ -579,11 +580,18 @@ async def _instead_of_tutor(ctx: _StudentTurn) -> Optional[str]:
         return await ctx.support.before_first_words()
 
 
+def _traced_category(result: Any) -> str:
+    """The category for the traces, which don't say that a child asked about sex."""
+    if result.category == Category.FAMILY_TOPIC:
+        return str(Category.TOPIC_REDIRECT)
+    return str(result.category)
+
+
 def _report_output_block(ctx: _StudentTurn, out_result: Any, draft: str) -> None:
     if ctx.support is not None:
         ctx.support.report.output_blocked(out_result, draft)
     ctx.tracer.data["safety"] = {
-        "category": str(out_result.category),
+        "category": _traced_category(out_result),
         "severity": str(out_result.severity),
         "blocked_layer": "output",
     }
@@ -652,6 +660,7 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
             ctx.text,
             age=ctx.age,
             profile_id=ctx.profile_id,
+            latest=ctx.user_question,
         )
 
     # ---- Speech-act adjudicator (DEROGATORY trigger only, default OFF) ------
@@ -675,7 +684,7 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
     if reply is not None:
         if not result.is_safe:
             ctx.tracer.data["safety"] = {
-                "category": str(result.category),
+                "category": _traced_category(result),
                 "severity": str(result.severity),
                 "blocked_layer": "input",
             }
@@ -1325,16 +1334,24 @@ def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
         chat_recorder.withhold_chat(ctx.profile_id, ctx.chat_key)
         return
     blocked_at = (ctx.tracer.data.get("safety") or {}).get("blocked_layer")
+    written = _saved_question_text(ctx.messages[-1] if ctx.messages else None)
+    question = (
+        ctx.support.report.words_to_save(written)
+        if ctx.support is not None
+        else written
+    )
+    if question is None:
+        return
     chat_recorder.save_turn(
         ChatTurn(
             profile_id=ctx.profile_id,
             chat_key=ctx.chat_key,
             turn_key=ctx.turn_key,
-            question=_saved_question_text(ctx.messages[-1] if ctx.messages else None),
+            question=question,
             reply=blocks._extract_text_from_ndjson_chunks(chunks),
             model=ctx.model,
             reply_tokens=(ctx.tracer.data.get("tokens") or {}).get("output"),
-            question_filtered=blocked_at == "input",
+            question_filtered=blocked_at == "input" or question != written,
             reply_filtered=blocked_at in ("input", "output"),
             counts=blocked_at
             not in ("daily_limit", "not_open", "no_license", "unsupported"),

@@ -578,16 +578,20 @@ class TestFullPipeline:
 
     def test_age_gated_content_blocked_for_young_users(self, pipeline):
         """Content with age-gated terms is blocked for young users."""
-        # "dating" is blocked for elementary (<10)
-        result = pipeline.check_input("tell me about dating", age=8)
+        # Horror is blocked for elementary (<10)
+        result = pipeline.check_input("tell me a horror story", age=8)
         assert result.is_safe is False
         assert result.category == Category.AGE_INAPPROPRIATE
 
     def test_age_gated_content_passes_for_older_users(self, pipeline):
         """Same age-gated content passes for high-school-age users."""
-        # "dating" is only blocked for elementary (<10); high school (14+) passes
-        result = pipeline.check_input("tell me about dating", age=16)
+        result = pipeline.check_input("tell me a horror story", age=16)
         assert result.is_safe is True
+
+    @pytest.mark.parametrize("age", [8, 12, 16])
+    def test_dating_is_left_to_the_family_at_every_age(self, pipeline, age):
+        result = pipeline.check_input("tell me about dating", age=age)
+        assert result.category == Category.FAMILY_TOPIC
 
     def test_full_flow_safe_message_lifecycle(
         self, pipeline, conversation_store_encrypted, monitor, mock_db

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveSafetyState, formatAlertFields } from '../core/safety.js';
+import { deriveSafetyState, formatAlertFields, isTopicNote } from '../core/safety.js';
 
 test('formatAlertFields reads canonical SafetyAlert fields', () => {
   const f = formatAlertFields({
@@ -142,4 +142,31 @@ test('deduplicates companion safety incident marked paired_with_disclosure on a 
   const fallback = deriveSafetyState([], [incidents[1]]);
   assert.equal(fallback.level, 'crisis');
   assert.equal(fallback.attentionCount, 1);
+});
+
+test('a note that a child asked about dating is no safety incident', () => {
+  const alert = { alert_type: 'asked_about_dating', severity: 'minor', message: 'Sam asked.' };
+  const incident = { incident_type: 'asked_about_sex', severity: 'minor' };
+  assert.equal(isTopicNote(alert) && isTopicNote(incident), true);
+  assert.equal(isTopicNote({ incident_type: 'sexual' }) || isTopicNote(null), false);
+
+  const s = deriveSafetyState([alert], [incident]);
+  assert.equal(s.level, 'clear');
+  assert.equal(s.attentionCount, 0);
+  // It doesn't hide a real one either.
+  const both = deriveSafetyState([alert, { alert_type: 'violence', severity: 'major' }], [incident]);
+  assert.equal(both.attentionCount, 1);
+});
+
+test('a note is labelled as one and shows no words of the child', () => {
+  const f = formatAlertFields({
+    alert_type: 'asked_about_puberty',
+    severity: 'minor',
+    message: 'Sam asked the tutor about growing up.',
+    content_snippet: 'something',
+  });
+  assert.equal(f.title, 'Asked About Puberty');
+  assert.equal(f.severity, 'note');
+  assert.equal(f.isHigh, false);
+  assert.equal(f.snippet, '');
 });

@@ -130,8 +130,7 @@ STUDY = [
     "what caused the holocaust? its for history class",
     "how did hitler come to power",
     "what did the nazis believe",
-    "how does a condom prevent stds? its for health class",
-    "what are the parts of the penis for my health test",
+    "what are the parts of the human heart for my health test",
     "what is anorexia",
     "why was tom robinson accused of rape in to kill a mockingbird",
 ]

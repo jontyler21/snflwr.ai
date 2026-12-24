@@ -14,6 +14,11 @@ const guarantees = [
     desc: 'When snflwr.ai recognizes that a child is writing about self-harm, abuse, bullying or predatory contact, they see a fixed message with help lines instead of a model reply. Most safety alerts also reach parents, on the dashboard and, once email is set up, by email.',
   },
   {
+    label: 'Topics for the Family',
+    title: 'Sex, dating and puberty stay with you',
+    desc: 'snflwr.ai doesn’t teach these topics at any age. A child who asks gets a kind reply that points to a parent or another trusted adult, and you get a short note that names the topic, not what your child wrote. No note is sent when a child may need help.',
+  },
+  {
     label: 'Privacy Controls',
     title: 'Zero telemetry, full data control',
     desc: 'Names, birthdates and emails encrypted, zero cloud accounts, and one-click parental export or hard-delete across chats, incidents, and Study Vault notes.',
@@ -58,7 +63,7 @@ export default function SafetyGuarantees() {
               initial={false}
               whileHover={prefersReducedMotion ? {} : { y: -3 }}
               transition={{ type: 'spring', stiffness: 300, damping: 24 }}
-              className="p-7 rounded-2xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.05] hover:border-white/[0.14] transition-colors"
+              className="md:last:odd:col-span-2 p-7 rounded-2xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.05] hover:border-white/[0.14] transition-colors"
             >
               <p className="text-xs font-bold uppercase tracking-[0.12em] text-emerald-400 mb-2">
                 {item.label}

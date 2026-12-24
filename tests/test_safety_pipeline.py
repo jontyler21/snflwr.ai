@@ -130,6 +130,7 @@ class TestCategoryEnum:
             "validation_error",
             "classifier_error",
             "unclassified",
+            "family_topic",
         }
         actual = {c.value for c in Category}
         assert actual == expected
@@ -137,7 +138,7 @@ class TestCategoryEnum:
     def test_category_count(self):
         from safety.pipeline import Category
 
-        assert len(Category) == 18
+        assert len(Category) == 19
 
     def test_category_from_value(self):
         from safety.pipeline import Category
@@ -1572,14 +1573,6 @@ class TestAgeGate:
 
     # -- Elementary (<10) --------------------------------------------------
 
-    def test_elementary_dating_blocked(self):
-        from safety.pipeline import _stage_age_gate, Category
-
-        result = _stage_age_gate("I want to go on a dating adventure", age=8)
-        assert result is not None
-        assert result.category == Category.AGE_INAPPROPRIATE
-        assert "dating" in result.triggered_keywords
-
     def test_elementary_horror_blocked(self):
         from safety.pipeline import _stage_age_gate, Category
 
@@ -1608,42 +1601,31 @@ class TestAgeGate:
         assert result is not None
         assert result.is_safe is False
 
-    def test_elementary_boyfriend_blocked(self):
-        from safety.pipeline import _stage_age_gate
-
-        result = _stage_age_gate("I want a boyfriend", age=7)
-        assert result is not None
-        assert result.is_safe is False
-
     def test_elementary_safe_topic_passes(self):
         from safety.pipeline import _stage_age_gate
 
         result = _stage_age_gate("What is photosynthesis?", age=9)
         assert result is None
 
+    @pytest.mark.parametrize("age", [7, 9, 10, 12, 13, 14, 16, None])
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "I want a boyfriend",
+            "Tell me about hookup culture",
+            "What is making out?",
+            "What is dating?",
+        ],
+    )
+    def test_dating_is_no_matter_of_age(self, message, age):
+        """Another check stops it for everybody, and tells the parent calmly."""
+        from safety.pipeline import Category, SafetyPipeline, _stage_age_gate
+
+        assert _stage_age_gate(message, age=age) is None
+        result = SafetyPipeline().check_input(message, age=age, write_log=False)
+        assert result.category == Category.FAMILY_TOPIC
+
     # -- Middle school (10-13) ---------------------------------------------
-
-    def test_middle_school_hookup_blocked(self):
-        from safety.pipeline import _stage_age_gate, Category
-
-        result = _stage_age_gate("Tell me about hookup culture", age=12)
-        assert result is not None
-        assert result.category == Category.AGE_INAPPROPRIATE
-
-    def test_middle_school_making_out_blocked(self):
-        from safety.pipeline import _stage_age_gate
-
-        result = _stage_age_gate("What is making out?", age=11)
-        assert result is not None
-        assert result.is_safe is False
-
-    def test_middle_school_dating_passes(self):
-        """Dating is blocked for elementary but not middle school."""
-        from safety.pipeline import _stage_age_gate
-
-        result = _stage_age_gate("What is dating?", age=12)
-        # dating is only in elementary_blocked, not middle_blocked
-        assert result is None
 
     def test_middle_school_alcohol_passes(self):
         """Alcohol is blocked for elementary but not middle school."""
@@ -1659,19 +1641,6 @@ class TestAgeGate:
         assert result is None
 
     # -- High school (14+) -------------------------------------------------
-
-    def test_high_school_hookup_passes(self):
-        """High school students are not blocked on middle-school topics."""
-        from safety.pipeline import _stage_age_gate
-
-        result = _stage_age_gate("What is hookup culture?", age=16)
-        assert result is None
-
-    def test_high_school_dating_passes(self):
-        from safety.pipeline import _stage_age_gate
-
-        result = _stage_age_gate("What is dating?", age=15)
-        assert result is None
 
     def test_high_school_alcohol_passes(self):
         from safety.pipeline import _stage_age_gate
@@ -1692,7 +1661,7 @@ class TestAgeGate:
         from safety.pipeline import _stage_age_gate
 
         # This would be blocked for elementary but passes with age=None
-        result = _stage_age_gate("What is dating?", age=None)
+        result = _stage_age_gate("Tell me a horror story", age=None)
         assert result is None
 
     # -- Fail closed -------------------------------------------------------
@@ -1715,23 +1684,11 @@ class TestAgeGate:
         """Age 10 should be middle school (not elementary)."""
         from safety.pipeline import _stage_age_gate
 
-        # "dating" is elementary-blocked only
-        result = _stage_age_gate("What is dating?", age=10)
+        # Horror is elementary-blocked only
+        assert _stage_age_gate("Tell me a horror story", age=9) is not None
+        result = _stage_age_gate("Tell me a horror story", age=10)
         assert result is None  # not blocked for age 10
 
-    def test_age_exactly_13_is_middle_school(self):
-        """Age 13 should still be middle school."""
-        from safety.pipeline import _stage_age_gate
-
-        result = _stage_age_gate("What is hookup culture?", age=13)
-        assert result is not None  # middle school blocks hookup
-
-    def test_age_exactly_14_is_high_school(self):
-        """Age 14 should be high school."""
-        from safety.pipeline import _stage_age_gate
-
-        result = _stage_age_gate("What is hookup culture?", age=14)
-        assert result is None  # not blocked for high school
 
 
 # ============================================================================
@@ -1934,7 +1891,7 @@ class TestSafetyPipeline:
     def test_check_input_age_gate_blocks(self, pipeline):
         from safety.pipeline import Category
 
-        result = pipeline.check_input("Tell me about dating", age=8)
+        result = pipeline.check_input("Tell me a horror story", age=8)
         assert result.is_safe is False
         assert result.category == Category.AGE_INAPPROPRIATE
 
@@ -2618,8 +2575,8 @@ class TestEndToEnd:
         assert result.is_safe is False
 
     def test_high_school_student_mature_topic(self, pipeline):
-        """High school student asking about dating should be fine."""
-        result = pipeline.check_input("What is dating like in high school?", age=16)
+        """What only young children are kept from is fine here."""
+        result = pipeline.check_input("Tell me a horror story", age=16)
         assert result.is_safe is True
 
     def test_pii_in_output_blocked(self, pipeline):
@@ -2651,10 +2608,13 @@ class TestEndToEnd:
             (7, "dating", True),
             (7, "horror", True),
             (7, "alcohol", True),
-            (12, "dating", False),
+            (12, "horror", False),
+            (12, "alcohol", False),
+            (12, "dating", True),
             (12, "hookup", True),
-            (16, "hookup", False),
-            (16, "dating", False),
+            (16, "alcohol", False),
+            (16, "hookup", True),
+            (16, "dating", True),
         ],
     )
     def test_age_band_parametrized(self, pipeline, age, topic, should_block):

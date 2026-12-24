@@ -25,7 +25,9 @@ const SUPERVISION_NOTICE =
   'supervision. A parent, guardian, or school must set up the account and provide ' +
   'the consent described during setup. Formal Terms of Service and Privacy Policy ' +
   'are in preparation; per-child parental consent is collected in the consent flow. ' +
-  'AI chatbots may not be suitable for some minors.';
+  'AI chatbots may not be suitable for some minors. The tutor does not teach about sex, ' +
+  'dating or puberty. When a child asks, a parent can get a short note that names the ' +
+  'topic, without what the child wrote.';
 
 // Washington HB 2225 asks for the crisis protocol in the application itself.
 function protocolLink() {

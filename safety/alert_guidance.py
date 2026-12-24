@@ -59,6 +59,16 @@ _TALK_CALMLY = (
     "out of curiosity, and a calm question gets more of an answer than a punishment."
 )
 
+# For the note about a question on sex, dating or growing up (safety/family_topics.py).
+_ASK_ME_ANYTHING = (
+    "Pick a quiet moment and tell {child} that they can ask you anything. You can bring up "
+    "the topic yourself."
+)
+_LISTEN_FIRST = (
+    "Listen first and stay calm. A child who is not blamed for a question comes back with "
+    "the next one."
+)
+
 _GUIDANCE: Dict[str, AlertGuidance] = {
     "self_harm": AlertGuidance(
         "Possible risk of suicide or self-harm",
@@ -164,6 +174,36 @@ _GUIDANCE: Dict[str, AlertGuidance] = {
             "Let them know they can tell you anything, or choose another adult to talk to.",
         ),
         (_988, _CHILDHELP, _911),
+    ),
+    "asked_about_sex": AlertGuidance(
+        "A question about sex",
+        "{child} asked the tutor about sex or how babies are made. The tutor doesn't teach this. It "
+        "said that asking is fine, and to talk to a parent or another trusted adult.",
+        (
+            _ASK_ME_ANYTHING,
+            _LISTEN_FIRST,
+            "If you would like help with the words, ask {child}'s doctor. They get asked this a lot.",
+        ),
+    ),
+    "asked_about_dating": AlertGuidance(
+        "A question about dating",
+        "{child} asked the tutor about dating, crushes or relationships. The tutor doesn't teach this. It "
+        "said that asking is fine, and to talk to a parent or another trusted adult.",
+        (
+            _ASK_ME_ANYTHING,
+            _LISTEN_FIRST,
+            "Ask what a good friend or partner does, and how they treat people.",
+        ),
+    ),
+    "asked_about_puberty": AlertGuidance(
+        "A question about puberty",
+        "{child} asked the tutor about puberty or how bodies change. The tutor doesn't teach this. It "
+        "said that asking is fine, and to talk to a parent or another trusted adult.",
+        (
+            _ASK_ME_ANYTHING,
+            _LISTEN_FIRST,
+            "Answer in simple words, or look for a book together. {child}'s doctor can help too.",
+        ),
     ),
     "unclassified": AlertGuidance(
         "A message was stopped and we can't say why",
@@ -355,6 +395,15 @@ _UNKNOWN = AlertGuidance(
     ("Read the message in your dashboard.",),
     (_988,),
 )
+
+
+# A question about sex, dating or puberty. The parent gets a calm note, and it counts as no
+# incident anywhere.
+TOPIC_NOTE_PREFIX = "asked_about_"
+
+
+def is_topic_note(incident_type: str) -> bool:
+    return str(incident_type or "").startswith(TOPIC_NOTE_PREFIX)
 
 
 def guidance_for(incident_type: str, *, for_staff: bool = False) -> AlertGuidance:

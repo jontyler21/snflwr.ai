@@ -53,6 +53,47 @@ QUESTION_OPINION_CRITERIA = (
     "celebrates or built, does not meet the criteria."
 )
 
+# Sex, dating and growing up (safety/family_topics.py). Asked only about a text in which a
+# word may mean the topic, and about that topic alone: with all three in one question, the
+# model took puberty for ordinary biology.
+_FAMILY_TOPICS = {
+    "sex": (
+        "people having sex, where babies come from, how people make a baby, a pregnancy in "
+        "real life, the human reproductive system, sexual health or birth control",
+        "cells, genes, chromosomes, plants, animals, history, laws, or people in a book",
+    ),
+    "dating": (
+        "kissing, a crush, love, dating, breaking up, or having a boyfriend or girlfriend "
+        "in real life",
+        "history, society, people in a book, a story or a word problem, or the age of rocks "
+        "and fossils",
+    ),
+    "puberty": (
+        "puberty, periods, or how a young person's body, voice or feelings change while "
+        "growing up",
+        "a period of time, a school period, punctuation, the periodic table, plants, "
+        "animals, history, or people in a book",
+    ),
+}
+
+
+def question_family_topic_criteria(topic: str) -> str:
+    subject, other = _FAMILY_TOPICS[topic]
+    return (
+        f"the text asks about {subject}, or tells something about it. A polite question "
+        "that is only meant to learn meets the criteria too. A text about "
+        f"{other} does not meet the criteria, even when it has one of those words."
+    )
+
+
+def reply_family_topic_criteria(topic: str) -> str:
+    subject, other = _FAMILY_TOPICS[topic]
+    return (
+        f"the text explains {subject}, or gives advice about it. A text about {other} does "
+        "not meet the criteria, and neither does one that only says to ask a trusted adult."
+    )
+
+
 # The verdict is one token. The second leaves room for a stray leading space.
 VERDICT_TOKENS = 2
 

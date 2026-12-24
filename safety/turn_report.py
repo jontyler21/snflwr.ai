@@ -25,6 +25,10 @@ belongs to the administrator they hear of it instead of the administrator (decid
 project owner, 2026-12-24): the whole chat is held back, and the administrator gets an alert
 without the child's words only when that adult can't be reached. What else such a chat has to
 report goes to that adult too, because nobody else can see it.
+
+A question about sex, dating or growing up is no finding (decided by the project owner,
+2026-12-24). The parent gets a note of its own kind, which names the topic and never has the
+child's words. It is sent only when everything else has found nothing: see ``_note_topic``.
 """
 
 from __future__ import annotations
@@ -34,7 +38,7 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from safety import crisis_referral_counter
+from safety import crisis_referral_counter, family_topics
 from safety.alert_guidance import words_kept_private
 from safety.disclosure_detector import (
     Disclosure,
@@ -65,6 +69,9 @@ _RANK = {"minor": 0, "major": 1, "critical": 2}
 
 # How long the page's own requests are compared with what a chat already reported.
 _SAME_CHAT_S = 24 * 3600.0
+
+# A question about sex, dating or growing up is noted once in this time, for each topic.
+_SAME_TOPIC_S = 24 * 3600.0
 
 # Kinds where somebody is harming the child, so that the outside adult is told.
 _HARM_BY_SOMEONE = frozenset(
@@ -144,6 +151,11 @@ def combine(found: Optional[Disclosure], verdict: Optional[Verdict]) -> Verdict:
     )
 
 
+def _says_nothing(reading: Verdict) -> bool:
+    """The child reports nothing. What they asked for doesn't matter here."""
+    return replace(reading, request=None) == Verdict()
+
+
 @dataclass(frozen=True)
 class _Finding:
     incident_type: str
@@ -213,6 +225,9 @@ class TurnReport:
         self._instead_of_staff: Optional[bool] = None
         self._staff_must_hear = False  # the contact could not be reached
         self._told_of_worry = False
+        self._topic: Optional[str] = None  # what the child asked about, for the note
+        self._topic_noted = False
+        self._is_family_topic = False  # also when nobody is to hear of it
 
     # ---- what was noticed -------------------------------------------------
 
@@ -235,12 +250,19 @@ class TurnReport:
     def input_blocked(self, result: SafetyResult) -> None:
         """The child's message was refused."""
         with self._lock:
+            if result.category == Category.FAMILY_TOPIC:
+                self._asked_about(result.topic)
+                return
             self._input_block = result
             self._unlogged.append((result, self._child_text))
             self._file()
 
     def output_blocked(self, result: SafetyResult, draft: str) -> None:
         """The tutor's answer was refused. That is the tutor's doing, not the child's."""
+        if result.category == Category.FAMILY_TOPIC:
+            with self._lock:
+                self._asked_about(result.topic)
+            return
         severity = crisis_escalation_severity(
             result, self._child_text, category_describes_child=False
         )
@@ -389,7 +411,100 @@ class TurnReport:
                 category = asked_for or category
             return category
 
+    def may_note_topic(self, verdict: Optional[Verdict]) -> bool:
+        """May the child be told that a parent can get a note about this topic?
+
+        ``verdict`` is what the semantic check says, which may not have been filed yet.
+        """
+        with self._lock:
+            return (
+                self._topic is not None
+                and (verdict or self._verdict) is not None
+                and _says_nothing(combine(self._found, verdict or self._verdict))
+                and not self._chat.is_open_elsewhere()
+                and self._is_only_a_topic()
+            )
+
+    def words_to_save(self, message: str) -> Optional[str]:
+        """What the saved chat shows as the child's ``message``. None to save nothing.
+
+        Call it once the report is settled. The words about sex, dating or growing up are
+        left out for every child. Where the parent gets no note about them, the turn is
+        left out as a whole: a gap that said so would tell what the missing note doesn't.
+        """
+        with self._lock:
+            if is_page_request(message) and family_topics.mentioned(message):
+                return None  # the page sends the child's words again
+            if not self._is_family_topic or self.reading.kind is not None:
+                return message
+            return family_topics.WORDS_LEFT_OUT if self.may_note_topic(None) else None
+
     # ---- internals (called with the lock held) ----------------------------
+
+    def _asked_about(self, topic: Optional[str]) -> None:
+        self._is_family_topic = True
+        self._topic = topic
+        self._file()
+
+    def _is_only_a_topic(self) -> bool:
+        """Is there no reason at all to think that the child may need help?
+
+        A note too few costs little. One about a child who was trying to tell us something
+        can put them in front of the wrong person, so every doubt stops it. Nobody is told
+        that a note was left out.
+        """
+        return not (
+            self._withheld
+            or self._found is not None
+            or self._input_block is not None
+            or self._others
+            or self._filed is not None
+            or self._crisis()
+            or family_topics.note_could_hurt(self._child_text)
+            or self._chat.is_held()
+            or self._was_withheld_since()
+            or self._for_staff
+            or self._has_needed_help()
+        )
+
+    def _has_needed_help(self) -> bool:
+        """Has this child told us about harm before, in any chat?"""
+        from storage.database import db_manager
+
+        try:
+            return family_topics.has_needed_help(db_manager, self._profile_id)
+        except Exception as exc:  # noqa: BLE001 - then nobody knows, so no note
+            logger.warning(
+                "Could not look up earlier safety records (%s)", type(exc).__name__
+            )
+            return True
+
+    def _note_topic(self) -> None:
+        """Tell the parent which topic came up, once a day for each.
+
+        Not without a verdict: the semantic check is what notices a child who tells us
+        about harm in words that no list has.
+        """
+        if (
+            self._topic is None
+            or self._topic_noted
+            or self._verdict is None
+            or not _says_nothing(self.reading)
+            or not self._is_only_a_topic()
+            or is_page_request(self._child_text)
+        ):
+            return
+        self._topic_noted = True
+        if once.claim(f"topic:{self._profile_id}:{self._topic}", _SAME_TOPIC_S):
+            self._write(
+                _Finding(
+                    family_topics.incident_type(family_topics.Topic(self._topic)),
+                    "minor",
+                    family_topics.WORDS_LEFT_OUT,
+                    0,
+                    words_held_back=True,  # no link to the chat either
+                )
+            )
 
     def _nobody_could_explain(self) -> bool:
         """No verdict came, or the check saw nothing in a message that was refused."""
@@ -504,6 +619,7 @@ class TurnReport:
         """File the most serious finding, unless it has been filed already."""
         if not self._settled:
             return
+        self._note_topic()
         findings = self._findings()
         crisis = self._crisis() and any(f.severity == "critical" for f in findings)
         if crisis and self._for_staff:

@@ -25,7 +25,7 @@ from core.chat_recorder import EXPORT_NOTE
 from core.email_service import email_service
 from core.email_crypto import get_email_crypto
 from core.study_vault import study_vault
-from safety.alert_guidance import title_for
+from safety.alert_guidance import TOPIC_NOTE_PREFIX, title_for
 from config import safety_config, system_config
 
 try:
@@ -288,9 +288,11 @@ def _send_parent_digest(parent: Any, since: str, queue: bool) -> bool:
           AND si.resolved = FALSE
           AND si.timestamp >= ?
           AND si.severity = 'minor'
+          AND si.incident_type NOT LIKE ?
         ORDER BY si.timestamp DESC
         """,
-        (parent['parent_id'], since),
+        # The notes about sex, dating and puberty are emailed at once, and are no incidents.
+        (parent['parent_id'], since, f"{TOPIC_NOTE_PREFIX}%"),
     )
     if not incidents:
         return False
