@@ -1,6 +1,7 @@
 # tests/test_postgres_cnpg_manifests.py
 """Structural checks on the CloudNativePG HA manifests (no live cluster)."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,6 @@ yaml = pytest.importorskip("yaml")
 
 K8S = Path(__file__).resolve().parents[1] / "enterprise/k8s"
 MANIFEST = K8S / "postgres-cnpg.yaml"
-CONFIGMAP = K8S / "configmap.yaml"
 
 
 def _docs(path):
@@ -44,11 +44,20 @@ def test_pitr_backup_is_optin_not_a_broken_default():
     assert "OPT-IN" in raw
 
 
-def test_default_configmap_does_not_repoint_to_cnpg():
-    cm = next(d for d in _docs(CONFIGMAP) if d.get("kind") == "ConfigMap")
-    # CNPG repoint must be opt-in (commented): the default install keeps postgres-service.
-    assert cm["data"]["POSTGRES_HOST"] == "postgres-service"
+def test_operator_and_postgres_versions_match_the_tested_ones():
+    # The failover test in CI has to run what a real installation runs.
+    root = K8S.parents[1]
+    image = next(d for d in _docs(MANIFEST) if d["kind"] == "Cluster")["spec"][
+        "imageName"
+    ]
+    ci_cluster = next(
+        d for d in _docs(root / "tests/ci/cnpg-cluster.yaml") if d["kind"] == "Cluster"
+    )
+    assert ci_cluster["spec"]["imageName"] == image
 
-
-def test_default_postgres_deployment_untouched():
-    assert (K8S / "postgres-deployment.yaml").exists()
+    operator = re.compile(r"/releases/cnpg-(\d+\.\d+\.\d+)\.yaml")
+    guide = set(operator.findall((K8S / "README.md").read_text()))
+    workflow = set(
+        operator.findall((root / ".github/workflows/postgres-cnpg-ci.yml").read_text())
+    )
+    assert len(guide) == 1 and guide == workflow

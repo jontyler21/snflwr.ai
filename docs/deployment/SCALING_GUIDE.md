@@ -103,8 +103,8 @@ docker compose --env-file .env.production -f docker/compose/docker-compose.yml u
 
 **Deployment:**
 ```bash
-# Kubernetes
-kubectl apply -f enterprise/k8s/
+# Kubernetes (first-time setup: enterprise/k8s/README.md)
+scripts/k8s_deploy.sh
 
 # Or Docker Compose with scaling
 docker-compose -f docker-compose.yml up -d --scale snflwr-api=3
@@ -144,8 +144,8 @@ docker-compose -f docker-compose.yml up -d --scale snflwr-api=3
 
 **Deployment:**
 ```bash
-# Kubernetes with HPA
-kubectl apply -f enterprise/k8s/
+# Kubernetes with HPA (first-time setup: enterprise/k8s/README.md)
+scripts/k8s_deploy.sh
 ```
 
 ---
@@ -169,10 +169,9 @@ docker-compose up -d --scale snflwr-api=5
 
 **Kubernetes:**
 ```bash
-# Manual scaling
-kubectl scale deployment snflwr-api --replicas=5 -n snflwr-ai
-
-# Auto-scaling (HPA already configured)
+# The HPA in enterprise/k8s/api-deployment.yaml sets the number of pods (3 to 6).
+# Change its limits there. Before raising them, check max_connections in
+# postgres-cnpg.yaml, which has to fit all pods.
 kubectl get hpa snflwr-api-hpa -n snflwr-ai
 ```
 
@@ -203,9 +202,9 @@ docker compose --env-file .env.production -f docker/compose/docker-compose.yml u
 ```
 
 **Kubernetes:**
-```bash
-kubectl scale deployment celery-worker --replicas=10 -n snflwr-ai
-```
+Set `replicas` in `enterprise/k8s/celery-deployment.yaml` and run
+`scripts/k8s_deploy.sh`. Each worker pod can open up to 50 database connections, so
+check `max_connections` in `postgres-cnpg.yaml` too.
 
 **When to Scale:**
 - Task queue depth > 1000
@@ -235,9 +234,9 @@ docker-compose -f docker/compose/docker-compose.ollama-cluster.yml up -d
 ```
 
 **Kubernetes:**
-```bash
-kubectl scale deployment ollama --replicas=10 -n snflwr-ai
-```
+The manifests run one Ollama pod on one GPU. Do not raise its `replicas`: the model
+volume attaches to one pod only. More GPUs need a StatefulSet with one volume per
+pod, and a matching `INFERENCE_MAX_CONCURRENT`.
 
 **GPU Considerations:**
 - Each Ollama instance requires 1 GPU

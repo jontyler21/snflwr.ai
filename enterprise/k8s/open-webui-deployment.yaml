@@ -30,6 +30,37 @@ spec:
         # whose capabilities are already dropped.
         seccompProfile:
           type: RuntimeDefault
+      automountServiceAccountToken: false
+      initContainers:
+      # The image ships the embedding model in the directory that the volume
+      # covers, so copy it onto the volume once.
+      - name: copy-bundled-models
+        image: ghcr.io/open-webui/open-webui:v0.11.3
+        command:
+        - sh
+        - -c
+        - |
+          set -eu
+          [ -d /data/cache/embedding ] && exit 0
+          rm -rf /data/cache.partial
+          cp -R /app/backend/data/cache /data/cache.partial
+          mkdir -p /data/cache
+          cp -Rn /data/cache.partial/. /data/cache/
+          rm -rf /data/cache.partial
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "50m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        volumeMounts:
+        - name: data
+          mountPath: /data
       containers:
       - name: open-webui
         image: ghcr.io/open-webui/open-webui:v0.11.3
@@ -41,13 +72,9 @@ spec:
         ports:
         - containerPort: 8080
         env:
-        # OWUI fetches/verifies the all-MiniLM embedding model from HuggingFace at
-        # startup; the egress NetworkPolicy blocks the internet, so without offline
-        # mode the pod hangs after the banner and never becomes Ready. Offline mode
-        # loads the model from the PVC cache instead. NOTE: the model must be cached
-        # first — the documented rollout order (deploy OWUI, THEN apply the netpol)
-        # lets the first boot download it; see enterprise/k8s/README.md. Verified on
-        # a live kind+Calico cluster (boots in ~20s under the full netpol).
+        # Open WebUI loads an embedding model at startup. The NetworkPolicy blocks
+        # the internet, so without offline mode it would hang on a download and
+        # never become ready. The initContainer above puts the model in place.
         - name: HF_HUB_OFFLINE
           value: "1"
         - name: TRANSFORMERS_OFFLINE
@@ -66,10 +93,17 @@ spec:
           valueFrom:
             secretKeyRef: { name: openwebui-db-app, key: password }
         - name: DATABASE_URL
-          value: "postgresql://openwebui:$(OWUI_DB_PASSWORD)@snflwr-pg-rw:5432/openwebui"
+          value: "postgresql://openwebui:$(OWUI_DB_PASSWORD)@snflwr-pg-rw:5432/openwebui?sslmode=require"
         - name: WEBUI_SECRET_KEY
           valueFrom:
             secretKeyRef: { name: snflwr-secrets, key: WEBUI_SECRET_KEY }
+        # Lets a new password sign a student out on every device: chat-sessions.yaml.
+        # The password MUST be declared before REDIS_URL.
+        - name: CHAT_SESSIONS_PASSWORD
+          valueFrom:
+            secretKeyRef: { name: chat-sessions, key: password }
+        - name: REDIS_URL
+          value: "redis://:$(CHAT_SESSIONS_PASSWORD)@chat-sessions:6379/0"
         # --- auth / signup ---
         - { name: ENABLE_FORWARD_USER_INFO_HEADERS, value: "true" }
         - { name: ENABLE_SIGNUP, value: "false" }
@@ -85,7 +119,19 @@ spec:
         - { name: ENABLE_ADMIN_ANALYTICS, value: "false" }
         - { name: ENABLE_MESSAGE_RATING, value: "false" }
         - { name: USER_PERMISSIONS_CHAT_RATE_RESPONSE, value: "false" }
-        - { name: ENABLE_INITIAL_ADMIN_SIGNUP, value: "true" }
+        # The administrator comes from the Secret and is created on the first start.
+        # With sign-up open instead, the first visitor to the public address would
+        # become the administrator.
+        - { name: ENABLE_INITIAL_ADMIN_SIGNUP, value: "false" }
+        - name: WEBUI_ADMIN_EMAIL
+          valueFrom:
+            secretKeyRef: { name: open-webui-admin, key: email }
+        - name: WEBUI_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef: { name: open-webui-admin, key: password }
+        - { name: WEBUI_ADMIN_NAME, value: "Administrator" }
+        - { name: WEBUI_SESSION_COOKIE_SECURE, value: "true" }
+        - { name: WEBUI_AUTH_COOKIE_SECURE, value: "true" }
         - { name: DEFAULT_USER_ROLE, value: "user" }
         - { name: DEFAULT_MODELS, value: "snflwr.ai-31b" }
         - { name: BYPASS_MODEL_ACCESS_CONTROL, value: "true" }
@@ -138,9 +184,9 @@ spec:
         - { name: USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_USERS, value: "false" }
         - { name: USER_PERMISSIONS_NOTES_ALLOW_SHARING, value: "false" }
         - { name: USER_PERMISSIONS_NOTES_ALLOW_PUBLIC_SHARING, value: "false" }
-        - { name: ENABLE_TITLE_GENERATION, value: "true" }
-        - { name: ENABLE_FOLLOW_UP_GENERATION, value: "true" }
-        - { name: ENABLE_TAGS_GENERATION, value: "true" }
+        - { name: ENABLE_TITLE_GENERATION, value: "false" }
+        - { name: ENABLE_FOLLOW_UP_GENERATION, value: "false" }
+        - { name: ENABLE_TAGS_GENERATION, value: "false" }
         - { name: ENABLE_AUTOCOMPLETE_GENERATION, value: "false" }
         - { name: SHOW_ADMIN_DETAILS, value: "false" }
         resources:
@@ -150,14 +196,21 @@ spec:
           limits:
             memory: "2Gi"
             cpu: "1000m"
+        # The first start creates the database tables.
+        startupProbe:
+          httpGet: { path: /health, port: 8080 }
+          periodSeconds: 5
+          timeoutSeconds: 5
+          failureThreshold: 60
         livenessProbe:
           httpGet: { path: /health, port: 8080 }
-          initialDelaySeconds: 30
           periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
         readinessProbe:
           httpGet: { path: /health, port: 8080 }
-          initialDelaySeconds: 10
           periodSeconds: 5
+          timeoutSeconds: 5
         volumeMounts:
         - name: data
           mountPath: /app/backend/data

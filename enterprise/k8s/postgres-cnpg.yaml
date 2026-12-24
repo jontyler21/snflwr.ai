@@ -1,25 +1,11 @@
-# Postgres HA via CloudNativePG — OPT-IN alternative to postgres-deployment.yaml.
+# PostgreSQL with automatic failover: one primary and two standbys, run by the
+# CloudNativePG operator. Holds the app's database and Open WebUI's.
 #
-# Prereq (once per cluster): install the CNPG operator (pinned v1.25.0):
-#   kubectl apply --server-side -f \
-#     https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.0.yaml
+# The operator has to be installed first (README.md, "Install the cluster
+# services"). Do not use an operator older than 1.28.3: CVE-2026-44477 lets a
+# database user run commands in the primary's pod.
 #
-# Then:  kubectl apply -f postgres-cnpg.yaml   (do NOT also apply postgres-deployment.yaml)
-# and uncomment POSTGRES_HOST: "snflwr-pg-rw" in configmap.yaml, then redeploy the API.
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: snflwr-pg-app
-  namespace: snflwr-ai
-  labels:
-    cnpg.io/reload: "true"
-type: kubernetes.io/basic-auth
-stringData:
-  # CNPG sets the 'snflwr' role's password from this secret. Keep in sync with
-  # snflwr-secrets POSTGRES_PASSWORD (the app reads that one).
-  username: snflwr
-  password: "CHANGE-THIS-SECURE-PASSWORD"
+# Passwords come from the Secrets snflwr-pg-app and openwebui-db-app.
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
@@ -28,8 +14,27 @@ metadata:
   namespace: snflwr-ai
 spec:
   instances: 3
-  imageName: ghcr.io/cloudnative-pg/postgresql:16.4
+  # Stay on major version 16: the backup job's pg_dump has to match it.
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.16-system-trixie
   primaryUpdateStrategy: unsupervised
+  postgresql:
+    parameters:
+      # 6 API pods x 2 processes x 10, and 2 worker pods x 5 processes x 10, plus
+      # a third more while an update rolls out, Open WebUI and the operator. See
+      # POSTGRES_MAX_CONNECTIONS in configmap.yaml.
+      max_connections: "400"
+      shared_buffers: "512MB"
+  resources:
+    requests:
+      memory: "1Gi"
+      cpu: "250m"
+    limits:
+      memory: "2Gi"
+      cpu: "2000m"
+  affinity:
+    # Prefer a different node for each instance, so losing one node is survivable.
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
   storage:
     size: 10Gi
   walStorage:
