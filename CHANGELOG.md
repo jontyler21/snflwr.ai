@@ -7,23 +7,139 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-24
+
 ### Upgrade notes
+- Follow `docs/guides/UPGRADING.md`.
+- Reports from before this version stay visible to parents in the dashboard and in exports, with the child's words, also when they are about someone at home. Unresolved ones are not deleted automatically. Chats started before the upgrade keep their old titles in the child's chat list.
+- **The daily time limit now works on the chat page**, 120 minutes for each child unless you change it. It starts again at midnight in `SNFLWR_TIMEZONE`. `./deploy.sh` sets that from the computer. Schools set it themselves, or the limit starts again at midnight UTC.
+- **School: name an outside adult and set up email first.** Students can't use the tutor until `SAFETY_CONTACT_EMAIL` names an adult without an account here, such as a school counselor, and email works. Compose and `scripts/k8s_deploy.sh` change nothing until that adult is named and `SMTP_ENABLED` is set, so the old version keeps running. Don't run the setup wizard again: it makes new keys, and existing data can't be opened with them.
+- **Home:** name an adult outside the home with `./deploy.sh --setup-safety-contact`, after email works. Without one, no adult hears of a report about somebody at home, or of the many reports about other people where it is unclear who did it.
+- **Home:** the owner signs in once to the admin page. After that, parents can make chat logins in their dashboard.
+- A new container, `snflwr-chat-sessions`, remembers which sign-ins to the chat page were ended.
+- **The first nightly cleanup deletes all children's chats in the chat page that were last used more than 180 days ago.** This can't be undone, so make a backup first if you need them. The chats of parents, teachers and administrators are not deleted.
+- Children deleted earlier while the chat page was down are not on the list of unfinished deletions. Compare Admin Panel > Users in the chat page with the children in the admin dashboard.
+- **School:** give existing students passwords of their own with **New Passwords** on the Students page.
+- Scripts that call `/api/admin/students/import` must leave out `password` and read the passwords from `logins` in the answer.
+- Tutoring needs a 24 GB NVIDIA graphics card and 24 GB of RAM. The two safety models use about 14 GB of it, and the upgrade downloads another 6.6 GB. A school server needs 110 GB of disk.
+- **Home:** run `./deploy.sh`. The old `http://<address>:3000` keeps working until you set `WEBUI_BIND=127.0.0.1`. An install nobody has signed in to is closed right away. Copy `.env.home` afterwards: a new passphrase in it is needed to restore names, emails and chats.
+- **Home:** the first start encrypts the chat page's database, which needs free disk space of about its size. Without it the chats stay unencrypted, and `./deploy.sh` says so. It also lists unencrypted copies that earlier upgrades left in `/tmp`, so that you can delete them.
+- **School:** every Compose command needs `--env-file .env.production`. PostgreSQL connections are encrypted, so your own PostgreSQL server must have TLS turned on. After rebuilding, replace the `ollama-data` volume.
+- **School:** both databases are now backed up every day, on the same machine. Set up the off-host copy (`docs/guides/DR_RUNBOOK.md`), set `MASTER_KEY_PASSPHRASE`, and save it away from the server. Until it is set, every backup run reports failure. Never change it later: earlier backups open only with the one they were made with. Bare-metal installs need the PostgreSQL 16 client tools.
+- **School:** build the new version while the old one runs. Then stop the stack with the documented `down` command, without `-v`, before starting the new version, because its networks get new address ranges. The first start indexes the saved messages for search.
+- **School: check who administers the chat page.** Before this version, the first imported student could become its administrator. Follow the check in `docs/guides/UPGRADING.md`. `scripts/bootstrap_admin.py` now also creates the chat page's administrator, and students can't be added until it has run.
+- **School:** children under 13 who were added before this version may have no saved consent record and stay blocked from chatting. Record consent for them again.
+- **Your own PostgreSQL:** `POSTGRES_MAX_CONNECTIONS` now applies to each process. Multiply it by the number of API and Celery processes, and stay under `max_connections`. In the school stack, `API_WORKERS` from `.env.production` now takes effect.
+- **Kubernetes:** the manifests were rewritten and are applied with `scripts/k8s_deploy.sh`. PostgreSQL runs on CloudNativePG, and Traefik replaces the retired Ingress NGINX controller. Follow `enterprise/k8s/README.md`.
+- In production the API no longer starts while a secret still holds its `change-this` template value.
+- Older school backups hold readable chats. They expire after 30 days; delete copies that others can read. If you run `scripts/backup_database.py` outside Docker, set `OWUI_DATA_PATH` instead of `OWUI_CONTAINER`.
+- Restoring a backup brings back children who were deleted after it was made. Delete them again.
+- Compose installs write new logs to the `/app/logs` volume. Older files stay in `/app/data/logs`.
+- `docker compose stop` can take up to 5.5 minutes at a school while a background job finishes, and up to 5 minutes at home while a backup finishes.
+- Set `SAFETY_MODEL_NUM_GPU=-1` to let Ollama place the safety model on a card with room to spare.
+- **School:** if you edited `enterprise/nginx/nginx.conf`, for example for your domain, make the same edit in the new file, then restart nginx.
 - **PostgreSQL installations: the first scheduled cleanup after this upgrade permanently deletes all data already past its retention period.** Earlier versions failed to delete it, so there may be a large backlog. Back up the database first, and check the periods in `SafetyConfig` (`config.py`): 180 days for conversation messages and ended sessions, 90 days for resolved safety incidents, 365 days for the audit log and 730 days for learning analytics.
 - Parents with email notifications enabled start receiving the daily safety digest once SMTP is configured. It never sent in earlier versions.
 
 ### Added
+- **The tutor judges a student's own calculation more reliably.** A calculator checks the arithmetic and the rounding that a student writes out, and tells the tutor. The tutor can still be wrong: when it and a student disagree about a result, check it with a calculator, an answer key or a teacher (`docs/safety/SAFETY_LIMITATIONS.md`).
+- **A child who reports harm gets a supportive, reviewed reply** with help lines, instead of being sent back to schoolwork.
+- **An adult outside the home can be told** — when a child reports harm by a parent or another adult at home, or doesn't say who it was, the person in `SAFETY_CONTACT_EMAIL` gets an email that never repeats the child's words.
+- **Parents can make a child's chat login**, or a new password, from the dashboard. A new password signs the child out on every device.
+- **Each imported student gets a first password of their own**, shown once, with slips to print.
+- **The models are loaded before a child writes** — when the server starts, right after a restart of Ollama, and when somebody opens the chat page.
+- **A child who writes while the tutor is loading is told so**, within a minute, instead of waiting in silence.
+- **Missed checks are reported** — parents and the operator are told when messages were not fully checked for signs of harm, and `/health` shows it.
+- `./deploy.sh --setup-email` sets up alert emails and sends a test first. The deploy summary, `--status` and the parent dashboard say when alerts are off.
+- `./deploy.sh` generates `MASTER_KEY_PASSPHRASE`, which locks the key to names, emails and chats.
+- **Backups are complete, and one command restores a whole night** — they now include chat logins, saved chats, Study Vault notes and uploaded files. See `docs/guides/DR_RUNBOOK.md`.
+- **Backups carry the encryption key**, locked with `MASTER_KEY_PASSPHRASE`, so a restore on a new server can be read.
+- Kubernetes: `scripts/k8s_create_secrets.py`, `scripts/k8s_deploy.sh` and `scripts/k8s_restore.sh`. `MASTER_KEY_FILE` and `INFERENCE_SLOT_BACKEND=redis` let several copies of the API share one encryption key and one GPU queue.
+- `WEB_SETUP_ENABLED=false` turns off the web wizard that lets the first visitor create the administrator.
+- `./deploy.sh` checks free graphics memory before it changes anything.
+- **Optional error reports** — `SENTRY_ENABLED=true` with `SENTRY_DSN` reports errors from every service. Off by default. Reports never hold names, emails, chat text, error messages, request data or credentials.
+- `/health/detailed` shows where errors are logged. A failed request returns the `request_id` that finds its log entry.
 - **New York AI chatbot rules, on by default** — New York's law on AI chatbots and minors (S9051-B, General Business Law article 48) takes effect on January 1, 2027. Every tutor reply is now screened for flattery, claims of feelings or friendship, unprompted questions about the student's emotions, emotional appeals, and recall of earlier sessions. Offending sentences are cut or the reply is rewritten and passed through the safety check again; streamed replies are screened before they are shown. `SYCOPHANCY_CHECK_ENABLED` now defaults to `true`.
 - **Confirmation email after parental consent** — consent for a child under 13 is recorded, and the profile opened, only once a second email has gone to the parent saying what was agreed to and how to withdraw it (16 CFR 312.5(b)(2)(viii), "email plus"). If that email cannot be sent, the profile stays closed. On an install with no email set up, the parent dashboard now says so and names the missing step, instead of asking the parent to try again. Children whose parents already consented are unaffected by the upgrade.
 - **AI disclosure banner in the shipped Compose files**, including the school stack, which had none.
 - **A test that guards public claims** (`tests/test_public_claims.py`) in the README, website, dashboard, installers and docs.
 
 ### Changed
+- Chats are named without a model, and a chat about something personal is called "New chat". Tags and follow-up suggestions are off in every version.
+- Suggested questions on the chat page suit children. A family's own suggestions are kept.
+- A home administrator who is moved to a school becomes an ordinary parent.
+- Requests that the API makes to other services are logged only at DEBUG.
 - **Hourly AI reminder** — students are told at least once an hour that they are talking to an AI, not a person. The default is 50 minutes of chat, and `BREAK_REMINDER_INTERVAL_S` can no longer be set above one hour. It was 3 hours.
 - **Banner wording** now says plainly that the tutor is artificially generated and not human.
 - **Consent emails go only to the parent's own account address.** A request naming another address is refused. The email also lists what is collected, who receives it, how long it is kept and how to withdraw.
 - **Website, README, installers and docs describe what the code does.** Removed or corrected: "no data leaving your network" (alert emails carry the child's name through a mail provider), "100% offline", "encrypted Study Vault" (notes are plain Markdown), "zero bypass surface" (admin accounts chat unfiltered), "tamper-evident" audit logs, and statements that the product is COPPA or FERPA compliant.
 
+### Fixed
+- **A child who writes about hurting themselves is recognised more often.** The parent is alerted at once, and the child gets the reply with the 988 help line.
+- **A whole school can open the chat page at once.** A few hundred students behind one address can open it and sign in together. Before, 8 at once were refused, and 3 on Kubernetes.
+- School: `enterprise/build.sh` no longer suggests rerunning the setup wizard on a server that already has data.
+- **Parents see their child's chats in the dashboard, and the daily limit applies on the chat page.** Neither worked for the page families really use.
+- Withdrawing consent works on PostgreSQL.
+- Sessions that were never closed are deleted on schedule.
+- When a database query fails, parents see an error instead of "no alerts" or an incomplete export.
+- The admin page counts an owner with children as a parent.
+- Safety alerts are no longer lost when an encrypted home database reports an error.
+- An install set up with `scripts/setup_production.py` no longer fails to create its database when its random key contains `--`, about 1 in 100.
+- The parent dashboard, sign-in and sign-up work on phones and tablets, and downloads work on iPhones.
+- **Cleanup, deleting a child and a parent's export cover the chat page's copy too.** Deleting is finished only when that copy is gone. Until then the admin dashboard offers "Try again", and it is retried every hour at a school or every night at home. An export used to stop at the latest 50 chats without saying so. Now it holds every saved chat, and says that it may not be complete.
+- A Redis that stops answering no longer freezes a school's chats for 25 seconds with every message.
+- **Home and school installs now include `gemma4:e4b`**, the model that notices a child disclosing harm. Earlier home installs ran without that check.
+- **Ollama no longer stops loading models until it is restarted**, which happened most often after an install.
+- The tutor no longer runs out of graphics memory on a 24 GB card, and each safety check is about five times faster.
+- `/health` shows within about a minute that a missing check works again.
+- A normal start no longer emails the operator nine copies of the same message.
+- **The school stack starts from its documented steps**, and every service has a health check. The setup wizard writes every setting the stack needs, and `enterprise/build.sh` builds the certified tutor or says why it cannot.
+- **School: the chat page shows the tutor.** nginx finds a replaced API container within seconds, and `SNFLWR_NETWORK_PREFIX` moves the stack off `172.20.0.0/16` when that is taken.
+- **School: importing students, consent, message search and reports of wrongly blocked messages work on PostgreSQL.** An import no longer reports success for a child whose consent could not be saved.
+- Moving a home database to the school version moves every table, or stops with the reason and changes nothing.
+- PostgreSQL: administrators can sign in with their Open WebUI account and create parent accounts and students. The API recovers by itself after a database restart, and connections stay within the server's limit.
+- **Kubernetes: the API, the workers and the nightly backup start**, and every safety model is installed.
+- **On a first start the API and the background workers share one encryption key.** Each could create its own, and what was encrypted with the losing key could never be read.
+- `scripts/bootstrap_admin.py` creates the first administrator on PostgreSQL.
+- Ollama no longer crashes on Intel Xeons with AMX in the school stack.
+- Renewed Let's Encrypt certificates reach nginx.
+- **School backups run and restore** — both databases are written every day at 03:00 UTC, every dump is read back before it counts, and a failure reaches the operator. `restore` puts an Open WebUI dump back in its own database.
+- **The API stops when told to** — replies in progress get up to 60 seconds under Compose, followed by queued checks and parents' emails. The background worker and a running home backup finish their work.
+- `LOG_PATH` is honoured, so the log volumes hold the logs. `errors.log` includes errors from libraries, and redacts emails and tokens.
+- **Home dashboards are reachable**, and links in emails point at a page that exists.
+- Records of failed background tasks are kept for 7 days instead of piling up in Redis.
+- Parent dashboard: activity, notes and incidents always match the child and time range selected, and the menu counts waiting alerts.
+- Admin dashboard: a slow page no longer replaces the page opened after it.
+- The website and README state the hardware that tutoring needs, and no longer promise features that are not there.
+- **nginx routing** — Open WebUI's own `/api/` calls reach Open WebUI instead of
+  returning 404 from snflwr-api, and `/dashboard`, `/admin` and the pages linked
+  from emails reach snflwr-api. Pages are no longer refused with 503 when a browser
+  opens more than 10 requests at once, and the safety-monitoring WebSocket connects.
+  nginx also starts on hosts with IPv6 turned off.
+- Bulk student import wrote each student's email address to the log in clear text. It is now masked.
+- **Scheduled data deletion on PostgreSQL** - the cleanup jobs used SQLite-only SQL, so expired data was kept, in some cases while the job reported success.
+- **Parent digests and queued emails** - both called an email method that did not exist. At home, where there is no Redis, the digest is now sent directly.
+- **Failed jobs are reported as failed** - a scheduled job that fails after its retries is recorded as failed and emails `ADMIN_EMAIL` when SMTP is configured.
+- **Transactions roll back on any error**, including SQLCipher errors, which previously left a transaction open.
+
 ### Security
+- **A child's report about a parent no longer reaches that parent.** Reports about a parent, a grandparent or another adult at home, and those that don't say who it was, are kept out of alerts, emails, the digest, the dashboard and exports. Reports about a coach, a classmate, a stranger or a relative such as an uncle are meant to reach the parent, unless the child lives with that person or was placed with them. In our last test about half of them were held back too, because it was unclear who did it. The checks can be wrong in both directions: see `docs/safety/SAFETY_LIMITATIONS.md`.
+- When the risk is suicide, the parent is alerted at once. The alert leaves out the child's words unless it is known by then that the message is not about home.
+- Parents can no longer sign up by themselves at a school, unless `PARENT_REGISTRATION_ENABLED=true`.
+- Administrators of the chat page can no longer open, search or export a child's chats.
+- The password that a whole roster shared stops working once students get their own.
+- Requests refused as invalid no longer leave the values they were sent, such as passwords, in the log.
+- **Home installs are closed until the owner exists** — whoever opened the chat address first became the owner. `./deploy.sh` now creates that account before other devices can connect, and parent accounts can't be self-registered at home (`PARENT_REGISTRATION_ENABLED`).
+- **The chat page's own copy of children's chats is encrypted** (AES-256) on home installs that use `./deploy.sh`. Installs with `start_snflwr`, schools and Kubernetes still need disk encryption, and so does a home computer that could be stolen, because the key is on it. See `docs/guides/CHAT_STORAGE.md`.
+- **HTTPS for other devices at home** — chat on 3443, the parent dashboard on 3444, and a page on 3080 that sets up each device. See `docs/guides/HOME_NETWORK_ACCESS.md`.
+- **The safety service is Open WebUI's only model provider at home**, on existing installs too.
+- **A whole school can sign in from one address** — sign-in is limited to 5 attempts a minute per account and 100 failed attempts in 15 minutes per address. The API believes `X-Forwarded-For` only from nginx, so consent records hold the parent's own address.
+- **School: a student can no longer become an administrator.** When a school imported students before an adult had an account on the chat page, the first student became its administrator and could open every chat.
+- Backups no longer contain readable chats.
+- Parents can send wrong-block reports only for their own children, and a saved chat can be continued only for the child it belongs to.
+- The text of reports about wrongly blocked messages is encrypted.
+- Kubernetes: the CloudNativePG operator is 1.30.3. Version 1.25.0 had the critical CVE-2026-44477.
+- `.env.home` is readable only by its owner.
 - **nginx no longer serves one person's data to another** — the production gateway
   cached `/api/` and `/parent/` replies without checking who was asking, so a
   signed-out visitor could receive the account details of a parent who had just
@@ -39,17 +155,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Connections.
 - A failed background task no longer logs its arguments, which could include parents' email addresses and children's names.
 
-### Fixed
-- **nginx routing** — Open WebUI's own `/api/` calls reach Open WebUI instead of
-  returning 404 from snflwr-api, and `/dashboard`, `/admin` and the pages linked
-  from emails reach snflwr-api. Pages are no longer refused with 503 when a browser
-  opens more than 10 requests at once, and the safety-monitoring WebSocket connects.
-  nginx also starts on hosts with IPv6 turned off.
-- Bulk student import wrote each student's email address to the log in clear text. It is now masked.
-- **Scheduled data deletion on PostgreSQL** - the cleanup jobs used SQLite-only SQL, so expired data was kept, in some cases while the job reported success.
-- **Parent digests and queued emails** - both called an email method that did not exist. At home, where there is no Redis, the digest is now sent directly.
-- **Failed jobs are reported as failed** - a scheduled job that fails after its retries is recorded as failed and emails `ADMIN_EMAIL` when SMTP is configured.
-- **Transactions roll back on any error**, including SQLCipher errors, which previously left a transaction open.
+### Removed
+- `SENTRY_TRACES_SAMPLE_RATE` and `SENTRY_PROFILES_SAMPLE_RATE`. Performance traces are never sent.
 
 ## [1.1.0] - 2026-12-20
 
