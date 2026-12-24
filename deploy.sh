@@ -1208,10 +1208,23 @@ elif [[ $SMOKE_RC -eq 3 ]]; then
     warn "  curl -s -X POST http://localhost:11460/lease -H 'Content-Type: application/json' \\"
     warn "       -d '{\"who\":\"snflwr\",\"reason\":\"postdeploy verify\",\"seconds\":600,\"mode\":\"exclusive\"}'"
     warn "  docker exec snflwr-api python scripts/postdeploy_smoke.py"
+elif [[ $SMOKE_RC -eq 4 ]]; then
+    # Too early, or too little memory. The version before would not do better, so
+    # no advice to go back to it. A family that installs for the first time has none.
+    error "The AI models did not all load, so the safety checks could not finish."
+    error "The installed version is not the cause."
+    error "Wait a few minutes, then run ./deploy.sh again. It continues from here."
+    error "If this happens again, close other programs that use the graphics card or"
+    error "a lot of memory, and look for the reason with:  docker logs snflwr-ollama"
+    exit 1
 else
     error "The running container does NOT have the expected safety behaviour."
-    error "It is healthy but serving the wrong code. Roll back with:"
-    error "  docker tag snflwr-api:<rollback-tag> snflwr-api:latest && ./deploy.sh"
+    if [[ -n "${ROLLBACK_TAG:-}" ]]; then
+        error "It is healthy but serving the wrong code. Roll back with:"
+        error "  docker tag snflwr-api:${ROLLBACK_TAG} snflwr-api:latest && ./deploy.sh"
+    else
+        error "Don't let children use it. The lines marked [FAIL] above say what is wrong."
+    fi
     exit 1
 fi
 

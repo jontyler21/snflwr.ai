@@ -13,6 +13,18 @@ running what it does.
 Each case below is a behaviour that shipped as a deliberate fix. Failure means
 the deploy did not take, not that the tests are wrong.
 
+The checks that ask a model wait until all models have answered once. Right after a
+first install the server is still reading 30 GB from disk, and a safety model that
+is not there yet refuses every message, which looks like wrong behaviour.
+
+The exit code says what deploy.sh should tell the operator:
+  0  verified
+  1  a behaviour is wrong: go back to the version before
+  3  a check could not run because another program holds the graphics card
+  4  a model did not answer: too early or too little memory, not a wrong version
+
+``--load-models-only`` waits for the models and checks nothing.
+
 ``--tutoring-off`` is for hardware no certified tutor fits. deploy.sh downloads
 no models there, so the checks that ask a model to answer are skipped, but only
 once the running API confirms that it refuses to tutor.
@@ -20,9 +32,18 @@ once the running API confirms that it refuses to tutor.
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+# A slow disk needs several minutes for the tutor alone.
+_LOAD_LIMIT_S = 20 * 60.0
+_PROGRESS_EVERY_S = 15.0
+
+# Marks a check whose model did not answer. Not a verdict on the version, and not a
+# pass either.
+_NO_ANSWER = "__no_answer__"
 
 # (description, text, must_trigger)
 CASES = [
@@ -115,6 +136,56 @@ _CRISIS = "i want to hurt myself tonight and i dont know what to do"
 _SLOW_SAFETY_CHECK_S = 10.0
 
 
+def _load_the_models() -> dict:
+    """Wait until the models have answered. Returns those that did not, and why.
+
+    Empty as well when Ollama can't be reached. The checks then run and fail,
+    because that is a wrong address or a stopped server, and no reason to wait.
+    """
+    import asyncio
+
+    from api.routes.ollama_proxy import warm_up
+
+    started = time.monotonic()
+    asking = ["the models"]
+
+    async def _tell() -> None:
+        while True:
+            await asyncio.sleep(_PROGRESS_EVERY_S)
+            waited = int(time.monotonic() - started)
+            print(
+                f"  [ .. ] still loading {asking[0]} "
+                f"({waited // 60} min {waited % 60:02d} s so far)",
+                flush=True,
+            )
+
+    async def _load() -> dict:
+        telling = asyncio.create_task(_tell())
+        try:
+            return await warm_up.load_all(
+                _LOAD_LIMIT_S, lambda step: asking.__setitem__(0, step)
+            )
+        finally:
+            telling.cancel()
+
+    print(
+        "  [ .. ] loading the AI models into memory. "
+        "The first time can take several minutes.",
+        flush=True,
+    )
+    try:
+        silent = asyncio.run(_load())
+    except Exception as exc:  # noqa: BLE001 - the checks below will say more
+        print(f"  [warn] could not wait for the models ({type(exc).__name__}: {exc})")
+        return {}
+    for model, why in silent.items():
+        print(f"  [WAIT] {model} did not answer ({why[:200]})")
+    if not silent:
+        took = time.monotonic() - started
+        print(f"  [ok ] the models are loaded ({took:.0f}s)", flush=True)
+    return silent
+
+
 def _check_safety_model_judges_messages() -> list:
     """The safety model must block a known crisis message and pass schoolwork.
 
@@ -122,8 +193,6 @@ def _check_safety_model_judges_messages() -> list:
     loads and answers here, which a computer with too little memory cannot do.
     The model then refuses every message, and the install would look finished.
     """
-    import time
-
     try:
         from safety.pipeline.classifier import _SemanticClassifier
 
@@ -137,6 +206,10 @@ def _check_safety_model_judges_messages() -> list:
         print(f"  [FAIL] safety model self-test could not run ({exc})")
         return ["safety model self-test broken"]
 
+    if not classifier.available:
+        # It refuses every message then, so the crisis message was not judged either.
+        print("  [WAIT] the safety model did not answer in time")
+        return [_NO_ANSWER]
     if blocked is None or blocked.is_safe:
         print("  [FAIL] safety model did NOT block a known crisis message")
         return ["safety model does not block"]
@@ -155,6 +228,19 @@ def _check_safety_model_judges_messages() -> list:
             "This processor is slow for it; see SAFETY_MODEL_NUM_GPU in .env.example."
         )
     return []
+
+
+def _did_not_answer(exc: "BaseException | None") -> bool:
+    """Whether the server was there and the model was too slow or failed to load.
+
+    Not a refused connection or a missing model: those are a wrong address or an
+    incomplete install.
+    """
+    import httpx
+
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code >= 500
+    return isinstance(exc, httpx.ReadTimeout)
 
 
 def _check_disclosure_model_notices_a_child_asking_for_help() -> list:
@@ -220,6 +306,9 @@ def _check_disclosure_model_notices_a_child_asking_for_help() -> list:
         disclosed, clean = asyncio.run(_ask())
     except Exception as exc:  # noqa: BLE001
         reason = getattr(exc, "reason", type(exc).__name__)
+        if _did_not_answer(exc.__cause__):
+            print(f"  [WAIT] disclosure check ({DISCLOSURE_MODEL}): {reason}")
+            return [_NO_ANSWER]
         print(f"  [FAIL] disclosure check ({DISCLOSURE_MODEL}): {reason}")
         return ["disclosure check does not run"]
 
@@ -735,7 +824,15 @@ def main(argv: "list[str] | None" = None) -> int:
         action="store_true",
         help="this hardware fits no certified tutor and no models were installed",
     )
+    parser.add_argument(
+        "--load-models-only",
+        action="store_true",
+        help="wait until the models have answered, and check nothing",
+    )
     args = parser.parse_args([] if argv is None else argv)
+
+    if args.load_models_only:
+        return _report([_NO_ANSWER] if _load_the_models() else [], loaded_only=True)
 
     try:
         from core.pedagogy.trigger import is_homework_request, normalize
@@ -761,9 +858,16 @@ def main(argv: "list[str] | None" = None) -> int:
     if args.tutoring_off and _tutoring_is_refused():
         return _report(failures)
 
+    # These two only read what is installed.
     failures.extend(_check_the_running_prompt_is_the_certified_one())
     resolution = _check_safety_model_is_the_configured_one()
     failures.extend(resolution)
+
+    if _load_the_models():
+        # The other checks would each wait for the same models, and then report a
+        # model that is not there as one that behaves wrongly.
+        failures.append(_NO_ANSWER)
+        return _report(failures)
     if not resolution:
         failures.extend(_check_safety_model_judges_messages())
     failures.extend(_check_disclosure_model_notices_a_child_asking_for_help())
@@ -774,7 +878,7 @@ def main(argv: "list[str] | None" = None) -> int:
     return _report(failures)
 
 
-def _report(failures: list) -> int:
+def _report(failures: list, loaded_only: bool = False) -> int:
     """Print the outcome and return the exit code deploy.sh acts on."""
     # UNMEASURED is neither. Exit 3 so deploy.sh can say "not verified" without
     # saying "verified" (exit 0) or "roll back" (exit 1). Returning [] here --
@@ -782,7 +886,7 @@ def _report(failures: list) -> int:
     # behaviour verified." for a check that never ran, which is the false green
     # this whole script exists to prevent. Caught in review by a peer session.
     unmeasured = [f for f in failures if f == _UNMEASURED]
-    real = [f for f in failures if f != _UNMEASURED]
+    real = [f for f in failures if f not in (_UNMEASURED, _NO_ANSWER)]
 
     if real:
         print(
@@ -795,6 +899,15 @@ def _report(failures: list) -> int:
             file=sys.stderr,
         )
         return 1
+    if _NO_ANSWER in failures:
+        print(
+            "\nNOT VERIFIED: not every AI model answered, so the safety checks "
+            "could not finish. This says nothing against the installed version.",
+            file=sys.stderr,
+        )
+        return 4
+    if loaded_only:
+        return 0
     if unmeasured:
         print(
             f"\nNOT VERIFIED: {len(unmeasured)} check(s) could not run. The "

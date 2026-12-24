@@ -390,6 +390,12 @@ print(recommend_num_gpu('${base}', vram_gb=_detect_vram_gb_safe()))
 model_apply() { set_env_var BASE_MODEL "$1"; model_build "$1"; }
 model_smoke() {
     [[ -f "$SCRIPT_DIR/model_canary.py" ]] || { err "model_canary.py missing"; return 1; }
+    # A new backbone is read from disk first, which can take longer than the canary
+    # waits. That would roll back a model that works.
+    info "Loading ${SERVED_MODEL} and the safety models. This can take several minutes."
+    local rc=0
+    docker exec snflwr-api python scripts/postdeploy_smoke.py --load-models-only || rc=$?
+    [[ $rc -ne 4 ]] || { err "the models did not load"; return 1; }
     docker cp "$SCRIPT_DIR/model_canary.py" snflwr-frontend:/tmp/model_canary.py >/dev/null 2>&1 || true
     docker exec snflwr-api printenv INTERNAL_API_KEY 2>/dev/null \
         | docker exec -i snflwr-frontend python /tmp/model_canary.py
