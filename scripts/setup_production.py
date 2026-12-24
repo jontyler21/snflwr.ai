@@ -339,8 +339,9 @@ def step_email(admin_email):
         print(
             _yellow(
                 "\n  Email is off. Students cannot use the tutor until it is on, because nobody"
-                "\n  could be told when a child reports harm by a parent. Run this setup again"
-                "\n  when you have an email service."
+                "\n  could be told when a child reports harm by a parent. When you have an email"
+                "\n  service, fill in the SMTP_ lines and SAFETY_CONTACT_EMAIL in the file that"
+                "\n  this setup writes. A school version doesn't start before that."
             )
         )
         return {"smtp_enabled": False}
@@ -565,8 +566,28 @@ def step_review_and_write(basics, database, email, redis):
 
     # Email
     lines.append("# Email Notifications")
-    lines.append(f"SMTP_ENABLED={'true' if email.get('smtp_enabled') else 'false'}")
-    if email.get("smtp_enabled"):
+    if not email.get("smtp_enabled") and not is_local:
+        # Empty, so that Docker Compose stops and says what is missing. With "false"
+        # the API would stop after its start, and say so only in its log.
+        lines.append("# The school version doesn't start until these are filled in.")
+        lines.append(
+            "# SMTP_ENABLED=true turns email on. SAFETY_CONTACT_EMAIL is the adult"
+        )
+        lines.append(
+            "# who is told when a child reports harm by a parent (enterprise/README.md)."
+        )
+        lines.append("SMTP_ENABLED=")
+        lines.append("SMTP_HOST=")
+        lines.append("SMTP_PORT=587")
+        lines.append("SMTP_USERNAME=")
+        lines.append("SMTP_PASSWORD=")
+        lines.append("SMTP_FROM_EMAIL=")
+        lines.append("SAFETY_CONTACT_EMAIL=")
+        lines.append("SMTP_USE_TLS=true")
+    elif not email.get("smtp_enabled"):
+        lines.append("SMTP_ENABLED=false")
+    else:
+        lines.append("SMTP_ENABLED=true")
         lines.append(f"SMTP_HOST={email['smtp_host']}")
         lines.append(f"SMTP_PORT={email['smtp_port']}")
         lines.append(f"SMTP_USERNAME={env_value(email['smtp_username'])}")

@@ -41,6 +41,7 @@ def _plan(enabled: bool) -> ServingPlan:
 def model_checks(monkeypatch):
     """Stub every check that needs a model and record which ones ran."""
     ran = []
+    monkeypatch.setattr(smoke, "_load_the_models", dict)
     for name in (
         "_check_the_running_prompt_is_the_certified_one",
         "_check_safety_model_is_the_configured_one",

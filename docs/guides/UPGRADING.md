@@ -103,7 +103,7 @@ The server needs 24 GB of RAM and 110 GB of disk. The old version keeps running 
    sed -i 's/snflwr\.example\.com/your-domain.org/g' enterprise/nginx/nginx.conf
    ```
 
-4. Build it with `enterprise/build.sh`. It stops before the long build if the safety contact or `SMTP_ENABLED` is missing.
+4. Build it with `enterprise/build.sh`. It stops before the long build if the safety contact or one of the email settings is missing.
 5. Stop the old version. Never add `-v`, which deletes all data.
 
    ```bash

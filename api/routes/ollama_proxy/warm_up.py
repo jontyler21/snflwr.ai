@@ -24,6 +24,9 @@ Each request is the one that a child's message would send, so Ollama puts the
 model where it will be used and does not load it a second time. The tutor also
 reads its instructions here, which it would otherwise do in the first turn.
 
+``load_all`` does the same once, for an installer that has to know when the models
+have answered.
+
 One process loads for all of them (``utils.once``), one model at a time: eight that
 ask at once keep a model busy, and Ollama waits for it to go idle before it can
 load the tutor. A failure is logged and tried again later; a message that arrives
@@ -34,7 +37,8 @@ import asyncio
 import json
 import logging
 import time
-from typing import Awaitable, Callable, Dict, List, Optional, Set, Tuple
+from contextlib import asynccontextmanager
+from typing import AsyncIterator, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 
 import httpx
 
@@ -78,10 +82,18 @@ _LOAD_TIMEOUT_S = 600.0
 _RETRY_AFTER_S = 30.0
 _RETRY_AT_MOST_EVERY_S = 600.0
 
+# How often ``load_all`` tries, and the pause in between. A fault that lasts, such
+# as too little memory, must not keep an installer waiting until its time limit.
+_TRIES = 3
+_BETWEEN_TRIES_S = 20.0
+
 # Who loads. Renewed during a load, so that a process that was killed holds up
 # the next start for a minute at most.
 _CLAIM = "model_warm_up"
 _CLAIM_S = 60.0
+
+# Set while the claim only marks the pause after a failure, and nobody is loading.
+_PAUSED = "model_warm_up_paused"
 
 # How many attempts have failed in a row, for all processes together. Each would
 # otherwise start again from the shortest wait.
@@ -186,6 +198,30 @@ async def _hold_claim() -> None:
         await asyncio.to_thread(once.renew, _CLAIM, _CLAIM_S)
 
 
+def _claim(cut_pause_short: bool = False) -> bool:
+    """Whether this process may load now. Nobody else does until it lets go."""
+    store = shared_state.widest_store()
+    if cut_pause_short and store.get(_PAUSED):
+        once.release(_CLAIM)
+    if not once.claim(_CLAIM, _CLAIM_S):
+        return False
+    store.delete(_PAUSED)
+    return True
+
+
+@asynccontextmanager
+async def _claim_held() -> AsyncIterator[None]:
+    """Keep a claim that was just won for as long as the loading takes."""
+    renewing = asyncio.create_task(_hold_claim())
+    try:
+        yield
+    finally:
+        renewing.cancel()
+        await asyncio.wait({renewing})
+        # Also when the API is stopped half way: the next one must not wait.
+        await asyncio.to_thread(once.release, _CLAIM)
+
+
 def _pause_after(failed: bool) -> None:
     """After a failure, keep every process from trying again for a while."""
     store = shared_state.widest_store()
@@ -194,7 +230,9 @@ def _pause_after(failed: bool) -> None:
         return
     failures = int(store.get(_FAILURES) or 0)
     store.set(_FAILURES, failures + 1, int(3 * _RETRY_AT_MOST_EVERY_S))
-    once.claim(_CLAIM, min(_RETRY_AFTER_S * 2**failures, _RETRY_AT_MOST_EVERY_S))
+    pause_s = min(_RETRY_AFTER_S * 2**failures, _RETRY_AT_MOST_EVERY_S)
+    if once.claim(_CLAIM, pause_s):
+        store.set(_PAUSED, 1, int(pause_s))
 
 
 class ModelKeeper:
@@ -254,12 +292,11 @@ class ModelKeeper:
             return  # an install that is still downloading: the tutor goes first
         if installed.isdisjoint(missing):
             return
-        if not await asyncio.to_thread(once.claim, _CLAIM, _CLAIM_S):
+        if not await asyncio.to_thread(_claim):
             return
         self._looks_without_any = 0
         failed = False
-        renewing = asyncio.create_task(_hold_claim())
-        try:
+        async with _claim_held():
             # Another process may have loaded it since this one looked.
             if tutor in missing and tutor not in await _names("/api/ps"):
                 failed = not await self._load_one(tutor, loaders[tutor])
@@ -283,11 +320,6 @@ class ModelKeeper:
                     "enough memory",
                     ", ".join(sorted(pushed_out)),
                 )
-        finally:
-            renewing.cancel()
-            await asyncio.wait({renewing})
-            # Also when the API is stopped half way: the next one must not wait.
-            await asyncio.to_thread(once.release, _CLAIM)
         await asyncio.to_thread(_pause_after, failed)
 
     async def _load_one(self, model: str, load: Loader) -> bool:
@@ -300,6 +332,70 @@ class ModelKeeper:
         self._seen.add(model)
         logger.info("%s is ready (%.1fs)", model, time.monotonic() - started)
         return True
+
+
+async def load_all(
+    limit_s: float, on_step: Callable[[str], None] = lambda _step: None
+) -> Dict[str, str]:
+    """Have every model that a message needs answer once, within ``limit_s``.
+
+    For the checks after an install. A model that is only listed is not enough for
+    them, because Ollama also lists one that it is still reading from disk. While
+    this asks, the API processes load nothing that could push a model out again.
+
+    ``on_step`` hears which model is being asked. Returns the models that did not
+    answer, with the reason. Leaves out models that are not installed, and raises
+    one of ``_DOWN`` when Ollama can't be reached: waiting helps with neither.
+    """
+    loaders = await asyncio.to_thread(_loaders)
+    silent: Dict[str, str] = {}
+    try:
+        await asyncio.wait_for(_ask_all(loaders, silent, on_step), limit_s)
+    except asyncio.TimeoutError:
+        logger.warning("Not all models answered within %.0fs", limit_s)
+    return silent
+
+
+async def _ask_all(
+    loaders: Dict[str, Loader], silent: Dict[str, str], on_step: Callable[[str], None]
+) -> None:
+    """Keeps ``silent`` up to date, because the time limit can end this anywhere."""
+    silent.update(dict.fromkeys(loaders, "it was still loading"))
+    tries_left = _TRIES
+    while silent:
+        try:
+            installed = await _names("/api/tags")
+        except httpx.TimeoutException:
+            # The server is there, but the disk or the processor is too busy.
+            await asyncio.sleep(_BETWEEN_TRIES_S)
+            continue
+        except _DOWN:
+            tries_left -= 1
+            if not tries_left:
+                raise
+            await asyncio.sleep(_BETWEEN_TRIES_S)
+            continue
+        for model in silent.keys() - installed:
+            del silent[model]
+        on_step("the models")  # an API process may be loading them
+        while not await asyncio.to_thread(_claim, cut_pause_short=True):
+            await asyncio.sleep(1)
+        async with _claim_held():
+            # All of them again, the tutor first: loading it pushes out the others.
+            for model in [m for m in loaders if m in installed]:
+                on_step(model)
+                try:
+                    await loaders[model]()
+                except Exception as exc:  # noqa: BLE001 - reported by the caller
+                    silent[model] = f"{type(exc).__name__}: {exc}"
+                    logger.warning("%s did not answer: %r", model, exc)
+                else:
+                    silent.pop(model, None)
+        tries_left -= 1
+        if not tries_left:
+            return
+        if silent:
+            await asyncio.sleep(_BETWEEN_TRIES_S)
 
 
 async def _connect() -> Tuple[asyncio.StreamReader, asyncio.StreamWriter]:

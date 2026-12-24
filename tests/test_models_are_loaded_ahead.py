@@ -550,3 +550,101 @@ def test_looking_does_not_fill_the_log(level, expected):
         root.setLevel(before[1])
         root.handlers[:] = before[2]
         logger_manager.log_level = before[3]
+
+
+# --- load_all: the checks after an install wait for it --------------------------
+
+
+@pytest.fixture
+def no_pause(monkeypatch):
+    monkeypatch.setattr(warm_up, "_BETWEEN_TRIES_S", 0)
+
+
+async def test_an_install_hears_when_every_model_has_answered(ollama):
+    steps = []
+    assert await warm_up.load_all(5, steps.append) == {}
+    assert ollama.loads == [TUTOR, GUARD, DISCLOSURE_MODEL]
+    assert steps == ["the models", *ollama.loads]
+
+
+async def test_a_model_that_is_only_listed_is_asked_too(ollama):
+    """Ollama lists a model as soon as it starts reading it from disk."""
+    ollama.loaded = set(ALL)
+    assert await warm_up.load_all(5) == {}
+    assert set(ollama.loads) == ALL
+
+
+async def test_an_install_waits_for_the_process_that_is_loading(ollama):
+    assert once.claim(warm_up._CLAIM, 60)
+    waiting = asyncio.create_task(warm_up.load_all(5))
+    await asyncio.sleep(0.1)
+    assert ollama.loads == []
+    once.release(warm_up._CLAIM)
+    assert await waiting == {}
+    assert ollama.loaded == ALL
+
+
+async def test_an_install_does_not_sit_out_the_pause_after_a_failure(ollama):
+    """Up to ten minutes for a family that waits, with nothing going on."""
+    load = ollama.guard.warm_up.side_effect
+    ollama.guard.warm_up.side_effect = lambda: False
+    await warm_up.ModelKeeper().look()
+    assert not once.claim(warm_up._CLAIM, 1)
+    ollama.guard.warm_up.side_effect = load
+    assert await warm_up.load_all(2) == {}
+
+
+async def test_a_load_after_a_pause_is_not_taken_for_the_pause(ollama):
+    """Another process may load again before the mark of its pause has run out."""
+    warm_up._pause_after(failed=True)
+    once.release(warm_up._CLAIM)  # Ollama was restarted
+    assert warm_up._claim()
+    assert not warm_up._claim(cut_pause_short=True)
+
+
+async def test_a_disk_that_is_too_slow_is_reported_at_the_limit(ollama, monkeypatch):
+    async def _slow(_model):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(warm_up, "_load_tutor", _slow)
+    assert await warm_up.load_all(0.2) == dict.fromkeys(
+        [TUTOR, GUARD, DISCLOSURE_MODEL], "it was still loading"
+    )
+    assert once.claim(warm_up._CLAIM, 1)  # the API processes may load again
+
+
+async def test_a_model_that_cannot_load_is_named_before_the_limit(ollama, no_pause):
+    ollama.full_card = True
+    silent = await warm_up.load_all(60)
+    assert set(silent) == {TUTOR}
+    assert "cudaMalloc" in silent[TUTOR]
+
+
+async def test_a_load_that_fails_once_is_tried_again(ollama, no_pause):
+    ollama.guard.warm_up.side_effect = [False, True]
+    assert await warm_up.load_all(60) == {}
+
+
+async def test_a_model_that_is_not_installed_is_not_waited_for(ollama):
+    """The check that needs it fails. More time would not change that."""
+    ollama.installed -= {DISCLOSURE_MODEL}
+    assert await warm_up.load_all(5) == {}
+
+
+async def test_a_server_that_is_gone_is_an_error_and_not_a_slow_disk(ollama, no_pause):
+    ollama.up = False
+    with pytest.raises(httpx.ConnectError):
+        await warm_up.load_all(60)
+
+
+async def test_a_server_that_is_too_busy_to_list_its_models_is_still_loading(
+    ollama, no_pause
+):
+    ollama.up, ollama.error = False, httpx.ReadTimeout
+    assert set(await warm_up.load_all(0.2)) == ALL
+
+
+async def test_nothing_is_waited_for_where_tutoring_is_off(ollama, plan):
+    plan.tutoring_enabled = False
+    assert await warm_up.load_all(5) == {}
+    assert ollama.loads == []

@@ -261,8 +261,11 @@ nothing is and the script says why. The home database is only read.
   already holds data.
 - **Bring the encryption key.** The names, emails and messages in this database are
   encrypted with the file `.encryption_key` in the home version's data directory. The
-  school version must use that same file. If you set `MASTER_KEY_PASSPHRASE` at home,
-  set the same value at the school. Put the key in place **before** the school version
+  school version must use that same file. It is locked with `MASTER_KEY_PASSPHRASE`,
+  which `./deploy.sh` puts in `.env.home`. Copy that line into the school's
+  `.env.production`, in place of the one that the setup wizard wrote, or the school
+  version doesn't start. A home that was never updated to 1.2.0 may have no such line.
+  Then leave the school's as it is. Put the key in place **before** the school version
   starts for the first time, because it makes a new key otherwise.
 - **Chat logins are not moved.** They are in Open WebUI's own database, so each child
   needs a new one afterwards. The children keep their profiles, consent and saved

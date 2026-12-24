@@ -47,7 +47,7 @@ format:
 
 typecheck:
 	$(PYTHON) -m mypy api/ core/ safety/ storage/ utils/ --ignore-missing-imports --no-strict-optional
-	$(PYTHON) -m mypy scripts/ --ignore-missing-imports --no-strict-optional
+	$(PYTHON) -m mypy scripts/ --explicit-package-bases --ignore-missing-imports --no-strict-optional
 	$(PYTHON) -m mypy api/routes/ollama_proxy/ core/chat_pipeline/ --ignore-missing-imports --no-strict-optional --enable-error-code possibly-undefined
 
 security:

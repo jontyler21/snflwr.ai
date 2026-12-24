@@ -78,7 +78,7 @@ When a child writes that a parent, grandparent or another adult at home is hurti
 - Name somebody who can act on it, such as a school counselor, and ask them first. A mailbox that several counselors read works too.
 - They must not have an account here, so an administrator can't be the contact. The app refuses to make an account with the contact's address. If an account already has it, no email goes out, and `ADMIN_EMAIL` is told.
 - Send the contact a test email yourself and ask whether it arrived. The app does not notice a typing mistake in the address.
-- **The school version needs it, and needs email.** Without `SAFETY_CONTACT_EMAIL` or `SMTP_ENABLED`, Docker Compose stops with `required variable ... is missing`. If `SMTP_ENABLED` is not `true`, or if the app is started another way, it runs, but answers students' schoolwork with "The tutor isn't open at your school yet". A child who reports harm still gets help lines.
+- **The school version needs it, and needs email.** Without `SAFETY_CONTACT_EMAIL` or `SMTP_ENABLED`, Docker Compose stops with `required variable ... is missing`. If `SMTP_ENABLED` is not `true`, or a mail setting is empty, `enterprise/build.sh` stops and says which. The API doesn't start then either, and gives the reason in its log. If the app is started another way without a safety contact, it runs, but answers students' schoolwork with "The tutor isn't open at your school yet". A child who reports harm still gets help lines.
 
 **Upgrading a school that has not named anybody:** add these lines to `.env.production`, with your mail server's `SMTP_` settings, before you run the start command. Until you do, Compose changes nothing, and the version that is running keeps running.
 
@@ -201,7 +201,7 @@ Leave out the `docker-compose.gpu.yml` line on a server without a GPU.
 > `logs` and `down`. Compose does not read that file by itself, and stops with
 > "required variable ... is missing" without it.
 
-This starts nginx, Open WebUI, Snflwr API, Ollama, PostgreSQL, Redis, Celery worker, Celery beat, and the study vault. `--wait` returns when all of them are healthy. To look again later:
+This starts nginx, Open WebUI, Snflwr API, Ollama, PostgreSQL, Redis, Celery worker, Celery beat, and the study vault. `--wait` returns when all of them are healthy. If it says that `snflwr-api` is unhealthy or has exited, `docker logs snflwr-api` ends with the reason, such as a missing mail setting. To look again later:
 
 ```bash
 docker compose --env-file .env.production -f docker/compose/docker-compose.yml ps -a
