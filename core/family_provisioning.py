@@ -64,10 +64,12 @@ def _gen_password() -> str:
     return secrets.token_urlsafe(12) + "aA1!"
 
 
-def _default_owui_create(*args, **kwargs):
+def _default_owui_create(open_webui_url, owui_token, name, email, password):
     from api.routes.admin import _common
 
-    return _common._owui_create_user(*args, **kwargs, adopt_existing=False)
+    return _common._owui_create_user(
+        open_webui_url, owui_token, name, email, password, adopt_existing=False
+    )
 
 
 def _default_owui_delete(*args, **kwargs):
