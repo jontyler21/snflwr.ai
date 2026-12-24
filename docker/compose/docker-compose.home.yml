@@ -433,6 +433,9 @@ services:
         done
     volumes:
       - snflwr-home-data:/app/data
+      # Children's notes, chat logins and saved chats are backed up too.
+      - snflwr-vault-data:/app/data/vault
+      - open-webui-data:/open-webui-data:ro
       - snflwr-home-logs:/app/logs
     environment:
       - ENVIRONMENT=${ENVIRONMENT:-development}
@@ -454,6 +457,11 @@ services:
       # passphrase. Neither it nor DB_ENCRYPTION_KEY is in the backup.
       - MASTER_KEY_PASSPHRASE=${MASTER_KEY_PASSPHRASE:-}
       - KEY_BACKUP_ENABLED=${KEY_BACKUP_ENABLED:-true}
+      - OWUI_BACKUP_ENABLED=${OWUI_BACKUP_ENABLED:-true}
+      # Opens Open WebUI's database when that is encrypted.
+      - CHAT_DB_ENCRYPTION_KEY=${CHAT_DB_ENCRYPTION_KEY:-}
+      - VAULT_ENABLED=${VAULT_ENABLED:-true}
+      - VAULT_PATH=/app/data/vault
       # Backup behaviour (all optional; sane defaults). Set BACKUP_ENABLED=false
       # to keep the sidecar idle without removing it.
       - BACKUP_ENABLED=${BACKUP_ENABLED:-true}
@@ -492,6 +500,22 @@ services:
     networks:
       # backend only — a backup sidecar, no need to reach OWUI.
       - snflwr-backend-net
+
+  # Puts a backup back. Never started by `up`; docs/guides/DR_RUNBOOK.md has the
+  # steps. Same settings as the backups, but it may write to Open WebUI's data, which
+  # belongs to root.
+  restore:
+    extends:
+      service: backup-cron
+    profiles: ["restore"]
+    container_name: snflwr-restore
+    entrypoint: ["python", "/app/scripts/backup_database.py"]
+    command: ["list"]
+    volumes:
+      - open-webui-data:/open-webui-data
+    healthcheck:
+      disable: true
+    restart: "no"
 
   # Creates the home certificate authority the gateway signs with, then exits.
   # Separate from Caddy because Caddy's own CA cannot be limited to home

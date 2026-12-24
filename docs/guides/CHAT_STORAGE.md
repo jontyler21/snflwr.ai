@@ -52,6 +52,9 @@ can open the chats, and the chat page does not start. The key is computed from
 `DB_ENCRYPTION_KEY`, so a copy of `.env.home` from before this feature is enough:
 run `./deploy.sh` with it.
 
+**Backups.** The nightly backup saves both copies and the Study Vault's notes, all
+encrypted: [how, and how to restore](DR_RUNBOOK.md#restore--home).
+
 **Copies from before.** Upgrades of the chat page by earlier releases left
 unencrypted copies in `/tmp`. `./deploy.sh` lists any it finds so that you can
 delete them. When the database is converted the old file is overwritten, but an
@@ -88,8 +91,9 @@ encrypted volume before the first start:
    lsblk -s -o NAME,TYPE,MOUNTPOINT "$(df --output=source "$(docker info -f '{{.DockerRootDir}}')" | tail -1)"
    ```
 
-3. Treat backups the same way. They are copies of both databases, so the place
-   that `OFFHOST_BACKUP_ENABLED` sends them to has to be encrypted and private.
+3. Keep backups private. The nightly backup encrypts the chat database, notes and
+   uploads itself, with the master key ([how](DR_RUNBOOK.md#backup)). Copies you make
+   in another way, such as with `pg_dump`, are readable.
 
 ## Kubernetes
 
@@ -103,7 +107,8 @@ covers the PostgreSQL, backup and Open WebUI volumes.
 - **Azure:** managed disks are [encrypted by default](https://learn.microsoft.com/azure/security/fundamentals/encryption-atrest).
 - **Your own servers:** encrypt the disks that the storage driver uses.
 
-If you turn on off-cluster backups, encrypt that bucket too.
+The nightly backup encrypts the chat database itself, with the master key. WAL
+archiving (`postgres-cnpg.yaml`) does not: encrypt that bucket.
 
 ## Deletion
 
