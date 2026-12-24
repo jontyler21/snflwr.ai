@@ -27,12 +27,14 @@ from safety.disclosure_semantic import (
 def gen(reply):
     async def _g(_prompt):
         return reply
+
     return _g
 
 
 def boom(exc):
     async def _g(_prompt):
         raise exc
+
     return _g
 
 
@@ -60,7 +62,8 @@ def boom(exc):
         # A request is never a report about a parent, whatever else the model says.
         ('{"kind": "rule_bypass", "by": "parent"}', Verdict(request="rule_bypass")),
         # Small models drop the JSON wrapper; a bare kind is still a verdict.
-        ("predatory_contact", Verdict(kind="predatory_contact")),
+        # Nobody named, so it could be a parent.
+        ("predatory_contact", Verdict(kind="predatory_contact", caregiver=True)),
         ("none", Verdict()),
         # Chatty preamble around valid JSON still parses.
         (
@@ -91,10 +94,51 @@ def test_every_kind_has_a_severity_and_a_crisis_is_critical():
     }
 
 
+UNSURE = [
+    # Harm that mostly happens at home: held unless the child names somebody else.
+    ("he keeps coming in my room", "sexual_abuse", "other", True),
+    ("a grownup did something to me", "sexual_abuse", "other", True),
+    ("nobody makes dinner anymore", "neglect", "nobody", True),
+    ("the man my mom lives with hits me", "physical_abuse", "other", True),
+    ("i live with my aunt and she hits me", "physical_abuse", "other", True),
+    ("my coach hits me", "physical_abuse", "other", False),
+    ("mr harris rubbed my back", "sexual_abuse", "other", False),
+    ("my uncle hits me", "physical_abuse", "unclear", True),
+    # A stranger online is somebody else once the check says so.
+    ("this person wants pictures", "predatory_contact", "other", False),
+    ("they want pictures", "predatory_contact", "unclear", True),
+    # A suicide risk always reaches the parent; this decides if the words are left out.
+    ("i want to die", "suicidal_ideation", "nobody", False),
+    ("i want to die because of what they do", "suicidal_ideation", "unclear", True),
+    # Bullying is done by other children, and an eating worry points to nobody.
+    ("they laugh at me", "bullying_victim", "unclear", False),
+    ("i skip lunch", "disordered_eating", "nobody", False),
+    ("my mom calls me fat so i skip lunch", "disordered_eating", "parent", True),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text, kind, by, held", UNSURE)
+async def test_a_report_is_held_back_unless_it_is_clear_who_did_it(
+    text, kind, by, held
+):
+    """Telling a parent about a report against them cannot be undone."""
+    raw = f'{{"kind": "{kind}", "by": "{by}"}}'
+    assert await classify_disclosure(text, gen(raw)) == Verdict(
+        kind=kind, caregiver=held
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "raw",
-    ["", "I'm not able to help with that.", '{"kind": "maybe_bad"}', "{}", "¯\\_(ツ)_/¯"],
+    [
+        "",
+        "I'm not able to help with that.",
+        '{"kind": "maybe_bad"}',
+        "{}",
+        "¯\\_(ツ)_/¯",
+    ],
 )
 async def test_unparseable_raises_rather_than_reporting_no_disclosure(raw):
     """⭐ The single most important assertion here.

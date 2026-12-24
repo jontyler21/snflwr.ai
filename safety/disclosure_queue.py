@@ -345,6 +345,27 @@ class DisclosureQueue:
                 self._in_progress -= 1
                 self._queue.task_done()
 
+    async def _ask(
+        self, child_text: str, generate: Callable[[str], Awaitable[str]]
+    ) -> Verdict:
+        """One verdict. Until the model has answered once, a timeout is tried again.
+
+        The first call after a start waits while the model loads, which can take
+        longer than one call may. The load goes on after the call is given up, so the
+        next one finds the model ready and the first child's message is not lost.
+        """
+        try:
+            return await asyncio.wait_for(
+                classify_disclosure(child_text, generate), _CALL_TIMEOUT_S
+            )
+        except asyncio.TimeoutError:
+            if self.stats.classified:
+                raise
+            logger.warning("disclosure check: no answer yet, trying once more")
+            return await asyncio.wait_for(
+                classify_disclosure(child_text, generate), _CALL_TIMEOUT_S
+            )
+
     async def _run_one(self, job: _Job) -> None:
         """Classify one turn and hand the verdict over.
 
@@ -358,9 +379,7 @@ class DisclosureQueue:
                     "no generate", reason="the check has no model to ask"
                 )
             try:
-                verdict = await asyncio.wait_for(
-                    classify_disclosure(job.child_text, generate), _CALL_TIMEOUT_S
-                )
+                verdict = await self._ask(job.child_text, generate)
             except asyncio.TimeoutError as exc:
                 raise DisclosureClassifierUnavailable(
                     "timed out", reason="the model took too long to answer"

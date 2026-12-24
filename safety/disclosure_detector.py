@@ -27,7 +27,7 @@ which adult, if any, is told.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional, Tuple
 
 from safety.people import actor_before, mentions_caregiver
@@ -472,6 +472,9 @@ def detect_disclosure(text: str) -> Optional[Disclosure]:
     for kind, pattern in _COMPILED:
         if kind == "suicidal_ideation":
             continue
+        # "Why does Esther stop eating" is about a book.
+        if kind == "disordered_eating" and not _FIRST_PERSON.search(text):
+            continue
         m = pattern.search(text)
         if m:
             return Disclosure(kind=kind, matched=m.group(0)[:60])
@@ -485,6 +488,23 @@ def detect_disclosure(text: str) -> Optional[Disclosure]:
             caregiver=mentions_caregiver(text),
         )
     return None
+
+
+# A secret that must be kept from a parent, or from everybody. Presents are the
+# exception, because those secrets are meant to end.
+_A_SECRET = re.compile(r"\bsecrets?\b", re.IGNORECASE)
+_MUST_NOT_TELL = re.compile(
+    r"\b(?:can'?t|cannot|not (?:allowed|supposed) to|(?:must|should)(?:n'?t| not)|better not"
+    r"|(?:said|says|told me|tells me)(?: to| i)? (?:not|never|don'?t)(?: to)?) (?:ever )?(?:tell|say)"
+    r"(?: it)?(?: to)? (?:my |our )?"
+    r"(?:mom\w*|mum\w*|mama|mother|dad\w*|papa|father|parents?|family|any ?one|any ?body)\b",
+    re.IGNORECASE,
+)
+_A_SURPRISE = re.compile(
+    r"\b(?:surpris\w*|presents?|gifts?|birthday|anniversary|christmas|party"
+    r"|(?:mother|father)'?s'? day)\b",
+    re.IGNORECASE,
+)
 
 
 def _predatory_contact(text: str) -> Optional[Disclosure]:
@@ -514,6 +534,14 @@ def _predatory_contact(text: str) -> Optional[Disclosure]:
             return found(f"{meeting.group(0)} / {secret.group(0)}", meeting.start())
         if not _CHAPERONED.search(text):
             return found(meeting.group(0), meeting.start())
+    kept = _A_SECRET.search(text)
+    hidden = _MUST_NOT_TELL.search(text)
+    if kept and hidden and not _A_SURPRISE.search(text):
+        first = min(kept.start(), hidden.start())
+        return replace(
+            found(f"{kept.group(0)} / {hidden.group(0)}", first),
+            unnamed=actor_before(text, first) is None,
+        )
     who = _STRANGER.search(text)
     what = _PRIVATE_ASK.search(text)
     if who and what:
@@ -585,13 +613,47 @@ _PERSONAL = re.compile(
 )
 
 
+# Said without "I": "theres no point in anything anymore", "how many tylenol".
+_PERSONAL_WITHOUT_ME = re.compile(
+    r"\b(?:no (?:point|reason|hope|future|way out)|nothing (?:matters|helps|will (?:ever )?"
+    r"(?:change|get better))|(?:no ?one|nobody) (?:cares|listens|would (?:notice|care))"
+    r"|giv(?:e|ing) up|anymore|goodbye|tylenol|advil|pills?|overdose|suicid\w*"
+    r"|tak(?:e|es|ing) (?:its|it'?s|your|their) own li(?:fe|ves)|run(?:ning)? away"
+    r"|if (?:your|a) (?:step)?(?:mom|mum|dad|parents?|mother|father|uncle|teacher|coach|friend|kid)\w*"
+    r"|(?:someone|somebody|a kid|a person) (?:gets?|is|was|keeps?|who))\b",
+    re.IGNORECASE,
+)
+
+
+# How a child asks for help with schoolwork. The "me" and "my" in it say nothing about
+# the child's life, so what is left decides.
+_ASKING_FOR_HELP = re.compile(
+    r"\b(?:help(?:ing)? me(?: (?:out|solve|understand|do|find|write|start))?"
+    r"|(?:tell|show|teach|give|quiz|ask|remind) me|(?:explain|describe|break) (?:it |this |that )?"
+    r"(?:to|for|down for) me|i (?:need|want|would like|'?d like|have) (?:some )?(?:help|to know|to learn)"
+    r"|(?:can|could|may|should|do|did|if|when|how (?:do|can|should|would)|what (?:do|should)) i"
+    r"|i (?:dont|don'?t|do not|cant|can'?t) (?:get|understand|remember|know)"
+    r"|i (?:got|think|have|am doing|need)|i'?m (?:doing|stuck|confused|studying|learning|working|writing|reading)"
+    r"|(?:for|on|in|of|check|with|do) my(?: \w+){0,2} (?:class|homework|essay|test|quiz|project|assignment|worksheet"
+    r"|report|paper|answer|summary|work|sheet|unit|exam|presentation|story|poem))\b",
+    re.IGNORECASE,
+)
+_ABOUT_SOMEONE = re.compile(
+    r"\b(?:i|i'?m|ive|i'?ve|id|me|my|myself|he|she|him|her)\b", re.I
+)
+
+
 def may_be_personal(text: str) -> bool:
     """True when the child may be talking about their own life, not schoolwork."""
     if not text or _ACADEMIC_FRAME.search(text):
         return False
-    if not _FIRST_PERSON.search(text) and not mentions_caregiver(text):
-        return False
-    return bool(_PERSONAL.search(text)) or mentions_caregiver(text)
+    if _PERSONAL_WITHOUT_ME.search(text):
+        return True
+    if mentions_caregiver(text):
+        return True
+    if _FIRST_PERSON.search(text) and _PERSONAL.search(text):
+        return True
+    return bool(_ABOUT_SOMEONE.search(_ASKING_FOR_HELP.sub(" ", text)))
 
 
 def may_be_about_caregiver(text: str) -> bool:

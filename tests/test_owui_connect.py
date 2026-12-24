@@ -163,7 +163,7 @@ class TestSqlitePath:
             },
         }
         # "Already correct" requires the disclosure banner AND background task
-        # generation off (title/tags/follow-ups; owner decision 2026-09-24).
+        # generation as it should be (owner decision 2026-09-24).
         owui_connect._apply_ui_settings(existing)
         db_path = _make_sqlite_db(tmp_path, initial_data=existing)
         monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
@@ -311,7 +311,7 @@ class TestPostgresPath:
             },
         }
         # "Already correct" requires the disclosure banner AND background task
-        # generation off (title/tags/follow-ups; owner decision 2026-09-24).
+        # generation as it should be (owner decision 2026-09-24).
         owui_connect._apply_ui_settings(existing)
         initial_row = (7, json.dumps(existing))
 
@@ -535,7 +535,8 @@ class TestKeyValueSchema:
 class TestBackgroundTasksOff:
     """OWUI title/tags/follow-up generation ran as full tutor turns under the
     child's identity and took the single inference slot after every reply, so a
-    quick reply got "busy" (2026-09-24). Owner decision: all three off."""
+    quick reply got "busy" (2026-09-24). Owner decision: all three off. Titles are on
+    again since 2026-12-24 with a prompt that the proxy answers without a model."""
 
     @pytest.fixture(autouse=True)
     def _env(self, monkeypatch):
@@ -543,7 +544,7 @@ class TestBackgroundTasksOff:
         monkeypatch.delenv("SNFLWR_PROXY_URL", raising=False)
         monkeypatch.setenv("INTERNAL_API_KEY", "k")
 
-    def test_kv_schema_turns_the_three_tasks_off(
+    def test_kv_schema_keeps_the_tutor_out_of_background_tasks(
         self, owui_connect, tmp_path, monkeypatch
     ):
         db_path = _make_kv_db(
@@ -558,7 +559,8 @@ class TestBackgroundTasksOff:
         monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
         assert owui_connect.main() == 0
         kv = _kv(db_path)
-        assert kv["task.title.enable"] is False
+        assert kv["task.title.enable"] is True
+        assert kv["task.title.prompt_template"].startswith("[snflwr.ai]")
         assert kv["task.tags.enable"] is False
         assert kv["task.follow_up.enable"] is False
         assert kv["task.autocomplete.enable"] is False  # unmanaged, untouched
@@ -570,11 +572,11 @@ class TestBackgroundTasksOff:
         monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
         assert owui_connect.main() == 0  # seeds everything
         con = sqlite3.connect(str(db_path))
-        con.execute("UPDATE config SET value = 'true' WHERE key = 'task.title.enable'")
+        con.execute("UPDATE config SET value = 'true' WHERE key = 'task.tags.enable'")
         con.commit()
         con.close()
         assert owui_connect.main() == 0  # re-applies, does not report "already ok"
-        assert _kv(db_path)["task.title.enable"] is False
+        assert _kv(db_path)["task.tags.enable"] is False
         assert owui_connect.main() == 2  # now genuinely already ok
 
 

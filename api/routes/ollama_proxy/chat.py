@@ -17,6 +17,7 @@ from api.routes.ollama_proxy import (
     admission,
     blocks,
     break_reminder,
+    chat_title,
     guards,
     history_ledger,
     profile,
@@ -1263,6 +1264,12 @@ async def proxy_chat(
         return JSONResponse(status_code=400, content={"detail": "Invalid JSON body"})
 
     stream: bool = body.get("stream", False)
+
+    to_name = chat_title.message_to_name(body)
+    if to_name is not None:
+        return _gate_block(
+            body.get("model", ""), chat_title.title_reply(to_name), stream=False
+        )
 
     # Resolve identity (which user); authority bypass requires a genuine admin session.
     if session.user_id == "internal_service":

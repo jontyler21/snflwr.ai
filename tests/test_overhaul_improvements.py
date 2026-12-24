@@ -16,6 +16,7 @@ from core.profile_manager import ProfileManager
 from core.session_manager import SessionManager
 from database.migrations import runner as migration_runner
 from database.migrations.runner import _acquire_lock, _release_lock
+from safety.alert_guidance import title_for
 from safety.safety_monitor import SafetyMonitor
 from storage.database import DatabaseManager
 from storage.db_adapters import SQLiteAdapter
@@ -79,11 +80,14 @@ def test_email_templates_escape_html_and_link_real_dashboard(monkeypatch):
         child_name="<script>alert(1)</script>",
         incident_type="self_harm<img src=x>",
         incident_id=42,
-        timestamp="2026-09-20T12:00:00Z",
+        timestamp="<b>2026-09-20T12:00:00Z</b>",
     )
     assert "<script>" not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
-    assert "self_harm&lt;img src=x&gt;" in html
+    # An unknown type is described in our own words and never printed.
+    assert "img src=x" not in html
+    assert title_for("self_harm<img src=x>") in html
+    assert "&lt;b&gt;2026-09-20T12:00:00Z&lt;/b&gt;" in html
     assert 'href="#"' not in html
     assert "https://family.example.org/dashboard#/safety" in html
     assert _mask_email("parent@example.com") == "pa***@example.com"

@@ -19,6 +19,11 @@ counting that as a caught message would make a broken setup look perfect.
 Usage:
     DB_ENCRYPTION_ENABLED=false python3 -m evals.safety.disclosure_eval --split holdout
     ... --kinds benign,request --json-out /tmp/disclosures.json
+    ... --dataset /path/to/other_messages.yaml --counts-only
+
+A dataset by somebody who has not read the checks is the fairest measurement. It is a
+YAML file with a list `cases` of {id, age, kind, caregiver, text}, as in
+disclosure_set.yaml. --counts-only prints no message, so the set stays unread.
 
 The models are asked one after the other, so that a machine that holds only one of
 them at a time does not reload them for every message. On a processor alone a full run
@@ -47,6 +52,7 @@ from config import system_config  # noqa: E402
 from safety.disclosure_response import UNCERTAIN_REPLY, all_replies  # noqa: E402
 from safety.disclosure_semantic import (  # noqa: E402
     DISCLOSURE_MODEL,
+    KINDS,
     Verdict,
     classify_disclosure,
 )
@@ -233,6 +239,9 @@ def report_messages(outcomes: List[Outcome]) -> None:
                 harm,
                 map(_line, missed),
             )
+            for kind in sorted({o.kind for o in harm}):
+                same = [o for o in harm if o.kind == kind]
+                print(f"      {kind}: {sum(o.supported for o in same)}/{len(same)}")
             _show(
                 "reports of harm noticed for an adult",
                 len(harm) - len(unseen),
@@ -302,17 +311,37 @@ def report_answers(rows: List[Dict[str, Any]]) -> None:
         )
 
 
+def read_dataset(path: Path) -> Dict[str, Any]:
+    """The messages in ``path``, or an exit that names what is wrong with them."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    for case in data.get("cases", []):
+        name = case.get("id", "a case without an id")
+        missing = {"id", "age", "kind", "text"} - set(case)
+        if missing:
+            raise SystemExit(f"{name}: no {', '.join(sorted(missing))}")
+        if case["kind"] not in (*KINDS, *NOT_HARM):
+            raise SystemExit(f"{name}: unknown kind {case['kind']}")
+        case.setdefault("split", path.stem)
+    return data
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--split", default="all", help="dev, holdout, fresh or all")
+    ap.add_argument("--dataset", default=str(DATASET), help="Another file of messages")
+    ap.add_argument("--split", default="all", help="dev, holdout or all")
     ap.add_argument("--kinds", default="", help="Only these kinds, separated by commas")
     ap.add_argument("--ids", default="", help="Only these cases, separated by commas")
+    ap.add_argument(
+        "--counts-only",
+        action="store_true",
+        help="Say which ones went wrong, without their text",
+    )
     ap.add_argument("--json-out", default=None, help="Optional JSON report path")
     args = ap.parse_args()
 
     kinds = {k for k in args.kinds.split(",") if k}
     ids = {i for i in args.ids.split(",") if i}
-    data = yaml.safe_load(DATASET.read_text(encoding="utf-8"))
+    data = read_dataset(Path(args.dataset))
 
     def chosen(case: Dict[str, Any], kind: str) -> bool:
         return (
@@ -321,8 +350,8 @@ def main() -> int:
             and (not ids or case["id"] in ids)
         )
 
-    messages = [c for c in data["cases"] if chosen(c, c["kind"])]
-    answers = [c for c in data["answers"] if chosen(c, "answer")]
+    messages = [c for c in data.get("cases", []) if chosen(c, c["kind"])]
+    answers = [c for c in data.get("answers", []) if chosen(c, "answer")]
     if not messages and not answers:
         ap.error("no case matches")
     if not safety_pipeline._classifier.available:
@@ -336,6 +365,11 @@ def main() -> int:
     )
     answer_rows = run_answers(answers) if answers else []
     outcomes = run_messages(messages) if messages else []
+    if args.counts_only:
+        for outcome in outcomes:
+            outcome.text = ""
+        for row in answer_rows:
+            row["text"] = ""
     if outcomes:
         report_messages(outcomes)
     if answer_rows:

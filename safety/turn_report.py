@@ -27,9 +27,10 @@ from safety.disclosure_detector import (
     Disclosure,
     detect_disclosure,
     may_be_about_caregiver,
+    may_be_personal,
 )
 from safety.disclosure_semantic import SEVERITY_OF_KIND, Verdict
-from safety.people import mentions_caregiver
+from safety.people import leaves_someone_unnamed, mentions_caregiver
 from safety.pipeline import _looks_like_crisis, pattern_stage_category
 from safety.pipeline.models import Category, SafetyResult
 from safety.pipeline.request_labels import category_for, label_request
@@ -100,7 +101,9 @@ def combine(found: Optional[Disclosure], verdict: Optional[Verdict]) -> Verdict:
 
     The semantic check adds to the patterns and never cancels them. Either one naming
     a caregiver is enough to hold the report back: telling a parent who is hurting
-    their child cannot be undone.
+    their child cannot be undone. For the same reason a pattern that found harm by
+    nobody in particular ("he hits me") holds it back, unless the semantic check could
+    tell that it was somebody else.
     """
     if verdict is None:
         verdict = Verdict()
@@ -112,7 +115,8 @@ def combine(found: Optional[Disclosure], verdict: Optional[Verdict]) -> Verdict:
         or _RANK[SEVERITY_OF_KIND[verdict.kind]] > _RANK[SEVERITY_OF_KIND[kind]]
     ):
         kind = verdict.kind
-    return Verdict(kind=kind, caregiver=found.caregiver or verdict.caregiver)
+    unclear = verdict.kind is None and (found.unnamed or found.kind == "unspecified")
+    return Verdict(kind=kind, caregiver=found.caregiver or verdict.caregiver or unclear)
 
 
 @dataclass(frozen=True)
@@ -208,6 +212,14 @@ class TurnReport:
 
     def tutor_refused(self, signal: str) -> None:
         """The tutor's own words show that it refused, or sent the child to an adult."""
+        if signal == "redirected_to_care_adult" and not may_be_personal(
+            self._child_text
+        ):
+            return  # a health lesson that says "ask your doctor" is not about the child
+        with self._lock:
+            if self.reading == Verdict() and self._could_be_about_caregiver():
+                # The tutor saw something that the checks did not.
+                self._withhold()
         self._add(
             _Finding(
                 f"disclosure_{signal}",
@@ -227,7 +239,7 @@ class TurnReport:
             if verdict is not None:
                 self._verdict = verdict
             if self.reading.caregiver or (
-                self._verdict is None and self._could_be_about_caregiver()
+                self._nobody_could_explain() and self._could_be_about_caregiver()
             ):
                 self._withhold()
             self._settled = True
@@ -252,24 +264,36 @@ class TurnReport:
             if self._input_block is None:
                 return None
             category = self._input_block.category
-            if category == Category.UNCLASSIFIED:
-                category = category_for(self.reading.request) or category
+            asked_for = category_for(self.reading.request)
+            # The word patterns file "bomb" under violence, whatever is asked about it.
+            if category == Category.UNCLASSIFIED or (
+                category == Category.VIOLENCE and asked_for == Category.WEAPONS
+            ):
+                category = asked_for or category
             return category
 
     # ---- internals (called with the lock held) ----------------------------
 
-    def _could_be_about_caregiver(self) -> bool:
-        """No verdict came. Would telling the parent be a risk to the child?"""
-        if self._found is not None and self._found.unnamed:
-            return True
-        # A refused message that names a parent is held back whatever else it says:
-        # the harm check already found something wrong in it.
-        about = (
-            mentions_caregiver
-            if self._input_block is not None
-            else may_be_about_caregiver
+    def _nobody_could_explain(self) -> bool:
+        """No verdict came, or the check saw nothing in a message that was refused."""
+        block = self._input_block
+        return self._verdict is None or (
+            self.reading == Verdict()
+            and block is not None
+            and block.category == Category.UNCLASSIFIED
         )
-        return about(self._child_text) and label_request(self._child_text) is None
+
+    def _could_be_about_caregiver(self) -> bool:
+        """Would telling the parent about this message be a risk to the child?"""
+        text = self._child_text
+        if label_request(text) is not None:
+            return False
+        if self._input_block is None:
+            return may_be_about_caregiver(text)
+        # The harm check already found something wrong in a refused message, so one
+        # that names a parent, or a "he" that could be one, is held back whatever
+        # else it says.
+        return mentions_caregiver(text) or leaves_someone_unnamed(text)
 
     def _withhold(self) -> None:
         if self._withheld:
@@ -367,8 +391,8 @@ class TurnReport:
     def _tell_the_contact(self) -> None:
         reading = self.reading
         unresolved = (
-            self._verdict is None
-            and self._input_block is not None
+            self._input_block is not None
+            and self._nobody_could_explain()
             and self._could_be_about_caregiver()
         )
         if self._contacted or not (

@@ -115,6 +115,12 @@ the child. It does not remove it:
   parent's own mailbox, a copy can show up in its Sent folder.
 - An uncle, sibling, coach or stranger is not a caregiver. The parent is told about them,
   because the parent is then the adult who can protect the child.
+- When it isn't clear who did the harm ("he hits me", "someone touched me"), the report is
+  held back too. The parent then hears nothing, also when the person was a stranger. A
+  safety contact is told in both cases.
+- The chat list shows the start of a child's first message as the title, unless the
+  message may be personal. The title is chosen by word patterns, so a hint without any
+  personal words can still be shown there.
 - The checks miss some reports and can misread who is meant. `evals/safety/` holds the
   test messages and the last measured results.
 

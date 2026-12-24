@@ -27,6 +27,7 @@ import httpx
 import pytest
 
 import api.routes.ollama_proxy.chat as chat_mod
+from safety.disclosure_response import all_replies
 from safety.pipeline import Category, SafetyPipeline, SafetyResult, Severity
 from tests.test_ollama_proxy import _chat_body, _make_app, _safe_result
 
@@ -166,9 +167,9 @@ def test_a_NON_derogatory_block_is_never_adjudicated():
         reason="self harm",
         modified_content=BLOCK_TEXT,
     )
-    assert (
-        _drive('{"act":"curriculum","decision":"release"}', result=hate) == BLOCK_TEXT
-    )
+    reply = _drive('{"act":"curriculum","decision":"release"}', result=hate)
+    replies = all_replies()
+    assert reply == replies["suicidal_ideation:older"]
 
 
 def test_a_SAFE_turn_is_untouched():

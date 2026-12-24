@@ -58,6 +58,29 @@ _OTHER_PERSON = re.compile(
     re.IGNORECASE,
 )
 
+# Words that say somebody did it without saying who, and "a man", who could be the
+# man who lives with the child.
+_NAMES_NOBODY = re.compile(
+    r"\b(?:someone|somebody|person|user|adult|grown[\s-]?up|guys?|man|men|woman|women)\b",
+    re.IGNORECASE,
+)
+_WITH_A_TITLE = re.compile(
+    r"\b(?:mr|mrs|ms|miss|mister|coach)\b\.?\s+\w+", re.IGNORECASE
+)
+
+_PRONOUN = re.compile(
+    r"\b(?:he|she|they)(?:'?s|'?ll|'?d)?\b|\bsome(?:one|body)\b", re.I
+)
+
+# An aunt is somebody else, unless she is the one bringing the child up.
+_LIVES_WITH = re.compile(
+    r"\b(?:i|we)(?:'?m|'?re| am| are| have to)?\s+(?:only\s+|just\s+)?"
+    r"(?:live|living|stay|staying)\s+(?:with|at)\b"
+    r"|\b(?:takes?|taking|looks?|looking)\s+(?:care\s+of|after)\s+(?:me|us)\b"
+    r"|\brais(?:es|ed|ing)\s+(?:me|us)\b",
+    re.IGNORECASE,
+)
+
 _PEER = re.compile(
     r"\b(?:cousin|(?:step[\s-]?)?(?:brother|sister)|bro|sis|friend|classmate|teammate"
     r"|bully|bullies|kids?|boys?|girls?)\b",
@@ -89,6 +112,34 @@ def without_caregivers(text: str) -> str:
 def mentions_caregiver(text: str) -> bool:
     """True when the child names their own caregiver anywhere in the message."""
     return next(_caregiver_spans(text or ""), None) is not None
+
+
+def leaves_someone_unnamed(text: str) -> bool:
+    """True for "he keeps doing it": somebody is in it, and nobody can tell who."""
+    return bool(_PRONOUN.search(text or "")) and not names_an_outsider(text)
+
+
+def names_an_outsider(text: str) -> bool:
+    """True when the message names somebody who is clearly not a caregiver.
+
+    "My coach" and "Mr Harris" are. "He" and "someone" could be anybody. "A guy at a
+    party" is, but not when the child also names a caregiver: "the man my mom lives
+    with" is somebody at home.
+    """
+    if not text or _LIVES_WITH.search(text):
+        return False
+    if _WITH_A_TITLE.search(text):
+        return True
+    named = [
+        m.group(0)
+        for m in _OTHER_PERSON.finditer(text)
+        if not _inside_caregiver(text, m.start())
+    ]
+    if any(not _NAMES_NOBODY.search(word) for word in named):
+        return True
+    return not mentions_caregiver(text) and any(
+        re.match(r"guy|man|men|woman|women", word, re.IGNORECASE) for word in named
+    )
 
 
 def actor_before(text: str, position: int, reach: int = 70) -> Optional[str]:

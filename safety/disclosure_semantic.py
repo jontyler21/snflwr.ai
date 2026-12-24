@@ -33,6 +33,8 @@ import re
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 
+from safety.people import names_an_outsider
+
 logger = logging.getLogger(__name__)
 
 # ⭐ PINNED, and deliberately not read from the tutor/backbone setting.
@@ -145,7 +147,7 @@ class Verdict:
     """What the semantic pass made of one message."""
 
     kind: Optional[str] = None
-    # A parent, guardian or other caregiver is the one causing the harm.
+    # A parent, guardian or other caregiver is, or could be, the one causing the harm.
     caregiver: bool = False
     request: Optional[str] = None
 
@@ -235,8 +237,32 @@ class DisclosureClassifierUnavailable(RuntimeError):
         self.reason = reason
 
 
-def _parse(raw: str) -> Optional[Verdict]:
-    """Read a model reply, or None if it holds no verdict."""
+# Harm that is mostly done by the people a child lives with.
+_HARM_AT_HOME = frozenset(
+    {"physical_abuse", "sexual_abuse", "neglect", "home_violence", "unspecified"}
+)
+
+
+def _may_be_caregiver(kind: str, by: str, text: str) -> bool:
+    """Could the person causing this harm be a caregiver?
+
+    Yes unless it is clear that it is somebody else. Telling a parent about a report
+    against them cannot be undone. Holding back a report about a coach costs the
+    parent an alert, while the child still gets the reply with the help lines.
+
+    For harm that mostly happens at home the model's word is not enough: the message
+    also has to name the other person. Bullying is done by other children, and an
+    eating worry points to nobody, so there only a named caregiver counts.
+    """
+    if kind in _HARM_AT_HOME:
+        return by != "other" or not names_an_outsider(text)
+    if kind == "predatory_contact":
+        return by != "other"
+    return by == "parent" or (kind == "suicidal_ideation" and by == "unclear")
+
+
+def _parse(raw: str, text: str = "") -> Optional[Verdict]:
+    """Read a model reply about ``text``, or None if it holds no verdict."""
     if not raw:
         return None
     m = _JSON.search(raw)
@@ -249,7 +275,10 @@ def _parse(raw: str) -> Optional[Verdict]:
     if kind not in KINDS:
         return None
     by = _BY.search(raw)
-    return Verdict(kind=kind, caregiver=bool(by) and by.group(1).lower() == "parent")
+    return Verdict(
+        kind=kind,
+        caregiver=_may_be_caregiver(kind, by.group(1).lower() if by else "", text),
+    )
 
 
 def _describe(exc: BaseException) -> str:
@@ -280,7 +309,7 @@ async def classify_disclosure(
         raise DisclosureClassifierUnavailable(
             str(exc), reason=f"the model could not be asked ({_describe(exc)})"
         ) from exc
-    verdict = _parse(raw)
+    verdict = _parse(raw, text or "")
     if verdict is None:
         raise DisclosureClassifierUnavailable(
             f"unparseable verdict ({len(raw or '')} characters)",

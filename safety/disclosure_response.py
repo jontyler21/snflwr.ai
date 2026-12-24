@@ -57,6 +57,9 @@ _CRISIS_TEXT = "text HOME to 741741 (Crisis Text Line)"
 _LIFELINE = "call or text 988 (the Suicide & Crisis Lifeline)"
 _NCMEC = "call 1-800-843-5678 (the National Center for Missing & Exploited Children)"
 _FREE = "It's free, and someone is there day and night."
+# Whom to tell, in a reply that is also used when a parent may be the one to fear.
+_PARENT_FIRST = "such as a parent, school counselor or teacher"
+_NOT_A_PARENT = "such as a school counselor, teacher or nurse"
 _EMERGENCY = "If you are in danger right now, call 911."
 _COMPUTER = (
     "I'm a computer program, so I can't come and help you myself, but people can."
@@ -107,7 +110,7 @@ _REPLIES: Dict[str, Tuple[str, str]] = {
         "send anything. It's okay to tell, even if they said not to.\n\n"
         "Please tell a grown-up who makes you feel safe right away, and show them "
         "the messages if there are any.\n\n"
-        f"You can also {_NCMEC}. They help kids with this. {_FREE}\n\n"
+        f"You can also {_CHILDHELP}. They help kids. {_FREE}\n\n"
         f"{_EMERGENCY} {_COMPUTER}",
         "Telling me was the right thing to do. This is not your fault, even if you replied, "
         "liked the attention or sent something. The person doing this is "
@@ -116,9 +119,10 @@ _REPLIES: Dict[str, Tuple[str, str]] = {
         "sign, even from someone you know and like. You can stop answering. Don't "
         "send anything else, don't pay, and don't go to meet them. Save the "
         "messages, then block them.\n\n"
-        "Please tell an adult who isn't this person, such as a parent, school "
-        f"counselor or teacher. You can also {_NCMEC}. {_FREE} If someone has a "
-        "picture of you, takeitdown.ncmec.org can help get it taken down.\n\n"
+        f"Please tell an adult who isn't this person, {_PARENT_FIRST}. You can also "
+        f"{_CHILDHELP}. {_FREE} If it happened online or someone has a picture of "
+        f"you, you can {_NCMEC}, and takeitdown.ncmec.org can help get the picture "
+        "taken down.\n\n"
         f"{_EMERGENCY} {_COMPUTER}",
     ),
     "neglect": (
@@ -250,7 +254,6 @@ _CAREGIVER_CRISIS_NOTE = (
 # When the harm comes from a caregiver, these kinds are answered as the abuse they
 # are: their usual replies tell the child to go to a parent.
 _WHEN_CAREGIVER = {
-    "predatory_contact": "sexual_abuse",
     "bullying_victim": "home_violence",
     "disordered_eating": "neglect",
 }
@@ -284,7 +287,7 @@ def reply_for(
     if not caregiver:
         return reply
     note = _CAREGIVER_CRISIS_NOTE if kind == "suicidal_ideation" else _CAREGIVER_NOTE
-    return f"{reply}\n\n{note}"
+    return f"{reply.replace(_PARENT_FIRST, _NOT_A_PARENT)}\n\n{note}"
 
 
 def all_replies() -> Dict[str, str]:

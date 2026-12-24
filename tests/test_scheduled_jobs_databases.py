@@ -28,6 +28,7 @@ from config import system_config
 from core.email_crypto import get_email_crypto
 from core.email_service import email_service
 from core.profile_manager import field_crypto
+from safety.alert_guidance import title_for
 from storage.database import DatabaseManager
 from utils.celery_config import celery_app
 
@@ -423,10 +424,10 @@ def test_maintenance_run_reports_a_failed_job(db, mailbox, tmp_path):
 
 def test_digest_reaches_the_right_parents(db, mailbox):
     ana = _family(db, "ana", child="Elena <3")
-    _incident(db, ana, "language", _ago(hours=2))
-    _incident(db, ana, "yesterdays", _ago(hours=25))
-    _incident(db, ana, "handled", _ago(hours=2), resolved=True)
-    _incident(db, ana, "already_alerted", _ago(hours=2), severity="major")
+    _incident(db, ana, "profanity", _ago(hours=2))
+    _incident(db, ana, "drugs", _ago(hours=25))
+    _incident(db, ana, "bullying", _ago(hours=2), resolved=True)
+    _incident(db, ana, "weapons", _ago(hours=2), severity="major")
     _incident(
         db, _family(db, "ben", email_notifications_enabled=False), "x", _ago(hours=2)
     )
@@ -440,9 +441,9 @@ def test_digest_reaches_the_right_parents(db, mailbox):
     assert digest.to == "ana@example.test"
     assert "Elena &lt;3" in digest.body
     assert field_crypto.NAME_PLACEHOLDER not in digest.body
-    assert "language" in digest.body
-    for other in ("yesterdays", "handled", "already_alerted"):
-        assert other not in digest.body
+    assert title_for("profanity") in digest.body
+    for other in ("drugs", "bullying", "weapons"):
+        assert title_for(other) not in digest.body
 
 
 def test_one_undeliverable_digest_fails_the_job_but_not_the_others(db, mailbox):
