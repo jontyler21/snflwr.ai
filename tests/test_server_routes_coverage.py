@@ -118,7 +118,6 @@ class TestHealthEndpoints:
              patch("config.system_config") as mock_sc, \
              patch("utils.circuit_breaker.ollama_circuit") as mock_cb:
             mock_am.validate_session.return_value = (True, admin_session)
-            mock_db.adapter.connect.return_value = None
             mock_db.adapter.execute_query.return_value = [{"1": 1}]
             mock_sc.DATABASE_TYPE = "sqlite"
             mock_sc.ENABLE_SAFETY_MONITORING = True
@@ -623,19 +622,19 @@ class TestReadinessCheckErrors:
         """DB error during readiness check should return 503."""
         import sqlite3
         with patch("storage.database.db_manager") as mock_db:
-            mock_db.adapter.connect.side_effect = sqlite3.OperationalError("conn failed")
+            mock_db.adapter.execute_query.side_effect = sqlite3.OperationalError("conn failed")
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 response = await client.get("/health/ready")
-        assert response.status_code in (200, 503)
+        assert response.status_code == 503
 
     @pytest.mark.asyncio
     async def test_readiness_check_generic_exception(self, app):
         """Generic exception during readiness check should return 503."""
         with patch("storage.database.db_manager") as mock_db:
-            mock_db.adapter.connect.side_effect = RuntimeError("unexpected!")
+            mock_db.adapter.execute_query.side_effect = RuntimeError("unexpected!")
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 response = await client.get("/health/ready")
-        assert response.status_code in (200, 503)
+        assert response.status_code == 503
 
 
 class TestNeedsFirstRunSetup:
