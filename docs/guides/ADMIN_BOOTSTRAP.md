@@ -4,21 +4,26 @@
 # Admin Account Bootstrap Guide
 ## Creating the First Admin Account
 
-**Last Updated:** 2025-12-21
+**Last Updated:** 2026-12-24
 **Required for:** Initial deployment
 
 ---
 
 ## Overview
 
-The admin bootstrap script creates the first admin account for snflwr.ai. This is required during initial deployment before anyone can access the admin panel.
+The admin bootstrap script makes one adult the administrator of the chat page (Open WebUI) and of the admin page (`/admin`), with one email and password. Run it before anyone opens the chat page: Open WebUI makes the first account created there its administrator, whoever that is.
+
+Students cannot be added until the chat page has an administrator.
+
+You do not need the script at home, where `./deploy.sh` asks for the owner's account, or on Kubernetes, where the chat page creates its administrator from the `open-webui-admin` secret.
 
 **Features:**
 - ✅ Interactive or command-line mode
 - ✅ Argon2 password hashing (enterprise-grade security)
 - ✅ Email encryption (Fernet + SHA256 for COPPA compliance)
 - ✅ Password strength validation
-- ✅ Duplicate email detection
+- ✅ Creates nothing unless the chat page confirms the administrator
+- ✅ Safe to run again with the same email and password
 - ✅ Login verification
 - ✅ Comprehensive error handling
 
@@ -50,8 +55,8 @@ python scripts/bootstrap_admin.py
 snflwr.ai - Admin Account Bootstrap
 ======================================================================
 
-This script will create the first admin account.
-The admin can then create other users through the admin panel.
+This creates one administrator for the chat page and the admin page.
+They can then add students on the admin page.
 
 Admin Name:
 Enter admin display name [System Administrator]: John Doe
@@ -75,19 +80,17 @@ Create this admin account? (yes/no): yes
 
 ======================================================================
 Creating admin account...
-✓ Admin account created: admin_a1b2c3d4
+✓ Admin account ready: 2acef673-8bc5-489f-9c84-1503d972ca06
 ✓ Admin login verified
 
 ======================================================================
-Admin Account Created Successfully
+Admin Account Ready
 ======================================================================
-✓ Admin account is ready!
-
-User ID: admin_a1b2c3d4
-Email:   admin@school.edu
+User ID: 2acef673-8bc5-489f-9c84-1503d972ca06
+Email:   (the email address entered above)
 Name:    John Doe
 
-You can now login to the admin panel with these credentials.
+Sign in to the chat page and the admin panel with these credentials.
 Admin panel: http://localhost:8000/admin
 ```
 
@@ -195,24 +198,77 @@ INSERT INTO users (
 
 ---
 
+## If a student became an administrator
+
+**Who has to check:** a school that imported a roster, or added a student with a chat login, with version 1.1.0 or older and before an adult had made an account on the chat page. The first student then became the chat page's administrator, and the import refused the others with error 403.
+
+**What that student could do with the roster password:** open the list of users, the settings and an export of all chats on the chat page, and sign in to `/admin`. Newer versions refuse `/admin` and the parent dashboard to a student's account, but the chat page follows its own roles until you repair them.
+
+### 1. Look for a student among the administrators
+
+```bash
+docker exec snflwr-db psql -U snflwr -d openwebui -c \
+  "SELECT name, email, role, to_timestamp(created_at) AS created FROM \"user\" WHERE role = 'admin'"
+```
+
+If every address belongs to an adult, you are done. Otherwise see whether the student opened `/admin`. Each row is a student who did:
+
+```bash
+docker exec snflwr-db psql -U snflwr -d snflwr_db -c \
+  "SELECT a.parent_id AS account, a.created_at, a.last_login FROM accounts a
+   JOIN child_profiles c ON c.owui_user_id = a.parent_id AND c.parent_id <> a.parent_id"
+```
+
+### 2. Make an adult the administrator
+
+Do not delete the student first: the chat page keeps its first account, and the student would stay its administrator.
+
+1. On the chat page, sign in as the student with the roster password.
+2. Open **Admin Panel**, **Users**, add the adult with the role **Admin**, and sign out. Use the email and password of your `/admin` account.
+3. On the server, replace the two addresses in the first line and run this. The student becomes an ordinary user, keeps their chats, and can no longer be an administrator:
+
+```bash
+docker exec -i snflwr-frontend python - TEACHER@SCHOOL.ORG STUDENT@SCHOOL.ORG <<'PY'
+import asyncio, sys
+from open_webui.models.users import Users
+
+async def swap(adult_email, student_email):
+    adult = await Users.get_user_by_email(adult_email)
+    student = await Users.get_user_by_email(student_email)
+    assert adult and adult.role == "admin", "the adult is not an administrator yet"
+    assert student and student.id != adult.id, "there is no such student"
+    # The oldest account is the one that nobody else can change.
+    await Users.update_user_by_id(adult.id, {"created_at": 0})
+    await Users.update_user_by_id(student.id, {"role": "user"})
+    print("DONE:", student_email, "is an ordinary user")
+
+asyncio.run(swap(*sys.argv[1:]))
+PY
+```
+
+4. Run `scripts/bootstrap_admin.py` with the adult's email and password. It should answer that the account is ready.
+5. Sign in to `/admin` again and import the students who were refused.
+
+At home the same steps work. Leave out `docker exec snflwr-db` and look at the list under **Admin Panel**, **Users** instead.
+
+### 3. Close what was open
+
+- Give every student a new password under **Admin Panel**, **Users** if they still use the roster password.
+- On the chat page, look at **Admin Panel**, **Settings** for changes you did not make, and at **Users** for accounts you do not know.
+- If the student opened `/admin`, look at the **System Log** there for what was done with the account from step 1.
+- An export of chats leaves no trace on the chat page. If someone other than you may have used the account, treat the chats and email addresses on it as seen, and follow your school's rules for telling parents.
+
+---
+
 ## Troubleshooting
 
-### "Email already exists"
+### "The chat page already has accounts, and this email and password are not those of its administrator"
 
-**Problem:** Another account with this email already exists
+Someone made the first account on the chat page before the script ran. Use that person's email and password if they are an adult who should manage snflwr.ai. If it is a student, see [above](#if-a-student-became-an-administrator).
 
-**Solution:**
-```bash
-# Check existing accounts
-python << 'EOF'
-from storage.database import db_manager
-result = db_manager.execute_query("SELECT user_id, role FROM users WHERE role = 'admin'")
-for user in result:
-    print(f"Admin: {user['user_id']} (role: {user['role']})")
-EOF
+### "This admin exists already, with another password"
 
-# Use different email or delete existing account
-```
+Use the password that you sign in to `/admin` with.
 
 ### "Password validation failed"
 
@@ -286,27 +342,11 @@ curl -X POST http://localhost:8000/api/auth/login \
 
 ### Creating Additional Admins
 
-**After first admin is created, you can:**
+Add them on the chat page, not with the script:
 
-1. **Use the bootstrap script again** (will warn about existing admins)
-2. **Use the admin panel** (recommended)
-3. **Use the API** (requires admin auth)
-
-**Admin panel method:**
-```
-1. Login as existing admin
-2. Navigate to Admin Panel → Users
-3. Click "Create User"
-4. Set role to "admin"
-5. Save
-```
-
-**Bootstrap script method:**
-```bash
-python scripts/bootstrap_admin.py
-# Script will warn: "1 admin account(s) already exist"
-# You can proceed to create another
-```
+1. Sign in to the chat page as an administrator.
+2. Open **Admin Panel**, **Users**, and add the adult with the role **Admin**.
+3. They sign in to `/admin` with the same email and password.
 
 ### Checking Existing Admins
 
@@ -448,61 +488,22 @@ EOF
 
 ### Docker Deployment
 
-```dockerfile
-# In your Dockerfile
-COPY scripts/bootstrap_admin.py /app/scripts/
+The chat page has to be running, so do not put the script in the API container's start command. Run it once the stack is up:
 
-# In docker-compose.yml or startup script
-services:
-  api:
-    command: >
-      sh -c "
-        python database/init_db.py &&
-        python scripts/bootstrap_admin.py --non-interactive \
-          --email ${ADMIN_EMAIL} \
-          --password ${ADMIN_PASSWORD} \
-          --name 'System Administrator' &&
-        python api/server.py
-      "
+```bash
+docker exec -it -u snflwr snflwr-api python scripts/bootstrap_admin.py
 ```
 
 ### Kubernetes Deployment
 
-```yaml
-# ConfigMap for bootstrap script
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: snflwr-bootstrap
-data:
-  bootstrap.sh: |
-    #!/bin/bash
-    python database/init_db.py
-    python scripts/bootstrap_admin.py --non-interactive \
-      --email "$ADMIN_EMAIL" \
-      --password "$ADMIN_PASSWORD" \
-      --name "System Administrator"
-
-# Init container
-spec:
-  initContainers:
-  - name: bootstrap
-    image: snflwr.ai
-    command: ["/bin/bash", "/scripts/bootstrap.sh"]
-    envFrom:
-    - secretRef:
-        name: admin-credentials
-    volumeMounts:
-    - name: bootstrap-script
-      mountPath: /scripts
-```
+Nothing to run. The chat page creates its administrator on its first start, from the `open-webui-admin` secret, and that account opens `/admin` too. See [snflwr.ai on Kubernetes](../../enterprise/k8s/README.md).
 
 ---
 
 ## FAQ
 
 **Q: Can I run bootstrap multiple times?**
-A: Yes, the script will warn if admins exist. You can create multiple admin accounts.
+A: Yes, with the same email and password. It adds what is missing and changes nothing else.
 
 **Q: What if I forget the admin password?**
 A: You can reset it manually in the database or create a new admin account.

@@ -13,13 +13,14 @@ import asyncio
 import re
 import threading
 from datetime import datetime, timezone
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 
 httpx = pytest.importorskip("httpx")
 pytest.importorskip("email_validator")
+
+from scripts import bootstrap_admin
 
 import core.authentication as authentication
 from api.server import app
@@ -31,6 +32,7 @@ from safety.incident_logger import incident_logger
 from safety.safety_monitor import safety_monitor
 from storage.conversation_store import conversation_store
 from storage.database import DatabaseManager, db_manager
+from tests.fake_open_webui import FakeOpenWebUI
 from utils.rate_limiter import RateLimiter
 
 ADMIN_EMAIL = "admin@school.example.com"
@@ -97,42 +99,10 @@ def refused(db, monkeypatch):
 
 @pytest.fixture
 def chat_app(monkeypatch):
-    """Open WebUI: its sign-in, and the accounts it was asked to create."""
-    accounts = {}
-
-    def reply(status, body=None):
-        return SimpleNamespace(status_code=status, json=lambda: body, text="")
-
-    def post(url, json=None, headers=None, **_):
-        path = urlparse(url).path
-        if path == "/api/v1/auths/signin":
-            if (json["email"], json["password"]) != (ADMIN_EMAIL, PASSWORD):
-                return reply(400, {"detail": "wrong password"})
-            return reply(
-                200,
-                {
-                    "id": "owui-admin",
-                    "name": "Head Teacher",
-                    "email": ADMIN_EMAIL,
-                    "role": "admin",
-                    "token": "owui-jwt",
-                },
-            )
-        assert path == "/api/v1/auths/add"
-        if headers != {"Authorization": "Bearer owui-jwt"}:
-            return reply(403, {"detail": "no token"})
-        accounts[json["email"]] = f"owui-{len(accounts) + 1}"
-        return reply(200, {"id": accounts[json["email"]]})
-
-    def delete(url, **_):
-        gone = urlparse(url).path.rsplit("/", 1)[1]
-        for email in [e for e, i in accounts.items() if i == gone]:
-            del accounts[email]
-        return reply(200, True)
-
-    monkeypatch.setattr("requests.post", post)
-    monkeypatch.setattr("requests.delete", delete)
-    return accounts
+    """Open WebUI, with the school's administrator."""
+    fake = FakeOpenWebUI(monkeypatch)
+    fake.add(ADMIN_EMAIL, "admin", PASSWORD, "Head Teacher")
+    return fake
 
 
 @pytest.fixture
@@ -252,13 +222,351 @@ def _count(db, table):
 
 
 # ---------------------------------------------------------------------------
+# Only an adult administers the chat page and /admin
+# ---------------------------------------------------------------------------
+
+# Every route that gives a child a login, and what it is asked for.
+LOGIN_ROUTES = {
+    "import": lambda admin: (
+        "/api/admin/students/import",
+        {
+            "students": _roster(9),
+            "password": PASSWORD,
+            "accept_institutional_coppa": True,
+        },
+    ),
+    "one student": lambda admin: (
+        "/api/admin/profiles",
+        {
+            "parent_id": admin.id,
+            "name": "Elena",
+            "age": 9,
+            "grade_level": "4th",
+            "email": "elena@school.example.com",
+            "password": PASSWORD,
+        },
+    ),
+    "family": lambda admin: (
+        "/api/admin/families",
+        {
+            "parent": {"name": "Ana", "email": PARENT_EMAIL},
+            "children": [{"name": "Elena", "birthdate": "2015-03-02", "grade": "4th"}],
+        },
+    ),
+}
+every_login_route = pytest.mark.parametrize(
+    "route", LOGIN_ROUTES.values(), ids=LOGIN_ROUTES.keys()
+)
+
+
+def _bootstrap(monkeypatch, email=ADMIN_EMAIL, password=PASSWORD):
+    """Step 5 of enterprise/README.md. Returns the exit code."""
+    arguments = ["--non-interactive", "--email", email, "--password", password]
+    monkeypatch.setattr("sys.argv", ["bootstrap_admin.py", *arguments])
+    return bootstrap_admin.main()
+
+
+@pytest.fixture
+def dashboard_admin(loop, chat_app):
+    """An administrator of snflwr.ai whom the chat page does not know, which is
+    what the bootstrap script used to leave behind."""
+    chat_app.users.clear()
+    created, _ = authentication.auth_manager.create_parent_account(
+        username=ADMIN_EMAIL, password=PASSWORD, email=ADMIN_EMAIL, role="admin"
+    )
+    assert created
+    return Caller(loop, "/api/admin/login", ADMIN_EMAIL)
+
+
+@pytest.fixture
+def student_admin(db, admin, chat_app):
+    """A student whom an earlier version made an administrator of the chat page,
+    and who has already signed in to /admin."""
+    child = chat_app.add("first@school.example.com", "admin")
+    signed_in = Caller(admin.loop, "/api/admin/login", child["email"])
+    _import(admin, 9)
+    db.execute_write(
+        "UPDATE child_profiles SET owui_user_id = ? WHERE age = 9", (child["id"],)
+    )
+    return signed_in
+
+
+@every_login_route
+def test_no_child_gets_the_first_account_on_the_chat_page(
+    db, dashboard_admin, chat_app, route
+):
+    detail = dashboard_admin("POST", *route(dashboard_admin), expect=409)["detail"]
+
+    assert "bootstrap_admin.py" in detail and "deploy.sh" in detail
+    assert chat_app.users == []
+    assert _count(db, "child_profiles") == 0
+    assert _count(db, "accounts") == 1
+
+
+@every_login_route
+def test_no_child_is_added_without_the_chat_pages_administrator(
+    db, dashboard_admin, chat_app, route
+):
+    chat_app.add("caretaker@school.example.com", "admin")
+    detail = dashboard_admin("POST", *route(dashboard_admin), expect=409)["detail"]
+
+    assert "sign in" in detail and "bootstrap" not in detail
+    assert len(chat_app.users) == 1
+    assert _count(db, "child_profiles") == 0
+
+
+@every_login_route
+def test_no_child_is_added_while_the_chat_page_is_down(db, admin, chat_app, route):
+    chat_app.reachable = False
+    admin("POST", *route(admin), expect=503)
+    assert _count(db, "child_profiles") == 0
+    assert _count(db, "accounts") == 1
+
+
+def test_a_students_rights_are_never_used_to_add_children(
+    db, student_admin, admin, chat_app
+):
+    db.execute_write(
+        "UPDATE accounts SET owui_token = NULL WHERE parent_id = ?", (admin.id,)
+    )
+    authentication.auth_manager._delete_session_from_cache(
+        admin.http.headers["Authorization"].removeprefix("Bearer ")
+    )
+    admin("POST", *LOGIN_ROUTES["one student"](admin), expect=409)
+    assert _count(db, "child_profiles") == 1
+
+
+@pytest.mark.parametrize("role", ["admin", "pending"])
+def test_a_new_login_with_another_role_is_removed(db, admin, chat_app, role):
+    chat_app.forced_role = role
+    result = _import(admin, 9)
+
+    assert result["imported"] == 0
+    assert "ordinary user" in result["failed"][0]["error"]
+    assert chat_app.roles() == {ADMIN_EMAIL: "admin"}
+    assert _count(db, "child_profiles") == 0
+
+
+def test_a_new_login_that_cannot_be_removed_loses_its_rights(
+    db, admin, chat_app, monkeypatch
+):
+    chat_app.forced_role = "admin"
+    monkeypatch.setattr("api.routes.admin._owui_delete_user", lambda *_: False)
+    result = _import(admin, 9)
+
+    assert "ordinary user" in result["failed"][0]["error"]
+    assert chat_app.roles()["student9@school.example.com"] == "user"
+    assert _count(db, "child_profiles") == 0
+
+
+def test_an_administrators_login_is_not_given_to_a_student(db, admin, chat_app):
+    chat_app.add("student9@school.example.com", "admin")
+    result = _import(admin, 9)
+
+    assert "administrator" in result["failed"][0]["error"]
+    assert chat_app.roles()["student9@school.example.com"] == "admin"
+    assert _count(db, "child_profiles") == 0
+
+
+def test_a_waiting_login_is_opened_for_its_student(db, admin, chat_app):
+    chat_app.add("student9@school.example.com", "pending")
+    assert _import(admin, 9)["imported"] == 1
+    assert chat_app.roles()["student9@school.example.com"] == "user"
+
+
+def test_a_student_cannot_open_the_admin_page(loop, student_admin, chat_app):
+    reply = Browser(loop).request(
+        "POST",
+        "/api/admin/login",
+        {"email": "first@school.example.com", "password": PASSWORD},
+    )
+    assert reply.status_code == 403
+    assert "student" in reply.json()["detail"]
+    # The session from before the student had a profile has ended too.
+    student_admin("GET", "/api/admin/accounts", expect=401)
+
+
+def test_a_student_cannot_open_the_parent_dashboard(loop, db, student_admin):
+    """The account in snflwr.ai can get a password through "forgot password"."""
+    hashed = authentication.auth_manager.ph.hash(PASSWORD)
+    db.execute_write(
+        "UPDATE accounts SET password_hash = ? WHERE parent_id = ?",
+        (hashed, student_admin.id),
+    )
+    for path in ("/api/auth/login", "/api/admin/login"):
+        reply = Browser(loop).request(
+            "POST", path, {"email": "first@school.example.com", "password": PASSWORD}
+        )
+        assert reply.status_code in (401, 403), path
+    student_admin("GET", f"/api/profiles/parent/{student_admin.id}", expect=401)
+
+
+def test_deleting_a_student_who_is_an_administrator_is_refused(
+    db, student_admin, admin, chat_app
+):
+    """The chat page keeps such an account, and without the profile nothing would
+    show any more that it is a child's."""
+    child = _profile_of(db, 9)
+    for path, body in (
+        (f"profiles/{child}", None),
+        ("profiles", [child]),
+        (f"accounts/{admin.id}", None),
+        ("accounts", [admin.id]),
+    ):
+        reply = admin("DELETE", f"/api/admin/{path}", body, expect=409)
+        assert "administrator" in reply["detail"]
+    assert _count(db, "child_profiles") == 1
+
+
+def test_a_student_is_deleted_together_with_their_login(db, dashboard_admin, chat_app):
+    child = chat_app.add("first@school.example.com", "admin")
+    profile = dashboard_admin(
+        "POST",
+        "/api/admin/profiles",
+        {
+            "parent_id": dashboard_admin.id,
+            "name": "Elena",
+            "age": 9,
+            "grade_level": "4th",
+        },
+    )["profile_id"]
+    db.execute_write("UPDATE child_profiles SET owui_user_id = ?", (child["id"],))
+
+    reply = dashboard_admin("DELETE", f"/api/admin/profiles/{profile}", expect=409)
+    assert "sign in" in reply["detail"]
+    assert _count(db, "child_profiles") == 1
+
+    # Repaired as the guide says: an adult is the administrator.
+    chat_app.users.insert(0, chat_app.add(ADMIN_EMAIL, "admin"))
+    chat_app.users.pop()
+    child["role"] = "user"
+    admin = Caller(dashboard_admin.loop, "/api/admin/login", ADMIN_EMAIL)
+    admin("DELETE", f"/api/admin/profiles/{profile}")
+    assert _count(db, "child_profiles") == 0
+    assert set(chat_app.roles()) == {ADMIN_EMAIL}
+
+
+def test_a_student_can_be_deleted_while_the_chat_page_is_down(db, admin, chat_app):
+    _import(admin, 9)
+    chat_app.reachable = False
+    admin("DELETE", f"/api/admin/profiles/{_profile_of(db, 9)}")
+    assert _count(db, "child_profiles") == 0
+
+
+def test_an_owner_with_a_profile_of_their_own_can_still_sign_in(db, loop, admin):
+    _import(admin, 9)
+    db.execute_write(
+        "UPDATE child_profiles SET owui_user_id = ? WHERE age = 9", (admin.id,)
+    )
+    admin("GET", "/api/admin/accounts")
+    Caller(loop, "/api/admin/login", ADMIN_EMAIL)
+
+
+def test_bootstrap_makes_the_adult_the_administrator_of_both(
+    db, loop, chat_app, monkeypatch
+):
+    chat_app.users.clear()
+    assert _bootstrap(monkeypatch) == 0
+    admin = Caller(loop, "/api/admin/login", ADMIN_EMAIL)
+    assert _import(admin, 9, 14) == {"imported": 2, "failed": []}
+
+    assert chat_app.roles() == {
+        ADMIN_EMAIL: "admin",
+        "student9@school.example.com": "user",
+        "student14@school.example.com": "user",
+    }
+    assert _count(db, "accounts") == 1
+    for age in (9, 14):
+        reply = Browser(loop).request(
+            "POST",
+            "/api/admin/login",
+            {"email": f"student{age}@school.example.com", "password": PASSWORD},
+        )
+        assert reply.status_code == 403
+
+
+def test_bootstrap_again_finishes_an_older_install(
+    db, loop, dashboard_admin, chat_app, monkeypatch
+):
+    dashboard_admin(
+        "POST",
+        "/api/admin/profiles",
+        {
+            "parent_id": dashboard_admin.id,
+            "name": "Elena",
+            "age": 14,
+            "grade_level": "9th",
+        },
+    )
+    assert _bootstrap(monkeypatch) == 0
+    assert _bootstrap(monkeypatch) == 0
+
+    assert chat_app.roles() == {ADMIN_EMAIL: "admin"}
+    admin = Caller(loop, "/api/admin/login", ADMIN_EMAIL)
+    assert admin.id == dashboard_admin.id
+    assert _count(db, "accounts") == 1
+    assert len(admin("GET", "/api/admin/students")) == 1
+    assert _import(admin, 9)["imported"] == 1
+
+
+def test_bootstrap_keeps_the_account_of_an_owner_who_moved_from_home(
+    db, admin, chat_app, monkeypatch
+):
+    """The move brings their account and children along, but the chat page is new."""
+    _import(admin, 9)
+    chat_app.users.clear()
+    monkeypatch.setattr(chat_app, "new_id", lambda: "id-at-school")
+    assert _bootstrap(monkeypatch) == 0
+
+    owner = Caller(admin.loop, "/api/admin/login", ADMIN_EMAIL)
+    assert owner.id == admin.id
+    assert _count(db, "accounts") == 1
+    assert len(owner("GET", "/api/admin/students")) == 1
+
+
+def test_bootstrap_creates_nothing_while_the_chat_page_is_down(
+    db, chat_app, monkeypatch, capsys
+):
+    chat_app.reachable = False
+    assert _bootstrap(monkeypatch) == 1
+    assert "chat page" in capsys.readouterr().out
+    assert _count(db, "accounts") == 0
+
+
+def test_bootstrap_needs_the_chat_pages_administrator(
+    db, chat_app, monkeypatch, capsys
+):
+    chat_app.add("teacher@school.example.com", "user")
+    for email in ("nobody@school.example.com", "teacher@school.example.com"):
+        assert _bootstrap(monkeypatch, email) == 1
+        assert "administrator" in capsys.readouterr().out
+    assert _count(db, "accounts") == 0
+
+
+def test_bootstrap_refuses_a_students_account(db, student_admin, monkeypatch, capsys):
+    accounts = _count(db, "accounts")
+    db.execute_write("DELETE FROM accounts WHERE parent_id = ?", (student_admin.id,))
+    assert _bootstrap(monkeypatch, "first@school.example.com") == 1
+    assert "student" in capsys.readouterr().out
+    assert _count(db, "accounts") == accounts - 1
+
+
+def test_bootstrap_with_a_wrong_password_changes_nothing(
+    db, dashboard_admin, chat_app, monkeypatch, capsys
+):
+    assert _bootstrap(monkeypatch, password="An0ther-P@ss!") == 1
+    assert "password" in capsys.readouterr().out
+    assert chat_app.users == []
+
+
+# ---------------------------------------------------------------------------
 # A school adds its students
 # ---------------------------------------------------------------------------
 
 
 def test_admin_sign_in_keeps_the_chat_app_token(db, admin):
     (account,) = db.execute_query("SELECT is_active, owui_token FROM accounts")
-    assert account["owui_token"] == "owui-jwt"
+    assert account["owui_token"] == "jwt-owui-1"
     assert account["is_active"]
     assert _count(db, "auth_tokens") == 1
 
@@ -266,9 +574,10 @@ def test_admin_sign_in_keeps_the_chat_app_token(db, admin):
 def test_imported_students_can_chat(db, admin, chat_app):
     assert _import(admin, 9, 14) == {"imported": 2, "failed": []}
 
-    assert set(chat_app) == {
-        "student9@school.example.com",
-        "student14@school.example.com",
+    assert chat_app.roles() == {
+        ADMIN_EMAIL: "admin",
+        "student9@school.example.com": "user",
+        "student14@school.example.com": "user",
     }
     assert coppa_consent_block_reason(_profile_of(db, 9)) is None
     assert coppa_consent_block_reason(_profile_of(db, 14)) is None
@@ -288,7 +597,7 @@ def test_under_13_is_refused_without_institutional_consent(db, admin, chat_app):
     result = _import(admin, 9, 14, consent=False)
     assert result["imported"] == 1
     assert [f["email"] for f in result["failed"]] == ["student9@school.example.com"]
-    assert set(chat_app) == {"student14@school.example.com"}
+    assert set(chat_app.roles()) == {ADMIN_EMAIL, "student14@school.example.com"}
     assert _count(db, "child_profiles") == 1
 
 
@@ -385,12 +694,12 @@ def test_admin_manages_accounts_and_students(db, admin, chat_app):
         "/api/admin/sync",
         {"admin_id": "second", "email": "b@school.example.com"},
     )
-    admin("GET", "/api/admin/owui-admin")
+    admin("GET", f"/api/admin/{admin.id}")
 
     admin("DELETE", f"/api/admin/profiles/{child}")
     admin("DELETE", "/api/admin/accounts", [account])
     assert _count(db, "child_profiles") == 0
-    assert "elena@school.example.com" not in chat_app
+    assert set(chat_app.roles()) == {ADMIN_EMAIL}
 
 
 def test_admin_reviews_activity_and_alerts(db, admin):

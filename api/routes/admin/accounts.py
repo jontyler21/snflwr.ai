@@ -18,6 +18,7 @@ from ._common import (
     UpdateAccountRequest,
     _pkg,
     _to_dict,
+    _token_to_delete_children,
     logger,
 )
 
@@ -253,6 +254,7 @@ async def delete_account(parent_id: str, session: AuthSession = Depends(require_
             r["owui_user_id"] for r in child_dicts if r.get("owui_user_id")
         ]
 
+        owui_token = _token_to_delete_children(db, session, child_profile_ids)
         db.execute_write("DELETE FROM accounts WHERE parent_id = ?", (parent_id,))
 
         if child_profile_ids:
@@ -272,7 +274,6 @@ async def delete_account(parent_id: str, session: AuthSession = Depends(require_
                 from config import system_config
 
                 open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
-                owui_token = _pkg()._get_owui_token(session)
                 for oid in child_owui_ids:
                     _pkg()._owui_delete_user(open_webui_url, owui_token, oid)
             except Exception as owui_exc:
@@ -324,6 +325,7 @@ async def batch_delete_accounts(
             r["owui_user_id"] for r in child_dicts if r.get("owui_user_id")
         ]
 
+        owui_token = _token_to_delete_children(db, session, child_profile_ids)
         db.execute_write(
             f"DELETE FROM accounts WHERE parent_id IN ({placeholders})", tuple(ids)
         )
@@ -344,7 +346,6 @@ async def batch_delete_accounts(
                 from config import system_config
 
                 open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
-                owui_token = _pkg()._get_owui_token(session)
                 for oid in child_owui_ids:
                     _pkg()._owui_delete_user(open_webui_url, owui_token, oid)
             except Exception as owui_exc:

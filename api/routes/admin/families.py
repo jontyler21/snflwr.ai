@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from api.middleware.auth import require_admin
-from api.routes.admin._common import _get_owui_token
+from api.routes.admin._common import _get_owui_token, _require_chat_administrator
 from config import system_config
 from core.authentication import AuthSession
 from core.family_provisioning import (
@@ -72,14 +72,19 @@ async def create_family(
     """Atomically provision a parent account + per-child OWUI logins + profiles.
 
     Returns parent credentials and each child's Open WebUI login on success.
-    Raises HTTP 400 with ``{detail}`` if provisioning fails (all work rolled back).
+    Raises HTTP 400 with ``{detail}`` if provisioning fails (all work rolled back),
+    and 409 until an adult is the chat page's administrator.
     """
     # Look up symbols through the package namespace so test patches propagate.
     _pkg = importlib.import_module("api.routes.admin")
     db = _pkg.DatabaseManager()
 
     open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
-    owui_token = _get_owui_token(session)
+    owui_token = (
+        _require_chat_administrator(session)
+        if payload.children
+        else _get_owui_token(session)
+    )
 
     logger.info(
         "Admin %s provisioning family for parent email %s",

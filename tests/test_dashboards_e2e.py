@@ -102,9 +102,9 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
             self._send_json(200, [])
             return
         if self.path == "/api/v1/auths/":
-            # A new password has ended this sign-in, as Open WebUI does with Redis.
-            if "owui-child-token" in (self.headers.get("Authorization") or ""):
-                self._send_json(401, {"detail": "Invalid token"})
+            # Also a child's sign-in, which a new password has ended.
+            if self.headers.get("Authorization") != "Bearer owui-stub-token":
+                self._send_json(401, {"detail": "Not authenticated"})
                 return
             self._send_json(200, {"id": "owui-admin", "role": "admin"})
             return
@@ -113,7 +113,7 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0") or "0")
         body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
-        if self.path in ("/api/v1/auths/add", "/api/v1/auths/signup"):
+        if self.path == "/api/v1/auths/add":
             self._send_json(
                 200,
                 {
@@ -670,6 +670,24 @@ def test_an_open_chat_closes_with_its_page(parent_page):
     assert page.locator(".transcript-modal").count() == 0
 
 
+def test_two_sessions_on_one_day_are_one_bar(parent_page):
+    page = parent_page
+    _answer(page, "**/api/analytics/usage/**", {"total_sessions": 2})
+    # Local times: the browser's day decides, whatever zone the test runs in.
+    started = page.evaluate(
+        "[9, 21].map((hour) => new Date(2026, 11, 23, hour).toISOString())"
+    )
+    sessions = [
+        {"session_id": at, "started_at": at, "duration_minutes": 15} for at in started
+    ]
+    _answer(page, "**/api/analytics/activity/**", {"sessions": sessions})
+
+    page.evaluate("location.hash = '#/activity'")
+
+    chart = page.wait_for_selector("#activity-content svg[role=img]", timeout=10000)
+    assert chart.get_attribute("aria-label") == "Minutes per day: 12/23 30"
+
+
 def test_study_notes_of_one_child_are_never_shown_under_another(parent_page):
     page = parent_page
 
@@ -810,6 +828,7 @@ def test_parent_gets_a_chat_login_for_a_child(live_stack, parent_context):
         assert page.is_visible(".chat-credentials")
         page.click('.modal button:has-text("Continue")')
         page.wait_for_selector(".sfx-modal", timeout=10000)
+        assert "Not every report reaches you" in page.inner_text(".sfx-held-back")
         page.keyboard.press("Escape")
 
         card = page.locator(".profile-card", has_text="Sky Rivera")

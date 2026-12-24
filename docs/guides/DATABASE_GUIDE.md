@@ -116,23 +116,9 @@ POSTGRES_DATABASE=snflwr_production
 
 ### SQLite → PostgreSQL
 
-For schools wanting to scale up:
-
-```bash
-# 1. Set up PostgreSQL database
-createdb snflwr_ai
-
-# 2. Run migration script
-python database/migrate_to_postgresql.py
-
-# 3. Update environment variables
-DATABASE_TYPE=postgresql
-POSTGRES_HOST=localhost
-# ... other PostgreSQL settings
-
-# 4. Verify migration
-python scripts/verify_migration.py
-```
+For schools wanting to scale up: see
+[Migration from SQLite](../deployment/POSTGRESQL_DEPLOYMENT.md#migration-from-sqlite).
+It moves every table, compares every row, and does not change the SQLite database.
 
 ### PostgreSQL → SQLite
 

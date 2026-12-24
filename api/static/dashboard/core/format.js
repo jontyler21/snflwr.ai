@@ -14,3 +14,21 @@ export function aggregateActivity(sessions = []) {
     { totalSessions: 0, totalQuestions: 0, totalMinutes: 0 }
   );
 }
+
+/** Minutes for each day with a session, oldest first.
+ *  A day is the parent's own: an evening in the US is already tomorrow in UTC. */
+export function minutesPerDay(sessions = []) {
+  const byDay = new Map();
+  sessions.forEach((s) => {
+    const started = new Date(s.started_at || s.created_at || NaN);
+    if (Number.isNaN(started.getTime())) return;
+    const midnight = new Date(started.getFullYear(), started.getMonth(), started.getDate()).getTime();
+    byDay.set(midnight, (byDay.get(midnight) || 0) + (Number(s.duration_minutes) || 0));
+  });
+  return [...byDay.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([midnight, minutes]) => {
+      const day = new Date(midnight);
+      return { label: `${day.getMonth() + 1}/${day.getDate()}`, minutes };
+    });
+}

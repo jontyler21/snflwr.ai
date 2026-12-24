@@ -23,10 +23,6 @@ from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
 
-# How every value from EncryptionManager.encrypt_string begins: a Fernet token starts
-# with "gAAAAA", and that is base64-encoded once more.
-_ENCRYPTED_PREFIX = "Z0FBQUFB"
-
 
 def _redact_sensitive_sql(query: str) -> str:
     """Redact encryption keys and passwords from SQL before logging."""
@@ -469,23 +465,23 @@ class DatabaseManager:
                 "SELECT * FROM safety_false_positives WHERE reviewed_at IS NULL ORDER BY created_at DESC"
             )
 
-        from storage.encryption import encryption_manager
-
         reports = [dict(row) for row in rows]
         for report in reports:
             for field in ("message_text", "triggered_keywords", "educator_note"):
-                report[field] = self._readable(report[field], encryption_manager)
+                report[field] = self._readable(report[field])
         return reports
 
     @staticmethod
-    def _readable(stored: Optional[str], encryption_manager) -> Optional[str]:
+    def _readable(stored: Optional[str]) -> Optional[str]:
         """Decrypt a stored value. Reports from before encryption are plain text."""
+        from storage.encryption import ENCRYPTED_PREFIX, encryption_manager
+
         if not stored:
             return stored
         text = encryption_manager.decrypt_string(stored)
         if text is not None:
             return text
-        if stored.startswith(_ENCRYPTED_PREFIX):
+        if stored.startswith(ENCRYPTED_PREFIX):
             logger.error("A false positive report could not be decrypted")
             return "[Could not be decrypted]"
         return stored

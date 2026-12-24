@@ -37,14 +37,15 @@ docker compose --env-file .env.production \
   -f docker/compose/docker-compose.gpu.yml \
   up -d --wait
 
-# 5. Create the first admin account straight away
+# 5. Create the first administrator straight away
 docker exec -it -u snflwr snflwr-api python scripts/bootstrap_admin.py
 ```
 
 Then open `https://your-domain.com`.
 
-> **Create the admin account before you share the address.** Until the first
-> account exists, the first-run setup page lets any visitor create it.
+> **Create the administrator before you share the address or open the chat page.**
+> Until step 5 is done, the first visitor to make an account becomes the
+> administrator.
 
 ---
 
@@ -177,13 +178,15 @@ Every service reads `healthy`, except `snflwr-db-tls`, which reads `Exited (0)`.
 
 **Database encryption in transit.** PostgreSQL uses a self-signed certificate that `snflwr-db-tls` makes on first start and renews before it expires. The API, the Celery services and Open WebUI refuse an unencrypted connection to it (`POSTGRES_SSLMODE=require`). To use your own PostgreSQL server, turn on TLS there.
 
-### 5. Create Admin Account
+### 5. Create the Administrator
 
 ```bash
 docker exec -it -u snflwr snflwr-api python scripts/bootstrap_admin.py
 ```
 
-Do this as soon as the stack is up. The script runs inside the API container, because the database is not reachable from the server itself.
+Do this as soon as the stack is up. It makes you the administrator of the chat page and of the admin page (`/admin`), with one email and password. The script runs inside the API container, because the database is not reachable from the server itself.
+
+You cannot add students until this is done. If you ran an older version of this step, run it again with the same email and password: it adds the missing chat page account and keeps your students. If a roster was imported with version 1.1.0 or older, first check [whether a student became an administrator](../docs/guides/ADMIN_BOOTSTRAP.md#if-a-student-became-an-administrator).
 
 ### 6. Validate
 
