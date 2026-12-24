@@ -77,7 +77,7 @@ When a child writes that a parent, grandparent or another adult at home is hurti
 
 In the school version this person is also told whenever a student may be at risk of suicide.
 
-- **For students from your class list, this person is the only one who is told of a risk of suicide.** Their accounts belong to the administrator, who gets their other alerts. About suicide the administrator gets no alert and can't see that chat, unless the email to the safety contact can't be sent. The app can't know whether an email was read.
+- **For students from your class list, this person is the only one who is told of a risk of suicide.** Their accounts belong to the administrator, who gets their other alerts. The administrator can't see that chat, and gets an alert about it, without the student's words, only if the safety contact can't be reached. The app can't know whether an email was read.
 - Name somebody who can act on it the same day, such as a school counselor, and ask them first. A mailbox that several counselors read is safer than one person's, because of holidays and sick days. Ask your mail administrator to let mail from `SMTP_FROM_EMAIL` past the spam filter.
 - Where parents have their own accounts, they are alerted about a risk of suicide too.
 - They must not have an account here, so an administrator can't be the contact. The app refuses to make an account with the contact's address. If an account already has it, no email goes out, and `ADMIN_EMAIL` is told.
