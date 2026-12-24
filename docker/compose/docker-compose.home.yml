@@ -89,6 +89,10 @@ services:
       # bridge, profile sync, family provisioning). OWUI is reachable on the
       # compose network at snflwr-frontend:8080; OPEN_WEBUI_URL stays browser-facing.
       - OPEN_WEBUI_INTERNAL_URL=${OPEN_WEBUI_INTERNAL_URL:-http://snflwr-frontend:8080}
+      # Where a child opens the chat page, shown to parents with the child's login.
+      # scripts/home_setup.py sets the first; the port is for this computer itself.
+      - OPEN_WEBUI_URL=${OPEN_WEBUI_URL:-http://localhost:${WEBUI_PORT:-3000}}
+      - WEBUI_PORT=${WEBUI_PORT:-3000}
       - OLLAMA_DEFAULT_MODEL=${OLLAMA_DEFAULT_MODEL:-}
       # Hold-back streaming (better TTFT; ~+1 output-classifier call/turn). Safe
       # to enable on a GPU box with headroom; default off keeps the buffered path.
@@ -182,6 +186,8 @@ services:
       - API_PORT=39150
       - API_HOST=0.0.0.0
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      # A child's daily limit starts again at midnight in this time zone.
+      - SNFLWR_TIMEZONE=${SNFLWR_TIMEZONE:-}
       # CORS - Open WebUI is on the same host
       - CORS_ORIGINS=http://localhost:${WEBUI_PORT:-3000},http://127.0.0.1:${WEBUI_PORT:-3000}
       # New dashboard accounts come from the family's admin, not from whoever
@@ -271,6 +277,8 @@ services:
       # on the Ollama connection in this version.
       - OLLAMA_API_KEY=${INTERNAL_API_KEY}
       - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
+      # Lets a new password sign the child out everywhere (chat-sessions below).
+      - REDIS_URL=redis://chat-sessions:6379/0
       # No "new version available" nag — the OWUI version is a deliberate,
       # safety-reviewed pin (managed via the guarded upgrader), not something a
       # parent/student should be prompted to bump. Also avoids an outbound call
@@ -284,6 +292,8 @@ services:
       # those back. Without these an administrator can open or export any chat.
       - ENABLE_ADMIN_CHAT_ACCESS=false
       - ENABLE_ADMIN_EXPORT=false
+      # Same list as scripts/owui_connect.py. Open WebUI's own is for adults.
+      - 'DEFAULT_PROMPT_SUGGESTIONS=[{"title": ["Help me with homework", "one hint at a time"], "content": "Help me with my homework. Ask me for the question first, then give me one hint at a time."}, {"title": ["Quiz me", "on my times tables"], "content": "Quiz me on my times tables. Ask one question at a time and tell me how I did."}, {"title": ["Explain", "why the sky is blue"], "content": "Why is the sky blue? Explain it so that a kid can understand."}, {"title": ["Practice spelling", "with five new words"], "content": "Help me practice spelling. Give me five words for my grade, one at a time."}, {"title": ["Tell me a fun fact", "about animals"], "content": "Tell me a fun fact about an animal and ask me a question about it."}, {"title": ["Help me write", "a story of my own"], "content": "Help me write my own story. Ask me questions about the characters and what happens."}]'
       # The analytics page lists what each child wrote, and a rated answer is stored
       # with its whole chat for administrators to read.
       - ENABLE_ADMIN_ANALYTICS=false
@@ -381,10 +391,38 @@ services:
     depends_on:
       snflwr-api:
         condition: service_healthy
+      chat-sessions:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       # frontend only — talks to the snflwr-api proxy, never Ollama directly.
       - snflwr-frontend-net
+      - snflwr-chat-sessions-net
+
+  # Remembers which chat sign-ins were ended. Open WebUI needs Redis for that:
+  # without it a new password leaves every device signed in for four weeks. Kept
+  # apart from other data, because a lost entry lets an old sign-in work again.
+  chat-sessions:
+    image: redis:7.4-alpine
+    container_name: snflwr-chat-sessions
+    # Snapshots, not an append-only file, so that text Open WebUI holds here while
+    # the tutor answers is gone from the disk once it is deleted. A full disk must
+    # not stop the chat.
+    command: >-
+      redis-server --save 15 1 --appendonly no
+      --stop-writes-on-bgsave-error no
+      --maxmemory 128mb --maxmemory-policy noeviction
+    volumes:
+      - chat-sessions-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      # Only Open WebUI is on this network, so there is no password.
+      - snflwr-chat-sessions-net
 
   # Backup cron sidecar — the home stack runs no Celery Beat, so without this
   # the backup tooling never runs automatically (the enterprise stack schedules
@@ -590,6 +628,8 @@ volumes:
     driver: local
   snflwr-home-logs:
     driver: local
+  chat-sessions-data:
+    driver: local
   # Home certificate authority. Deleting it means setting up every device again.
   snflwr-gateway-data:
     driver: local
@@ -603,3 +643,7 @@ networks:
     driver: bridge
   snflwr-backend-net:
     driver: bridge
+  # Open WebUI and its sign-in store, nothing else and no way out.
+  snflwr-chat-sessions-net:
+    driver: bridge
+    internal: true

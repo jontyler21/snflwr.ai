@@ -7,6 +7,9 @@ data:
   # Application Configuration
   ENVIRONMENT: "production"
   LOG_LEVEL: "INFO"
+  # A student's daily limit starts again at midnight in this time zone. Set it to
+  # the school's own, e.g. "America/New_York". Empty means UTC.
+  SNFLWR_TIMEZONE: ""
 
   # API Server
   API_HOST: "0.0.0.0"

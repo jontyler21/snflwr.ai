@@ -25,7 +25,10 @@ services:
         condition: service_healthy
     restart: unless-stopped
     networks:
-      - snflwr-net
+      snflwr-net:
+        # Fixed so snflwr-api can trust exactly this address (FORWARDED_ALLOW_IPS).
+        # High in the subnet, away from the addresses Docker hands out.
+        ipv4_address: ${SNFLWR_NETWORK_PREFIX:-172.20}.255.10
     healthcheck:
       # -k: the certificate names the public domain, not the loopback address.
       test: ["CMD", "curl", "-fsSk", "-o", "/dev/null", "https://127.0.0.1/health"]
@@ -38,8 +41,12 @@ services:
   open-webui:
     image: ghcr.io/open-webui/open-webui:v0.11.3
     container_name: snflwr-frontend
+    # Connects itself to snflwr-api on every start; see the script.
+    command: ["bash", "/snflwr/open-webui-start.sh"]
     volumes:
       - open-webui-data:/app/backend/data
+      - ../../enterprise/open-webui-start.sh:/snflwr/open-webui-start.sh:ro
+      - ../../scripts/owui_connect.py:/snflwr/owui_connect.py:ro
     environment:
       # Relational store moved off the bundled SQLite webui.db onto a dedicated,
       # non-superuser Postgres database (vector_db/ + uploads/ stay on the volume).
@@ -48,11 +55,16 @@ services:
       # OWU talks to snflwr-api's Ollama proxy — NOT directly to Ollama.
       # Safety pipeline is enforced at the proxy layer.
       - OLLAMA_BASE_URL=http://snflwr-api:8000
+      # Read by scripts/owui_connect.py.
+      - SNFLWR_PROXY_URL=http://snflwr-api:8000
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env.production}
       # ...and it is the only model provider. Open WebUI otherwise enables an
       # OpenAI connection by default, which would not pass through the proxy.
       - ENABLE_OPENAI_API=false
       - ENABLE_DIRECT_CONNECTIONS=false
       - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:?Set WEBUI_SECRET_KEY in .env.production}
+      # Lets a new password sign the child out everywhere (chat-sessions below).
+      - REDIS_URL=redis://chat-sessions:6379/0
       # Forward user identity headers so the proxy can identify students
       - ENABLE_FORWARD_USER_INFO_HEADERS=true
       - ENABLE_SIGNUP=${ENABLE_SIGNUP:-false}
@@ -61,6 +73,8 @@ services:
       # those back. Without these an administrator can open or export any chat.
       - ENABLE_ADMIN_CHAT_ACCESS=false
       - ENABLE_ADMIN_EXPORT=false
+      # Same list as scripts/owui_connect.py. Open WebUI's own is for adults.
+      - 'DEFAULT_PROMPT_SUGGESTIONS=[{"title": ["Help me with homework", "one hint at a time"], "content": "Help me with my homework. Ask me for the question first, then give me one hint at a time."}, {"title": ["Quiz me", "on my times tables"], "content": "Quiz me on my times tables. Ask one question at a time and tell me how I did."}, {"title": ["Explain", "why the sky is blue"], "content": "Why is the sky blue? Explain it so that a kid can understand."}, {"title": ["Practice spelling", "with five new words"], "content": "Help me practice spelling. Give me five words for my grade, one at a time."}, {"title": ["Tell me a fun fact", "about animals"], "content": "Tell me a fun fact about an animal and ask me a question about it."}, {"title": ["Help me write", "a story of my own"], "content": "Help me write my own story. Ask me questions about the characters and what happens."}]'
       # The analytics page lists what each child wrote, and a rated answer is stored
       # with its whole chat for administrators to read.
       - ENABLE_ADMIN_ANALYTICS=false
@@ -69,7 +83,7 @@ services:
       - DEFAULT_USER_ROLE=user
       - DEFAULT_MODELS=${OLLAMA_DEFAULT_MODEL:-snflwr.ai-31b}
       # Required "this is an AI, not a human" and crisis-line banner, always visible.
-      # Same content as scripts/owui_connect.py; nothing runs that against this stack.
+      # Same content as scripts/owui_connect.py.
       - 'WEBUI_BANNERS=[{"id": "snflwr-disclosure", "type": "info", "title": "", "content": "snflwr.ai is an AI tutor. It is a computer program, not a human. Its answers are artificially generated and may be incomplete or incorrect, so double-check important facts. It does not provide medical, mental-health, legal, or emergency advice; if you or someone you know is struggling or in danger, talk to a trusted adult, teacher, or counselor, or call or text the 988 Suicide & Crisis Lifeline. In an emergency, call 911. AI chatbots may not be suitable for some minors; a parent can see and manage this account from the parent dashboard.", "dismissible": false, "timestamp": 0}]'
       # No "new version available" nag — the OWUI version is a deliberate,
       # safety-reviewed pin managed via the guarded upgrader.
@@ -161,9 +175,12 @@ services:
         condition: service_started
       postgres:
         condition: service_healthy
+      chat-sessions:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - snflwr-net
+      - snflwr-chat-sessions-net
     # Don't expose directly - goes through Nginx
     expose:
       - 8080
@@ -202,6 +219,9 @@ services:
       # bridge, profile sync, family provisioning). OWUI is reachable on the
       # compose network at snflwr-frontend:8080; OPEN_WEBUI_URL stays browser-facing.
       - OPEN_WEBUI_INTERNAL_URL=${OPEN_WEBUI_INTERNAL_URL:-http://snflwr-frontend:8080}
+      # Where a child opens the chat page, shown to parents with the child's login.
+      # nginx serves it at the same address as the dashboard.
+      - OPEN_WEBUI_URL=${OPEN_WEBUI_URL:-${BASE_URL:-http://localhost:3000}}
       # --- Inference engine / serving plan -------------------------------
       # Must be passed through: the installer probes the context window and
       # writes INFERENCE_NUM_CTX to the env file, and the serving plan reads the
@@ -232,6 +252,8 @@ services:
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD}
       # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
+      # A child's daily limit starts again at midnight in this time zone.
+      - SNFLWR_TIMEZONE=${SNFLWR_TIMEZONE:-}
       - LOG_PATH=/app/logs
       - SERVICE_NAME=snflwr-api
       # A reply from the tutor can take most of a minute; let it finish on a restart.
@@ -244,6 +266,10 @@ services:
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
       - DB_ENCRYPTION_KEY=${DB_ENCRYPTION_KEY:-}
       - API_PORT=8000
+      # Believe nginx, and only nginx, about the visitor's address. Without this
+      # every visitor looks like nginx, so all address-based limits are shared by
+      # everyone and consent records store the wrong address.
+      - FORWARDED_ALLOW_IPS=${SNFLWR_NETWORK_PREFIX:-172.20}.255.10
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - SMTP_ENABLED=${SMTP_ENABLED:-false}
       - SMTP_HOST=${SMTP_HOST}
@@ -422,6 +448,31 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  # Remembers which chat sign-ins were ended. Open WebUI needs Redis for that:
+  # without it a new password leaves every device signed in for four weeks. Kept
+  # apart from other data, because a lost entry lets an old sign-in work again.
+  chat-sessions:
+    image: redis:7.4-alpine
+    container_name: snflwr-chat-sessions
+    # Snapshots, not an append-only file, so that text Open WebUI holds here while
+    # the tutor answers is gone from the disk once it is deleted. A full disk must
+    # not stop the chat.
+    command: >-
+      redis-server --save 15 1 --appendonly no
+      --stop-writes-on-bgsave-error no
+      --maxmemory 128mb --maxmemory-policy noeviction
+    volumes:
+      - chat-sessions-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      # Only Open WebUI is on this network, so there is no password.
+      - snflwr-chat-sessions-net
 
   # Redis - Caching and rate limiting
   redis:
@@ -643,6 +694,8 @@ volumes:
     driver: local
   snflwr-vault-data:
     driver: local
+  chat-sessions-data:
+    driver: local
   snflwr-logs:
     driver: local
   snflwr-backups:
@@ -653,10 +706,24 @@ networks:
     driver: bridge
     ipam:
       config:
-        - subnet: 172.20.0.0/16
+        # Fixed, so that a service can be given a known address. enterprise/build.sh
+        # picks another prefix when something on this server already uses this one.
+        - subnet: ${SNFLWR_NETWORK_PREFIX:-172.20}.128.0/17
   # Isolated backend net for Ollama — only snflwr-api joins it (see the api +
   # ollama service network lists). OWUI, on snflwr-net only, therefore cannot
   # reach Ollama directly; student LLM traffic must traverse the safety proxy.
   # (Minimal 2-net split: OWUI keeps Postgres/Redis/etc. on snflwr-net.)
   snflwr-ollama-net:
     driver: bridge
+    ipam:
+      config:
+        # Also fixed. Docker creates the networks at once, and could otherwise give
+        # this one the range that snflwr-net needs.
+        - subnet: ${SNFLWR_NETWORK_PREFIX:-172.20}.0.0/18
+  # Open WebUI and its sign-in store, nothing else and no way out.
+  snflwr-chat-sessions-net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${SNFLWR_NETWORK_PREFIX:-172.20}.64.0/18

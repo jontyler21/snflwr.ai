@@ -268,7 +268,8 @@ class DataRetentionManager:
 
     def cleanup_sessions(self) -> int:
         """
-        Clean up old ended sessions
+        Clean up old sessions, including those never closed: a session is only
+        ended when the child comes back.
         Retention period: SESSION_RETENTION_DAYS (default 180 days)
 
         Returns:
@@ -284,7 +285,7 @@ class DataRetentionManager:
             """
             SELECT COUNT(*) as count
             FROM sessions
-            WHERE ended_at IS NOT NULL AND ended_at < ?
+            WHERE COALESCE(ended_at, last_activity, started_at) < ?
             """,
             (cutoff_date,),
         )
@@ -295,7 +296,7 @@ class DataRetentionManager:
             self.db.execute_write(
                 """
                 DELETE FROM sessions
-                WHERE ended_at IS NOT NULL AND ended_at < ?
+                WHERE COALESCE(ended_at, last_activity, started_at) < ?
                 """,
                 (cutoff_date,),
             )

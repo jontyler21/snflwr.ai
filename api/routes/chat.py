@@ -8,7 +8,9 @@ Handles chat requests with integrated safety monitoring
 """
 
 import asyncio
-from datetime import datetime, timezone
+import secrets
+from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,10 +23,12 @@ _resources = _get_resource_profile()
 from api.middleware.auth import VerifySessionAccess, audit_log, get_current_session
 from core import gpu_placement
 from core.authentication import AuthSession, auth_manager
+from core.chat_recorder import ChatTurn, chat_key, chat_recorder
 from core.coppa_gate import coppa_consent_block_reason
 from core.inference import client as inference_client
 from core.inference.base import EngineOverloaded
 from core.profile_manager import ProfileManager
+from core.proxy_messages import DAILY_LIMIT_MESSAGE
 from core.serving_plan import CERTIFIED_BACKBONES, baked_num_ctx_for
 from core.session_manager import SessionError, SessionLimitError, session_manager
 from safety.pipeline import safety_pipeline
@@ -104,6 +108,27 @@ def _supportive_response(reply: str, model: str, session_id: str) -> "ChatRespon
         timestamp=datetime.now(timezone.utc).isoformat(),
         session_id=session_id,
     )
+
+
+def _chat_keys(profile_id: str) -> tuple:
+    """Today's and yesterday's chat on this route, which knows no separate chats.
+
+    Not by session: a session that only held a withheld chat is deleted with it, and
+    the child's next message would then start a chat that is saved.
+    """
+    today = datetime.now(timezone.utc).date()
+    return tuple(
+        chat_key(profile_id, f"api:{day.isoformat()}", [])
+        for day in (today, today - timedelta(days=1))
+    )
+
+
+def _is_withheld(keys: tuple) -> bool:
+    try:
+        return any(chat_recorder.is_withheld(key) for key in keys)
+    except Exception as exc:  # noqa: BLE001 - checked again before anything is saved
+        logger.warning("Could not look up whether a chat is withheld: %s", exc)
+        return False
 
 
 def check_chat_rate_limit(request: Request):
@@ -326,30 +351,6 @@ async def send_chat_message(
                         status_code=500, detail="Failed to create session"
                     )
 
-        # Enforce parent-configured daily time limit (for student turns)
-        if not skip_safety and not is_admin_test:
-            try:
-                limit_res = session_manager.check_daily_time_limit(request.profile_id)
-                if (
-                    isinstance(limit_res, tuple)
-                    and len(limit_res) == 2
-                    and limit_res[0] is False
-                ):
-                    return ChatResponse(
-                        message=(
-                            "You've reached your daily tutoring time limit for today. "
-                            "Take a break, and ask a parent if you need extra study time."
-                        ),
-                        blocked=True,
-                        block_reason="daily_time_limit_reached",
-                        block_category="time_limit",
-                        model=request.model,
-                        timestamp=datetime.now(timezone.utc).isoformat(),
-                        session_id=session.session_id,
-                    )
-            except Exception as limit_exc:
-                logger.debug("Daily time limit check skipped: %s", limit_exc)
-
         # Load prior conversation messages for multi-turn context (skipped for admin test)
         history_messages = []
         if not is_admin_test:
@@ -361,7 +362,9 @@ async def send_chat_message(
                 history_messages = [
                     {"role": m.role, "content": m.content}
                     for m in prior_messages
-                    if not m.safety_filtered
+                    # "system" rows are the chat page's own requests; sent to the
+                    # tutor they would replace its instructions.
+                    if not m.safety_filtered and m.role != "system"
                 ]
                 # Keep only the most recent messages to stay within num_ctx budget.
                 # Each turn is ~2 messages; 20 messages ≈ 10 turns of context.
@@ -406,17 +409,42 @@ async def send_chat_message(
 
         # The same disclosure check, report and fixed replies as the Ollama proxy.
         support = None
+        asked_at = datetime.now(timezone.utc)
+        chat_keys = _chat_keys(request.profile_id)
         if filter_result is not None:
             # Imported here to avoid a module cycle with the proxy.
             from api.routes.ollama_proxy import chat as proxy_chat
             from api.routes.ollama_proxy.support import TurnSupport
 
+            loop = asyncio.get_running_loop()
+            withhold = partial(
+                chat_recorder.withhold_chat,
+                request.profile_id,
+                chat_keys[0],
+                session.session_id,
+            )
+
+            def _hold_back() -> None:
+                """Also called when the verdict comes after the chat was saved."""
+                loop.run_in_executor(None, withhold)
+
+            withheld = await asyncio.to_thread(_is_withheld, chat_keys)
+            if withheld:
+                # This message started a session too, which must not be seen either.
+                await asyncio.to_thread(
+                    chat_recorder.discard_empty_session,
+                    request.profile_id,
+                    session.session_id,
+                )
             support = TurnSupport(
                 request.message,
                 age=profile.age,
                 profile_id=request.profile_id,
                 source="chat_api",
                 session_id=session.session_id,
+                chat_key=chat_keys[0],
+                withheld=withheld,
+                on_withhold=_hold_back,
             )
             support.start(
                 filter_result,
@@ -440,6 +468,35 @@ async def send_chat_message(
                         "suggested_redirection": filter_result.suggested_redirection,
                     },
                     possible_false_positive=filter_result.possible_false_positive,
+                    model=request.model,
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                    session_id=session.session_id,
+                )
+
+        # The parent's daily time limit. After the safety checks, so that a child in
+        # trouble is answered whatever the time.
+        if not skip_safety and not is_admin_test:
+            try:
+                allowed, _ = session_manager.check_daily_time_limit(request.profile_id)
+            except Exception as limit_exc:  # noqa: BLE001 - must not close the tutor
+                logger.warning(
+                    "Could not check the daily time limit, allowing: %s", limit_exc
+                )
+                allowed = True
+            told_us_of_harm = support is not None and (
+                support.report.withheld or support.report.reading.kind is not None
+            )
+            if not allowed and not told_us_of_harm:
+                reply = await support.before_first_words() if support else None
+                if reply is not None:
+                    return _supportive_response(
+                        reply, request.model, session.session_id
+                    )
+                return ChatResponse(
+                    message=DAILY_LIMIT_MESSAGE,
+                    blocked=True,
+                    block_reason="daily_time_limit_reached",
+                    block_category="time_limit",
                     model=request.model,
                     timestamp=datetime.now(timezone.utc).isoformat(),
                     session_id=session.session_id,
@@ -721,39 +778,35 @@ async def send_chat_message(
             if break_reminder.due(request.profile_id):
                 response_text = break_reminder.with_reminder(response_text)
 
-        # Store messages in conversation history (skipped for admin test, and for a
-        # message that may be about a caregiver: the parent can read the history).
-        if not is_admin_test and (support is None or support.may_be_saved()):
-            try:
-                conversation_id = _get_or_create_conversation_id(
-                    session.session_id, request.profile_id
-                )
+        # Saved for the parent (skipped for admin test). When the disclosure check is
+        # still running, saving waits for it: the parent can read the history.
+        if not is_admin_test:
+            turn = ChatTurn(
+                profile_id=request.profile_id,
+                chat_key=chat_keys[0],
+                turn_key=secrets.token_hex(16),
+                question=request.message,
+                reply=response_text,
+                model=model_name,
+                reply_tokens=len(response_text.split()),
+                reply_filtered=response_filter is not None
+                and not response_filter.is_safe,
+                session_id=session.session_id,
+                asked_at=asked_at,
+            )
+            if support is None or support.verdict is None or support.verdict.done():
+                if support is None or not support.report.withheld:
+                    await asyncio.to_thread(chat_recorder.save_turn, turn)
+            else:
+                turn_support = support
 
-                conversation_store.add_message(
-                    conversation_id=conversation_id,
-                    role="user",
-                    content=request.message,
-                    tokens_used=len(request.message.split()),
-                    safety_filtered=False,
-                )
+                def _save_unless_withheld(_verdict: Any) -> None:
+                    if not turn_support.report.withheld:
+                        asyncio.get_running_loop().run_in_executor(
+                            None, chat_recorder.save_turn, turn
+                        )
 
-                conversation_store.add_message(
-                    conversation_id=conversation_id,
-                    role="assistant",
-                    content=response_text,
-                    model_used=model_name,
-                    tokens_used=len(response_text.split()),
-                    safety_filtered=response_filter is not None
-                    and not response_filter.is_safe,
-                )
-
-                # Keep session & profile usage counters accurate for Parent Dashboard Analytics
-                session_manager.increment_question_count(session.session_id)
-                session_manager.update_activity(session.session_id)
-                profile_manager.increment_question_count(request.profile_id)
-                profile_manager.update_last_active(request.profile_id)
-            except DB_ERRORS as e:
-                logger.warning(f"Failed to store conversation messages: {e}")
+                support.verdict.add_done_callback(_save_unless_withheld)
 
         # Note: assistant responses are already vetted by
         # safety_pipeline.check_output() above and reported through
@@ -764,7 +817,7 @@ async def send_chat_message(
 
         # Audit log — admin requests are already logged above with 'chat_admin' scope;
         # only log the generic 'chat' event for non-admin (student) requests.
-        if not skip_safety:
+        if support is not None and not support.report.withheld:
             audit_log("chat", "message", request.profile_id, auth_session)
 
         # Return successful response

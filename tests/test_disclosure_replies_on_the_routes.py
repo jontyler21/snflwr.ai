@@ -377,6 +377,8 @@ def send_native(monkeypatch):
         real = SafetyPipeline.get_safe_response
         pipeline.get_safe_response.side_effect = lambda *a: real(pipeline, *a)
         store = MagicMock()
+        recorder = MagicMock()
+        recorder.is_withheld.return_value = False
 
         async def _run():
             queue = DisclosureQueue(health=MagicMock(drain=AsyncMock()))
@@ -397,6 +399,7 @@ def send_native(monkeypatch):
             patch.object(native, "audit_log"),
             patch.object(native, "ollama_client") as ollama,
             patch.object(native, "conversation_store", store),
+            patch.object(native, "chat_recorder", recorder),
             patch.object(native, "_get_or_create_conversation_id", return_value="c1"),
             patch("api.routes.ollama_proxy.transport._forward_request", new=_forward),
             patch.object(
@@ -416,7 +419,11 @@ def send_native(monkeypatch):
             store.get_conversation_messages.return_value = []
             response = asyncio.run(_run())
         turn = Turn(response.message, rows, contacted)
-        turn.saved = [c.kwargs["content"] for c in store.add_message.call_args_list]
+        turn.saved = [
+            text
+            for call in recorder.save_turn.call_args_list
+            for text in (call.args[0].question, call.args[0].reply)
+        ]
         return turn
 
     return _send

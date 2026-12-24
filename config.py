@@ -374,6 +374,11 @@ class _SystemConfig:
     # Admin email for audit failure alerts
     ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "")
 
+    # The family's or school's time zone (IANA name, e.g. America/New_York). A
+    # child's daily time limit starts again at midnight there. Empty: this
+    # machine's own zone, which is UTC inside a container. See core/local_day.py.
+    HOUSEHOLD_TIMEZONE: str = os.getenv("SNFLWR_TIMEZONE", "")
+
     # An adult outside the home, told when a child reports harm by a parent or
     # another caregiver. That report is held back from the parent account, so with
     # this unset no adult is told. See safety/safety_contact.py.

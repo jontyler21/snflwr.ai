@@ -23,6 +23,7 @@ on:
       - "scripts/lib/gpu_check.sh"
       - "scripts/setup_production.py"
       - "scripts/certified_tutor.py"
+      - "scripts/owui_connect.py"
       - "scripts/bootstrap_admin.py"
       - "scripts/validate_env.py"
       # Code that decides whether the services start
@@ -35,6 +36,7 @@ on:
       - "database/**"
       # This check
       - "scripts/ci/school_stack_smoke.sh"
+      - "scripts/ci/owui_privacy_check.py"
       - ".github/workflows/school-stack-ci.yml"
   workflow_dispatch: {}
 

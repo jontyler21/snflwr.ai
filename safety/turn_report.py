@@ -35,11 +35,16 @@ from safety.pipeline import _looks_like_crisis, pattern_stage_category
 from safety.pipeline.models import Category, SafetyResult
 from safety.pipeline.request_labels import category_for, label_request
 from safety.safety_contact import SafetyContact, safety_contact
+from utils import once
 from utils.logger import get_logger
+from utils.page_requests import is_page_request
 
 logger = get_logger(__name__)
 
 _RANK = {"minor": 0, "major": 1, "critical": 2}
+
+# How long the page's own requests are compared with what a chat already reported.
+_SAME_CHAT_S = 24 * 3600.0
 
 # Kinds where somebody is harming the child, so that the outside adult is told.
 _HARM_BY_SOMEONE = frozenset(
@@ -154,6 +159,7 @@ class TurnReport:
         *,
         source: str,
         session_id: Optional[str] = None,
+        chat_key: Optional[str] = None,
         withheld: bool = False,
         on_withhold: Optional[Callable[[], None]] = None,
         contact: SafetyContact = safety_contact,
@@ -162,6 +168,7 @@ class TurnReport:
         self._child_text = child_text or ""
         self._source = source
         self._session_id = session_id
+        self._chat_key = chat_key
         self._withheld = withheld
         self._on_withhold = on_withhold
         self._contact = contact
@@ -386,7 +393,23 @@ class TurnReport:
         if self._filed is not None and (self._filed.alerts or not worst.alerts):
             return
         self._filed = worst
-        self._write(worst)
+        if self._is_new_in_chat(worst):
+            self._write(worst)
+
+    def _is_new_in_chat(self, finding: _Finding) -> bool:
+        """False when the chat page only repeats what the child has been heard saying.
+
+        For a title, tags and follow-up questions the page sends the child's words
+        again, up to three times, and each used to raise the alert again. A request
+        that finds something more serious is reported, because a child can write a
+        message that looks like one.
+        """
+        if self._chat_key is None:
+            return True
+        first = False
+        for rank in range(_RANK[finding.severity] + 1):
+            first = once.claim(f"report:{self._chat_key}:{rank}", _SAME_CHAT_S)
+        return first or not is_page_request(self._child_text)
 
     def _tell_the_contact(self) -> None:
         reading = self.reading

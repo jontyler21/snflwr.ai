@@ -157,7 +157,7 @@ class TestCleanupSessions:
         assert result == 3
         delete_call = mock_db.execute_write.call_args_list[0]
         assert "DELETE FROM sessions" in delete_call[0][0]
-        assert "ended_at IS NOT NULL" in delete_call[0][0]
+        assert "COALESCE(ended_at, last_activity, started_at)" in delete_call[0][0]
 
     def test_writes_audit_log_on_delete(self):
         mock_db = MagicMock()

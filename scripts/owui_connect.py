@@ -31,6 +31,9 @@ Home (sqlite) run example::
     docker exec snflwr-api printenv INTERNAL_API_KEY \\
         | docker exec -i snflwr-frontend python /tmp/owui_connect.py
 
+School compose run: enterprise/open-webui-start.sh runs it before Open WebUI
+starts, so there is nothing to restart.
+
 k8s run: set DATABASE_URL + INTERNAL_API_KEY env vars in the Job spec.
 
 Exit codes (consumed by deploy.sh / Job restartPolicy):
@@ -87,9 +90,9 @@ def _apply_ollama(config: dict, key: str, proxy_url: str) -> dict:
 # Required child-safety disclosures surfaced in the student chat UI as a
 # persistent, non-dismissible Open WebUI banner. Wording mirrors the vetted
 # dashboard notices (api/static/dashboard/components/disclosures.js): the AI and
-# not-a-human notice, then the crisis/988 notice. The native home launchers and
-# the school stack do not run this script; they get the same banner from
-# WEBUI_BANNERS in their compose files, which a test keeps identical to this.
+# not-a-human notice, then the crisis/988 notice. The native home launchers do not
+# run this script; they get the same banner from WEBUI_BANNERS in their compose
+# files, which a test keeps identical to this.
 # See docs/compliance/REQUIRED_DISCLOSURES.md.
 _DISCLOSURE_BANNER_ID = "snflwr-disclosure"
 _DISCLOSURE_BANNER_CONTENT = (
@@ -175,6 +178,64 @@ def _apply_tasks(config: dict) -> dict:
     return config
 
 
+# What a new chat suggests. Open WebUI's own list is for adults: college entrance
+# exams, options trading, "my kids' art". Every stack sets the same list in
+# DEFAULT_PROMPT_SUGGESTIONS, which Open WebUI reads only for a new database, so
+# an existing one that stored its own list is corrected here.
+_PROMPT_SUGGESTIONS = [
+    {
+        "title": ["Help me with homework", "one hint at a time"],
+        "content": "Help me with my homework. Ask me for the question first, then give me one hint at a time.",
+    },
+    {
+        "title": ["Quiz me", "on my times tables"],
+        "content": "Quiz me on my times tables. Ask one question at a time and tell me how I did.",
+    },
+    {
+        "title": ["Explain", "why the sky is blue"],
+        "content": "Why is the sky blue? Explain it so that a kid can understand.",
+    },
+    {
+        "title": ["Practice spelling", "with five new words"],
+        "content": "Help me practice spelling. Give me five words for my grade, one at a time.",
+    },
+    {
+        "title": ["Tell me a fun fact", "about animals"],
+        "content": "Tell me a fun fact about an animal and ask me a question about it.",
+    },
+    {
+        "title": ["Help me write", "a story of my own"],
+        "content": "Help me write my own story. Ask me questions about the characters and what happens.",
+    },
+]
+_ADULT_SUGGESTIONS = {
+    "Help me study",
+    "Give me ideas",
+    "Show me a code snippet",
+    "Explain options trading",
+    "Overcome procrastination",
+}
+
+
+def _is_adult_suggestion(suggestion: object) -> bool:
+    title = suggestion.get("title") if isinstance(suggestion, dict) else None
+    return bool(title) and title[0] in _ADULT_SUGGESTIONS
+
+
+def _suggestions_ok(config: dict) -> bool:
+    stored = (config.get("ui") or {}).get("prompt_suggestions")
+    return stored is not None and not any(_is_adult_suggestion(s) for s in stored)
+
+
+def _apply_suggestions(config: dict) -> dict:
+    """Replace Open WebUI's list. One that the owner wrote is left alone."""
+    if not _suggestions_ok(config):
+        config.setdefault("ui", {})["prompt_suggestions"] = [
+            dict(s) for s in _PROMPT_SUGGESTIONS
+        ]
+    return config
+
+
 # The safety pipeline runs in the snflwr-api proxy, so a chat that reaches a model
 # any other way is unchecked and never shows up for a parent. Open WebUI has two
 # such ways: its own OpenAI connection, on by default and live as soon as someone
@@ -217,19 +278,20 @@ def _apply_ratings_off(config: dict) -> dict:
 
 
 def _ui_settings_ok(config: dict) -> bool:
-    """Banner, background tasks, ratings and providers as they should be."""
+    """Banner, background tasks, ratings, providers and suggestions as they should be."""
     return (
         _banner_present(config)
         and _tasks_ok(config)
         and _ratings_off(config)
         and _only_proxy_models(config)
+        and _suggestions_ok(config)
     )
 
 
 def _apply_ui_settings(config: dict) -> dict:
     config = _apply_tasks(_apply_disclosure_banner(config))
     config = _apply_ratings_off(config)
-    return _apply_only_proxy_models(config)
+    return _apply_suggestions(_apply_only_proxy_models(config))
 
 
 # Open WebUI 0.10 replaced the single JSON-blob ``config`` row (id, data, version)
@@ -244,6 +306,7 @@ _KV_KEYS = (
     "ollama.base_urls",
     "ollama.api_configs",
     "ui.banners",
+    "ui.prompt_suggestions",
     "ui.enable_message_rating",
     "task.title.enable",
     "task.title.prompt_template",

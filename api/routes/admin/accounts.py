@@ -23,6 +23,25 @@ from ._common import (
 
 router = APIRouter()
 
+# The person who set up a home install has the admin role and children too.
+_IS_PARENT = (
+    "(role = 'parent' OR EXISTS (SELECT 1 FROM child_profiles "
+    "WHERE child_profiles.parent_id = accounts.parent_id))"
+)
+
+
+def _refuse_for_administrators(db, account_ids: List[str], action: str) -> None:
+    """The parent list can hold the only account that runs the install."""
+    placeholders = ",".join("?" * len(account_ids))
+    rows = db.execute_query(
+        f"SELECT role FROM accounts WHERE parent_id IN ({placeholders})",
+        tuple(account_ids),
+    )
+    if any(_to_dict(row).get("role") == "admin" for row in rows or []):
+        raise HTTPException(
+            status_code=409, detail=f"An administrator's account cannot be {action}."
+        )
+
 
 @router.get("/stats")
 async def get_admin_stats(session: AuthSession = Depends(require_admin)):
@@ -31,7 +50,7 @@ async def get_admin_stats(session: AuthSession = Depends(require_admin)):
         db = _pkg().DatabaseManager()
 
         result = db.execute_query(
-            "SELECT COUNT(*) as c FROM accounts WHERE role = 'parent'"
+            f"SELECT COUNT(*) as c FROM accounts WHERE {_IS_PARENT}"
         )
         total_parents = result[0]["c"] if result else 0
 
@@ -87,7 +106,7 @@ async def list_accounts(
         accounts = db.execute_query(
             "SELECT parent_id, name, role, created_at, last_login, is_active, "
             "encrypted_email, email_verified, failed_login_attempts "
-            "FROM accounts WHERE role = 'parent' "
+            f"FROM accounts WHERE {_IS_PARENT} "
             "ORDER BY created_at DESC LIMIT ? OFFSET ?",
             (limit, offset),
         )
@@ -119,11 +138,12 @@ async def list_accounts(
                     "is_active": bool(acct.get("is_active", 0)),
                     "email_verified": bool(acct.get("email_verified", 0)),
                     "child_count": children[0]["c"] if children else 0,
+                    "is_admin": acct.get("role") == "admin",
                 }
             )
 
         total = db.execute_query(
-            "SELECT COUNT(*) as c FROM accounts WHERE role = 'parent'"
+            f"SELECT COUNT(*) as c FROM accounts WHERE {_IS_PARENT}"
         )
 
         _pkg().audit_log("list", "accounts", "all", session)
@@ -171,6 +191,8 @@ async def update_account(
             params.append(encrypted_email)
 
         if request.is_active is not None:
+            if not request.is_active:
+                _refuse_for_administrators(db, [parent_id], "disabled here")
             updates.append("is_active = ?")
             params.append(1 if request.is_active else 0)
 
@@ -213,6 +235,7 @@ async def delete_account(parent_id: str, session: AuthSession = Depends(require_
         )
         if not existing:
             raise HTTPException(status_code=404, detail="Account not found")
+        _refuse_for_administrators(db, [parent_id], "deleted here")
 
         # Collect child profiles before FK cascade so Study Vault & OWUI data are wiped too
         child_rows = (
@@ -284,6 +307,7 @@ async def batch_delete_accounts(
         raise HTTPException(status_code=400, detail="No IDs provided")
     try:
         db = _pkg().DatabaseManager()
+        _refuse_for_administrators(db, ids, "deleted here")
         placeholders = ",".join("?" * len(ids))
         child_rows = (
             db.execute_query(
@@ -331,6 +355,8 @@ async def batch_delete_accounts(
 
         _pkg().audit_log("delete", "accounts_batch", f"count={len(ids)}", session)
         return {"success": True, "deleted": len(ids)}
+    except HTTPException:
+        raise
     except DB_ERRORS as e:
         logger.error(f"Database error batch-deleting accounts: {e}")
         raise HTTPException(status_code=503, detail="Service temporarily unavailable")

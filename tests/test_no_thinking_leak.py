@@ -114,12 +114,12 @@ class TestSnflwrBackendDisablesThinking:
         ) as mock_sm, patch(
             "api.routes.chat.safety_monitor"
         ), patch(
-            "api.routes.chat.incident_logger"
-        ), patch(
             "api.routes.chat.audit_log"
         ), patch(
             "api.routes.chat.ollama_client"
         ) as mock_oc, patch(
+            "api.routes.chat.chat_recorder.save_turn"
+        ), patch(
             "api.routes.chat.conversation_store"
         ), patch(
             "api.routes.chat._get_or_create_conversation_id",

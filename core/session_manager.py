@@ -5,11 +5,28 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
+from core import local_day
 from storage.db_adapters import DB_ERRORS
 from utils.cache import cached
 from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
+
+
+def _parse_time(value) -> Optional[datetime]:
+    """A stored timestamp as an aware datetime (naive ones are UTC), or None."""
+    try:
+        parsed = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _minutes_between(start, end) -> Optional[int]:
+    start, end = _parse_time(start), _parse_time(end)
+    if start is None or end is None:
+        return None
+    return max(0, int((end - start).total_seconds() // 60))
 
 
 @dataclass
@@ -23,10 +40,25 @@ class Session:
     duration_minutes: Optional[int] = None
     questions_asked: int = 0
     platform: Optional[str] = None
+    last_activity: Optional[str] = None
 
     @property
     def is_active(self) -> bool:
         return self.ended_at is None
+
+    @property
+    def is_idle(self) -> bool:
+        """Open, but unused for longer than the idle timeout. Nothing closes a
+        session when the child walks away, so an open one may be long over."""
+        from config import SESSION_CONFIG
+
+        seen = _parse_time(self.last_activity)
+        idle = timedelta(minutes=SESSION_CONFIG.get("idle_timeout_minutes", 30))
+        return (
+            self.ended_at is None
+            and seen is not None
+            and datetime.now(timezone.utc) - seen > idle
+        )
 
     def to_dict(self) -> dict:
         return {
@@ -39,7 +71,8 @@ class Session:
             "duration_minutes": self.duration_minutes,
             "questions_asked": self.questions_asked,
             "platform": self.platform,
-            "is_active": self.is_active,
+            "last_activity": self.last_activity,
+            "is_active": self.is_active and not self.is_idle,
         }
 
 
@@ -70,6 +103,7 @@ class SessionManager:
         profile_id: Optional[str] = None,
         parent_id: Optional[str] = None,
         session_type: str = "student",
+        enforce_daily_count: bool = True,
     ) -> Session:
         # Acquire lock for entire check-and-create operation to prevent race conditions
         with self._session_lock:
@@ -82,7 +116,7 @@ class SessionManager:
             ):
                 raise SessionLimitError("Profile already has an active session")
 
-            if profile_id is not None and self.db is not None:
+            if enforce_daily_count and profile_id is not None and self.db is not None:
                 today_count = self.get_sessions_today_count(profile_id)
                 if today_count >= SESSION_CONFIG.get("max_sessions_per_day", 5):
                     raise SessionLimitError("Daily session limit reached")
@@ -152,6 +186,7 @@ class SessionManager:
             duration_minutes=_safe("duration_minutes"),
             questions_asked=_safe("questions_asked") or 0,
             platform=_safe("platform"),
+            last_activity=_safe("last_activity"),
         )
 
     def get_session(self, session_id: str) -> Optional[Session]:
@@ -184,31 +219,20 @@ class SessionManager:
         )
         return [self._row_to_session(r) for r in rows]
 
-    def end_session(self, session_id: str) -> bool:
+    def end_session(self, session_id: str, ended_at: Optional[str] = None) -> bool:
+        """End a session now, or at ``ended_at`` if it was over before now."""
         session = self.get_session(session_id)
         if session is None:
             return False
         if not session.is_active:
             return True
 
-        ended_at = self._now_iso()
-        # compute duration in minutes
-        try:
-            started = datetime.fromisoformat(session.started_at)
-            ended = datetime.fromisoformat(ended_at)
-            # Normalize timezone awareness for subtraction
-            if started.tzinfo is None and ended.tzinfo is not None:
-                started = started.replace(tzinfo=timezone.utc)
-            elif started.tzinfo is not None and ended.tzinfo is None:
-                ended = ended.replace(tzinfo=timezone.utc)
-            duration = int((ended - started).total_seconds() // 60)
-            if duration < 0:
-                duration = 0
-        except ValueError as e:
+        ended_at = ended_at or self._now_iso()
+        duration = _minutes_between(session.started_at, ended_at)
+        if duration is None:
             logger.warning(
-                f"Failed to calculate session duration for {sanitize_log_value(session_id)!r}: {e}"
+                f"Failed to calculate session duration for {sanitize_log_value(session_id)!r}"
             )
-            duration = None
 
         if self.db is not None:
             try:
@@ -225,6 +249,21 @@ class SessionManager:
                 ) from e
 
         return True
+
+    def record_activity(self, session: Session) -> None:
+        """The child used this session just now: extend it to this moment.
+
+        The duration is kept current because an open session is what a parent is
+        most likely to be looking at. Raises on a database error.
+        """
+        if self.db is None:
+            return
+        now = self._now_iso()
+        self.db.execute_write(
+            "UPDATE sessions SET last_activity = ?, duration_minutes = ? "
+            "WHERE session_id = ? AND ended_at IS NULL",
+            (now, _minutes_between(session.started_at, now), session.session_id),
+        )
 
     def increment_question_count(self, session_id: str) -> bool:
         if self.db is None:
@@ -309,11 +348,9 @@ class SessionManager:
     def get_sessions_today_count(self, profile_id: str) -> int:
         if self.db is None:
             return 0
-        today = datetime.now(timezone.utc).date().isoformat()
-        # Use LIKE for database portability (works in SQLite and PostgreSQL)
         rows = self.db.execute_query(
-            "SELECT COUNT(*) as count FROM sessions WHERE profile_id = ? AND started_at LIKE ?",
-            (profile_id, f"{today}%"),
+            "SELECT COUNT(*) as count FROM sessions WHERE profile_id = ? AND started_at >= ?",
+            (profile_id, local_day.day_start().isoformat()),
         )
         return rows[0]["count"] if rows else 0
 
@@ -322,36 +359,7 @@ class SessionManager:
         if self.db is None:
             return True, 9999
 
-        # Get total time used today (completed sessions) plus any currently open session
-        today = datetime.now(timezone.utc).date().isoformat()
-        rows = self.db.execute_query(
-            "SELECT SUM(COALESCE(duration_minutes,0)) as total, "
-            "MIN(CASE WHEN ended_at IS NULL THEN started_at END) as active_started_at "
-            "FROM sessions WHERE profile_id = ? AND started_at LIKE ?",
-            (profile_id, f"{today}%"),
-        )
-        row0 = rows[0] if rows else {}
-        total = (row0["total"] or 0) if isinstance(row0, dict) else (row0[0] or 0)
-
-        active_started_at = (
-            row0.get("active_started_at")
-            if isinstance(row0, dict)
-            else (row0[1] if len(row0) > 1 else None)
-        )
-        if active_started_at:
-            try:
-                started = datetime.fromisoformat(active_started_at)
-                if started.tzinfo is None:
-                    started = started.replace(tzinfo=timezone.utc)
-                elapsed = int(
-                    (datetime.now(timezone.utc) - started).total_seconds() // 60
-                )
-                if elapsed > 0:
-                    total += elapsed
-            except (ValueError, TypeError) as e:
-                logger.debug(
-                    f"Could not compute active session elapsed minutes for {sanitize_log_value(profile_id)!r}: {e}"
-                )
+        total = self.get_total_session_time_today(profile_id)
 
         # Get profile-specific daily time limit
         daily_limit = 120  # Default
@@ -382,14 +390,36 @@ class SessionManager:
         return (remaining > 0, remaining)
 
     def get_total_session_time_today(self, profile_id: str) -> int:
+        """Minutes of tutoring since the household's last midnight."""
         if self.db is None:
             return 0
-        today = datetime.now(timezone.utc).date().isoformat()
+        midnight = local_day.day_start()
         rows = self.db.execute_query(
-            "SELECT SUM(COALESCE(duration_minutes,0)) as total FROM sessions WHERE profile_id = ? AND started_at LIKE ?",
-            (profile_id, f"{today}%"),
+            "SELECT session_id, started_at, last_activity, ended_at, duration_minutes "
+            "FROM sessions WHERE profile_id = ? AND (ended_at IS NULL OR ended_at >= ?)",
+            (profile_id, midnight.isoformat()),
         )
-        return int(rows[0]["total"] or 0)
+        return sum(self._minutes_since(midnight, row) for row in rows)
+
+    def _minutes_since(self, midnight: datetime, row) -> int:
+        """How much of one session falls after ``midnight``."""
+        session = self._row_to_session(row)
+        started = _parse_time(session.started_at) if session else None
+        if session is None or started is None:
+            return 0
+        if session.ended_at is not None and started >= midnight:
+            return session.duration_minutes or 0
+        if session.ended_at is not None:
+            end = session.ended_at
+        elif session.is_idle:
+            end = session.last_activity  # the break after it is not tutoring time
+        else:
+            from config import SESSION_CONFIG
+
+            # The cap is for a session whose use was never recorded.
+            longest = timedelta(hours=SESSION_CONFIG.get("max_session_hours", 4))
+            end = min(datetime.now(timezone.utc), started + longest).isoformat()
+        return _minutes_between(max(started, midnight).isoformat(), end) or 0
 
     @cached(ttl=60, key_prefix="profile_stats")
     def get_profile_statistics(self, profile_id: str) -> dict:
@@ -470,6 +500,20 @@ class SessionManager:
 
         return False
 
+    def end_if_timed_out(self, session_id: str) -> bool:
+        """End a timed-out session at the moment it was last used.
+
+        Ending it "now" would count the hours since the child left as tutoring.
+        Returns False if the session is still in use.
+        """
+        if not self.is_session_timed_out(session_id):
+            return False
+        session = self.get_session(session_id)
+        return self.end_session(
+            session_id,
+            ended_at=(session.last_activity or session.started_at) if session else None,
+        )
+
     def cleanup_timed_out_sessions(self) -> int:
         if self.db is None:
             return 0
@@ -480,9 +524,8 @@ class SessionManager:
         cleaned = 0
         for r in rows:
             sid = r["session_id"]
-            if self.is_session_timed_out(sid):
-                if self.end_session(sid):
-                    cleaned += 1
+            if self.end_if_timed_out(sid):
+                cleaned += 1
         return cleaned
 
     def recover_orphaned_sessions(self) -> int:

@@ -68,20 +68,21 @@ class _ProfileActivityMixin:
             logger.error(f"Failed to remove subject preference: {e}")
             return False
 
-    def increment_session_count(self, profile_id: str) -> bool:
+    def increment_session_count(self, profile_id: str, count: int = 1) -> bool:
         """
         Increment the total session count for a profile
 
         Args:
             profile_id: Profile ID
+            count: Number of sessions to add (default 1)
 
         Returns:
             True if successful
         """
         try:
             self.db.execute_write(
-                "UPDATE child_profiles SET total_sessions = total_sessions + 1 WHERE profile_id = ?",
-                (profile_id,),
+                "UPDATE child_profiles SET total_sessions = total_sessions + ? WHERE profile_id = ?",
+                (count, profile_id),
             )
             # Invalidate cache for this profile
             from utils.cache import cache

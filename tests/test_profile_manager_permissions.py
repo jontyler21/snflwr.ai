@@ -337,7 +337,9 @@ class TestCounterIncrements:
         mock_db.execute_write.return_value = None
         with patch("utils.cache.cache"):
             assert mgr.increment_session_count("prof1") is True
-        assert "total_sessions = total_sessions + 1" in mock_db.execute_write.call_args[0][0]
+        sql, params = mock_db.execute_write.call_args[0]
+        assert "total_sessions = total_sessions + ?" in sql
+        assert params == (1, "prof1")
 
     def test_increment_questions(self, mgr, mock_db):
         mock_db.execute_write.return_value = None

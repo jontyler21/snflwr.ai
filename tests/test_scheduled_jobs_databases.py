@@ -318,9 +318,11 @@ def test_ended_sessions(db):
     child = _family(db, "ana")
     _chat(db, child, "old", _ago(days=200), ended_at=_ago(days=181))
     _chat(db, child, "recent", _ago(days=200), ended_at=_ago(days=179))
-    _chat(db, child, "open", _ago(days=200))
+    _chat(db, child, "open", _ago(days=1))
+    # Never closed, because the child did not come back.
+    _chat(db, child, "abandoned", _ago(days=181))
     result = _run("cleanup-ended-sessions")
-    assert (result.state, result.result) == ("SUCCESS", 1)
+    assert (result.state, result.result) == ("SUCCESS", 2)
     assert _ids(db, "sessions", "session_id") == {"recent", "open"}
 
 

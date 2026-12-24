@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import sqlite3
 import subprocess
@@ -91,8 +92,21 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):
+        if self.path.startswith("/api/v1/users/owui-"):
+            user_id = self.path.rsplit("/", 1)[1]
+            self._send_json(
+                200, {"id": user_id, "email": "sky@snflwr.local", "role": "user"}
+            )
+            return
         if self.path.startswith("/api/v1/users"):
             self._send_json(200, [])
+            return
+        if self.path == "/api/v1/auths/":
+            # A new password has ended this sign-in, as Open WebUI does with Redis.
+            if "owui-child-token" in (self.headers.get("Authorization") or ""):
+                self._send_json(401, {"detail": "Invalid token"})
+                return
+            self._send_json(200, {"id": "owui-admin", "role": "admin"})
             return
         self._send_json(200, {"status": "ok"})
 
@@ -111,6 +125,9 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
             )
             return
         if self.path == "/api/v1/auths/signin":
+            if body.get("email") == "sky@snflwr.local":
+                self._send_json(200, {"id": "owui-sky", "token": "owui-child-token"})
+                return
             self._send_json(
                 200,
                 {
@@ -316,6 +333,11 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         resp = page.goto(f"{base_url}/dashboard", wait_until="networkidle")
         assert resp is not None and resp.status == 200
         page.wait_for_selector("#setup-form", timeout=10000)
+        # The labels are dark and so is the page, so the form needs its light card.
+        shade = page.eval_on_selector(
+            ".login-card", "node => getComputedStyle(node).backgroundColor"
+        )
+        assert shade == "rgb(255, 255, 255)"
 
         page.fill("#setup-email", "owner@snflwr.test")
         page.fill("#setup-password", "StrongPass123!")
@@ -354,7 +376,13 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         page.select_option("#new-grade", "9th")
         page.click('.modal button[type="submit"]')
 
-        # Safety setup modal appears after creation — dismiss it cleanly
+        # Nobody has signed in to the admin page yet, so no chat login can be made.
+        # The parent is told what to do and carries on.
+        page.wait_for_selector("text=Alex Rivera cannot sign in to the chat yet")
+        assert "/admin" in page.inner_text(".modal .msg-error")
+        page.click('.modal button:has-text("Continue")')
+
+        # Safety setup modal appears after that — dismiss it cleanly
         page.wait_for_selector(".sfx-modal", timeout=10000)
         page.keyboard.press("Escape")
         page.wait_for_selector(".sfx-modal", state="detached", timeout=5000)
@@ -368,6 +396,7 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         assert page.is_visible(".coppa-notice")
         page.select_option("#new-grade", "4th")
         page.click('.modal button[type="submit"]')
+        page.click('.modal button:has-text("Continue")')
         page.wait_for_selector(".sfx-modal", timeout=10000)
         # Email is off here, as on a fresh home install: the parent is told what to
         # set up, and is not offered a button that can only fail.
@@ -529,7 +558,7 @@ class _HeldAnswer:
     def __init__(self, page, url: str):
         self._page = page
         self._routes: list = []
-        page.route(url, self._routes.append)
+        page.route(url, lambda route: self._routes.append(route))
 
     def wait_until_asked(self) -> None:
         deadline = time.monotonic() + 10
@@ -615,6 +644,30 @@ def test_activity_of_one_child_is_never_shown_under_another(parent_page):
 
     assert page.input_value("#activity-profile") == "child-b"
     assert "111" not in page.inner_text("#activity-content")
+
+
+def test_an_open_chat_closes_with_its_page(parent_page):
+    """Going back must not leave a child's chat on top of another page."""
+    page = parent_page
+    _answer(page, "**/api/analytics/usage/**", {"total_sessions": 1})
+    _answer(
+        page,
+        "**/api/analytics/activity/**",
+        {"sessions": [{"session_id": "s1", "started_at": "2026-12-01T15:00:00Z"}]},
+    )
+    _answer(
+        page,
+        "**/api/analytics/messages/**",
+        {"messages": [{"role": "user", "content": "How do plants eat?"}]},
+    )
+    page.evaluate("location.hash = '#/activity'")
+    page.click('#activity-content button:text-is("View")')
+    page.wait_for_selector(".transcript-msg", timeout=10000)
+
+    page.go_back()
+
+    page.wait_for_selector("#settings-logout-btn", timeout=10000)
+    assert page.locator(".transcript-modal").count() == 0
 
 
 def test_study_notes_of_one_child_are_never_shown_under_another(parent_page):
@@ -723,3 +776,75 @@ def test_skip_link_keeps_the_current_page(parent_page, admin_page):
     assert _use_skip_link(admin_page) == "main"
     assert admin_page.is_visible('button:has-text("Provision Family")')
     assert admin_page.evaluate("location.hash") == "#/users"
+
+
+def test_parent_gets_a_chat_login_for_a_child(live_stack, parent_context):
+    """Add a child, read the login, make a new password, without the admin page."""
+    base_url = live_stack["url"]
+    # The owner signed in to the admin page at some point, as deploy.sh does.
+    conn = sqlite3.connect(str(live_stack["db_path"]))
+    conn.execute("UPDATE accounts SET owui_token = 'owui-stub-token'")
+    conn.commit()
+    conn.close()
+
+    page = parent_context
+    page.set_viewport_size({"width": 390, "height": 844})
+    page_errors: list[str] = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+    try:
+        page.goto(f"{base_url}/dashboard#/children")
+        page.click("#add-child-btn")
+        page.fill("#new-name", "Sky Rivera")
+        page.fill("#new-age", "14")
+        page.select_option("#new-grade", "9th")
+        page.click('.modal button[type="submit"]')
+
+        page.wait_for_selector(".chat-credentials", timeout=10000)
+        login = page.inner_text(".chat-credentials")
+        assert "sky@snflwr.local" in login
+        first_password = page.locator(".login-row dd").nth(2).inner_text()
+        assert re.fullmatch("[a-z]{9,18}", first_password)
+
+        # A stray tap beside the card must not lose the password.
+        page.mouse.click(5, 5)
+        assert page.is_visible(".chat-credentials")
+        page.click('.modal button:has-text("Continue")')
+        page.wait_for_selector(".sfx-modal", timeout=10000)
+        page.keyboard.press("Escape")
+
+        card = page.locator(".profile-card", has_text="Sky Rivera")
+        card.wait_for(timeout=10000)
+        assert "No chat login" not in card.inner_text()
+        card.locator('button:has-text("New Chat Password")').click()
+        page.click('button:has-text("Make New Password")')
+        page.wait_for_selector(".chat-credentials", timeout=10000)
+        assert page.locator(".login-row dd").nth(2).inner_text() != first_password
+        assert "signed out on every device" in page.inner_text(".modal-body")
+        page.click('.modal button:has-text("Done")')
+        page.wait_for_selector(".chat-credentials", state="detached", timeout=5000)
+
+        # The check for signs of harm did not run on some messages. The parent is
+        # sent to the chats, and the safety banner does not blame the child.
+        conn = sqlite3.connect(str(live_stack["db_path"]))
+        sky = conn.execute(
+            "SELECT profile_id FROM child_profiles ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO safety_incidents (profile_id, incident_type, severity, "
+            "content_snippet, timestamp, resolved) VALUES "
+            "(?, 'disclosure_check_unavailable', 'minor', '', ?, 0)",
+            (sky, datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+        conn.close()
+        page.goto(f"{base_url}/dashboard#/overview")
+        notice = page.locator(".alert-card", has_text="not fully checked")
+        notice.wait_for(timeout=10000)
+        assert "Sky Rivera" in notice.inner_text()
+        assert notice.locator("a").get_attribute("href").endswith(sky)
+        notice.locator('button:has-text("I Have Read Them")').click()
+        notice.wait_for(state="detached", timeout=10000)
+
+        assert page_errors == [], f"Unexpected JS errors: {page_errors}"
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 840})

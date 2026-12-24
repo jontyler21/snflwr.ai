@@ -3,11 +3,13 @@ Authentication API Routes
 Parent/admin authentication
 """
 
+import requests  # type: ignore[import-untyped]
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from api.middleware.auth import audit_log, get_current_session, is_genuine_admin
 from api.middleware.csrf_protection import set_csrf_cookie
+from api.middleware.login_throttle import login_rate_limit
 from config import system_config
 from core.authentication import (
     AccountLockedError,
@@ -29,11 +31,10 @@ router = APIRouter()
 
 def check_auth_rate_limit(request: Request):
     """
-    Rate limiting dependency for auth endpoints
+    Rate limiting dependency for registration and password reset
 
-    Limits:
-    - 5 requests per minute per IP for login/register
-    - 3 requests per minute for password reset
+    Limit: 5 requests per minute per IP, shared by these endpoints.
+    Login has its own limits; see api/middleware/login_throttle.py.
     """
     # Get client IP
     client_ip = request.client.host if request.client else "unknown"
@@ -52,6 +53,45 @@ def check_auth_rate_limit(request: Request):
         )
 
     return info
+
+
+def _signs_in_through_chat(email: str) -> bool:
+    """True for the owner account that was made on the chat page.
+
+    Open WebUI holds its password, so snflwr.ai has none to compare with. The
+    account is found the same way as in ``authenticate_parent``.
+    """
+    identifier = email.strip()
+    rows = auth_manager.db.execute_query(
+        "SELECT password_hash FROM accounts WHERE username = ?", (identifier,)
+    ) or auth_manager.db.execute_query(
+        "SELECT password_hash FROM accounts WHERE email_hash = ? "
+        "AND is_active = TRUE",
+        (get_email_crypto().hash_email(identifier.lower()),),
+    )
+    return bool(rows) and rows[0]["password_hash"] == "OPENWEBUI_AUTH"
+
+
+def _authenticate(email: str, password: str):
+    """Check a dashboard sign-in. Returns ``(success, session or error)``."""
+    if not _signs_in_through_chat(email):
+        return auth_manager.authenticate_parent(email, password)
+
+    from api.routes.admin.auth import sign_in_owner
+
+    try:
+        session_data = sign_in_owner(email.strip(), password)
+    except requests.RequestException as e:
+        logger.error(f"Owner sign-in: the chat page did not answer: {e}")
+        raise HTTPException(
+            status_code=503,
+            detail="The chat page is not answering, and it checks this password. "
+            "Wait a minute and try again.",
+        ) from e
+    if session_data is None:
+        return False, "Invalid username or password"
+    # The browser has no use for the administrator's chat token.
+    return True, {k: v for k, v in session_data.items() if k != "owui_token"}
 
 
 class LoginRequest(BaseModel):
@@ -107,13 +147,11 @@ class ChangePasswordRequest(BaseModel):
 def login(
     request: LoginRequest,
     response: Response,
-    rate_limit_info: dict = Depends(check_auth_rate_limit),
+    rate_limit_info: dict = Depends(login_rate_limit),
 ):
     """Parent/admin login"""
     try:
-        success, result = auth_manager.authenticate_parent(
-            request.email, request.password
-        )
+        success, result = _authenticate(request.email, request.password)
 
         if not success:
             raise HTTPException(status_code=401, detail=result)

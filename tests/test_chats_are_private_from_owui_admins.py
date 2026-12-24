@@ -4,6 +4,9 @@
 open every chat unless it is told not to. A report about a parent was held back from
 the parent dashboard and could still be read there, by three routes: opening or
 exporting the child's chats, the analytics page, and answers the child had rated.
+
+That Open WebUI obeys these settings is checked on the real program by
+scripts/ci/owui_privacy_check.py, which the school stack's CI job runs.
 """
 
 from pathlib import Path

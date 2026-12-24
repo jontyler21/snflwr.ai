@@ -407,24 +407,26 @@ class AgeVerificationManager:
                 }
             )
 
+            # A raw cursor does not translate "?" for PostgreSQL.
+            ph = self.db.adapter.get_placeholder()
             with self.db.transaction() as conn:
                 cursor = conn.cursor()
 
                 # Pre-flight: nothing to revoke if the profile is gone.
                 cursor.execute(
-                    "SELECT 1 FROM child_profiles WHERE profile_id = ?",
+                    f"SELECT 1 FROM child_profiles WHERE profile_id = {ph}",  # nosec B608
                     (profile_id,),
                 )
                 if cursor.fetchone() is None:
                     return False
 
                 cursor.execute(
-                    """
+                    f"""
                     INSERT INTO audit_log
                     (timestamp, event_type, user_id, user_type, action,
                      details, success)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
+                    VALUES ({ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph})
+                    """,  # nosec B608
                     (
                         revocation_date,
                         "parental_consent_revoked",
@@ -432,12 +434,12 @@ class AgeVerificationManager:
                         "parent",
                         "cascade_delete",
                         details,
-                        1,
+                        True,
                     ),
                 )
 
                 cursor.execute(
-                    "DELETE FROM child_profiles WHERE profile_id = ?",
+                    f"DELETE FROM child_profiles WHERE profile_id = {ph}",  # nosec B608
                     (profile_id,),
                 )
                 if cursor.rowcount != 1:

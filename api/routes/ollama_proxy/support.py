@@ -24,6 +24,7 @@ from safety.pipeline import _looks_like_crisis, safety_pipeline
 from safety.pipeline.models import Category, SafetyResult
 from safety.turn_report import TurnReport, count_referral, is_only_about_eating
 from utils.logger import get_logger
+from utils.page_requests import is_page_request
 
 logger = get_logger(__name__)
 
@@ -46,6 +47,7 @@ class TurnSupport:
         profile_id: Optional[str],
         source: str,
         session_id: Optional[str] = None,
+        chat_key: Optional[str] = None,
         withheld: bool = False,
         on_withhold: Optional[Callable[[], None]] = None,
     ):
@@ -61,6 +63,7 @@ class TurnSupport:
             self._child_text,
             source=source,
             session_id=session_id,
+            chat_key=chat_key,
             withheld=withheld,
             on_withhold=on_withhold,
         )
@@ -121,13 +124,6 @@ class TurnSupport:
             self._count(reply)
         return reply
 
-    def may_be_saved(self) -> bool:
-        """False when the message has to stay out of the transcript a parent can read."""
-        if self.report.withheld:
-            return False
-        decided = self.verdict is None or self.verdict.done()
-        return decided or not may_be_personal(self._child_text)
-
     # ---- internals ---------------------------------------------------------
 
     async def _wait(self, seconds: float) -> None:
@@ -173,5 +169,7 @@ class TurnSupport:
         )
 
     def _count(self, reply: str) -> None:
+        if is_page_request(self._child_text):
+            return  # used as a chat title, never shown to the child as an answer
         crisis = self._is_crisis() or self.report.reading.kind == "suicidal_ideation"
         count_referral(reply, "self_harm" if crisis else "")

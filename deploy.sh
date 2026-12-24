@@ -626,6 +626,30 @@ fi
 
 chmod 600 "$ENV_FILE"
 
+# --- Time zone ---------------------------------------------------------------
+# A child's daily limit starts again at midnight, and containers run on UTC, so
+# tell them this computer's zone. A zone already in the file is left alone.
+host_timezone() {
+    local link
+    link=$(readlink /etc/localtime 2>/dev/null || true)
+    if [[ "$link" == *zoneinfo/* ]]; then
+        echo "${link##*zoneinfo/}"
+    elif [[ -s /etc/timezone ]]; then
+        head -1 /etc/timezone
+    fi
+}
+if ! grep -Eq '^SNFLWR_TIMEZONE=.' "$ENV_FILE"; then
+    HOST_TZ=$(host_timezone)
+    if [[ -n "$HOST_TZ" ]]; then
+        sed -i.bak '/^SNFLWR_TIMEZONE=$/d' "$ENV_FILE" && rm -f "$ENV_FILE.bak"
+        printf "\n# Your time zone. Children's daily limits start again at midnight here.\nSNFLWR_TIMEZONE=%s\n" "$HOST_TZ" >> "$ENV_FILE"
+        info "Daily limits will start again at midnight, $HOST_TZ time."
+    else
+        warn "Could not tell this computer's time zone, so daily limits will start again at"
+        warn "midnight UTC. Set SNFLWR_TIMEZONE in $ENV_FILE, e.g. America/New_York."
+    fi
+fi
+
 # Installs from before the HTTPS gateway have no WEBUI_BIND, and their devices
 # use plain HTTP. Leave that working and say how to finish the move.
 LEGACY_HTTP=false
@@ -1193,7 +1217,7 @@ DASHBOARD_URL="http://localhost:${API_HOST_PORT:-39150}"
 echo "  On this computer"
 echo "    Chat:              $(_bold "$(_cyan "$APP_URL")")"
 echo "    Parent dashboard:  $(_bold "$(_cyan "$DASHBOARD_URL/dashboard")")"
-echo "    Add children:      $(_bold "$(_cyan "$DASHBOARD_URL/admin")")"
+echo "    Admin page:        $(_bold "$(_cyan "$DASHBOARD_URL/admin")")"
 echo ""
 if [[ "$LAN_READY" == "true" && "${HOME_LAN_HOST:-localhost}" != "localhost" ]]; then
     echo "  On phones, tablets and laptops, open this once on each to set it up"

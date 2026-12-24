@@ -20,12 +20,13 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, Field
 
 from api.middleware.auth import audit_log, require_admin
 from api.middleware.csrf_protection import set_csrf_cookie
 from config import system_config
+from core import child_login
 from core.age_verification import AgeVerificationManager
 from core.authentication import AuthSession, auth_manager, hash_session_token
 from core.email_crypto import get_email_crypto
@@ -33,7 +34,7 @@ from storage.database import DatabaseManager
 from storage.db_adapters import DB_ERRORS
 from storage.encryption import encryption_manager
 from utils.logger import get_logger, sanitize_log_value
-from utils.rate_limiter import RateLimiter, rate_limiter
+from utils.rate_limiter import RateLimiter
 
 logger = get_logger(__name__)
 
@@ -72,6 +73,39 @@ def _get_owui_token(session: "AuthSession") -> str:
     except Exception as e:
         logger.warning(f"Failed to retrieve owui_token from DB: {e}")
         return ""
+
+
+def _owui_admin_token(session: "AuthSession") -> str:
+    """An Open WebUI administrator token that works now, or "" if there is none.
+
+    A parent has no administrator token, and the owner's own session has none
+    either when they signed in with a snflwr.ai password. The token that Open
+    WebUI gave an administrator at their last admin sign-in is used instead.
+    The caller decides whether this session may have such work done for it.
+
+    Raises ``requests.RequestException`` when Open WebUI does not answer.
+    """
+    import requests as http_client  # type: ignore[import-untyped]
+
+    rows = (
+        _pkg()
+        .DatabaseManager()
+        .execute_query(
+            "SELECT owui_token FROM accounts WHERE role = 'admin' AND is_active = TRUE "
+            "AND owui_token IS NOT NULL AND owui_token != '' ORDER BY last_login DESC"
+        )
+    )
+    own = _pkg()._get_owui_token(session)
+    stored = [_to_dict(row)["owui_token"] for row in rows]
+    for token in dict.fromkeys(t for t in [own, *stored] if t):
+        resp = http_client.get(
+            f"{system_config.OPEN_WEBUI_INTERNAL_URL.rstrip('/')}/api/v1/auths/",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=10,
+        )
+        if resp.status_code == 200 and resp.json().get("role") == "admin":
+            return token
+    return ""
 
 
 def _owui_find_user_by_email(open_webui_url: str, owui_token: str, email: str):
@@ -154,12 +188,18 @@ def _owui_delete_user(open_webui_url: str, owui_token: str, owui_user_id: str) -
 
 
 def _owui_create_user(
-    open_webui_url: str, owui_token: str, name: str, email: str, password: str
+    open_webui_url: str,
+    owui_token: str,
+    name: str,
+    email: str,
+    password: str,
+    adopt_existing: bool = True,
 ):
     """Create an Open WebUI user via the admin endpoint (works even when signup is disabled).
 
     If the email is already registered (e.g. leftover pending account from a previous
     failed attempt), this activates the existing account instead of erroring.
+    With ``adopt_existing=False`` the error is ``child_login.NAME_TAKEN`` instead.
     Returns (owui_user_id, error_detail) tuple.
     """
     import requests as http_client  # type: ignore[import-untyped]
@@ -194,6 +234,8 @@ def _owui_create_user(
                 or "registered" in detail.lower()
                 or "taken" in detail.lower()
             ):
+                if not adopt_existing:
+                    return None, child_login.NAME_TAKEN
                 _log.info(
                     f"OWU email {sanitize_log_value(email)!r} already exists — activating existing account"
                 )
@@ -219,29 +261,6 @@ def _owui_create_user(
         return None, "Open WebUI unreachable"
     except http_client.exceptions.Timeout:
         return None, "Open WebUI signup timed out"
-
-
-def check_auth_rate_limit(request: Request):
-    """
-    Rate limiting dependency for admin auth endpoints.
-
-    Limits: 5 requests per minute per IP for admin login.
-    """
-    client_ip = request.client.host if request.client else "unknown"
-
-    allowed, info = _pkg().rate_limiter.check_rate_limit(
-        identifier=client_ip, max_requests=5, window_seconds=60, limit_type="auth"
-    )
-
-    if not allowed:
-        logger.warning(f"Rate limit exceeded for IP {client_ip}: {info}")
-        raise HTTPException(
-            status_code=429,
-            detail=f"Too many requests. Retry after {info.get('retry_after', 60)} seconds.",
-            headers={"Retry-After": str(info.get("retry_after", 60))},
-        )
-
-    return info
 
 
 # Allowed columns for dynamic UPDATE queries (defense in depth).

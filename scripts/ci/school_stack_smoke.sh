@@ -10,11 +10,17 @@
 #   3. MODELS: Ollama has the tutor and both safety models that the API uses, and
 #      the safety model answers the API.
 #   4. DATABASE TLS: each application's connection to Postgres is encrypted.
-#   5. HTTPS: the API and the web app answer through nginx, and the CSRF cookie
+#   5. CHAT PAGE: it lists the tutor, with nothing run by hand.
+#   6. REPLACED API: nginx finds the new container.
+#   7. HTTPS: the API and the web app answer through nginx, and the CSRF cookie
 #      is marked Secure.
-#   6. SETUP STEPS: an admin account can be created, and the
+#   8. SETUP STEPS: an admin account can be created, and the
 #      configuration checker passes.
-#   7. SETTINGS: a password with shell characters reaches the API unchanged.
+#   9. SIGN-IN: the API believes nginx about visitors' addresses, and one address
+#      can sign in to more accounts than the per-account limit of 5 a minute.
+#  10. SETTINGS: a password with shell characters reaches the API unchanged.
+#  11. PRIVATE CHATS: Open WebUI refuses its administrator a child's chats, and a
+#      new password signs the child out.
 #
 # The real tutor is a 19 GB download that needs a 22 GB GPU, so this builds the
 # image on a tiny model. build.sh gives that an uncertified name and the app
@@ -46,9 +52,10 @@ trap on_exit EXIT
 step "Setup wizard"
 # One line per question: school, ready, domain, admin email, PostgreSQL, included
 # PostgreSQL, email alerts, custom SMTP server, its host, port, user name,
-# password and sender, included Redis.
+# password and sender, the adult told about reports from home, included Redis.
 printf '%s\n' 2 y school.example.org admin@example.org 1 y \
-    y 3 smtp.example.org 587 mailer "$SMTP_TEST_PASSWORD" alerts@example.org y \
+    y 3 smtp.example.org 587 mailer "$SMTP_TEST_PASSWORD" alerts@example.org \
+    counselor@example.org y \
     | python3 scripts/setup_production.py >/dev/null
 [ "$(stat -c %a .env.production)" = 600 ] || fail ".env.production is readable by others"
 
@@ -122,6 +129,42 @@ cookie=$(curl -fsSk -D - -o /dev/null -X POST https://localhost/api/system/setup
     | grep -i '^set-cookie: *csrf_token=') || fail "first-run setup set no CSRF cookie"
 grep -qi '; *secure' <<<"$cookie" || fail "the CSRF cookie is not marked Secure"
 
+step "The chat page is connected to the safety API"
+# The first account on the chat page is its admin. Its model list comes from the
+# API, which refuses a caller without the key.
+chat_token=$(curl -fsSk -X POST https://localhost/api/v1/auths/signup \
+    -H 'Content-Type: application/json' \
+    -d '{"name":"Admin","email":"admin@example.org","password":"Smoke-Test-1!"}' \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])') \
+    || fail "the first account on the chat page could not be created"
+chat_models() {
+    curl -fsSk https://localhost/api/models -H "Authorization: Bearer $chat_token" \
+        | python3 -c 'import json, sys; print(*(m["id"] for m in json.load(sys.stdin)["data"]))'
+}
+tutor=$(sed -n 's/^OLLAMA_DEFAULT_MODEL=//p' .env.production)
+models=$(chat_models) || fail "the chat page has no model list"
+[[ " $models " == *" $tutor:latest "* ]] || fail "the chat page does not offer $tutor, only: ${models:-nothing}"
+
+step "nginx follows a replaced API container"
+network=$(docker inspect snflwr-nginx --format '{{range $name, $net := .NetworkSettings.Networks}}{{$name}}{{end}}')
+api_address() {
+    docker inspect snflwr-api --format "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}"
+}
+address_before=$(api_address)
+"${COMPOSE[@]}" rm -sf snflwr-api >/dev/null 2>&1
+# Holds the old address, so that the new container has to get another one.
+docker run -d --rm --name snflwr-smoke-placeholder --network "$network" --ip "$address_before" \
+    redis:7.4-alpine >/dev/null || fail "the old address could not be held"
+"${COMPOSE[@]}" up -d --wait snflwr-api >/dev/null 2>&1 || fail "the API did not come back"
+[ "$(api_address)" != "$address_before" ] || fail "the API kept its address, so this proves nothing"
+for _ in $(seq 10); do
+    status=$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/health)
+    [ "$status" != 200 ] || break
+    sleep 2
+done
+docker stop snflwr-smoke-placeholder >/dev/null
+[ "$status" = 200 ] || fail "nginx answers $status after the API was replaced"
+
 step "Setup steps from the guide"
 admin_count() {
     docker exec snflwr-db psql -U snflwr -d snflwr_db -Atc "SELECT count(*) FROM accounts WHERE role = 'admin'"
@@ -135,8 +178,23 @@ docker exec -u snflwr snflwr-api python scripts/bootstrap_admin.py \
 docker exec -u snflwr snflwr-api python scripts/validate_env.py --env production \
     || fail "the configuration checker reports a problem"
 
+step "A school behind one address can sign in"
+nginx_address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' snflwr-nginx)
+[ "$(docker exec snflwr-api printenv FORWARDED_ALLOW_IPS)" = "$nginx_address" ] \
+    || fail "the API does not trust nginx's address, $nginx_address, so all visitors share one limit"
+for person in 1 2 3 4 5 6 7; do
+    status=$(curl -sk -o /dev/null -w '%{http_code}' -X POST https://localhost/api/auth/login \
+        -H 'Content-Type: application/json' \
+        -d "{\"email\":\"person$person@example.org\",\"password\":\"Wrong-Password-1!\"}")
+    [ "$status" = 401 ] || fail "sign-in $person from one address got $status, not 401 for a wrong password"
+done
+
 step "Settings arrive unchanged"
 [ "$(docker exec snflwr-api printenv SMTP_PASSWORD)" = "$SMTP_TEST_PASSWORD" ] \
     || fail "the SMTP password was altered on its way to the API"
+
+step "The chat page keeps a child's chats from its administrator"
+docker exec -i snflwr-frontend python - < scripts/ci/owui_privacy_check.py \
+    || fail "a child's chat is not private, or old sign-ins stay valid"
 
 echo; echo "PASS: the school stack starts from its documented steps and every service is healthy."

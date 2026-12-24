@@ -12,6 +12,7 @@ import { el, freshPane } from '../core/dom.js';
 import { statCard } from '../components/card.js';
 import { skeleton } from '../components/skeleton.js';
 import { svgChart } from '../components/svgChart.js';
+import { attachModalA11y } from '../components/modal.js';
 import { emptyState } from '../components/emptyState.js';
 
 function formatTime(iso) {
@@ -32,7 +33,6 @@ function errorCard(message, onRetry) {
 }
 
 function showTranscriptModal(session) {
-  const previouslyFocused = document.activeElement;
   const overlay = el('div', { class: 'modal-overlay' });
   const modal = el('div', {
     class: 'modal transcript-modal',
@@ -74,40 +74,9 @@ function showTranscriptModal(session) {
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
 
-  function close() {
-    document.removeEventListener('keydown', onKey);
-    overlay.remove();
-    if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
-      previouslyFocused.focus();
-    }
-  }
-  function onKey(e) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
-      return;
-    }
-    if (e.key === 'Tab') {
-      const focusables = Array.from(
-        modal.querySelectorAll('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    }
-  }
-
+  const close = attachModalA11y(overlay, modal);
   closeBtn.addEventListener('click', close);
   doneBtn.addEventListener('click', close);
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
-  document.addEventListener('keydown', onKey);
   closeBtn.focus();
 
   apiRequest('GET', '/api/analytics/messages/' + encodeURIComponent(session.session_id))
@@ -121,11 +90,13 @@ function showTranscriptModal(session) {
       const list = el('div', { class: 'transcript-list' });
       messages.forEach((m) => {
         const role = String(m.role || 'user').toLowerCase();
+        // "system" messages were sent by the chat page itself, not typed by the child.
+        const author = { assistant: 'snflwr.ai Tutor', system: 'Chat page (automatic)' }[role] || 'Student';
         const item = el('div', {
           class: 'transcript-msg transcript-msg--' + (role === 'assistant' ? 'assistant' : 'user'),
         });
         const meta = el('div', { class: 'transcript-msg__meta' }, [
-          el('strong', { text: role === 'assistant' ? 'snflwr.ai Tutor' : 'Student' }),
+          el('strong', { text: author }),
           el('span', { text: formatTime(m.timestamp) }),
         ]);
         if (m.safety_filtered) {

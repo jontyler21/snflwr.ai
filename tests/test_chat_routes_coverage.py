@@ -23,6 +23,15 @@ def _incident_logger():
 
 
 @pytest.fixture(autouse=True)
+def _save_nothing():
+    """Saving a turn for the parent is covered in test_chat_saved_for_parents.py."""
+    with patch(
+        "core.chat_recorder.ChatRecorder.is_withheld", return_value=False
+    ), patch("core.chat_recorder.ChatRecorder._store"):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _assume_coppa_consent():
     """These tests exercise the chat route's success / error / model-resolution
     paths, not the per-child COPPA gate (covered in test_coppa_gate.py and
@@ -428,7 +437,6 @@ class _HandlerTestBase:
         profile=None,
         safety_input_safe=True,
         safety_output_safe=True,
-        conversation_store_raises=False,
         session_error=None,
         ollama_error=None,
     ):
@@ -544,12 +552,6 @@ class _HandlerTestBase:
                     [{"name": "fallback-model"}],
                     None,
                 )
-
-            # Conversation store errors
-            if conversation_store_raises:
-                import sqlite3
-
-                mock_cs.add_message.side_effect = sqlite3.Error("db write failed")
 
             request = ChatRequest(message=message, profile_id=profile_id, model=model)
             return asyncio.run(
@@ -685,14 +687,6 @@ class TestErrorHandling(_HandlerTestBase):
             self._run_handler(ollama_error="connection refused")
         assert exc_info.value.status_code == 503
         assert "temporarily unavailable" in exc_info.value.detail
-
-    def test_db_error_storing_messages_still_succeeds(self):
-        """Database errors when storing conversation messages log a warning but
-        don't fail the request — the response is still returned."""
-        result = self._run_handler(conversation_store_raises=True)
-        # The handler should return successfully despite DB write failure
-        assert result.message == "Four!"
-        assert result.blocked is False
 
 
 # ---------------------------------------------------------------------------
