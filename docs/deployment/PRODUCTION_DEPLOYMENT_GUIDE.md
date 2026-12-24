@@ -414,7 +414,8 @@ docker compose --env-file .env.production -f docker/compose/docker-compose.yml l
 
 ### Container Maintenance
 
-**Backups:** both databases are backed up daily by `celery-worker`. Two steps are
+**Backups:** both databases, the Study Vault's notes and uploaded files are backed up
+daily by `celery-worker`. Two steps are
 yours: set up the off-host copy, and save `MASTER_KEY_PASSPHRASE` away from this
 server, without which a restored backup cannot be read. Both are in
 [DR_RUNBOOK.md](../guides/DR_RUNBOOK.md), with the restore steps.
@@ -713,11 +714,10 @@ docker exec open-webui sh -c "sqlite3 /app/backend/data/webui.db"
 
 ### Weekly Maintenance
 
-1. **Backup database**:
-   ```bash
-   docker cp open-webui:/app/backend/data/webui.db ./backups/webui-$(date +%Y%m%d).db
-   docker cp open-webui:/app/backend/data/safety_logs.db ./backups/safety-$(date +%Y%m%d).db
-   ```
+1. **Check the backups**. They run every night by themselves; see
+   [DR_RUNBOOK.md](../guides/DR_RUNBOOK.md) for listing, checking and restoring them.
+   Do not copy `webui.db` by hand: while Open WebUI runs, its newest chats are in
+   another file, and the copy misses them.
 
 2. **Review safety logs**:
    - Check for patterns of concerning questions

@@ -204,7 +204,8 @@ what you run.
 ## Back up and restore
 
 Both databases are dumped every night at 03:00 UTC to the volume `snflwr-backups`.
-A failed backup is reported to the administrator's address.
+A failed backup is reported to the administrator's address. The student chat's file is
+encrypted with the master key, because the conversations in it are readable.
 
 That volume is lost with the cluster. Before real children use the system, turn on
 copies to another place: see
@@ -219,7 +220,23 @@ scripts/k8s_restore.sh list
 scripts/k8s_restore.sh restore SNFLWR_FILE OPEN_WEBUI_FILE
 ```
 
-Try this once before launch. A backup that was never restored is only a hope.
+**Files uploaded to the student chat are not in these backups.** Students cannot upload,
+so this concerns only documents an administrator added. They are on the volume
+`open-webui-data`, which only one node can use at a time. A nightly job that needed it
+could not run while the chat is down or starting elsewhere, and then the databases
+would not be saved either. If you upload documents, save them yourself after each
+change, or schedule snapshots of that volume if your storage supports them:
+
+```bash
+# Save. The archive is not encrypted, so keep it where only you can read it.
+kubectl -n snflwr-ai exec deploy/open-webui -c open-webui -- \
+  tar -C /app/backend/data -czf - uploads > uploads.tar.gz
+# Put back, then rebuild the search index under Admin Settings > Documents.
+kubectl -n snflwr-ai exec -i deploy/open-webui -c open-webui -- \
+  tar -C /app/backend/data --no-same-owner -xzf - < uploads.tar.gz
+```
+
+Try a restore once before launch. A backup that was never restored is only a hope.
 
 Moving to a newer PostgreSQL image that is based on another Debian release needs
 `REINDEX DATABASE` and `ALTER DATABASE ... REFRESH COLLATION VERSION` afterwards,

@@ -15,13 +15,30 @@ import urllib.request
 import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, FrozenSet, List, Optional, Tuple
 
 # A valid rclone remote target looks like `remote:path/segment`, e.g.
 # `b2:snflwr-backups-prod`. We pass it as an argv element (never through a
 # shell) but still validate the shape to catch operator typos and reject
 # anything with whitespace/shell metacharacters before invoking rclone.
 _RCLONE_REMOTE_RE = re.compile(r"^[A-Za-z0-9_-]+:[A-Za-z0-9_./-]*$")
+
+# What a run writes, in the order in which it has to be restored: the encryption key
+# comes first because the sealed files open only with it.
+_KINDS = (
+    "key",
+    "sqlite",
+    "postgres",
+    "owui_postgres",
+    "webui",
+    "uploads",
+    "vault",
+)
+# Not in snflwr.ai's own database: storage/app_data_backup.py.
+_APP_DATA_KINDS = ("webui", "uploads", "vault")
+_STAMP_FORMAT = "%Y%m%d_%H%M%S"
+_NAME_RE = re.compile(r"^snflwr_(?P<kind>[a-z_]+)_(?P<stamp>\d{8}_\d{6})\.")
+_SEALED_SUFFIX = ".sealed"
 
 # Add parent directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -95,28 +112,20 @@ class DatabaseBackup:
             int(offhost_retention) if offhost_retention else self.backup_retention_days
         )
 
-        # Open WebUI data backup. snflwr's own DB backup does NOT cover Open
-        # WebUI's data volume (open-webui-data:/app/backend/data), which holds
-        # webui.db (all parent/child accounts, chat history, the seeded proxy
-        # auth key), vector_db/ and uploads/. Losing that volume loses all chat
-        # history even when the snflwr DB backup "succeeded". We pull it out of
-        # the running container with `docker cp` (same approach as
-        # scripts/guarded_upgrade.sh) and fold it into the same off-host +
-        # retention flow.
-        # Opt-in (like OFFHOST_BACKUP_ENABLED): enable in OWUI deployments via
-        # the env/compose. When on, it is fail-closed — an OWUI backup failure
-        # marks the run unsuccessful so monitoring alarms rather than silently
-        # leaving chat history/accounts unprotected.
+        # Open WebUI keeps chat logins and saved chats in its own database, webui.db
+        # in its data folder, unless it uses Postgres (below). The folder is mounted
+        # read-only at OWUI_DATA_PATH. Fail-closed when enabled: a run that cannot
+        # save it is reported as failed.
         self.owui_backup_enabled = (
             os.getenv("OWUI_BACKUP_ENABLED", "false").lower() == "true"
         )
-        self.owui_container = os.getenv("OWUI_CONTAINER", "snflwr-frontend").strip()
-        self.owui_data_path = os.getenv("OWUI_DATA_PATH", "/app/backend/data").strip()
+        self.owui_data_path = Path(
+            os.getenv("OWUI_DATA_PATH", "").strip() or "/open-webui-data"
+        )
 
         # Open WebUI relational data on Postgres (enterprise tier). When OWUI is
         # moved off SQLite onto the dedicated `openwebui` database, that data is
-        # NOT in snflwr_db and the volume backup only covers vector_db/ + uploads/.
-        # This dumps the openwebui DB so relational data stays in DR. Opt-in,
+        # NOT in snflwr_db. This dumps the openwebui DB so it stays in DR. Opt-in,
         # fail-closed (same contract as OWUI_BACKUP_ENABLED).
         self.owui_pg_backup_enabled = (
             os.getenv("OWUI_PG_BACKUP_ENABLED", "false").lower() == "true"
@@ -139,6 +148,11 @@ class DatabaseBackup:
         # pings this URL and a failed run pings <URL>/fail, so an external
         # monitor (e.g. healthchecks.io) alarms if no success arrives in time.
         self.heartbeat_url = os.getenv("BACKUP_HEARTBEAT_URL", "").strip()
+
+        # All files of one run carry the same time, so that they can be found and
+        # restored together.
+        self._run_stamp: Optional[str] = None
+        self._sealing_key: Optional[str] = None
 
         # Create backup directory. A failure here (read-only root, a volume owned
         # by another user) must not raise: an exception from the constructor would
@@ -163,57 +177,36 @@ class DatabaseBackup:
             logger.info(f"  Off-host retention: {self.offhost_retention_days} days")
         logger.info(f"  Open WebUI backup: {self.owui_backup_enabled}")
         if self.owui_backup_enabled:
-            logger.info(
-                f"  Open WebUI container: {self.owui_container}:{self.owui_data_path}"
-            )
+            logger.info(f"  Open WebUI data: {self.owui_data_path}")
         logger.info(f"  Open WebUI Postgres backup: {self.owui_pg_backup_enabled}")
+
+    def _stamp(self) -> str:
+        return self._run_stamp or datetime.now(timezone.utc).strftime(_STAMP_FORMAT)
+
+    def _key_for_sealing(self) -> str:
+        """The key that sealed backup files are encrypted with, checked once a run."""
+        if self._sealing_key is None:
+            from storage.app_data_backup import sealing_key
+
+            self._sealing_key = sealing_key()
+        return self._sealing_key
 
     def backup_sqlite(self) -> tuple[bool, str]:
         """Backup SQLite database"""
+        timestamp = self._stamp()
+        backup_file = self.backup_path / f"snflwr_sqlite_{timestamp}.db"
+        partial = self.backup_path / f".{backup_file.name}.partial"
         try:
-            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-            backup_file = self.backup_path / f"snflwr_sqlite_{timestamp}.db"
-
             logger.info(f"Creating SQLite backup: {backup_file}")
 
-            # Use sqlite3 command-line tool for online backup if available
             db_path = system_config.DB_PATH
 
             if not db_path.exists():
                 logger.error(f"Database file not found: {db_path}")
                 return False, "Database file not found"
 
-            # WAL-safe: flush the -wal into the main DB before copying so
-            # committed-but-uncheckpointed writes are not silently lost.
-            # Encrypted path: open a keyed SQLCipher connection (plain
-            # sqlite3 cannot read an encrypted file). Unencrypted path:
-            # plain sqlite3. Best-effort — a checkpoint failure must never
-            # fail the backup.
-            try:
-                if system_config.DB_ENCRYPTION_ENABLED:
-                    from storage.encrypted_db_adapter import EncryptedSQLiteAdapter
-
-                    _adapter = EncryptedSQLiteAdapter(db_path=db_path)
-                    _ck_conn = _adapter.connect()
-                    try:
-                        _ck_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                    finally:
-                        _adapter.close()
-                else:
-                    import sqlite3 as _sqlite3
-
-                    _ck = _sqlite3.connect(str(db_path))
-                    try:
-                        _ck.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                    finally:
-                        _ck.close()
-            except Exception as _exc:
-                logger.warning(
-                    "WAL checkpoint before backup failed (non-fatal): %s", _exc
-                )
-
-            # Copy the database file
-            shutil.copy2(db_path, backup_file)
+            self._copy_live_sqlite(db_path, partial)
+            partial.replace(backup_file)
 
             # Compress if enabled
             if self.compress_backups:
@@ -238,6 +231,38 @@ class DatabaseBackup:
         except Exception as e:
             logger.exception(f"SQLite backup failed: {e}")
             return False, str(e)
+        finally:
+            for leftover in ("", "-wal", "-shm"):
+                Path(f"{partial}{leftover}").unlink(missing_ok=True)
+
+    @staticmethod
+    def _copy_live_sqlite(source: Path, destination: Path) -> None:
+        """Copy a database that is in use, with SQLite's own backup call.
+
+        Copying the file misses what is still in the -wal file whenever that cannot
+        be emptied first, and it can catch the file halfway through a write.
+        """
+        from storage.db_adapters import SQLiteAdapter
+        from storage.encrypted_db_adapter import EncryptedSQLiteAdapter
+
+        adapter = (
+            EncryptedSQLiteAdapter
+            if system_config.DB_ENCRYPTION_ENABLED
+            else SQLiteAdapter
+        )
+        os.close(os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+        reader, writer = adapter(db_path=source), adapter(db_path=destination)
+        try:
+            writer.connect()
+            reader.connect().backup(writer.connection)
+            result = tuple(writer.connection.execute("PRAGMA quick_check").fetchone())[
+                0
+            ]
+            if result != "ok":
+                raise RuntimeError(f"{source.name} is damaged: {result}")
+        finally:
+            writer.close()
+            reader.close()
 
     @staticmethod
     def _validate_postgres_param(param: str, param_name: str) -> str:
@@ -270,23 +295,27 @@ class DatabaseBackup:
         user: str = None,
         password: str = None,
         label: str = "postgres",
+        seal: bool = False,
     ) -> tuple[bool, str]:
         """Backup a PostgreSQL database using pg_dump.
 
         Defaults to the primary snflwr database; pass db_name/user/password/label
         to back up another database in the same cluster (e.g. Open WebUI's
         'openwebui'). `label` sets the artifact prefix: snflwr_<label>_<ts>.sql.
+        `seal` encrypts the file, for databases that hold readable personal data.
 
         The dump is written under a ".partial" name, read back in full, and only
         then renamed, so a file named snflwr_* is always a complete dump. pg_dump
         leaves its half-written output behind when it fails, and that file would
         otherwise be listed, retained and restored as if it were a backup.
         """
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        timestamp = self._stamp()
         backup_file = self.backup_path / f"snflwr_{label}_{timestamp}.sql"
         dump_file = self.backup_path / f".snflwr_{label}_{timestamp}.sql.partial"
         gzip_file = Path(f"{dump_file}.gz")
+        sealed_file = Path(f"{dump_file}{_SEALED_SUFFIX}")
         try:
+            sealing_key = self._key_for_sealing() if seal else None
 
             # Validate all PostgreSQL parameters to prevent command injection
             host = self._validate_postgres_param(
@@ -338,8 +367,18 @@ class DatabaseBackup:
                 logger.error(f"PostgreSQL backup is not restorable: {detail}")
                 return False, detail
 
+            if sealing_key:
+                from storage.sealed_file import SealedWriter, check_sealed_file
+
+                sealed_file.unlink(missing_ok=True)
+                with SealedWriter(sealed_file, sealing_key) as out:
+                    with open(dump_file, "rb") as dump:
+                        shutil.copyfileobj(dump, out)
+                check_sealed_file(sealed_file, sealing_key)
+                backup_file = Path(f"{backup_file}{_SEALED_SUFFIX}")
+                sealed_file.replace(backup_file)
             # Additional gzip compression if enabled
-            if self.compress_backups:
+            elif self.compress_backups:
                 backup_file = Path(f"{backup_file}.gz")
                 with open(dump_file, "rb") as f_in:
                     with gzip.open(gzip_file, "wb") as f_out:
@@ -369,76 +408,73 @@ class DatabaseBackup:
         finally:
             dump_file.unlink(missing_ok=True)
             gzip_file.unlink(missing_ok=True)
+            sealed_file.unlink(missing_ok=True)
 
-    def backup_open_webui(self) -> tuple[bool, str]:
-        """Back up the Open WebUI data volume from the running container.
+    def _save_app_data(self, kind: str, source: Path) -> Optional[tuple]:
+        """Save webui.db or a folder: (ok, path/reason), or None for an empty folder."""
+        from storage.app_data_backup import (
+            AppDataBackupError,
+            backup_chat_database,
+            backup_folder,
+            has_files,
+        )
 
-        Open WebUI holds all parent/child accounts, chat history, the embeddings
-        vector DB and the seeded proxy auth key in its data dir — none of which
-        the snflwr DB backup covers. We copy the whole data dir out of the
-        container with `docker cp` (the proven approach in guarded_upgrade.sh)
-        and archive it as snflwr_owui_<ts>.tar.gz so it joins the same off-host
-        and retention flow. Returns (ok, archive_path_or_reason).
-        """
-        if shutil.which("docker") is None:
-            return False, (
-                "docker not found on PATH; cannot reach the Open WebUI container "
-                "(set OWUI_BACKUP_ENABLED=false if backups run without docker access)"
-            )
-
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        archive = self.backup_path / f"snflwr_owui_{timestamp}.tar.gz"
-        tmp_dir = self.backup_path / f".owui_tmp_{timestamp}"
+        stem = self.backup_path / f"snflwr_{kind}_{self._stamp()}"
         try:
-            tmp_dir.mkdir(parents=True, exist_ok=True)
+            if kind == "webui":
+                saved = backup_chat_database(source, stem, self._key_for_sealing)
+            elif has_files(source):
+                saved = backup_folder(source, stem, self._key_for_sealing)
+            else:
+                return None
+        except (AppDataBackupError, OSError) as exc:
+            return False, str(exc)
+        except Exception as exc:  # the rest of the run must still be saved
+            logger.exception(f"Saving {source} failed: {exc}")
+            return False, str(exc)
+        logger.info(f"[OK] Saved {source}: {saved}")
+        return True, str(saved)
 
-            # `docker cp <container>:<dir> <dest>` lands the directory under
-            # <dest>/<basename>. Run without a shell; the container name and
-            # path come from our own config, never untrusted input.
-            src = f"{self.owui_container}:{self.owui_data_path}"
-            logger.info(f"Backing up Open WebUI data: {src}")
-            result = subprocess.run(
-                ["docker", "cp", src, str(tmp_dir)],
-                capture_output=True,
-                text=True,
-                timeout=300,
-            )
-            if result.returncode != 0:
-                msg = (
-                    result.stderr.strip()
-                    or f"docker cp failed (exit {result.returncode})"
+    def backup_open_webui(self) -> Dict[str, tuple]:
+        """Save Open WebUI's data folder: {kind: (ok, path/reason)}.
+
+        That is webui.db, with the chat logins and saved chats, and the uploaded
+        files. The search index beside them is left out: Open WebUI rebuilds it from
+        the files (Admin Settings > Documents > Reindex).
+        """
+        if not self.owui_data_path.is_dir():
+            return {
+                "webui": (
+                    False,
+                    f"{self.owui_data_path} does not exist. Mount Open WebUI's data "
+                    "folder there or set OWUI_DATA_PATH to it",
                 )
-                logger.error(f"Open WebUI backup failed: {msg}")
-                return False, msg
-
-            copied = tmp_dir / Path(self.owui_data_path).name
-            if not copied.exists():
-                return False, f"copied data dir not found at {copied}"
-
-            import tarfile
-
-            with tarfile.open(archive, "w:gz") as tar:
-                tar.add(copied, arcname="open-webui-data")
-
-            size_mb = archive.stat().st_size / (1024 * 1024)
-            logger.info(
-                f"[OK] Open WebUI backup completed: {archive} ({size_mb:.2f} MB)"
+            }
+        results = {}
+        # On Postgres a webui.db is only what the move to it left behind.
+        if not self.owui_pg_backup_enabled:
+            results["webui"] = self._save_app_data(
+                "webui", self.owui_data_path / "webui.db"
             )
-            return True, str(archive)
+        uploads = self.owui_data_path / "uploads"
+        if uploads.is_dir():
+            results["uploads"] = self._save_app_data("uploads", uploads)
+        return {kind: result for kind, result in results.items() if result}
 
-        except subprocess.TimeoutExpired:
-            logger.error("Open WebUI backup timed out (docker cp)")
-            return False, "docker cp timed out"
-        except Exception as e:
-            logger.exception(f"Open WebUI backup failed: {e}")
-            return False, str(e)
-        finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+    def backup_study_vault(self) -> Optional[tuple]:
+        """Save the Study Vault's notes: (ok, path/reason), or None without any."""
+        from core.study_vault import StudyVault
+
+        vault = StudyVault()
+        if vault.root_dir.is_dir():
+            return self._save_app_data("vault", vault.root_dir)
+        if vault.enabled and os.getenv("VAULT_PATH", "").strip():
+            return False, f"VAULT_PATH is {vault.root_dir}, which does not exist here"
+        return None
 
     def backup_encryption_key(self) -> tuple[bool, str]:
         """Save a passphrase-locked copy of the master key. Returns (ok, path/reason)."""
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        key_file = self.backup_path / f"snflwr_key_{timestamp}.locked"
+        key_file = self.backup_path / f"snflwr_key_{self._stamp()}.locked"
         try:
             # The import itself loads the key, and fails when it cannot be opened.
             from storage.key_backup import write_locked_key
@@ -515,8 +551,9 @@ class DatabaseBackup:
         logger.info(f"[OK] Off-host copy completed to {self.rclone_remote}")
         return True, "uploaded"
 
-    def prune_offhost(self) -> tuple[bool, str]:
-        """Delete remote backups older than the off-host retention window.
+    def prune_offhost(self, keep: FrozenSet[str] = frozenset()) -> tuple[bool, str]:
+        """Delete remote backups older than the off-host retention window, except
+        those named in `keep`.
 
         Best-effort: a prune failure is logged but does not fail the backup,
         mirroring local cleanup_old_backups()."""
@@ -526,7 +563,10 @@ class DatabaseBackup:
             return False, reason
 
         min_age = f"{self.offhost_retention_days}d"
-        cmd = self._rclone_cmd("delete", self.rclone_remote, "--min-age", min_age)
+        excludes = [arg for name in sorted(keep) for arg in ("--exclude", name)]
+        cmd = self._rclone_cmd(
+            "delete", self.rclone_remote, "--min-age", min_age, *excludes
+        )
         logger.info(
             f"Off-host prune: deleting on {self.rclone_remote} older than {min_age}"
         )
@@ -577,6 +617,41 @@ class DatabaseBackup:
         logger.info(f"[OK] Off-host pull completed: {local_path}")
         return True, local_path
 
+    def pull_offhost_run(self, stamp: str) -> tuple[bool, str]:
+        """Pull every file that one backup run saved. Returns (ok, folder_or_reason)."""
+        ok, reason = self._offhost_preflight()
+        if ok and not re.fullmatch(r"\d{8}_\d{6}", stamp):
+            ok, reason = False, f"not the time of a backup run: {stamp}"
+        if not ok:
+            logger.error(f"Off-host pull aborted: {reason}")
+            return False, reason
+
+        cmd = self._rclone_cmd(
+            "copy",
+            self.rclone_remote,
+            str(self.backup_path),
+            "--include",
+            f"snflwr_*_{stamp}.*",
+        )
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+            logger.error(f"Off-host pull error: {e}")
+            return False, str(e)
+        if result.returncode != 0:
+            msg = (
+                result.stderr.strip()
+                or f"rclone copy failed (exit {result.returncode})"
+            )
+            logger.error(f"Off-host pull failed: {msg}")
+            return False, msg
+        # rclone reports success when nothing matched.
+        pulled = sorted(p.name for p in self.backup_path.glob(f"snflwr_*_{stamp}.*"))
+        if not pulled:
+            return False, f"nothing from {stamp} on {self.rclone_remote}"
+        logger.info(f"[OK] Off-host pull completed: {', '.join(pulled)}")
+        return True, str(self.backup_path)
+
     def _ping_heartbeat(self, success: bool) -> None:
         """Best-effort heartbeat ping. Never raises — a monitoring outage must
         not affect the backup result."""
@@ -598,8 +673,23 @@ class DatabaseBackup:
         except Exception as e:  # noqa: BLE001 — heartbeat is best-effort
             logger.warning(f"Heartbeat ping failed (ignored): {e}")
 
-    def cleanup_old_backups(self):
-        """Remove backups older than retention period"""
+    def _last_of_kinds(self, kinds) -> FrozenSet[str]:
+        """The newest backup of each of these kinds, with its metadata.
+
+        While one kind cannot be saved, its newest backup may be the only one left,
+        so it must not expire. All other kinds do: they hold data of children who
+        have since been deleted.
+        """
+        names = set()
+        for kind in kinds:
+            saved = self._newest_first(f"snflwr_{kind}_[0-9]*")
+            if saved:
+                names.add(saved[0].name)
+                names.add(saved[0].with_suffix(".json").name)
+        return frozenset(names)
+
+    def cleanup_old_backups(self, keep: FrozenSet[str] = frozenset()):
+        """Remove backups older than retention period, except those named in `keep`"""
         logger.info(f"Cleaning up backups older than {self.backup_retention_days} days")
 
         cutoff_date = datetime.now(timezone.utc) - timedelta(
@@ -616,8 +706,13 @@ class DatabaseBackup:
                 logger.warning(f"Removing unfinished backup: {partial.name}")
                 partial.unlink(missing_ok=True)
 
-        for backup_file in self.backup_path.glob("snflwr_*"):
-            if backup_file.is_file():
+        # A restore sets the replaced database aside next to the live one.
+        set_aside = system_config.DB_PATH.with_suffix(".db.pre-restore")
+        for backup_file in (
+            *self.backup_path.glob("snflwr_*"),
+            *set_aside.parent.glob(f"{set_aside.name}*"),
+        ):
+            if backup_file.is_file() and backup_file.name not in keep:
                 file_time = datetime.fromtimestamp(
                     backup_file.stat().st_mtime, tz=timezone.utc
                 )
@@ -697,9 +792,14 @@ class DatabaseBackup:
         """Check that a backup can be read back. Returns (ok, detail).
 
         A PostgreSQL dump is read end to end with pg_restore; an SQLite backup
-        is opened as described below. With no file given, the newest backup of
-        the configured database type is checked.
+        is opened as described below; anything else is decrypted and read in full.
+        With no file given, the newest backup of the configured database type is
+        checked.
         """
+        if backup_file is not None and _kind(Path(backup_file)) in _APP_DATA_KINDS:
+            from storage.app_data_backup import verify
+
+            return verify(Path(backup_file))
         if backup_file is None:
             is_postgres = system_config.DATABASE_TYPE.lower() == "postgresql"
             if is_postgres:
@@ -732,14 +832,14 @@ class DatabaseBackup:
             return False, f"backup not found: {backup_file}"
         with tempfile.TemporaryDirectory(prefix="snflwr_verify_") as tmp_dir:
             source = backup_file
-            if backup_file.suffix == ".gz":
+            if backup_file.suffix in (".gz", _SEALED_SUFFIX):
                 source = Path(tmp_dir) / "verify.sql"
                 try:
-                    with gzip.open(backup_file, "rb") as f_in:
-                        with open(source, "wb") as f_out:
-                            shutil.copyfileobj(f_in, f_out)
+                    _unpack(backup_file, source)
                 except (OSError, EOFError, zlib.error) as exc:
                     return False, f"could not decompress backup: {exc}"
+                except Exception as exc:  # a sealed file that does not open
+                    return False, str(exc)
             ok, detail = _check_postgres_archive(source)
         return ok, f"{detail} ({backup_file.name})"
 
@@ -819,11 +919,14 @@ class DatabaseBackup:
         logger.info("Starting Database Backup")
         logger.info("=" * 60)
 
+        self._run_stamp = datetime.now(timezone.utc).strftime(_STAMP_FORMAT)
         try:
             failures = self._run_backup_steps()
         except Exception as exc:
             logger.exception(f"Backup aborted: {exc}")
             failures = [f"backup aborted: {exc}"]
+        finally:
+            self._run_stamp = self._sealing_key = None
 
         success = not failures
         logger.info("=" * 60)
@@ -857,24 +960,30 @@ class DatabaseBackup:
         else:
             return [f"unsupported database type: {db_type}"]
 
+        main_kind = "postgres" if db_type == "postgresql" else "sqlite"
         failures: List[str] = []
+        failed_kinds: List[str] = []
         artifacts: List[str] = []
+
+        def record(kind: str, name: str, ok: bool, detail: str) -> None:
+            if ok:
+                artifacts.append(detail)
+            else:
+                logger.error(f"[FAIL] {name} backup failed: {detail}")
+                failures.append(f"{name}: {detail}")
+                failed_kinds.append(kind)
+
+        record(main_kind, f"{db_type} database", db_ok, result)
         if db_ok:
             self.create_backup_metadata(result, db_ok)
-            artifacts += [result, str(Path(result).with_suffix(".json"))]
-        else:
-            failures.append(f"{db_type} database: {result}")
+            artifacts.append(str(Path(result).with_suffix(".json")))
 
-        # Open WebUI data (additive — snflwr's DB backup covers neither the OWUI
-        # volume nor its database). A failure here fails the run but must not
-        # keep the DB backup itself from going off-host.
+        # Everything below is separate from the database above. A failure fails the
+        # run but must not keep the rest from being saved and copied off-host.
         if self.owui_backup_enabled:
-            owui_ok, owui_result = self.backup_open_webui()
-            if owui_ok:
-                artifacts.append(owui_result)
-            else:
-                logger.error(f"[FAIL] Open WebUI backup failed: {owui_result}")
-                failures.append(f"Open WebUI files: {owui_result}")
+            names = {"webui": "Open WebUI chats", "uploads": "Open WebUI uploads"}
+            for kind, (ok, detail) in self.backup_open_webui().items():
+                record(kind, names[kind], ok, detail)
 
         # Open WebUI relational data on Postgres (accounts, chat history).
         if self.owui_pg_backup_enabled:
@@ -883,46 +992,62 @@ class DatabaseBackup:
                 user=self.owui_db_user,
                 password=self.owui_db_password,
                 label="owui_postgres",
+                seal=True,
             )
-            if pg_ok:
-                artifacts.append(pg_result)
-            else:
-                logger.error(f"[FAIL] Open WebUI Postgres backup failed: {pg_result}")
-                failures.append(f"Open WebUI database: {pg_result}")
+            record("owui_postgres", "Open WebUI database", pg_ok, pg_result)
+
+        vault = self.backup_study_vault()
+        if vault is not None:
+            record("vault", "Study Vault notes", *vault)
 
         # The encryption key, locked. Only next to a database backup it belongs to.
         if db_ok and self.key_backup_enabled:
-            key_ok, key_result = self.backup_encryption_key()
-            if key_ok:
-                artifacts.append(key_result)
-            else:
-                logger.error(f"[FAIL] Encryption key backup failed: {key_result}")
-                failures.append(f"encryption key: {key_result}")
+            record("key", "encryption key", *self.backup_encryption_key())
         elif db_ok:
             logger.warning(
                 "KEY_BACKUP_ENABLED=false: this backup can only be read with an "
                 "encryption key kept somewhere else"
             )
+        else:
+            failed_kinds.append("key")
+
+        keep = self._last_of_kinds(failed_kinds)
 
         # Push off-host. Fail-closed: a local-only backup is not a success
         # when off-host is enabled.
         if artifacts and self.offhost_enabled:
             up_ok, up_msg = self.upload_offhost(*artifacts)
             if up_ok:
-                self.prune_offhost()
+                self.prune_offhost(keep)
             else:
                 logger.error(f"[FAIL] Off-host copy failed: {up_msg}")
                 failures.append(f"off-host copy: {up_msg}")
 
-        # Expire old backups only once a new database backup exists: while they
-        # keep failing, the old ones are all there is to restore from.
-        if db_ok:
-            self.cleanup_old_backups()
-        else:
-            logger.warning("Keeping expired backups: no new database backup was made")
+        self.cleanup_old_backups(keep)
 
         self.list_backups()
         return failures
+
+
+def _kind(backup_file: Path) -> Optional[str]:
+    """What a backup file holds. A restore's safety copy counts as what it replaced."""
+    match = _NAME_RE.match(backup_file.name)
+    return match["kind"].removeprefix("replaced_") if match else None
+
+
+def _unpack(backup_file: Path, destination: Path) -> None:
+    """Write the decrypted or decompressed content of a backup to `destination`."""
+    with open(os.open(destination, os.O_WRONLY | os.O_CREAT, 0o600), "wb") as f_out:
+        if backup_file.suffix == _SEALED_SUFFIX:
+            from storage.encryption import EncryptionManager
+            from storage.sealed_file import SealedReader
+
+            key = EncryptionManager()._get_master_key()
+            with SealedReader(backup_file, key) as sealed:
+                shutil.copyfileobj(sealed, f_out)
+        else:
+            with gzip.open(backup_file, "rb") as f_in:
+                shutil.copyfileobj(f_in, f_out)
 
 
 def _move_sidecars(db_path: Path, dest: Path) -> None:
@@ -939,14 +1064,18 @@ def _move_sidecars(db_path: Path, dest: Path) -> None:
             shutil.move(str(sidecar), f"{dest}{suffix}")
 
 
-def _decompress_if_needed(backup_file: Path) -> Tuple[Path, Optional[Path]]:
-    """Return (restore_source, temp_to_delete). temp is None for an uncompressed file."""
-    if backup_file.suffix != ".gz":
+def _unpack_if_needed(backup_file: Path) -> Tuple[Path, Optional[Path]]:
+    """Return (restore_source, temp_to_delete). temp is None for a plain file."""
+    if backup_file.suffix not in (".gz", _SEALED_SUFFIX):
         return backup_file, None
-    temp_file = backup_file.with_suffix("")
-    with gzip.open(backup_file, "rb") as f_in:
-        with open(temp_file, "wb") as f_out:
-            shutil.copyfileobj(f_in, f_out)
+    # Named so that a later run removes it if this one is killed.
+    temp_file = backup_file.with_name(f".{backup_file.stem}.partial")
+    temp_file.unlink(missing_ok=True)
+    try:
+        _unpack(backup_file, temp_file)
+    except BaseException:
+        temp_file.unlink(missing_ok=True)
+        raise
     return temp_file, temp_file
 
 
@@ -963,12 +1092,13 @@ def restore_sqlite(backup_file: Path) -> bool:
         if db_path.exists():
             backup_current = db_path.with_suffix(".db.pre-restore")
             shutil.copy2(db_path, backup_current)
+            os.utime(backup_current)  # it is kept for the retention time from now on
             _move_sidecars(db_path, backup_current)
             logger.info(f"Current database backed up to: {backup_current}")
         else:
             _move_sidecars(db_path, db_path.with_suffix(".db.pre-restore"))
 
-        restore_source, temp_file = _decompress_if_needed(backup_file)
+        restore_source, temp_file = _unpack_if_needed(backup_file)
 
         # Restore database
         shutil.copy2(restore_source, db_path)
@@ -1001,7 +1131,7 @@ def restore_postgresql(
 
     temp_file: Optional[Path] = None
     try:
-        restore_source, temp_file = _decompress_if_needed(backup_file)
+        restore_source, temp_file = _unpack_if_needed(backup_file)
 
         # Validate all PostgreSQL parameters to prevent command injection
         # Reuse validation method from DatabaseBackup class
@@ -1084,6 +1214,98 @@ def restore_encryption_key(backup_file: Path) -> bool:
         return False
 
 
+def restore_app_data(manager: DatabaseBackup, kind: str, backup_file: Path) -> bool:
+    """Put chats, uploads or notes back. Run with the app stopped."""
+    from core.study_vault import StudyVault
+    from storage.app_data_backup import (
+        AppDataBackupError,
+        restore_chat_database,
+        restore_folder,
+    )
+
+    replaced = manager.backup_path / f"snflwr_replaced_{kind}_{manager._stamp()}"
+    archive = replaced.with_name(f"{replaced.name}.tar.gz{_SEALED_SUFFIX}")
+    try:
+        if kind == "vault":
+            target = StudyVault().root_dir
+            restore_folder(backup_file, target, archive)
+        elif not manager.owui_data_path.is_dir():
+            raise AppDataBackupError(
+                f"{manager.owui_data_path} does not exist. Mount Open WebUI's data "
+                "folder there or set OWUI_DATA_PATH to it"
+            )
+        elif kind == "uploads":
+            target = manager.owui_data_path / "uploads"
+            restore_folder(backup_file, target, archive)
+        else:
+            target = manager.owui_data_path / "webui.db"
+            restore_chat_database(backup_file, target, archive)
+    except (AppDataBackupError, OSError) as exc:
+        logger.error(f"Restore of {backup_file.name} failed: {exc}")
+        return False
+    logger.info(f"[OK] Restored {target}")
+    if archive.exists():
+        logger.info(f"What was there before is in {archive.name}")
+    return True
+
+
+def restore_file(manager: DatabaseBackup, backup_file: Path) -> bool:
+    """Restore one backup file. Its name says what it is and where it belongs."""
+    kind = _kind(backup_file)
+    if kind == "key":
+        return restore_encryption_key(backup_file)
+    if kind in _APP_DATA_KINDS:
+        return restore_app_data(manager, kind, backup_file)
+    if kind == "owui":
+        logger.error(
+            f"{backup_file.name} is a copy of Open WebUI's folder from an older "
+            "version. Unpack it with tar into the open-webui-data volume"
+        )
+        return False
+
+    db_type = system_config.DATABASE_TYPE.lower()
+    if db_type == "sqlite":
+        return restore_sqlite(backup_file)
+    if db_type == "postgresql":
+        # Restoring an Open WebUI dump into the snflwr database would mix student
+        # chat tables into it, which is what happened before this check.
+        if kind == "owui_postgres":
+            return restore_postgresql(
+                backup_file,
+                db_name=manager.owui_db_name,
+                user=manager.owui_db_user,
+                password=manager.owui_db_password,
+            )
+        return restore_postgresql(backup_file)
+    logger.error(f"Unsupported database type: {db_type}")
+    return False
+
+
+def restore_run(manager: DatabaseBackup, stamp: str) -> bool:
+    """Restore everything that one backup run saved. Stops at the first failure."""
+    if not re.fullmatch(r"\d{8}_\d{6}", stamp):
+        logger.error(f"Not the time of a backup run: {stamp} (like 20260131_030000)")
+        return False
+    files = {
+        _kind(path): path
+        for path in manager.backup_path.glob(f"snflwr_*_{stamp}.*")
+        if path.suffix != ".json"
+        and _kind(path) in _KINDS
+        and not path.name.startswith("snflwr_replaced_")
+    }
+    if not {"sqlite", "postgres"} & files.keys():
+        logger.error(f"No database backup from {stamp} in {manager.backup_path}")
+        return False
+    if "key" not in files:
+        logger.warning("This run has no encryption key; the current one is kept")
+    for kind in _KINDS:
+        if kind in files and not restore_file(manager, files[kind]):
+            logger.error(f"Restore stopped at {files[kind].name}")
+            return False
+    logger.info(f"[OK] Restored everything saved at {stamp}: {', '.join(files)}")
+    return True
+
+
 def main():
     """Main execution"""
     import argparse
@@ -1097,11 +1319,20 @@ def main():
     parser.add_argument(
         "--file",
         type=str,
-        help="Backup file path for restore (a database dump or a locked "
-        "encryption key, told apart by name); backup file NAME for pull",
+        help="Backup file path for restore or verify (what it is, is told by its "
+        "name); backup file NAME for pull",
+    )
+    parser.add_argument(
+        "--run",
+        type=str,
+        metavar="TIME",
+        help="Restore or pull everything one run saved, by the time in its file "
+        "names, e.g. 20260131_030000",
     )
 
     args = parser.parse_args()
+    if args.file and args.run:
+        parser.error("use either --file or --run")
 
     backup_manager = DatabaseBackup()
 
@@ -1114,10 +1345,13 @@ def main():
         sys.exit(0)
 
     elif args.action == "pull":
-        if not args.file:
-            logger.error("--file (backup name) required for pull")
+        if not (args.file or args.run):
+            logger.error("--file (backup name) or --run (time) required for pull")
             sys.exit(1)
-        ok, result = backup_manager.pull_offhost(args.file)
+        if args.run:
+            ok, result = backup_manager.pull_offhost_run(args.run)
+        else:
+            ok, result = backup_manager.pull_offhost(args.file)
         if ok:
             logger.info(f"Pulled to: {result}")
         sys.exit(0 if ok else 1)
@@ -1134,39 +1368,17 @@ def main():
         sys.exit(0 if ok else 1)
 
     elif args.action == "restore":
+        if args.run:
+            sys.exit(0 if restore_run(backup_manager, args.run) else 1)
         if not args.file:
-            logger.error("--file required for restore")
+            logger.error("--file or --run required for restore")
             sys.exit(1)
 
         backup_file = Path(args.file)
         if not backup_file.exists():
             logger.error(f"Backup file not found: {backup_file}")
             sys.exit(1)
-
-        db_type = system_config.DATABASE_TYPE.lower()
-
-        if backup_file.name.startswith("snflwr_key_"):
-            success = restore_encryption_key(backup_file)
-        elif db_type == "sqlite":
-            success = restore_sqlite(backup_file)
-        elif db_type == "postgresql":
-            # The artifact name says which database it came from. Restoring an
-            # Open WebUI dump into the snflwr database would mix student chat
-            # tables into it, which is what happened before this check.
-            if backup_file.name.startswith("snflwr_owui_postgres_"):
-                success = restore_postgresql(
-                    backup_file,
-                    db_name=backup_manager.owui_db_name,
-                    user=backup_manager.owui_db_user,
-                    password=backup_manager.owui_db_password,
-                )
-            else:
-                success = restore_postgresql(backup_file)
-        else:
-            logger.error(f"Unsupported database type: {db_type}")
-            sys.exit(1)
-
-        sys.exit(0 if success else 1)
+        sys.exit(0 if restore_file(backup_manager, backup_file) else 1)
 
 
 if __name__ == "__main__":
