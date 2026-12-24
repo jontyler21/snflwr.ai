@@ -45,6 +45,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "form-action 'self'"
             )
 
+        # API replies describe one signed-in person, so no browser, proxy or CDN
+        # may keep a copy to replay to the next one.
+        if path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+
         # X-Content-Type-Options
         response.headers["X-Content-Type-Options"] = "nosniff"
 
