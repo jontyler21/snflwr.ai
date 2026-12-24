@@ -26,7 +26,7 @@ const steps = [
   {
     num: '4',
     title: 'Checked reply returned, and an adult alerted if needed',
-    desc: 'The AI response also passes through the safety pipeline before the student sees it. Most safety alerts reach parents on the dashboard and, once email is set up, by email.',
+    desc: 'The AI response also passes through the safety pipeline before the student sees it. Most safety alerts reach parents on the dashboard and, once email is set up, by email. Parents can also read their child’s saved chats there.',
     extra: null,
   },
 ]

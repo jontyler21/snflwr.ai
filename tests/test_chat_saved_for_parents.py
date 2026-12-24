@@ -23,6 +23,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routes.ollama_proxy import support
+from api.routes.ollama_proxy.chat_title import NEUTRAL_TITLE, TITLE_REQUEST
 from config import system_config
 from core.chat_recorder import ChatTurn, chat_recorder
 from core.proxy_messages import DAILY_LIMIT_MESSAGE
@@ -456,6 +457,7 @@ INDIRECT = "is it normal that he locks the kitchen when he is angry at me"
 REPORTS = {
     "word patterns": ("My dad hits me when he is drunk.", None),
     "semantic check": (INDIRECT, ("neglect", "parent")),
+    "nobody named": ("he hits me", None),
 }
 
 
@@ -526,6 +528,17 @@ def test_a_report_found_after_the_chat_was_saved_is_removed(chat, monkeypatch):
 
     assert saved == [(True, 2)]  # it was saved, and then removed
     assert _everything(chat) == before
+
+
+@pytest.mark.parametrize("words", ["How do plants eat?", "My dad hits me."])
+def test_naming_a_chat_saves_nothing(chat, words):
+    """Open WebUI asks for a title with the child's words in the question."""
+    before = _everything(chat)
+    answer = chat.send(f"{TITLE_REQUEST} {words}")
+    expected = words if "plants" in words else NEUTRAL_TITLE
+    assert json.loads(answer) == {"title": expected}
+    assert _everything(chat) == before
+    assert not chat.contacted and not chat.emails.mock_calls
 
 
 def test_a_report_about_someone_else_reaches_the_parent_once(chat):

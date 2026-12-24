@@ -59,7 +59,7 @@ const comparisonRows = [
   },
   {
     dimension: 'Parental oversight & COPPA delete',
-    snflwr: 'Parent Dashboard with safety alerts, consent, one-click export & cascading hard-delete',
+    snflwr: 'Parent Dashboard with safety alerts, saved chats, daily time limits, consent, one-click export & cascading hard-delete',
     cloud: 'Limited or absent parent visibility and local data deletion guarantees',
   },
   {
@@ -72,7 +72,7 @@ const comparisonRows = [
 const pipelineStages = [
   {
     stage: '1. Input Validation & Policy Gates',
-    detail: 'Verifies active child profile, COPPA parental consent, and payload bounds before allocating inference resources.',
+    detail: 'Verifies active child profile, COPPA parental consent, payload bounds, and the child’s daily time limit before allocating inference resources.',
   },
   {
     stage: '2. Unicode & Obfuscation Normalization',
@@ -103,7 +103,7 @@ const faqs = [
   },
   {
     q: 'How does snflwr.ai stop students from bypassing safety filters?',
-    a: 'All safety filtering is enforced server-side in the FastAPI backend proxy sitting between Open WebUI and Ollama. Students never talk directly to the model, and every prompt and response passes through all 5 pipeline stages. Editing browser state cannot disable filtering, and any stage error fails closed. No filter catches everything, so stay involved in how your child uses it. Admin accounts chat unfiltered for testing, so students should never be given one.',
+    a: 'All safety filtering is enforced server-side in the FastAPI backend proxy sitting between Open WebUI and Ollama. Students never talk directly to the model, and every prompt and response passes through all 5 pipeline stages. Editing browser state cannot disable filtering, and any stage error fails closed. No filter catches everything, so parents can read their child’s saved chats in the dashboard. Admin accounts chat unfiltered for testing, so students should never be given one.',
   },
   {
     q: 'Which local AI models does snflwr.ai use?',

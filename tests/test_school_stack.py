@@ -25,6 +25,7 @@ import pytest
 import yaml
 from dotenv import dotenv_values
 
+from api.routes.ollama_proxy.chat_title import TITLE_REQUEST
 from core.serving_plan import CERTIFIED_BACKBONES, GPU_RESERVE_GB, baked_num_ctx_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -290,8 +291,10 @@ def test_the_networks_share_the_range_the_build_script_checks():
 
 def test_open_webui_sends_no_hidden_tutor_turns():
     open_webui = environment("open-webui")
-    for task in ("TITLE", "TAGS", "FOLLOW_UP", "AUTOCOMPLETE"):
+    for task in ("TAGS", "FOLLOW_UP", "AUTOCOMPLETE"):
         assert open_webui[f"ENABLE_{task}_GENERATION"] == "false"
+    # Titles are on, but the proxy answers this prompt itself (chat_title.py).
+    assert open_webui["TITLE_GENERATION_PROMPT_TEMPLATE"].startswith(TITLE_REQUEST)
 
 
 def test_ollama_keeps_the_tutor_and_both_safety_models_loaded():

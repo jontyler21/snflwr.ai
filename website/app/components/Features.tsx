@@ -33,7 +33,7 @@ const features = [
       </svg>
     ),
     title: 'Parent & Admin Dashboards',
-    desc: 'Safety alerts, child profiles by age and grade, consent, data export and deletion, false-positive review, and release updates from one web console.',
+    desc: 'Safety alerts, your child’s saved chats, daily time limits, child profiles by age and grade, consent, data export and deletion, false-positive review, and release updates from one web console.',
     accent: false,
   },
   {

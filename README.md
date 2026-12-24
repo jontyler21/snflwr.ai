@@ -69,10 +69,10 @@ If any stage errors, content is **blocked**.
 
 **Parent &amp; Admin Dashboards**
 
-Safety alerts, child profiles, consent,
-data export and deletion,
-false-positive review, and built-in
-release updates.
+Safety alerts, your child's saved chats,
+daily time limits, consent, data export
+and deletion, false-positive review,
+and built-in release updates.
 
 </td>
 </tr>
