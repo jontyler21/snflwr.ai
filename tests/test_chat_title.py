@@ -104,7 +104,7 @@ def test_every_stack_sends_the_prompt_that_the_proxy_answers(stack):
     for document in filter(None, yaml.safe_load_all(text)):
         if "services" in document:
             for service in document["services"].values():
-                if "open-webui/open-webui" in service.get("image", ""):
+                if "open-webui:" in service.get("image", ""):
                     values = dict(e.split("=", 1) for e in service["environment"])
         elif document["kind"] == "Deployment":
             container = document["spec"]["template"]["spec"]["containers"][0]

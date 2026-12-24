@@ -37,7 +37,7 @@ def _environment(stack: str) -> dict:
         service = next(
             s
             for s in documents[0]["services"].values()
-            if "open-webui/open-webui" in s.get("image", "")
+            if "open-webui:" in s.get("image", "")
         )
         return dict(line.split("=", 1) for line in service["environment"])
     deployment = next(d for d in documents if d and d["kind"] == "Deployment")
