@@ -89,6 +89,41 @@ def test_postgres_waits_for_its_certificate():
     assert SERVICES["postgres-tls"]["network_mode"] == "none"
 
 
+def test_database_has_room_for_every_connection_the_stack_can_open():
+    """On a machine with 16 threads the idle stack alone used to need 176 of 100."""
+
+    def pool(service):
+        value = environment(service)["POSTGRES_MAX_CONNECTIONS"]
+        return int(re.sub(r"\$\{\w+:-(\d+)\}", r"\1", value))
+
+    most_api_workers = int(
+        re.search(
+            r"PostgreSQL has room for (\d+)",
+            (ROOT / ".env.production.example").read_text(),
+        ).group(1)
+    )
+    celery = re.search(
+        r"--concurrency=(\d+)", str(SERVICES["celery-worker"]["command"])
+    )
+    langfuse = re.search(
+        r"connection_limit=(\d+)", environment("langfuse")["DATABASE_URL"]
+    )
+    # A parent process counts as well: it imports the app before it forks.
+    needed = (
+        (most_api_workers + 1) * pool("snflwr-api")
+        + (int(celery.group(1)) + 1) * pool("celery-worker")
+        + pool("celery-beat")
+        + 2 * int(environment("open-webui")["DATABASE_POOL_SIZE"])
+        + int(langfuse.group(1))
+    )
+
+    settings = dict(
+        item.split("=", 1) for item in SERVICES["postgres"]["command"] if "=" in item
+    )
+    kept_for_admins_and_backups = 10
+    assert needed + kept_for_admins_and_backups <= int(settings["max_connections"])
+
+
 def test_worker_reads_the_encryption_key_the_api_writes():
     """The key lives in /app/data. Without the shared volume the worker makes
     its own, and cannot decrypt the parent addresses it sends alerts to."""
