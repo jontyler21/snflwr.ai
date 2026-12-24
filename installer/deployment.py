@@ -1,4 +1,4 @@
-"""Deployment-type configuration (family/USB, enterprise/PostgreSQL, security)."""
+"""Deployment-type configuration (family/SQLite, enterprise/PostgreSQL, security)."""
 
 import secrets
 from pathlib import Path
@@ -17,18 +17,16 @@ from .ui import (
 
 
 def setup_family_deployment():
-    """Set up family/USB deployment with SQLite"""
-    print_header("Family/USB Deployment Setup")
+    """Set up a family's own computer with SQLite"""
+    print_header("Family Deployment Setup")
 
-    print(
-        """
+    print("""
 This mode is perfect for:
   - Individual families and homeschools
   - Privacy-focused parents who want data control
   - Offline tutoring (email alerts and under-13 consent need internet)
   - Simple plug-and-play deployment
-    """
-    )
+    """)
 
     config = {}
     config["DATABASE_TYPE"] = "sqlite"
@@ -42,7 +40,7 @@ This mode is perfect for:
             print(f"  {i}. {drive}")
 
         use_usb = ask_yes_no(
-            "\nStore data on USB drive for maximum privacy?", default=True
+            "\nKeep the data on a USB drive instead of this computer?", default=False
         )
 
         if use_usb:
@@ -70,7 +68,7 @@ This mode is perfect for:
                 snflwr_dir.mkdir(exist_ok=True)
                 # Verify the drive is actually writable
                 probe = snflwr_dir / ".snflwr_write_test"
-                probe.write_text("ok")
+                probe.write_text("ok", encoding="utf-8")
                 probe.unlink()
             except OSError:
                 print_error(f"USB drive {usb_path} is not writable (read-only or full)")
@@ -113,15 +111,13 @@ def setup_enterprise_deployment():
     """Set up enterprise/PostgreSQL deployment"""
     print_header("Enterprise/Server Deployment Setup")
 
-    print(
-        """
+    print("""
 This mode is perfect for:
   - School districts and institutions
   - Multi-user deployments (100+ students)
   - Cloud hosting platforms
   - Advanced analytics needs
-    """
-    )
+    """)
 
     config = {}
     config["DATABASE_TYPE"] = "postgresql"

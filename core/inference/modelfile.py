@@ -81,7 +81,7 @@ def load(path: Union[str, Path, None] = None) -> ModelfileSpec:
     """Parse a Modelfile into the persona and the parameters a request needs."""
     target = Path(path or os.getenv("TUTOR_MODELFILE_PATH") or DEFAULT_MODELFILE)
     try:
-        text = target.read_text()
+        text = target.read_text(encoding="utf-8")
     except OSError as exc:
         raise ModelfileError(f"cannot read Modelfile {target}: {exc}") from exc
 

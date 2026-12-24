@@ -13,7 +13,7 @@
 
 - **Category**: K-12 Educational AI Platform / Local Safe AI Tutor for Children
 - **Audience**: Parents, homeschool families, K-12 teachers, and school districts (grades K-5 through 12)
-- **Privacy & Hosting**: Self-hosted (home desktop, portable USB drive, or on-premise school server); tutoring works offline
+- **Privacy & Hosting**: Self-hosted (home desktop or on-premise school server); tutoring works offline
 - **What can leave the network**: Only what the operator turns on. Email sends safety alerts, which include the child's name, through a mail provider the operator chooses, and is required for under-13 consent. Web search, off-site backup, error reporting and a remote inference server are optional
 - **Safety Model**: Fail-closed 5-stage backend proxy (input validation, Unicode normalization, pattern & crisis disclosure matching, neural safety classifier, age-adaptive rules) that students cannot switch off from the browser. Admin accounts chat unfiltered for testing, so students should never be given one
 - **Default Local AI Stack**: US-origin open-weight models via Ollama — Google Gemma 4 (tutor) + IBM Granite Guardian 4.1 (Apache 2.0 safety classifier, with Granite Guardian 3.0 2B for compact hardware)

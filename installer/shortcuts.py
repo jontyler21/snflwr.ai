@@ -149,7 +149,7 @@ def create_desktop_shortcut():
         if desktop.exists():
             shortcut_path = desktop / "snflwr.ai.desktop"
             try:
-                shortcut_path.write_text(desktop_entry)
+                shortcut_path.write_text(desktop_entry, encoding="utf-8")
                 shortcut_path.chmod(0o755)
                 print_success(f"Desktop shortcut created: {shortcut_path}")
             except (PermissionError, OSError) as e:
@@ -159,7 +159,7 @@ def create_desktop_shortcut():
         app_dir = Path.home() / ".local" / "share" / "applications"
         try:
             app_dir.mkdir(parents=True, exist_ok=True)
-            (app_dir / "snflwr-ai.desktop").write_text(desktop_entry)
+            (app_dir / "snflwr-ai.desktop").write_text(desktop_entry, encoding="utf-8")
             print_success("Added to application menu")
         except (PermissionError, OSError) as e:
             print_warning(f"Could not add to app menu: {e}")
@@ -219,8 +219,10 @@ def create_desktop_shortcut():
                 target = str(venv_python) if venv_python.exists() else "pythonw"
                 bat_path.write_text(
                     f"@echo off\n"
+                    f"chcp 65001 >nul\n"
                     f'cd /d "{install_dir}"\n'
-                    f'start "" "{target}" "launcher\\app.py"\n'
+                    f'start "" "{target}" "launcher\\app.py"\n',
+                    encoding="utf-8",
                 )
                 print_success(f"Desktop shortcut created: {bat_path}")
             except (PermissionError, OSError) as e2:
@@ -288,14 +290,16 @@ def create_desktop_shortcut():
                         f"#!/bin/bash\n"
                         f'cd "{install_dir}"\n'
                         f'"{venv_python}" launcher/app.py &\n'
-                        f"disown\n"
+                        f"disown\n",
+                        encoding="utf-8",
                     )
                 else:
                     # Terminal fallback: exec keeps Terminal.app open for output + Ctrl+C
                     shortcut_path.write_text(
                         f"#!/bin/bash\n"
                         f'cd "{install_dir}"\n'
-                        f"exec bash start_snflwr.sh\n"
+                        f"exec bash start_snflwr.sh\n",
+                        encoding="utf-8",
                     )
                 shortcut_path.chmod(0o755)
                 print_success(f"Desktop shortcut created: {shortcut_path}")
@@ -319,13 +323,15 @@ def create_desktop_shortcut():
                 wrapper.write_text(
                     f"#!/bin/bash\n"
                     f'cd "{install_dir}"\n'
-                    f'exec "{venv_python}" launcher/app.py\n'
+                    f'exec "{venv_python}" launcher/app.py\n',
+                    encoding="utf-8",
                 )
             else:
                 # No tkinter — open Terminal.app so the user can see output
                 wrapper.write_text(
                     f"#!/bin/bash\n"
-                    f'open -a Terminal "{install_dir}/start_snflwr.sh"\n'
+                    f'open -a Terminal "{install_dir}/start_snflwr.sh"\n',
+                    encoding="utf-8",
                 )
             wrapper.chmod(0o755)
 
@@ -352,7 +358,8 @@ def create_desktop_shortcut():
                 "  <key>LSUIElement</key>\n"
                 "  <false/>\n"
                 "</dict>\n"
-                "</plist>\n"
+                "</plist>\n",
+                encoding="utf-8",
             )
 
             # Copy icon into Resources (macOS uses .icns but .png works as fallback)

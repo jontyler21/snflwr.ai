@@ -818,7 +818,7 @@ class SecureStorage:
                 )
                 return False
 
-            with open(file_path, "w") as f:
+            with open(file_path, "w", encoding="utf-8") as f:
                 f.write(encrypted_data)
 
             logger.debug(f"Secure storage: {key} saved")
@@ -844,7 +844,7 @@ class SecureStorage:
             if not file_path.exists():
                 return None
 
-            with open(file_path, "r") as f:
+            with open(file_path, "r", encoding="utf-8") as f:
                 encrypted_data = f.read()
 
             # Try to decrypt as string first

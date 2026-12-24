@@ -397,7 +397,7 @@ Examples:
             }
 
             # Write to file
-            with open(args.output, "w") as f:
+            with open(args.output, "w", encoding="utf-8") as f:
                 json.dump(export_data, f, indent=2)
 
             print(f"[OK] Successfully exported to {args.output}")

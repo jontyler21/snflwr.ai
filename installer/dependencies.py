@@ -26,6 +26,8 @@ def check_dependencies():
         "sentry-sdk",
         "psutil",
         "starlette",
+        # Without it the database would be written unencrypted.
+        "sqlcipher3",
     ]
 
     # Map package names to their import names (for packages where they differ)

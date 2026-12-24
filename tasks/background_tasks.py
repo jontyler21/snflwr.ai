@@ -929,7 +929,7 @@ def export_user_data(self, user_id: str, export_format: str = 'json') -> str:
         timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
         export_file = export_dir / f"user_{user_id}_{timestamp}.json"
 
-        with open(export_file, 'w') as f:
+        with open(export_file, 'w', encoding="utf-8") as f:
             json.dump(all_data, f, indent=2, default=str)
 
         logger.info(f"User data exported to {export_file}")

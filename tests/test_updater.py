@@ -181,3 +181,18 @@ def test_admin_updates_api_requires_admin_and_returns_report():
         assert "release" in body
     finally:
         app.dependency_overrides.pop(require_admin, None)
+
+
+def test_a_pin_for_other_systems_can_be_updated_but_is_not_missing_from_the_lock(
+    tmp_path: Path,
+):
+    """The lock is made for the Docker image, so it leaves out the Windows driver."""
+    (tmp_path / "requirements.txt").write_text(
+        'driver-linux==1.0; sys_platform == "linux" and platform_machine == "x86_64"\n'
+        'driver==2.0; sys_platform != "linux" or platform_machine != "x86_64"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "requirements.lock").write_text("driver-linux==1.0\n", encoding="utf-8")
+
+    assert updater.check_lockfile_sync(tmp_path).problems == []
+    assert "driver" in updater.parse_python_pins(tmp_path / "requirements.txt")

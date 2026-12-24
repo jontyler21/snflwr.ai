@@ -56,7 +56,7 @@ Based on load testing results:
 
 - **Operating System:** Linux (Ubuntu 20.04+, Debian 11+, CentOS 8+, RHEL 8+)
 - **PostgreSQL:** Version 12+ (14+ recommended)
-- **Python:** 3.10+ with psycopg2-binary
+- **Python:** 3.11+ with psycopg2-binary
 - **RAM:** 2GB minimum, 4GB+ recommended
 - **Disk:** 10GB minimum, SSD recommended
 

@@ -10,7 +10,7 @@ These are operator commitments per deployment tier. The DR test (`tests/test_dr_
 
 | Tier | Database | RPO (max data loss) | RTO (max downtime) | Backup cadence |
 |---|---|---|---|---|
-| **Family / USB** | SQLite + SQLCipher, on the USB stick | 4 hours | 1 hour | Manual or one-shot — parent runs backup before unplugging |
+| **One computer, without Docker** | SQLite + SQLCipher, on the computer or on a [USB stick](../deployment/USB_DEPLOYMENT_GUIDE.md) | since your last backup | 1 hour | None by itself: the parent runs it and copies it somewhere else |
 | **Home Server** | SQLite + SQLCipher in docker volume | 1 hour | 30 minutes | Systemd timer or cron every hour |
 | **Enterprise (default)** | PostgreSQL (single) | 15 minutes | 2 hours | `pg_dump` via cron. No WAL/PITR; RPO bounded by the dump cadence. |
 | **Enterprise (HA, CloudNativePG)** | PostgreSQL (3-node) | seconds (RPO) | seconds (RTO) | Streaming replication + automatic failover (standby promoted, `-rw` repoints). Continuous WAL archiving to object storage → point-in-time recovery within the retention window. See `enterprise/k8s/postgres-cnpg.yaml`. |

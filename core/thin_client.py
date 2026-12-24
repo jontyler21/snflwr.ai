@@ -231,7 +231,9 @@ class ThinClientManager:
         """Cache manifest to disk for offline use."""
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
-            self.manifest_path.write_text(json.dumps(manifest, indent=2))
+            self.manifest_path.write_text(
+                json.dumps(manifest, indent=2), encoding="utf-8"
+            )
         except OSError as e:
             logger.warning("Failed to cache manifest: %s", e)
 
@@ -239,7 +241,7 @@ class ThinClientManager:
         """Load a previously cached manifest from disk."""
         try:
             if self.manifest_path.exists():
-                manifest = json.loads(self.manifest_path.read_text())
+                manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
                 logger.info("Using cached manifest (server unreachable)")
                 return manifest
         except (json.JSONDecodeError, OSError) as e:

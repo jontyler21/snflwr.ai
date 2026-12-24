@@ -1,0 +1,70 @@
+name: Home Install (Windows and Mac)
+
+# Homes without Docker install requirements.txt directly. Everything else in CI runs on
+# Linux, where the encryption driver is another package, so an install that is
+# impossible on Windows or a Mac went unseen. Only what can break that starts this;
+# tests/test_text_files_name_their_encoding.py guards the rest on every change.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'requirements.txt'
+      - 'start_snflwr.ps1'
+      - 'storage/encrypted_db_adapter.py'
+      - 'scripts/ci/home_install_check.py'
+      - '.github/workflows/home-install-ci.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'requirements.txt'
+      - 'start_snflwr.ps1'
+      - 'storage/encrypted_db_adapter.py'
+      - 'scripts/ci/home_install_check.py'
+      - '.github/workflows/home-install-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: home-install-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        python: ['3.12']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+
+      - name: Install as a home does
+        run: python -m pip install -r requirements.txt
+
+      - name: Start snflwr.ai and check its database
+        run: python scripts/ci/home_install_check.py
+
+      # The PowerShell that comes with Windows is 5.1. It reads a script without a
+      # byte order mark in the system's own encoding.
+      - name: Read the start script as Windows PowerShell does
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $faults = $null
+          $script = Join-Path $PWD 'start_snflwr.ps1'
+          [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$faults) | Out-Null
+          $faults | ForEach-Object { Write-Host "$($_.Extent.StartLineNumber): $($_.Message)" }
+          if ($faults.Count) { exit 1 }

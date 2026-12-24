@@ -23,7 +23,8 @@ So this checks CONTAINMENT instead: every ``name==version`` pinned in
 requirements.txt must appear at that same version in requirements.lock. No
 resolver, no network, fully deterministic — and it catches the failure mode that
 actually occurred. Extra packages in the lock are expected and fine; those are
-the transitive dependencies.
+the transitive dependencies. A pin whose marker rules out the system the lock is
+made for (Linux on x86-64, like the Docker image) is not expected in it.
 
 Usage:
     python scripts/check_lock_sync.py                 # defaults to repo root
@@ -38,7 +39,9 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
+
+from packaging.markers import InvalidMarker, Marker
 
 REGEN_COMMAND = (
     "pip-compile --allow-unsafe --generate-hashes "
@@ -50,7 +53,16 @@ REGEN_COMMAND = (
 _PIN_RE = re.compile(
     r"^\s*(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*==\s*"
     r"(?P<version>[^\s;#\\]+)"
+    r"(?:\s*;(?P<marker>[^#\\]*))?"
 )
+
+# requirements.lock is compiled for the Docker image: Linux on x86-64.
+_LOCK_SYSTEM = {
+    "os_name": "posix",
+    "sys_platform": "linux",
+    "platform_system": "Linux",
+    "platform_machine": "x86_64",
+}
 
 
 def canon(name: str) -> str:
@@ -62,11 +74,25 @@ def canon(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def _is_for_the_lock(marker: Optional[str]) -> bool:
+    """Whether the system that the lock is made for installs this pin.
+
+    An unreadable marker counts as yes: a false alarm is better than a package
+    that is silently missing from the image.
+    """
+    if not marker or not marker.strip():
+        return True
+    try:
+        return Marker(marker.strip()).evaluate(dict(_LOCK_SYSTEM))
+    except InvalidMarker:
+        return True
+
+
 def parse_requirements(text: str) -> Dict[str, str]:
     """Map canonical package name -> pinned version from a requirements file.
 
     Skips comments, blanks, `-r`/`-c` includes (each included file is checked in
-    its own right) and any non-`==` specifier.
+    its own right), any non-`==` specifier and pins for other systems.
     """
     pins: Dict[str, str] = {}
     for line in text.splitlines():
@@ -74,7 +100,7 @@ def parse_requirements(text: str) -> Dict[str, str]:
         if not stripped or stripped.startswith("#") or stripped.startswith("-"):
             continue
         match = _PIN_RE.match(stripped)
-        if match:
+        if match and _is_for_the_lock(match.group("marker")):
             pins[canon(match.group("name"))] = match.group("version")
     return pins
 
