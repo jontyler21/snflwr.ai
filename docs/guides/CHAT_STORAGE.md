@@ -118,8 +118,8 @@ archiving (`postgres-cnpg.yaml`) does not: encrypt that bucket.
   snflwr.ai tries again every hour (at home once a night), the first page of the
   admin dashboard shows it with the reason and a **Try again** button, and the operator gets
   one email a day while it lasts.
-- **Old chats.** The daily cleanup deletes chats that were last used more than 180 days
-  ago from both copies. If it cannot check the chat
+- **Old chats.** The daily cleanup deletes children's chats that were last used more than
+  180 days ago from both copies. If it cannot check the chat
   page, the job counts as failed and is reported like any other failed job.
 - An adult's own chat page account is never deleted, and its chats do not
   expire. If the adult made a child's profile for that account, deleting the
@@ -133,8 +133,9 @@ and the Kubernetes manifests take care of that.
 
 ### Upgrading to the version that does this
 
-- The first cleanup deletes every chat in the chat page that is past the limit. Make a
-  backup first if you may need them.
+- The first cleanup deletes all children's chats in the chat page that were last used
+  more than 180 days ago. This can't be undone, so make a backup first if you need them.
+  The chats of parents, teachers and administrators are not deleted.
 - Children deleted before the upgrade are not on the list. If the chat page was down at
   the time, their account is still there: compare **Admin Panel > Users** in the chat
   page with the children in the admin dashboard, and delete what is left.
