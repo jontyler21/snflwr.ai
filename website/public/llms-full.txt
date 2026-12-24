@@ -87,7 +87,7 @@ Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
 
 ## 7. Security, Encryption & Privacy Controls
 
-- **Encryption at Rest**: AES-256 database encryption via **SQLCipher** (for single-node SQLite deployments) and encrypted sensitive fields (child names, birthdates, emails). The chat page (Open WebUI) keeps its own copy of chats on the same machine, which is not encrypted, so turn on disk encryption there.
+- **Encryption at Rest**: AES-256 database encryption via **SQLCipher** (for single-node SQLite deployments) and encrypted sensitive fields (child names, birthdates, emails). The chat page (Open WebUI) keeps its own copy of chats on the same machine. Home installs made with deploy.sh encrypt that copy; school servers and other installs do not. Turn on disk encryption in every case.
 - **Authentication**: Argon2id password hashing, verified email flows, CSRF protection, rate limiting, and strict profile-level authorization checks.
 - **Privacy Controls** (product features, not a legal certification):
   - A parent's emailed consent, followed by a confirmation email, before an under-13 profile can chat

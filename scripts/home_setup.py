@@ -5,6 +5,7 @@ Called by ./deploy.sh on the host, so it uses the standard library only. Each
 subcommand is safe to run on every deploy and changes nothing that is already
 set up:
 
+    chat-key  make sure there is a key for the chat page's encrypted database
     network   find the address other devices use and point the HTTPS gateway,
               and the links in emails, at it
     owner     make sure the owner account exists before the network is let in
@@ -19,10 +20,13 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import hashlib
+import hmac
 import ipaddress
 import json
 import os
 import re
+import secrets
 import smtplib
 import socket
 import ssl
@@ -145,6 +149,29 @@ def strict_mode_blocker(env: EnvFile) -> Optional[str]:
     if len(env.get("INTERNAL_API_KEY")) < 32:
         return "INTERNAL_API_KEY is missing or too short"
     return None
+
+
+# --- chat database key --------------------------------------------------------
+
+
+def ensure_chat_key(env: EnvFile) -> int:
+    """Add CHAT_DB_ENCRYPTION_KEY once. A key that is there is never replaced.
+
+    It is computed from DB_ENCRYPTION_KEY, so a copy of .env.home that a family
+    saved before this key existed is still enough to open their chats.
+    """
+    if env.get("CHAT_DB_ENCRYPTION_KEY"):
+        return EXIT_OK
+    main_key = env.get("DB_ENCRYPTION_KEY")
+    if main_key:
+        chat_key = hmac.new(
+            main_key.encode(), b"snflwr.ai chat database key v1", hashlib.sha256
+        ).hexdigest()
+    else:
+        chat_key = secrets.token_hex(32)
+    env.update({"CHAT_DB_ENCRYPTION_KEY": chat_key})
+    info(f"Added the key for the encrypted chat database to {env.path.name}.")
+    return EXIT_OK
 
 
 # --- network -----------------------------------------------------------------
@@ -541,6 +568,8 @@ def configure_email(env: EnvFile, force: bool) -> int:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
+    chat_key = commands.add_parser("chat-key")
+    chat_key.add_argument("--env-file", type=Path, required=True)
     network = commands.add_parser("network")
     network.add_argument("--env-file", type=Path, required=True)
     owner = commands.add_parser("owner")
@@ -552,6 +581,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "chat-key":
+            return ensure_chat_key(EnvFile(args.env_file))
         if args.command == "network":
             return configure_network(EnvFile(args.env_file))
         if args.command == "owner":

@@ -79,7 +79,7 @@ const features = [
       </svg>
     ),
     title: 'Encrypted Family Data',
-    desc: 'AES-256 home database encryption via SQLCipher, automatic HTTPS via Caddy, and Argon2id password hashing. Names, birthdates and emails are encrypted. The chat page keeps chats on your machine without encryption of its own, so turn on disk encryption.',
+    desc: 'AES-256 home database encryption via SQLCipher, automatic HTTPS via Caddy, and Argon2id password hashing. Names, birthdates and emails are encrypted. The chat page keeps its own copy of chats on your machine, which only home installs made with deploy.sh encrypt, so turn on disk encryption too.',
     accent: false,
   },
   {

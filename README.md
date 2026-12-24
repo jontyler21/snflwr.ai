@@ -369,7 +369,7 @@ without weakening output checking.
 
 | Layer | Implementation |
 |-------|---------------|
-| **Encryption at rest** | Home (SQLite): AES-256 via SQLCipher. Home and school: field-level encryption of names, birthdates, emails and the chats that snflwr.ai stores. Open WebUI keeps its own copy of chats in its own database, which is not encrypted: turn on disk encryption, on PostgreSQL too |
+| **Encryption at rest** | Home (SQLite): AES-256 via SQLCipher. Home and school: field-level encryption of names, birthdates, emails and the chats that snflwr.ai stores. Open WebUI keeps its own copy of chats, which home installs made with `deploy.sh` encrypt and school servers and other installs do not. Turn on disk encryption in every case: [details](docs/guides/CHAT_STORAGE.md) |
 | **Encryption in transit** | TLS 1.3 |
 | **Password hashing** | Argon2id (PBKDF2 fallback) |
 | **Authentication** | Hashed opaque session tokens + CSRF double-submit protection |

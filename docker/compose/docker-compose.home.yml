@@ -245,7 +245,14 @@ services:
     # (2026-09-19): 0.10.x rendered the reasoning tutor's streamed answer BLANK
     # and was reverted; 0.11.3 was checked in a browser as a provisioned student
     # -- live render, block message, banner, model list -- before adopting it.
-    image: ghcr.io/open-webui/open-webui:${OWU_IMAGE_TAG:-v0.11.3}
+    #
+    # Built here from that image: docker/open-webui adds the driver that keeps the
+    # chat database encrypted, and changes nothing else.
+    image: snflwr-open-webui:${OWU_IMAGE_TAG:-v0.11.3}
+    build:
+      context: ../open-webui
+      args:
+        OWU_IMAGE_TAG: ${OWU_IMAGE_TAG:-v0.11.3}
     container_name: snflwr-frontend
     # New installs set WEBUI_BIND=127.0.0.1 in .env.home: plain HTTP stays on this
     # computer and other devices use the HTTPS gateway. Unset means every
@@ -257,6 +264,12 @@ services:
     volumes:
       - open-webui-data:/app/backend/data
     environment:
+      # Open WebUI keeps its own copy of every chat in webui.db. It is encrypted
+      # with this key (AES-256 via SQLCipher), and an existing database is
+      # converted at the first start. "false" converts it back, which a release
+      # from before this needs: docs/guides/CHAT_STORAGE.md.
+      - CHAT_DB_ENCRYPTION_ENABLED=${CHAT_DB_ENCRYPTION_ENABLED:-true}
+      - CHAT_DB_ENCRYPTION_KEY=${CHAT_DB_ENCRYPTION_KEY:-}
       # OWU talks to snflwr-api's Ollama proxy — NOT directly to Ollama.
       # Safety pipeline is enforced at the proxy layer.
       - OLLAMA_BASE_URL=http://snflwr-api:39150

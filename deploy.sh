@@ -650,6 +650,9 @@ if ! grep -Eq '^SNFLWR_TIMEZONE=.' "$ENV_FILE"; then
     fi
 fi
 
+# The chat page keeps its own copy of every chat, in a database with its own key.
+python3 "$SCRIPT_DIR/scripts/home_setup.py" chat-key --env-file "$ENV_FILE"
+
 # Installs from before the HTTPS gateway have no WEBUI_BIND, and their devices
 # use plain HTTP. Leave that working and say how to finish the move.
 LEGACY_HTTP=false
@@ -706,6 +709,13 @@ docker build \
     && info "snflwr-api image ready." \
     || { error "Image build failed. Run with DOCKER_BUILDKIT=1 for verbose output."; exit 1; }
 
+info "Building the chat page image (the first download is several GB)..."
+BUILD_ARGS=()
+[[ "$ACTION" == "update" ]] && BUILD_ARGS=(--pull)
+$(compose_cmd "$USE_GPU") build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} --quiet open-webui \
+    && info "Chat page image ready." \
+    || { error "The chat page image could not be built. Nothing that is running was changed."; exit 1; }
+
 # --- Preflight: can this config actually open the database? -------------------
 # On 2026-09-12 a deploy that pointed the home stack at .env (the DEV config,
 # which targets a plaintext dev database under a different key) replaced the
@@ -741,7 +751,7 @@ CMD=$(compose_cmd "$USE_GPU")
 
 if [[ "$ACTION" == "update" ]]; then
     info "Pulling latest images..."
-    $CMD pull open-webui ollama 2>/dev/null || true
+    $CMD pull ollama 2>/dev/null || true
 fi
 
 info "Starting containers (daemon mode)..."
@@ -791,6 +801,26 @@ wait_for_webui() {
     echo ""
 }
 wait_for_webui
+
+# --- Chat database encryption ------------------------------------------------
+CHAT_DB_STATE=$(docker exec snflwr-frontend python -m snflwr_chat_db status 2>/dev/null || echo unknown)
+if [[ "$CHAT_DB_STATE" == "encrypted" ]]; then
+    info "The chat database is encrypted."
+elif [[ "${CHAT_DB_ENCRYPTION_ENABLED:-true}" == "false" ]]; then
+    warn "The chat database is not encrypted, because CHAT_DB_ENCRYPTION_ENABLED=false."
+else
+    warn "The chat database is NOT encrypted. No chats were lost. The reason:"
+    docker logs --tail 400 snflwr-frontend 2>&1 | grep -F '[chat-db]' | tail -3 | sed 's/^/      /' || true
+    warn "Once that is fixed, try again with:  docker restart snflwr-frontend"
+fi
+
+# Upgrades by earlier releases left unencrypted copies of it here.
+OLD_CHAT_COPIES=$(grep -lsF 'SQLite format 3' "${TMPDIR:-/tmp}"/snflwr-owui-webui.db.pre-upgrade.*.bak || true)
+if [[ -n "$OLD_CHAT_COPIES" ]]; then
+    warn "Unencrypted copies of the chats from earlier upgrades are still here:"
+    sed 's/^/      /' <<< "$OLD_CHAT_COPIES"
+    warn "Delete them once you have seen that the chats are in the chat page."
+fi
 
 # --- Owner account -----------------------------------------------------------
 # Asked for here, while someone is at the keyboard, not after the long download.

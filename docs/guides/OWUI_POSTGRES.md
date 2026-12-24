@@ -11,6 +11,11 @@ Chroma vectors (`vector_db/`) and uploads stay on the `open-webui-data` volume.
 - `docker/compose/docker-compose.yml` wires `DATABASE_URL` for OWUI and passes
   `OWUI_DB_PASSWORD` to the Postgres init hook.
 
+## Encryption
+Neither PostgreSQL nor Open WebUI encrypts this database. It holds every chat in
+readable form, so put it on an encrypted disk: see
+[Where Children's Chats Are Stored](CHAT_STORAGE.md).
+
 ## Fresh install
 Nothing extra: on first `postgres` start, `enterprise/init-openwebui.sh` creates
 the `openwebui` role + database, and OWUI's Alembic migrations build the schema on

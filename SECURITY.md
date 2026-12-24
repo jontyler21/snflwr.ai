@@ -68,7 +68,7 @@ snflwr.ai is designed for K-12 educational environments and follows these compli
 ### Data Protection
 - SQLCipher AES-256 database encryption at rest (home, SQLite). PostgreSQL deployments rely on field-level encryption plus the operator's disk encryption
 - Email addresses stored encrypted with separate hash for lookups
-- Conversations that snflwr.ai stores are encrypted at rest. Open WebUI keeps its own copy in its own database, which is not: use disk encryption
+- Conversations that snflwr.ai stores are encrypted at rest. Open WebUI keeps its own copy, which is encrypted only on home installs made with `deploy.sh`: use disk encryption in every case ([details](docs/guides/CHAT_STORAGE.md))
 - All secrets generated at install time via `secrets.token_hex()`
 - No hardcoded credentials in application code
 
