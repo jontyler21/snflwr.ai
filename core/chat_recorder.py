@@ -245,16 +245,26 @@ class ChatRecorder:
                 self._count_questions(row["session_id"], profile_id, -1)
         for conversation_id, session_id in conversations.items():
             (left,) = db.execute_query(
-                "SELECT COUNT(*) AS n, MAX(timestamp) AS latest FROM messages "
-                "WHERE conversation_id = ?",
+                "SELECT COUNT(*) AS n, MIN(timestamp) AS first, "
+                "MAX(timestamp) AS last FROM messages WHERE conversation_id = ?",
                 (conversation_id,),
             )
             if left["n"]:
+                # A long session around one short question would show that something
+                # is missing, so both now span what is left.
                 db.execute_write(
-                    "UPDATE conversations SET message_count = ?, updated_at = ? "
+                    "UPDATE conversations SET message_count = ?, updated_at = ?, "
+                    "created_at = CASE WHEN created_at < ? THEN ? ELSE created_at END "
                     "WHERE conversation_id = ?",
-                    (left["n"], left["latest"], conversation_id),
+                    (
+                        left["n"],
+                        left["last"],
+                        left["first"],
+                        left["first"],
+                        conversation_id,
+                    ),
                 )
+                session_manager.set_span(session_id, left["first"], left["last"])
             else:
                 self._delete_if_empty(session_id, profile_id)
         if conversations:

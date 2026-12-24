@@ -250,6 +250,21 @@ class SessionManager:
 
         return True
 
+    def set_span(self, session_id: str, first: str, last: str) -> None:
+        """Cut a session down to what happened between ``first`` and ``last``.
+
+        Raises on a database error.
+        """
+        if self.db is None:
+            return
+        self.db.execute_write(
+            "UPDATE sessions SET last_activity = ?, duration_minutes = ?, "
+            "started_at = CASE WHEN started_at < ? THEN ? ELSE started_at END, "
+            "ended_at = CASE WHEN ended_at IS NULL THEN NULL ELSE ? END "
+            "WHERE session_id = ?",
+            (last, _minutes_between(first, last), first, first, last, session_id),
+        )
+
     def record_activity(self, session: Session) -> None:
         """The child used this session just now: extend it to this moment.
 

@@ -852,6 +852,37 @@ def test_a_withheld_chat_does_not_show_in_the_times_of_another(chat):
     assert (after["conversations"], after["child_profiles"]) == before
 
 
+@pytest.mark.parametrize("private_first", [False, True])
+def test_a_withheld_chat_leaves_no_gap_in_a_shared_session(chat, private_first):
+    """A session of ten minutes around one question would give the child away."""
+    first, second = [("Hi", "private"), ("How do plants eat?", "open")][
+        :: 1 if private_first else -1
+    ]
+    chat.send(first[0], chat_id=first[1])
+    chat.rewind(5)
+    chat.send(second[0], chat_id=second[1])
+    chat.rewind(5)
+    chat.send("Hi", "My dad hits me.", chat_id="private")
+
+    (session,) = chat.db.execute_query("SELECT * FROM sessions")
+    (talk,) = chat.db.execute_query("SELECT * FROM conversations")
+    times = [
+        datetime.fromisoformat(str(row["timestamp"]))
+        for row in chat.db.execute_query("SELECT timestamp FROM messages")
+    ]
+    assert len(times) == 2
+    for saved, spoken in [
+        (session["started_at"], min(times)),
+        (talk["created_at"], min(times)),
+        (session["last_activity"], max(times)),
+        (talk["updated_at"], max(times)),
+    ]:
+        # A chat is saved moments after the question, so these are never quite equal.
+        gap = abs(datetime.fromisoformat(str(saved)) - spoken)
+        assert gap < timedelta(minutes=1)
+    assert session["duration_minutes"] == 0
+
+
 def test_a_failed_save_does_not_cost_the_native_route_its_answer(chat, caplog):
     failure = RuntimeError("database is locked")
     with patch.object(chat_recorder, "_store", side_effect=failure) as store:
