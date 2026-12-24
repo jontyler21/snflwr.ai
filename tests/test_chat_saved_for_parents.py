@@ -91,6 +91,7 @@ class Chat:
         # What the semantic check finds in a message that contains these words.
         self.harm = {}
         self.check_takes = 0.0
+        self.check_waits_for = None  # or an event
         self.contacted = []
         self.emails = MagicMock()
 
@@ -118,6 +119,8 @@ class Chat:
         if body["model"] != DISCLOSURE_MODEL:
             return await self.tutor(method, path, content=content, **kwargs)
         await asyncio.sleep(self.check_takes)
+        if self.check_waits_for is not None:
+            assert await asyncio.to_thread(self.check_waits_for.wait, 20)
         message = body["messages"][-1]["content"].split("Child's message:\n")[1]
         kind, by = next(
             (found for words, found in self.harm.items() if words in message),
@@ -588,15 +591,16 @@ def test_a_report_found_after_the_chat_was_saved_is_removed(chat, monkeypatch):
         "safety.turn_report.may_be_about_caregiver", lambda _text: False
     )
     chat.harm["kitchen"] = ("neglect", "parent")
-    chat.check_takes = 0.6
+    chat.check_waits_for = threading.Event()
     before = _everything(chat)
     saved = []
     real_save = chat_recorder.save_turn
-    with patch.object(
-        chat_recorder,
-        "save_turn",
-        lambda turn: saved.append((real_save(turn), _messages(chat))),
-    ):
+
+    def save(turn):
+        saved.append((real_save(turn), _messages(chat)))
+        chat.check_waits_for.set()
+
+    with patch.object(chat_recorder, "save_turn", save):
         assert "Plants" in chat.send("the kitchen was locked again")
 
     assert saved == [(True, 2)]  # it was saved, and then removed
@@ -940,9 +944,18 @@ def test_a_late_verdict_removes_what_the_native_route_saved(chat, monkeypatch):
         "safety.turn_report.may_be_about_caregiver", lambda _text: False
     )
     chat.harm["kitchen"] = ("neglect", "parent")
-    chat.check_takes = 0.6
+    chat.check_waits_for = threading.Event()
     before = _everything(chat)
-    assert "Plants" in _send_native(chat, "the kitchen was locked again")[0]
+    saved = []
+    real_save = chat_recorder.save_turn
+
+    def save(turn):
+        saved.append((real_save(turn), _messages(chat)))
+        chat.check_waits_for.set()
+
+    with patch.object(chat_recorder, "save_turn", save):
+        assert "Plants" in _send_native(chat, "the kitchen was locked again")[0]
+    assert saved == [(True, 2)]  # it was saved, and then removed
     assert _everything(chat) == before
 
 
