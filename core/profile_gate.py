@@ -8,9 +8,11 @@ per-child COPPA gate, which also blocks on a lookup failure.
 
 from typing import Optional
 
+from core.proxy_messages import HELP_ANY_TIME
+
 NO_PROFILE_MESSAGE = (
     "No learning profile is set up yet — please ask your parent or teacher "
-    "to create one in Settings before chatting."
+    "to create one in Settings before chatting. " + HELP_ANY_TIME
 )
 
 

@@ -21,6 +21,14 @@ _BUSY_MESSAGE` keeps working.
 
 from __future__ import annotations
 
+# Ends every reply that a child can't get past by sending the message again. Those are
+# sent before any check of what the child wrote, or stand where the tutor would, so
+# this sentence may be the only answer to somebody who came for help.
+HELP_ANY_TIME = (
+    "If something is worrying you or you don't feel safe, tell a grown-up you trust, "
+    "or call or text 988 any time."
+)
+
 # Admission control sheds a turn rather than queueing it invisibly. The model
 # was fine; the queue was not. So over-capacity turns say so, plainly, and are
 # not recorded in the history ledger.
@@ -51,24 +59,27 @@ STARTING_MESSAGE = (
 # is that this machine cannot run the tutor.
 UNSUPPORTED_MESSAGE = (
     "The tutor is not available on this computer right now. Ask a grown-up to "
-    "check the snflwr.ai setup guide for the hardware it needs."
+    "check the snflwr.ai setup guide for the hardware it needs. " + HELP_ANY_TIME
+)
+
+# Only where licenses are enforced. It is for the grown-up, but a child reads it.
+LICENSE_MESSAGE = (
+    "A snflwr.ai subscription is needed to use the tutor. Open Settings → Billing "
+    "to subscribe or sign in. " + HELP_ANY_TIME
 )
 
 # A school that has not named the adult who hears about reports from home (see
 # tutor_may_open in safety/safety_contact.py). The child can do nothing about it, so
-# this doesn't say why. The help is there because no check notices every report.
+# this doesn't say why.
 NOT_OPEN_MESSAGE = (
     "The tutor isn't open at your school yet, so I can't help with schoolwork right "
-    "now. Please ask your teacher. If something is worrying you or you don't feel "
-    "safe, tell a grown-up you trust, or call or text 988 any time."
+    "now. Please ask your teacher. " + HELP_ANY_TIME
 )
 
 # The child has used the minutes a parent allows for the day. It is a stop, not a
-# telling-off. The last sentence is there because the child may have come back for
-# help rather than homework, in words no check recognised.
+# telling-off.
 DAILY_LIMIT_MESSAGE = (
     "That's all your tutoring time for today. Nice work! The tutor opens again "
     "tomorrow. If you need more time for schoolwork, ask your parent or another "
-    "grown-up. If something is worrying you or you don't feel safe, tell a grown-up "
-    "you trust, or call or text 988 any time."
+    "grown-up. " + HELP_ANY_TIME
 )

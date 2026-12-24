@@ -57,6 +57,9 @@ services:
       # OWU talks to snflwr-api's Ollama proxy — NOT directly to Ollama.
       # Safety pipeline is enforced at the proxy layer.
       - OLLAMA_BASE_URL=http://snflwr-api:8000
+      # An update gives snflwr-api a new address. Open WebUI remembers the old one for
+      # 300 seconds by default, and every chat fails until then.
+      - AIOHTTP_POOL_DNS_TTL=10
       # Read by scripts/owui_connect.py.
       - SNFLWR_PROXY_URL=http://snflwr-api:8000
       - INTERNAL_API_KEY=${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env.production}

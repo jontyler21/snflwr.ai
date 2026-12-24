@@ -132,3 +132,16 @@ def test_product_behaviour_is_distinguished_from_infrastructure():
 def test_is_canned_handles_empty_and_none_safely():
     assert is_canned("") is None
     assert is_canned(None) is None  # type: ignore[arg-type]
+
+
+# Sending the message again gets a child past these, so they don't need to say more.
+PASSES_BY_ITSELF = {"busy", "timeout", "starting"}
+
+
+@pytest.mark.parametrize(
+    "name, reply",
+    [i for i in infrastructure_replies().items() if i[0] not in PASSES_BY_ITSELF],
+)
+def test_a_reply_that_keeps_a_child_out_says_where_help_is(name, reply):
+    """Nothing has read what the child wrote by the time most of these are sent."""
+    assert "988" in reply and "grown-up you trust" in reply, name

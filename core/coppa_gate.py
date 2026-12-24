@@ -15,13 +15,15 @@ unknown/None age falls through to the (itself fail-closed) safety pipeline.
 
 from typing import Optional
 
+from core.proxy_messages import HELP_ANY_TIME
 from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
 
 COPPA_BLOCK_MESSAGE = (
     "A parent needs to confirm permission before this account can chat. "
-    "Please ask a parent to complete the consent step in the parent dashboard."
+    "Please ask a parent to complete the consent step in the parent dashboard. "
+    + HELP_ANY_TIME
 )
 
 
