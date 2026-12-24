@@ -53,7 +53,8 @@ FALSE_CLAIMS = {
         r"|real-time\s+parent\s+alerts",
         re.IGNORECASE,
     ),
-    # Open WebUI keeps the chat page's messages in its own, ordinary database.
+    # Open WebUI keeps the chat page's messages in its own database, which only home
+    # installs made with deploy.sh encrypt (docs/guides/CHAT_STORAGE.md).
     "all chats encrypted": re.compile(
         r"emails,?\s+and\s+chats\s+(are\s+)?encrypted"
         r"|encrypts\s+names,\s+birthdates,\s+emails\s+and\s+chats",
