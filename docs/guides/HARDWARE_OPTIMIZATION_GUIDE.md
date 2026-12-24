@@ -92,24 +92,21 @@ mid-request and failed closed, blocking children on harmless questions. So the
 VRAM requirement is the tutor's alone — ~22 GB for `snflwr.ai-31b` — and the
 old "≥26GB co-resident" arithmetic no longer applies.
 
-### Building images with specific models
+### Building the school image
+
+`enterprise/build.sh` asks the certified registry for the tutor, picks a safety
+classifier that fits the server's RAM, and builds the image with both and with
+the disclosure model (`gemma4:e4b`). Name the models to choose them yourself:
 
 ```bash
-# Default / standard tier
-docker build -f docker/Dockerfile.ollama \
-  --build-arg CHAT_MODEL=gemma4:e4b \
-  --build-arg SAFETY_MODEL=llama-guard3:8b \
-  -t snflwr-ollama:standard .
+enterprise/build.sh --auto
 
-# Low-RAM fallback tier
-docker build -f docker/Dockerfile.ollama \
-  --build-arg CHAT_MODEL=gemma4:12b \
-  --build-arg SAFETY_MODEL=llama-guard3:1b \
-  -t snflwr-ollama:fallback .
+enterprise/build.sh --model gemma4:31b \
+  --safety granite3-guardian:2b \
+  --disclosure gemma4:e4b
 ```
 
-For enterprise builds, `enterprise/build.sh --auto` detects server RAM and selects
-the right base + safety model.
+See [enterprise/README.md](../../enterprise/README.md) for the hardware it needs.
 
 ---
 

@@ -1,84 +1,106 @@
 # Dockerfile to build Ollama image with Snflwr models pre-installed
 # This creates a production-ready Ollama container with all models baked in
 #
+# Use enterprise/build.sh, which reads the right values for this server from the
+# certified registry (core/serving_plan.py) and passes them in.
+#
 # Build args:
 #
-#   CHAT_MODEL (required) — main chat model, chosen based on server RAM.
-#   Used by admin/parent profiles directly, and as the base for the
-#   student tutor persona:
-#     gemma4:e4b    (~9.6 GB, 16 GB+ RAM)  - Default backbone (recommended)
-#     gemma4:12b    (~7.6 GB, 14 GB+ RAM)  - Only when e4b will not fit
-#   Below ~14 GB RAM there is no supported backbone and the build refuses.
-#   Smaller tiers were removed 2026-09-10: a different model family means a
-#   DIFFERENT tutor that the compliance work was never measured against.
+#   CHAT_MODEL (required) — base model the tutor is built on. gemma4:31b is the
+#   only one with a sealed tutoring run (~19 GB download, ~22 GB VRAM).
+#
+#   TUTOR_MODEL (required) — name of the student tutor. It must equal
+#   OLLAMA_DEFAULT_MODEL. The app serves only names in the certified registry,
+#   so `snflwr.ai-31b` is reserved for a build on gemma4:31b; anything else is
+#   `snflwr.ai`, which the app will not tutor with.
 #
 #   SAFETY_MODEL (required) — LLM safety classifier (IBM Granite Guardian, Apache 2.0):
-#     granite4.1-guardian:8b-q4_K_M (~5.1 GB, +8 GB RAM) - Default (24/24 K-12 benchmark)
-#     granite3-guardian:2b          (~2.7 GB, +4 GB RAM) - Compact lower-RAM tier
+#     granite4.1-guardian:8b-q4_K_M (~5.1 GB) - Default (24/24 K-12 benchmark)
+#     granite3-guardian:2b          (~2.7 GB) - Compact lower-RAM tier
 #
-# Profile → Model mapping:
-#   Student profiles → snflwr.ai (custom tutor persona w/ safety rules)
-#   Admin/Parent profiles → ${CHAT_MODEL} directly (no custom modelfile needed)
+#   DISCLOSURE_MODEL (required) — reads a child's messages for signs of abuse,
+#   grooming or self-harm that the word lists miss (safety/disclosure_semantic.py).
+#   gemma4:e4b (~9.6 GB). It runs on the CPU. When it is missing the app only logs
+#   the failed call, so it is part of the image and not left to be pulled later.
 #
-# Usage (both build args are required — choose based on server hardware):
+#   TUTOR_NUM_GPU (optional) — layers to place on the GPU. gemma4 images can
+#   carry `num_gpu 0`, which FROM inherits and which pins the tutor to the CPU.
+#
+# Manual build:
 #   docker build -f docker/Dockerfile.ollama \
-#     --build-arg CHAT_MODEL=gemma4:e4b \
+#     --build-arg CHAT_MODEL=gemma4:31b \
+#     --build-arg TUTOR_MODEL=snflwr.ai-31b \
 #     --build-arg SAFETY_MODEL=granite4.1-guardian:8b-q4_K_M \
+#     --build-arg DISCLOSURE_MODEL=gemma4:e4b \
 #     -t snflwr-ollama .
-#
-# Or use the interactive enterprise build script which detects RAM:
-#   enterprise/build.sh
 
-FROM ollama/ollama:0.16.2
+# gemma4 needs Ollama 0.30.9 or later; an older version cannot pull it.
+FROM ollama/ollama:0.30.10
 
 ARG CHAT_MODEL
+ARG TUTOR_MODEL
 ARG SAFETY_MODEL
+ARG DISCLOSURE_MODEL
+ARG TUTOR_NUM_GPU=""
 
 # Fail fast if build args not provided
 RUN test -n "${CHAT_MODEL}" || { echo "ERROR: --build-arg CHAT_MODEL is required"; exit 1; }
+RUN test -n "${TUTOR_MODEL}" || { echo "ERROR: --build-arg TUTOR_MODEL is required"; exit 1; }
 RUN test -n "${SAFETY_MODEL}" || { echo "ERROR: --build-arg SAFETY_MODEL is required"; exit 1; }
+RUN test -n "${DISCLOSURE_MODEL}" || { echo "ERROR: --build-arg DISCLOSURE_MODEL is required"; exit 1; }
+
+# A certified name on any other base would slip an unmeasured tutor past the
+# app's quality check. Kept equal to the registry by tests/test_school_stack.py.
+RUN case "${TUTOR_MODEL}" in \
+        snflwr.ai) ;; \
+        snflwr.ai-31b) test "${CHAT_MODEL}" = "gemma4:31b" ;; \
+        *) false ;; \
+    esac || { echo "ERROR: ${TUTOR_MODEL} may not be built on ${CHAT_MODEL}"; exit 1; }
+
+# Ollama's library for Intel Xeons with AMX (Sapphire Rapids and later) crashes on
+# every model it runs, mostly on virtual machines. The safety models run on the
+# CPU, so there every message would be blocked. Without this file Ollama uses its
+# next best library, for Ice Lake. This is the workaround from Ollama's
+# maintainers: https://github.com/ollama/ollama/issues/17249
+RUN rm -f /usr/lib/ollama/libggml-cpu-sapphirerapids.so
+
+# Run as non-root. Created before the pull so that the models are written once
+# with the right owner; changing it afterwards would store every model twice.
+# uid 1000 is already taken by the base image's `ubuntu` user.
+RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin ollama
+USER ollama
+ENV HOME=/home/ollama \
+    OLLAMA_MODELS=/home/ollama/.ollama/models
 
 # Copy student tutor modelfile
 COPY models/Snflwr_AI_Kids.modelfile /tmp/Snflwr_AI_Kids.modelfile
 
-# Start Ollama server in background, pull models, create custom models
-RUN ollama serve & \
-    sleep 5 && \
-    \
-    # Pull the admin-selected chat model (used by admin/parent directly,
-    # and as the base for the student tutor persona)
-    echo "Pulling ${CHAT_MODEL} (chat model)..." && \
-    ollama pull ${CHAT_MODEL} && \
-    \
-    # Pull Llama Guard safety classifier (purpose-built for content safety by Meta)
-    echo "Pulling ${SAFETY_MODEL} (safety classifier)..." && \
-    ollama pull ${SAFETY_MODEL} && \
-    \
-    # Build student tutor persona using CHAT_MODEL as base
-    echo "Creating snflwr.ai (student tutor on ${CHAT_MODEL})..." && \
-    sed "s|^FROM .*|FROM ${CHAT_MODEL}|" /tmp/Snflwr_AI_Kids.modelfile > /tmp/student.modelfile && \
-    ollama create snflwr.ai -f /tmp/student.modelfile && \
-    \
-    # Cleanup
-    rm /tmp/*.modelfile && \
-    \
-    # Stop background Ollama
-    pkill ollama
+# Start Ollama in the background, pull the models, build the tutor
+RUN set -e; \
+    ollama serve & \
+    server=$!; \
+    for _ in $(seq 60); do ollama list >/dev/null 2>&1 && break; sleep 1; done; \
+    ollama list >/dev/null; \
+    echo "Pulling ${CHAT_MODEL} (base of the tutor)..."; \
+    ollama pull "${CHAT_MODEL}"; \
+    echo "Pulling ${SAFETY_MODEL} (safety classifier)..."; \
+    ollama pull "${SAFETY_MODEL}"; \
+    echo "Pulling ${DISCLOSURE_MODEL} (disclosure check)..."; \
+    ollama pull "${DISCLOSURE_MODEL}"; \
+    echo "Creating ${TUTOR_MODEL} (student tutor on ${CHAT_MODEL})..."; \
+    sed "s|^FROM .*|FROM ${CHAT_MODEL}|" /tmp/Snflwr_AI_Kids.modelfile > /tmp/student.modelfile; \
+    if [ -n "${TUTOR_NUM_GPU}" ]; then \
+        printf '\nPARAMETER num_gpu %s\n' "${TUTOR_NUM_GPU}" >> /tmp/student.modelfile; \
+    fi; \
+    ollama create "${TUTOR_MODEL}" -f /tmp/student.modelfile; \
+    ollama show "${TUTOR_MODEL}" >/dev/null; \
+    rm -f /tmp/student.modelfile; \
+    kill "$server"; \
+    wait "$server" || true
 
-# Models baked into the image at /home/ollama/.ollama:
-# - ${CHAT_MODEL}            (admin/parent chat model — used directly)
-# - ${SAFETY_MODEL}          (Llama Guard safety classifier)
-# - snflwr.ai      (student tutor persona, built on ${CHAT_MODEL})
-
-# Run as non-root
-RUN useradd -m -u 1000 -s /bin/bash ollama \
-    && mv /root/.ollama /home/ollama/.ollama \
-    && chown -R ollama:ollama /home/ollama/.ollama
-USER ollama
-ENV OLLAMA_MODELS=/home/ollama/.ollama
-
+# `ollama list` fails unless the server answers. The image has no curl.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-  CMD curl -f http://localhost:11434/ || exit 1
+  CMD ollama list >/dev/null 2>&1 || exit 1
 
 EXPOSE 11434
 
