@@ -22,7 +22,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from config import system_config
-from core.chat_recorder import chat_recorder
+from core.chat_recorder import ChatTurn, chat_recorder
 from core.proxy_messages import DAILY_LIMIT_MESSAGE
 from core.session_manager import session_manager
 from safety.pipeline import Category, SafetyResult, Severity
@@ -263,6 +263,32 @@ def test_a_conversation_continues_in_one_session(chat):
     assert [role for role, _, _ in chat.transcript()] == ["user", "assistant"] * 2
     (session,) = chat.sessions()
     assert session.questions_asked == 2
+
+
+def test_a_slow_answer_stays_with_its_question(chat):
+    """The tutor's answer is saved last, after the child has asked something else."""
+    asked = datetime.now(timezone.utc)
+
+    def turn(n, second):
+        return ChatTurn(
+            profile_id=chat.child,
+            chat_key="c" * 32,
+            turn_key=str(n) * 32,
+            question=f"question {n}",
+            reply=f"answer {n}",
+            asked_at=asked + timedelta(seconds=second),
+        )
+
+    with chat.patches():
+        assert chat_recorder.save_turn(turn(2, 3))
+        assert chat_recorder.save_turn(turn(1, 0))
+
+    assert [text for _, text, _ in chat.transcript()] == [
+        "question 1",
+        "answer 1",
+        "question 2",
+        "answer 2",
+    ]
 
 
 def test_asking_for_another_answer_does_not_save_the_question_twice(chat):

@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import secrets
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, List, Optional
 
 from core.session_manager import Session, session_manager
@@ -143,6 +143,9 @@ class ChatRecorder:
                 tokens_used=turn.reply_tokens,
                 safety_filtered=turn.reply_filtered,
                 message_id=f"{turn.chat_key}-{turn.reply_id}",
+                # Messages are shown in order of time. A child can ask again before
+                # a slow answer is saved, and each answer belongs under its question.
+                timestamp=turn.asked_at + timedelta(microseconds=1),
             )
         if turn.counts:
             session_manager.record_activity(session)

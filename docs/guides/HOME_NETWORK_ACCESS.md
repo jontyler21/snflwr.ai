@@ -51,7 +51,8 @@ In the parent dashboard, choose **Children**, then **Add Child**. You get the
 child's chat login: the address, a sign-in name such as `maya@snflwr.local`, and
 a password made of three words. Write it down, because the password is shown only
 once. **New Chat Password** on the same page makes another one and signs the child
-out on every device.
+out on every device. The card says so if a device could not be signed out, which
+happens when snflwr.ai was started with `start_snflwr` instead of `deploy.sh`.
 
 For a young child, sign in for them. The device stays signed in for about four
 weeks. Children under 13 can chat once a parent has confirmed consent by email.

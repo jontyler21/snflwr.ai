@@ -10,9 +10,12 @@ import re
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import requests
+import yaml
 from fastapi.testclient import TestClient
 
 from api.server import app
@@ -21,6 +24,7 @@ from core.authentication import auth_manager
 from core.family_provisioning import ChildInput, ParentInput, provision_family
 from core.profile_manager import ProfileManager
 
+COMPOSE = Path(__file__).resolve().parents[1] / "docker/compose"
 OWNER_TOKEN = "owner-token"
 OWNER_PASSWORD = "Owner-pass-123!"
 
@@ -30,6 +34,9 @@ class FakeOpenWebUI:
         self.admin_tokens = {OWNER_TOKEN}
         self.users = {}
         self.deleted = []
+        # Open WebUI ends old sign-ins on a password change only when it has Redis.
+        self.has_redis = True
+        self.sign_ins = {}
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -80,8 +87,14 @@ class FakeOpenWebUI:
                     body["email"],
                     body["password"],
                 ):
-                    return 200, {**user, "token": OWNER_TOKEN}
+                    if user["role"] == "admin":
+                        return 200, {**user, "token": OWNER_TOKEN}
+                    own_token = uuid.uuid4().hex
+                    self.sign_ins[own_token] = user["id"]
+                    return 200, {**user, "token": own_token}
             return 400, {"detail": "The email or password provided is incorrect."}
+        if path == "/api/v1/auths/" and token in self.sign_ins:
+            return 200, {"id": self.sign_ins[token], "role": "user"}
         if token not in self.admin_tokens:
             return 401, {"detail": "Your session has expired."}
         if path == "/api/v1/auths/":
@@ -100,6 +113,12 @@ class FakeOpenWebUI:
             return 200, True
         if method == "POST":
             user.update({k: v for k, v in body.items() if v is not None})
+            if body.get("password") and self.has_redis:
+                self.sign_ins = {
+                    t: owner
+                    for t, owner in self.sign_ins.items()
+                    if owner != user["id"]
+                }
         return 200, user
 
 
@@ -261,6 +280,50 @@ class TestParentCreatesLogin:
         assert second["password"] != first["password"]
         assert _linked(profile_id) == account
         assert owui.users[account]["password"] == second["password"]
+
+    @pytest.mark.parametrize("has_redis", [True, False])
+    def test_says_whether_a_new_password_signed_the_child_out(
+        self, client, owui, owner, has_redis
+    ):
+        """A parent who took a login back must not be told so when it still works."""
+        owui.has_redis = has_redis
+        parent_id, headers = _account()
+        profile_id = _child(parent_id)
+        first = _ask(client, profile_id, headers).json()
+        signed_in = requests.post(
+            f"{owui.url}/api/v1/auths/signin",
+            json={"email": first["sign_in_name"], "password": first["password"]},
+            timeout=5,
+        ).json()["token"]
+
+        second = _ask(client, profile_id, headers).json()
+
+        still_works = requests.get(
+            f"{owui.url}/api/v1/auths/",
+            headers={"Authorization": f"Bearer {signed_in}"},
+            timeout=5,
+        ).ok
+        assert still_works is not has_redis
+        assert second["signed_out"] is has_redis
+        assert owui.users[_linked(profile_id)]["password"] == second["password"]
+
+    def test_new_password_is_given_even_if_the_sign_out_cannot_be_checked(
+        self, client, owui, owner
+    ):
+        parent_id, headers = _account()
+        profile_id = _child(parent_id)
+        _ask(client, profile_id, headers)
+        real_answer = owui.answer
+        owui.answer = lambda method, path, *rest: (
+            (429, {"detail": "Too many attempts"})
+            if path == "/api/v1/auths/signin"
+            else real_answer(method, path, *rest)
+        )
+
+        body = _ask(client, profile_id, headers).json()
+
+        assert body["signed_out"] is False
+        assert owui.users[_linked(profile_id)]["password"] == body["password"]
 
     def test_login_removed_in_the_chat_app_is_made_again(self, client, owui, owner):
         parent_id, headers = _account()
@@ -506,3 +569,25 @@ class TestProvisionFamily:
         assert all(re.fullmatch(r"[a-z]+", c.owui_password) for c in result.children)
         for child in result.children:
             assert owui.users[child.owui_user_id]["password"] == child.owui_password
+
+
+@pytest.mark.parametrize("name", ["docker-compose.home.yml", "docker-compose.yml"])
+def test_open_webui_can_end_sign_ins(name):
+    """Open WebUI ends old sign-ins on a password change only if it has Redis."""
+    compose = yaml.safe_load((COMPOSE / name).read_text())
+    services = compose["services"]
+    chat, store = services["open-webui"], services["chat-sessions"]
+
+    assert "REDIS_URL=redis://chat-sessions:6379/0" in chat["environment"]
+    assert chat["depends_on"]["chat-sessions"] == {"condition": "service_healthy"}
+    # It has no password, so nothing but Open WebUI may reach it.
+    (network,) = store["networks"]
+    assert compose["networks"][network]["internal"] is True
+    members = {n for n, s in services.items() if network in (s.get("networks") or [])}
+    assert members == {"open-webui", "chat-sessions"}
+    assert "ports" not in store
+    # An entry that is lost or pushed out lets an old sign-in work again.
+    assert "--save 15 1" in store["command"]
+    assert "--maxmemory-policy noeviction" in store["command"]
+    volume = store["volumes"][0].split(":")[0]
+    assert volume in compose["volumes"]

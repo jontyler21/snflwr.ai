@@ -18,6 +18,14 @@ export function loginText(name, login) {
   ].join('\n');
 }
 
+/** What the new password did to devices that were already signed in. */
+export function signOutText(name, login) {
+  return login.signed_out
+    ? `${name} is now signed out on every device.`
+    : `The old password no longer works, but a device that is already signed in as ${name} ` +
+      'can stay signed in for up to four weeks. To end that, open the chat on that device and sign out.';
+}
+
 function loginRow(label, value) {
   return el('div', { class: 'login-row' }, [
     el('dt', { text: label }),
@@ -42,6 +50,9 @@ function loginDetails(name, login) {
         `receive mail. Young children: sign in for ${name} once and the device stays signed in for about four weeks.`,
     }),
   ];
+  if (login.signed_out !== null) {
+    nodes.unshift(el('p', { class: 'msg-info', text: signOutText(name, login) }));
+  }
   if (login.chat_url_this_computer) {
     nodes.push(el('p', {
       class: 'hint',

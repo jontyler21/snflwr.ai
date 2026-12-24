@@ -350,6 +350,15 @@ function showChatLoginModal(profile, onSaved) {
             text: 'Write this down now. The password is shown only once.',
           }));
           body.appendChild(el('pre', { class: 'cred-box', text: lines.join('\n') }));
+          if (login.signed_out !== null) {
+            body.appendChild(el('p', {
+              class: 'msg msg-info',
+              text: login.signed_out
+                ? 'The student is now signed out on every device.'
+                : 'The old password no longer works, but a device that is already signed in can stay signed in ' +
+                  'for up to four weeks. To end that, sign out on that device.',
+            }));
+          }
           onSaved();
         })
         .catch((err) => {
@@ -583,7 +592,7 @@ export async function renderStudents(main) {
         loginBtn.addEventListener('click', async () => {
           const ok = !p.owui_user_id || await confirmDialog({
             title: 'Make a new chat password?',
-            message: `The current password of ${p.name} stops working and every device is signed out.`,
+            message: `The current password of ${p.name} stops working. They have to sign in again with the new one.`,
             confirmText: 'Make New Password',
           });
           if (ok) showChatLoginModal(p, loadPage);

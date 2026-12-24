@@ -1173,7 +1173,7 @@ a:hover {
   background: var(--bg-sidebar);
 }
 
-.chat-login {
+.login-card {
   background: var(--bg-card);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);

@@ -53,6 +53,8 @@ services:
       - ENABLE_OPENAI_API=false
       - ENABLE_DIRECT_CONNECTIONS=false
       - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:?Set WEBUI_SECRET_KEY in .env.production}
+      # Lets a new password sign the child out everywhere (chat-sessions below).
+      - REDIS_URL=redis://chat-sessions:6379/0
       # Forward user identity headers so the proxy can identify students
       - ENABLE_FORWARD_USER_INFO_HEADERS=true
       - ENABLE_SIGNUP=${ENABLE_SIGNUP:-false}
@@ -155,9 +157,12 @@ services:
         condition: service_started
       postgres:
         condition: service_healthy
+      chat-sessions:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - snflwr-net
+      - snflwr-chat-sessions-net
     # Don't expose directly - goes through Nginx
     expose:
       - 8080
@@ -421,6 +426,31 @@ services:
       timeout: 5s
       retries: 5
 
+  # Remembers which chat sign-ins were ended. Open WebUI needs Redis for that:
+  # without it a new password leaves every device signed in for four weeks. Kept
+  # apart from other data, because a lost entry lets an old sign-in work again.
+  chat-sessions:
+    image: redis:7.4-alpine
+    container_name: snflwr-chat-sessions
+    # Snapshots, not an append-only file, so that text Open WebUI holds here while
+    # the tutor answers is gone from the disk once it is deleted. A full disk must
+    # not stop the chat.
+    command: >-
+      redis-server --save 15 1 --appendonly no
+      --stop-writes-on-bgsave-error no
+      --maxmemory 128mb --maxmemory-policy noeviction
+    volumes:
+      - chat-sessions-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      # Only Open WebUI is on this network, so there is no password.
+      - snflwr-chat-sessions-net
+
   # Redis - Caching and rate limiting
   redis:
     image: redis:7.4-alpine
@@ -640,6 +670,8 @@ volumes:
     driver: local
   snflwr-vault-data:
     driver: local
+  chat-sessions-data:
+    driver: local
   snflwr-logs:
     driver: local
   snflwr-backups:
@@ -657,3 +689,7 @@ networks:
   # (Minimal 2-net split: OWUI keeps Postgres/Redis/etc. on snflwr-net.)
   snflwr-ollama-net:
     driver: bridge
+  # Open WebUI and its sign-in store, nothing else and no way out.
+  snflwr-chat-sessions-net:
+    driver: bridge
+    internal: true

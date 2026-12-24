@@ -62,20 +62,48 @@ def _owui_url() -> str:
     return system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
 
 
-def _reset_password(account: dict, token: str) -> str:
+def _set_password(user_id: str, password: str, token: str) -> None:
+    requests.post(
+        f"{_owui_url()}/api/v1/users/{user_id}/update",
+        json={"password": password},
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=10,
+    ).raise_for_status()
+
+
+def _ends_sign_ins(account: dict, password: str, token: str) -> bool:
+    """Whether setting a password ends the child's sign-ins on the chat page.
+
+    Open WebUI does that only when it has Redis, and without it answers the same.
+    So sign in, set the password once more, and see whether that sign-in ended.
+    """
+    try:
+        signed_in = requests.post(
+            f"{_owui_url()}/api/v1/auths/signin",
+            json={"email": account["email"], "password": password},
+            timeout=10,
+        )
+        signed_in.raise_for_status()
+        child = {"Authorization": f"Bearer {signed_in.json()['token']}"}
+        _set_password(account["id"], password, token)
+        after = requests.get(f"{_owui_url()}/api/v1/auths/", headers=child, timeout=10)
+        return after.status_code == 401
+    except (requests.RequestException, KeyError, ValueError) as e:
+        # The new password is set. Only the promise about old sign-ins is lost.
+        logger.warning(f"Could not check that old chat sign-ins ended: {type(e)}")
+        return False
+
+
+def _reset_password(account: dict, token: str) -> tuple:
+    """Returns the new password and whether every device was signed out."""
     if account.get("role") == "admin":
         raise _refuse(
             "This profile belongs to an administrator of the chat page. Change "
             "that password on the chat page, under Settings, Account."
         )
     password = child_login.new_password()
-    requests.post(
-        f"{_owui_url()}/api/v1/users/{account['id']}/update",
-        json={"password": password},
-        headers={"Authorization": f"Bearer {token}"},
-        timeout=10,
-    ).raise_for_status()
-    return password
+    _set_password(account["id"], password, token)
+    return password, _ends_sign_ins(account, password, token)
 
 
 def _create_and_link(profile_id: str, name: str, old_id: str, token: str) -> tuple:
@@ -118,8 +146,9 @@ def issue_chat_login(
 ):
     """Make the child's chat login, or give an existing one a new password.
 
-    The password is returned once and stored nowhere in snflwr.ai. A new password
-    signs the child out on every device.
+    The password is returned once and stored nowhere in snflwr.ai. ``signed_out``
+    says whether a new password also signed the child out on every device; it is
+    null for a new login.
 
     [LOCKED] SECURED: Parents only for their own children, admins for anyone
     """
@@ -138,8 +167,10 @@ def issue_chat_login(
         )[0]
         old_id = row["owui_user_id"] or ""
         account = _chat_account(old_id, token) if old_id else {}
+        signed_out = None
         if account:
-            email, password = account["email"], _reset_password(account, token)
+            email = account["email"]
+            password, signed_out = _reset_password(account, token)
         else:
             email, password = _create_and_link(profile_id, profile.name, old_id, token)
 
@@ -148,6 +179,7 @@ def issue_chat_login(
             "created": not account,
             "sign_in_name": email,
             "password": password,
+            "signed_out": signed_out,
             **child_login.chat_addresses(),
         }
     except HTTPException:

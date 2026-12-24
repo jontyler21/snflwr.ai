@@ -449,8 +449,8 @@ async function loadProfiles(container) {
         confirmDialog({
           title: 'Make a new chat password?',
           message:
-            p.name + "'s current password stops working, and " + p.name +
-            ' is signed out of the chat on every device.',
+            p.name + "'s current password stops working. " + p.name +
+            ' has to sign in again with the new one.',
           confirmText: 'Make New Password',
         }).then((ok) => { if (ok) show(); });
       });

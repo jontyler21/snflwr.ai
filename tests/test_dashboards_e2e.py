@@ -102,6 +102,10 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
             self._send_json(200, [])
             return
         if self.path == "/api/v1/auths/":
+            # A new password has ended this sign-in, as Open WebUI does with Redis.
+            if "owui-child-token" in (self.headers.get("Authorization") or ""):
+                self._send_json(401, {"detail": "Invalid token"})
+                return
             self._send_json(200, {"id": "owui-admin", "role": "admin"})
             return
         self._send_json(200, {"status": "ok"})
@@ -121,6 +125,9 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
             )
             return
         if self.path == "/api/v1/auths/signin":
+            if body.get("email") == "sky@snflwr.local":
+                self._send_json(200, {"id": "owui-sky", "token": "owui-child-token"})
+                return
             self._send_json(
                 200,
                 {
@@ -326,6 +333,11 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         resp = page.goto(f"{base_url}/dashboard", wait_until="networkidle")
         assert resp is not None and resp.status == 200
         page.wait_for_selector("#setup-form", timeout=10000)
+        # The labels are dark and so is the page, so the form needs its light card.
+        shade = page.eval_on_selector(
+            ".login-card", "node => getComputedStyle(node).backgroundColor"
+        )
+        assert shade == "rgb(255, 255, 255)"
 
         page.fill("#setup-email", "owner@snflwr.test")
         page.fill("#setup-password", "StrongPass123!")
@@ -634,6 +646,30 @@ def test_activity_of_one_child_is_never_shown_under_another(parent_page):
     assert "111" not in page.inner_text("#activity-content")
 
 
+def test_an_open_chat_closes_with_its_page(parent_page):
+    """Going back must not leave a child's chat on top of another page."""
+    page = parent_page
+    _answer(page, "**/api/analytics/usage/**", {"total_sessions": 1})
+    _answer(
+        page,
+        "**/api/analytics/activity/**",
+        {"sessions": [{"session_id": "s1", "started_at": "2026-12-01T15:00:00Z"}]},
+    )
+    _answer(
+        page,
+        "**/api/analytics/messages/**",
+        {"messages": [{"role": "user", "content": "How do plants eat?"}]},
+    )
+    page.evaluate("location.hash = '#/activity'")
+    page.click('#activity-content button:text-is("View")')
+    page.wait_for_selector(".transcript-msg", timeout=10000)
+
+    page.go_back()
+
+    page.wait_for_selector("#settings-logout-btn", timeout=10000)
+    assert page.locator(".transcript-modal").count() == 0
+
+
 def test_study_notes_of_one_child_are_never_shown_under_another(parent_page):
     page = parent_page
 
@@ -783,6 +819,7 @@ def test_parent_gets_a_chat_login_for_a_child(live_stack, parent_context):
         page.click('button:has-text("Make New Password")')
         page.wait_for_selector(".chat-credentials", timeout=10000)
         assert page.locator(".login-row dd").nth(2).inner_text() != first_password
+        assert "signed out on every device" in page.inner_text(".modal-body")
         page.click('.modal button:has-text("Done")')
         page.wait_for_selector(".chat-credentials", state="detached", timeout=5000)
 

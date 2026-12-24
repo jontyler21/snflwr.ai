@@ -276,6 +276,8 @@ services:
       # on the Ollama connection in this version.
       - OLLAMA_API_KEY=${INTERNAL_API_KEY}
       - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
+      # Lets a new password sign the child out everywhere (chat-sessions below).
+      - REDIS_URL=redis://chat-sessions:6379/0
       # No "new version available" nag — the OWUI version is a deliberate,
       # safety-reviewed pin (managed via the guarded upgrader), not something a
       # parent/student should be prompted to bump. Also avoids an outbound call
@@ -379,10 +381,38 @@ services:
     depends_on:
       snflwr-api:
         condition: service_healthy
+      chat-sessions:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       # frontend only — talks to the snflwr-api proxy, never Ollama directly.
       - snflwr-frontend-net
+      - snflwr-chat-sessions-net
+
+  # Remembers which chat sign-ins were ended. Open WebUI needs Redis for that:
+  # without it a new password leaves every device signed in for four weeks. Kept
+  # apart from other data, because a lost entry lets an old sign-in work again.
+  chat-sessions:
+    image: redis:7.4-alpine
+    container_name: snflwr-chat-sessions
+    # Snapshots, not an append-only file, so that text Open WebUI holds here while
+    # the tutor answers is gone from the disk once it is deleted. A full disk must
+    # not stop the chat.
+    command: >-
+      redis-server --save 15 1 --appendonly no
+      --stop-writes-on-bgsave-error no
+      --maxmemory 128mb --maxmemory-policy noeviction
+    volumes:
+      - chat-sessions-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      # Only Open WebUI is on this network, so there is no password.
+      - snflwr-chat-sessions-net
 
   # Backup cron sidecar — the home stack runs no Celery Beat, so without this
   # the backup tooling never runs automatically (the enterprise stack schedules
@@ -588,6 +618,8 @@ volumes:
     driver: local
   snflwr-home-logs:
     driver: local
+  chat-sessions-data:
+    driver: local
   # Home certificate authority. Deleting it means setting up every device again.
   snflwr-gateway-data:
     driver: local
@@ -601,3 +633,7 @@ networks:
     driver: bridge
   snflwr-backend-net:
     driver: bridge
+  # Open WebUI and its sign-in store, nothing else and no way out.
+  snflwr-chat-sessions-net:
+    driver: bridge
+    internal: true
