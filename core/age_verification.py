@@ -314,7 +314,7 @@ class AgeVerificationManager:
                     electronic_signature,
                     verification_token,
                     consent_date,  # verified_at = consent_date for immediate verification
-                    1,  # is_active
+                    True,  # is_active
                 ),
             )
 
@@ -344,10 +344,10 @@ class AgeVerificationManager:
             consent_method: Method of consent verification
 
         Returns:
-            True if update successful
+            True if the profile exists and was updated
         """
         try:
-            self.db.execute_write(
+            updated = self.db.execute_write(
                 """
                 UPDATE child_profiles
                 SET parental_consent_given = ?,
@@ -358,14 +358,21 @@ class AgeVerificationManager:
                 WHERE profile_id = ?
                 """,
                 (
-                    1 if consent_given else 0,
+                    bool(consent_given),
                     consent_date,
                     consent_method,
-                    1 if consent_given else 0,
+                    bool(consent_given),
                     datetime.now(timezone.utc).isoformat(),
                     profile_id,
                 ),
             )
+
+            if updated == 0:
+                logger.error(
+                    "Consent status not saved: no profile %r",
+                    sanitize_log_value(profile_id),
+                )
+                return False
 
             logger.info(f"Profile {profile_id} consent status updated: {consent_given}")
             return True
@@ -407,24 +414,27 @@ class AgeVerificationManager:
                 }
             )
 
+            # A raw cursor takes the database's own placeholder, not always "?".
+            ph = self.db.adapter.get_placeholder()
+
             with self.db.transaction() as conn:
                 cursor = conn.cursor()
 
                 # Pre-flight: nothing to revoke if the profile is gone.
                 cursor.execute(
-                    "SELECT 1 FROM child_profiles WHERE profile_id = ?",
+                    f"SELECT 1 FROM child_profiles WHERE profile_id = {ph}",  # nosec B608
                     (profile_id,),
                 )
                 if cursor.fetchone() is None:
                     return False
 
                 cursor.execute(
-                    """
+                    f"""
                     INSERT INTO audit_log
                     (timestamp, event_type, user_id, user_type, action,
                      details, success)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
+                    VALUES ({ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph})
+                    """,  # nosec B608
                     (
                         revocation_date,
                         "parental_consent_revoked",
@@ -432,12 +442,12 @@ class AgeVerificationManager:
                         "parent",
                         "cascade_delete",
                         details,
-                        1,
+                        True,
                     ),
                 )
 
                 cursor.execute(
-                    "DELETE FROM child_profiles WHERE profile_id = ?",
+                    f"DELETE FROM child_profiles WHERE profile_id = {ph}",  # nosec B608
                     (profile_id,),
                 )
                 if cursor.rowcount != 1:
