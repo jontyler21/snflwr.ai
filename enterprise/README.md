@@ -143,9 +143,10 @@ Sign-in is built for a class arriving together: one address can make 300 sign-in
 once, then one a second (`signin_limit`). Guessing is limited separately, to 5
 attempts a minute per account and 100 failed attempts in 15 minutes per address.
 These address limits need snflwr-api to know the visitor's address. It believes only
-nginx's fixed address, `172.20.255.10` by default. If you change it in the compose
-file, `ipv4_address` and `FORWARDED_ALLOW_IPS` must match, and the address must be
-inside the network's `subnet`.
+nginx's fixed address, `172.20.255.10` by default. `SNFLWR_NETWORK_PREFIX` moves that
+address and the network together. If you edit the compose file instead,
+`ipv4_address` and `FORWARDED_ALLOW_IPS` must match, and the address must be inside
+the network's `subnet`.
 
 ### 4. Start the Stack
 
@@ -169,6 +170,10 @@ docker compose --env-file .env.production -f docker/compose/docker-compose.yml p
 ```
 
 Every service reads `healthy`, except `snflwr-db-tls`, which reads `Exited (0)`. That one makes the database certificate and stops.
+
+**Open WebUI's connection to the tutor.** You set nothing up in Open WebUI. Each time its container starts, `enterprise/open-webui-start.sh` connects it to the Snflwr API with `INTERNAL_API_KEY` and turns off every other model provider, so that chats cannot skip the safety checks. After you change that key, run the start command again.
+
+**Network addresses.** The stack uses one /16 address range, `172.20.0.0/16` by default. If another Docker network or a route on the server already uses it, `enterprise/build.sh` picks a free range and writes its first two numbers to `SNFLWR_NETWORK_PREFIX` in `.env.production`. If you install from image files and skip that script, set it yourself when the start command reports "Pool overlaps with other one on this address space".
 
 **Database encryption in transit.** PostgreSQL uses a self-signed certificate that `snflwr-db-tls` makes on first start and renews before it expires. The API, the Celery services and Open WebUI refuse an unencrypted connection to it (`POSTGRES_SSLMODE=require`). To use your own PostgreSQL server, turn on TLS there.
 

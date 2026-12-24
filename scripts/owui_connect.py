@@ -31,6 +31,9 @@ Home (sqlite) run example::
     docker exec snflwr-api printenv INTERNAL_API_KEY \\
         | docker exec -i snflwr-frontend python /tmp/owui_connect.py
 
+School compose run: enterprise/open-webui-start.sh runs it before Open WebUI
+starts, so there is nothing to restart.
+
 k8s run: set DATABASE_URL + INTERNAL_API_KEY env vars in the Job spec.
 
 Exit codes (consumed by deploy.sh / Job restartPolicy):
@@ -87,9 +90,9 @@ def _apply_ollama(config: dict, key: str, proxy_url: str) -> dict:
 # Required child-safety disclosures surfaced in the student chat UI as a
 # persistent, non-dismissible Open WebUI banner. Wording mirrors the vetted
 # dashboard notices (api/static/dashboard/components/disclosures.js): the AI and
-# not-a-human notice, then the crisis/988 notice. The native home launchers and
-# the school stack do not run this script; they get the same banner from
-# WEBUI_BANNERS in their compose files, which a test keeps identical to this.
+# not-a-human notice, then the crisis/988 notice. The native home launchers do not
+# run this script; they get the same banner from WEBUI_BANNERS in their compose
+# files, which a test keeps identical to this.
 # See docs/compliance/REQUIRED_DISCLOSURES.md.
 _DISCLOSURE_BANNER_ID = "snflwr-disclosure"
 _DISCLOSURE_BANNER_CONTENT = (

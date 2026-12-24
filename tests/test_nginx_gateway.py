@@ -229,8 +229,8 @@ def _render_config(workdir, https_port, api_port, owui_port, throttled):
         config, count = re.subn(pattern, lambda _: replacement, config, flags=re.M)
         assert count, f"nginx.conf no longer contains {pattern!r}; update this test"
 
-    substitute(r"server snflwr-api:8000;", f"server 127.0.0.1:{api_port};")
-    substitute(r"server open-webui:8080;", f"server 127.0.0.1:{owui_port};")
+    substitute(r"server snflwr-api:8000 resolve;", f"server 127.0.0.1:{api_port};")
+    substitute(r"server open-webui:8080 resolve;", f"server 127.0.0.1:{owui_port};")
     substitute(r"listen 80;", f"listen 127.0.0.1:{_free_port()};")
     substitute(r"listen 443 ssl", f"listen 127.0.0.1:{https_port} ssl")
     substitute(r"/etc/nginx/ssl/", f"{workdir}/")
