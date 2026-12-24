@@ -148,7 +148,7 @@ class ChatRecorder:
     def discard_empty_session(self, profile_id: str, session_id: str) -> bool:
         """Delete a session in which nothing is saved. Never raises."""
         return self._attempt(
-            lambda: self._delete_if_empty(session_id, profile_id), alert=False
+            lambda: self._remove(profile_id, None, session_id), alert=False
         )
 
     def is_withheld(self, key: str) -> bool:
@@ -221,7 +221,7 @@ class ChatRecorder:
             session_manager.record_activity(session)
         if self.is_withheld(turn.chat_key):
             # Withheld by another turn of the same chat while this one was saving.
-            self._remove(turn.profile_id, turn.chat_key)
+            self._remove(turn.profile_id, turn.chat_key, None)
 
     def _session(self, turn: ChatTurn, parent_id: Optional[str]) -> Session:
         session = None
@@ -269,7 +269,8 @@ class ChatRecorder:
             "WHERE session_id = ?",
             (change, session_id),
         )
-        self._profiles().increment_question_count(profile_id, change)
+        if not self._profiles().increment_question_count(profile_id, change):
+            raise ChatNotSaved("The questions of a child could not be counted")
 
     def _withhold(self, profile_id: str, key: str, session_id: Optional[str]) -> None:
         conversation_store.db.execute_write(
@@ -277,11 +278,33 @@ class ChatRecorder:
             "ON CONFLICT (chat_key) DO NOTHING",
             (key, profile_id),
         )
-        self._remove(profile_id, key)
-        if session_id:
-            self._delete_if_empty(session_id, profile_id)
+        # Committed before the chat is removed: a turn that is being saved meanwhile
+        # looks for it at the end, and then removes itself.
+        self._remove(profile_id, key, session_id)
 
-    def _remove(self, profile_id: str, key: str) -> None:
+    def _remove(
+        self, profile_id: str, key: Optional[str], session_id: Optional[str]
+    ) -> None:
+        """Delete a chat, and a session that is empty without it.
+
+        In one transaction. If only the messages were gone, trying again would find
+        nothing to do, and the counts would show the parent that something is missing.
+        """
+        db = conversation_store.db
+        with db.all_or_nothing():
+            # One removal at a time for each child, so that each sees what is left.
+            db.execute_write(
+                "UPDATE child_profiles SET last_active = last_active "
+                "WHERE profile_id = ?",
+                (profile_id,),
+            )
+            if key:
+                self._delete_messages(profile_id, key)
+            if session_id:
+                self._delete_if_empty(session_id, profile_id)
+        self._profiles().invalidate_profile_cache(profile_id)
+
+    def _delete_messages(self, profile_id: str, key: str) -> None:
         """Delete a chat's messages and every trace of them in counts and times."""
         db = conversation_store.db
         rows = db.execute_query(
@@ -340,7 +363,8 @@ class ChatRecorder:
             "ON c.conversation_id = m.conversation_id WHERE c.session_id = ?)",
             (session_id, profile_id, session_id),
         ):
-            self._profiles().increment_session_count(profile_id, -1)
+            if not self._profiles().increment_session_count(profile_id, -1):
+                raise ChatNotSaved("The sessions of a child could not be counted")
 
     @staticmethod
     def _profiles():

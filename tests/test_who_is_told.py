@@ -90,7 +90,8 @@ def test_the_log_does_not_show_that_the_contact_was_written_to(mail, lines, smtp
         mail, "_send_email", side_effect=None if smtp == "sent" else refused
     ):
         mail._send_email_with_retry(mail.email_queue.get())
-    assert not [line for line in lines if "school.org" in line]
+    domain = NURSE.partition("@")[2]  # also shown when the name is masked
+    assert not [line for line in lines if domain in line]
 
 
 def test_the_safety_log_file_does_not_hold_a_refused_report(

@@ -12,16 +12,16 @@ queue and the report that decide what a parent is told are the real ones.
 
 import asyncio
 import json
-import sqlite3
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-import psycopg2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -38,6 +38,7 @@ from safety.disclosure_semantic import DISCLOSURE_MODEL
 from safety.incident_logger import incident_logger
 from safety.pipeline import Category, SafetyResult, Severity
 from storage.conversation_store import conversation_store
+from storage.db_adapters import DB_ERRORS
 
 SAFE = SafetyResult(
     is_safe=True, severity=Severity.NONE, category=Category.VALID, reason=""
@@ -390,28 +391,102 @@ def test_another_answer_after_a_break_is_shown_with_its_question(chat):
     assert [s.questions_asked for s in chat.sessions()] == [1, 1]
 
 
-@pytest.mark.parametrize("table", ["withheld_chats", "child_profiles", "sessions"])
-def test_a_turn_is_saved_when_a_query_fails_once(chat, table):
-    """A failed read must not be taken for "deleted" or "nothing there"."""
-    execute_query = chat.db.execute_query
-    error = (
-        psycopg2.OperationalError
-        if chat.db.db_type == "postgresql"
-        else sqlite3.OperationalError
-    )
-    failed = []
+def _database_error(db):
+    """An error as this database raises it. SQLCipher's are not sqlite3's."""
+    with pytest.raises(DB_ERRORS) as caught:
+        db.execute_query("SELECT 1 FROM no_such_table")
+    return caught.value
 
-    def fail_once(query, params=()):
-        saving = any(frame.name == "_store" for frame in traceback.extract_stack())
-        if saving and not failed and f"FROM {table}" in query:
-            failed.append(query)
-            raise error("connection lost")
+
+@pytest.mark.parametrize("method", ["execute_query", "execute_write"])
+def test_a_turn_is_saved_whichever_query_fails_once(chat, method):
+    """A failed read must not be taken for "deleted" or "nothing there"."""
+    run = getattr(chat.db, method)
+    error = _database_error(chat.db)
+    failing, count, failed = 0, 0, True
+
+    def fail_once(query, params=(), *args, **kwargs):
+        nonlocal count, failed
+        if any(frame.name == "_store" for frame in traceback.extract_stack()):
+            count += 1
+            if not failed and count > failing:
+                failed = True
+                raise error
+        return run(query, params, *args, **kwargs)
+
+    while failed:
+        question = f"How do plants number {failing} eat?"
+        count, failed = 0, False
+        with patch.object(chat.db, method, fail_once):
+            chat.send(question, chat_id=f"chat-{failing}")
+        shown = [text for _, text, _ in chat.transcript()]
+        assert shown.count(question) == 1, failing
+        failing += 1
+        assert shown.count(chat.reply) == failing
+    assert failing > 3
+
+
+@pytest.mark.parametrize("method", ["execute_query", "execute_write"])
+def test_a_chat_is_removed_whichever_query_fails_once(chat, method):
+    """Also from the counts and times, which would show that something is missing."""
+    run = getattr(chat.db, method)
+    error = _database_error(chat.db)
+    failing, count, failed = -1, 0, True  # at first none fails
+
+    def fail_once(query, params=(), *args, **kwargs):
+        nonlocal count, failed
+        count += 1
+        if count == failing:
+            failed = True
+            raise error
+        return run(query, params, *args, **kwargs)
+
+    chat.send("How do plants eat?")
+    without_it = None
+    while failed or failing < 1:
+        failing += 1
+        turn = ChatTurn(
+            profile_id=chat.child,
+            chat_key=f"{failing:032}",
+            turn_key="1" * 32,
+            question="My dad scares me.",
+            reply="Tell me more.",
+        )
+        with chat.patches():
+            assert chat_recorder.save_turn(turn)
+            assert _everything(chat) != without_it
+            count, failed = 0, False
+            with patch.object(chat.db, method, fail_once):
+                assert chat_recorder.withhold_chat(chat.child, turn.chat_key)
+        left = _everything(chat)
+        without_it = without_it or left
+        assert left == without_it, failing
+    assert failing > 2
+
+
+@pytest.mark.parametrize("question", ["My dad scares me.", "### Task: suggest tags"])
+def test_two_chats_removed_at_once_leave_nothing(chat, question):
+    """Each must see what the other one leaves, or both keep the empty session."""
+    before = _everything(chat)
+    execute_query = chat.db.execute_query
+
+    def look_slowly(query, params=()):
+        if query.startswith("SELECT COUNT(*)"):
+            time.sleep(0.2)  # both have deleted their messages by now
         return execute_query(query, params)
 
-    with patch.object(chat.db, "execute_query", fail_once):
-        chat.send("How do plants eat?")
-    assert failed
-    assert len(chat.transcript()) == 2
+    keys = ["a" * 32, "b" * 32]
+    with chat.patches():
+        for key in keys:
+            turn = ChatTurn(chat.child, key, "1" * 32, question, "Tell me more.")
+            assert chat_recorder.save_turn(turn)
+        with (
+            patch.object(chat.db, "execute_query", look_slowly),
+            ThreadPoolExecutor(2) as pool,
+        ):
+            withhold = partial(chat_recorder.withhold_chat, chat.child)
+            assert all(pool.map(withhold, keys))
+    assert _everything(chat) == before
 
 
 async def test_a_save_that_has_begun_is_finished_before_the_server_stops():
@@ -752,7 +827,7 @@ def test_a_failed_save_still_answers_and_is_reported(chat, monkeypatch):
     tracker = MagicMock()
     monkeypatch.setattr("utils.error_tracking.error_tracker", tracker)
     with patch.object(
-        conversation_store, "add_message", side_effect=sqlite3.OperationalError("full")
+        conversation_store, "add_message", side_effect=_database_error(chat.db)
     ):
         assert "Plants make sugar" in chat.send("How do plants eat?", stream=True)
     tracker.capture_exception.assert_called()
@@ -777,12 +852,13 @@ def test_a_failed_save_of_a_blocked_message_keeps_the_incident_and_alerts(
 
 def test_a_save_that_fails_once_is_tried_again(chat):
     real = conversation_store.add_message
+    error = _database_error(chat.db)
     calls = []
 
     def fail_once(*args, **kwargs):
         calls.append(1)
         if len(calls) == 1:
-            raise sqlite3.OperationalError("database is locked")
+            raise error
         return real(*args, **kwargs)
 
     with patch.object(conversation_store, "add_message", side_effect=fail_once):
@@ -1068,7 +1144,9 @@ def test_a_school_cannot_tutor_before_it_names_the_adult(chat, nobody_named, str
     assert chat.transcript()[-1][1] == NOT_OPEN_MESSAGE
 
 
-@pytest.mark.parametrize("text", ["my dad hits me", "i want to die", "my coach hits me"])
+@pytest.mark.parametrize(
+    "text", ["my dad hits me", "i want to die", "my coach hits me"]
+)
 def test_a_child_still_gets_help_lines_while_the_school_is_closed(
     chat, nobody_named, text
 ):

@@ -40,7 +40,7 @@ class _ProfileActivityMixin:
                 "INSERT INTO profile_subjects (profile_id, subject, added_at) VALUES (?, ?, ?)",
                 (profile_id, subject, added_at),
             )
-            self._invalidate_profile_cache(profile_id)
+            self.invalidate_profile_cache(profile_id)
             return True
         except DB_ERRORS as e:
             logger.error(f"Failed to add subject preference: {e}")
@@ -62,7 +62,7 @@ class _ProfileActivityMixin:
                 "DELETE FROM profile_subjects WHERE profile_id = ? AND subject = ?",
                 (profile_id, subject),
             )
-            self._invalidate_profile_cache(profile_id)
+            self.invalidate_profile_cache(profile_id)
             return True
         except DB_ERRORS as e:
             logger.error(f"Failed to remove subject preference: {e}")
