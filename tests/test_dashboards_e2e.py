@@ -94,12 +94,18 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/v1/users"):
             self._send_json(200, [])
             return
+        if self.path == "/api/v1/auths/":
+            if self.headers.get("Authorization") != "Bearer owui-stub-token":
+                self._send_json(401, {"detail": "Not authenticated"})
+                return
+            self._send_json(200, {"id": "owui-admin", "role": "admin"})
+            return
         self._send_json(200, {"status": "ok"})
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0") or "0")
         body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
-        if self.path in ("/api/v1/auths/add", "/api/v1/auths/signup"):
+        if self.path == "/api/v1/auths/add":
             self._send_json(
                 200,
                 {
