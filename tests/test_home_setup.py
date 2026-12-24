@@ -1,0 +1,349 @@
+"""scripts/home_setup.py: the steps that make a home install safe by default."""
+
+import json
+import smtplib
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+from scripts import home_setup as hs
+
+KEY = "k" * 64
+
+
+@pytest.fixture
+def env(tmp_path):
+    path = tmp_path / ".env.home"
+    path.write_text(
+        "# keep this comment\n"
+        "DB_ENCRYPTION_ENABLED=true\n"
+        f"DB_ENCRYPTION_KEY={KEY}\n"
+        f"INTERNAL_API_KEY={KEY}\n"
+        "SMTP_ENABLED=false\n"
+        "# SMTP_HOST=smtp.gmail.com\n"
+    )
+    return hs.EnvFile(path)
+
+
+@pytest.fixture
+def lan(monkeypatch):
+    monkeypatch.setattr(hs, "detect_lan_ip", lambda: "192.168.1.50")
+    monkeypatch.setattr(hs, "running_in_wsl", lambda: False)
+    monkeypatch.setattr(hs.socket, "gethostname", lambda: "Den-PC")
+
+
+# --- .env.home ---------------------------------------------------------------
+
+
+def test_env_update_replaces_adds_and_keeps_comments(env):
+    assert env.update({"SMTP_ENABLED": "true", "NEW": "a b"}) is True
+    text = env.path.read_text()
+    assert "# keep this comment" in text and "# SMTP_HOST=smtp.gmail.com" in text
+    assert text.count("SMTP_ENABLED=") == 1
+    assert env.get("SMTP_ENABLED") == "true" and env.get("NEW") == "a b"
+    assert env.path.stat().st_mode & 0o777 == 0o600
+    assert env.update({"NEW": "a b"}) is False
+
+
+def test_env_update_collapses_duplicates_to_the_new_value(env):
+    env.path.write_text("A=1\nB=x\nA=2\n")
+    assert env.get("A") == "2"  # bash semantics
+    env.update({"A": "3"})
+    assert env.path.read_text() == "A=3\nB=x\n"
+
+
+@pytest.mark.parametrize("value", ["p$HOME`id`\"\\ #!&", "https://a:1, https://b:2"])
+def test_written_values_survive_bash_source(env, value):
+    env.update({"SMTP_PASSWORD": value})
+    out = subprocess.run(
+        ["bash", "-c", 'set -a; source "$1"; printf %s "$SMTP_PASSWORD"', "_", env.path],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert out.stdout == value
+    assert env.get("SMTP_PASSWORD") == value
+
+
+@pytest.mark.parametrize("value", ["it's", "a\nINTERNAL_API_KEY=x"])
+def test_values_that_cannot_be_quoted_are_refused(env, value):
+    before = env.path.read_text()
+    with pytest.raises(ValueError):
+        env.update({"SMTP_PASSWORD": value})
+    assert env.path.read_text() == before
+
+
+# --- network -----------------------------------------------------------------
+
+
+def test_network_points_gateway_and_email_links_at_the_lan_address(env, lan):
+    assert hs.configure_network(env) == hs.EXIT_OK
+    assert env.get("HOME_LAN_HOST") == "192.168.1.50"
+    assert env.get("GATEWAY_CHAT_SITES").split(", ") == [
+        "https://192.168.1.50:3443",
+        "https://den-pc.local:3443",
+        "https://localhost:3443",
+    ]
+    assert "https://192.168.1.50:3444" in env.get("GATEWAY_DASHBOARD_SITES")
+    assert env.get("BASE_URL") == "https://192.168.1.50:3444"
+
+
+def test_network_follows_a_changed_address(env, lan, monkeypatch):
+    hs.configure_network(env)
+    monkeypatch.setattr(hs, "detect_lan_ip", lambda: "192.168.1.77")
+    hs.configure_network(env)
+    assert env.get("BASE_URL") == "https://192.168.1.77:3444"
+    assert "192.168.1.50" not in env.path.read_text()
+
+
+def test_network_keeps_a_base_url_the_family_set(env, lan):
+    env.update({"BASE_URL": "https://learn.example.org"})
+    hs.configure_network(env)
+    assert env.get("BASE_URL") == "https://learn.example.org"
+
+
+def test_network_honours_home_host_and_rejects_nonsense(env, lan):
+    env.update({"HOME_HOST": "tutor.lan"})
+    hs.configure_network(env)
+    assert env.get("HOME_LAN_HOST") == "tutor.lan"
+    env.update({"HOME_HOST": "x} respond pwned"})
+    hs.configure_network(env)
+    assert env.get("HOME_LAN_HOST") == "192.168.1.50"
+
+
+def test_unencrypted_install_keeps_a_base_url_that_lets_it_start(env, lan, capsys):
+    """A LAN BASE_URL makes config.py refuse to start without encryption."""
+    env.update({"DB_ENCRYPTION_ENABLED": "false"})
+    hs.configure_network(env)
+    assert env.get("BASE_URL") == ""
+    assert "database encryption is off" in capsys.readouterr().out
+
+
+def test_network_without_a_lan_address_stays_on_this_computer(env, lan, monkeypatch):
+    monkeypatch.setattr(hs, "detect_lan_ip", lambda: None)
+    assert hs.configure_network(env) == hs.EXIT_OK
+    assert env.get("HOME_LAN_HOST") == "localhost"
+    assert env.get("BASE_URL") == ""
+
+
+# --- owner -------------------------------------------------------------------
+
+
+class FakeStack:
+    """Stands in for Open WebUI and snflwr-api on one port."""
+
+    def __init__(self, onboarding=True, signup_open=False, role="admin"):
+        self.calls = []
+        stack = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _reply(self, body, code=200):
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                body = {"features": {"enable_signup": signup_open}}
+                if onboarding:
+                    body["onboarding"] = True
+                self._reply(body)
+
+            def do_POST(self):
+                size = int(self.headers["Content-Length"])
+                payload = json.loads(self.rfile.read(size))
+                stack.calls.append((self.path, payload))
+                self._reply({"role": role})
+
+            def log_message(self, *args):
+                pass
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+@pytest.fixture
+def stack():
+    started = []
+
+    def start(**kwargs):
+        started.append(FakeStack(**kwargs))
+        return started[-1]
+
+    yield start
+    for item in started:
+        item.server.shutdown()
+        item.server.server_close()
+
+
+@pytest.fixture
+def typed(monkeypatch):
+    """Answer prompts in order, as if at a terminal."""
+
+    def _typed(answers=(), secrets=()):
+        answers, secrets = iter(answers), iter(secrets)
+        monkeypatch.setattr(hs, "interactive", lambda: True)
+        monkeypatch.setattr("builtins.input", lambda *_: next(answers))
+        monkeypatch.setattr(hs.getpass, "getpass", lambda *_: next(secrets))
+
+    return _typed
+
+
+def test_owner_is_created_in_both_apps(stack, typed):
+    fake = stack()
+    typed(["Pat", "not-an-email", "pat@example.com"], ["short"] + ["long-enough-1"] * 2)
+    assert hs.ensure_owner(fake.url, fake.url) == hs.EXIT_OK
+    creds = {"email": "pat@example.com", "password": "long-enough-1"}
+    assert fake.calls == [
+        ("/api/v1/auths/signup", {"name": "Pat", **creds}),
+        ("/api/admin/login", creds),
+    ]
+
+
+def test_owner_needed_but_no_terminal(stack, monkeypatch):
+    monkeypatch.setattr(hs, "interactive", lambda: False)
+    fake = stack()
+    assert hs.ensure_owner(fake.url, fake.url) == hs.EXIT_NEEDS_OWNER
+    assert fake.calls == []
+
+
+def test_existing_owner_is_left_alone(stack, capsys):
+    fake = stack(onboarding=False)
+    assert hs.ensure_owner(fake.url, fake.url) == hs.EXIT_OK
+    assert fake.calls == [] and "OPEN" not in capsys.readouterr().out
+
+
+def test_open_signups_are_reported(stack, capsys):
+    fake = stack(onboarding=False, signup_open=True)
+    assert hs.ensure_owner(fake.url, fake.url) == hs.EXIT_OK
+    assert "signups are OPEN" in capsys.readouterr().out
+
+
+def test_losing_the_race_for_the_first_account_is_a_failure(stack, typed):
+    fake = stack(role="user")
+    typed(["Pat", "pat@example.com"], ["long-enough-1"] * 2)
+    assert hs.ensure_owner(fake.url, fake.url) == hs.EXIT_FAILED
+
+
+def test_unreachable_webui_is_not_mistaken_for_a_finished_setup():
+    dead = "http://127.0.0.1:1"
+    assert hs.ensure_owner(dead, dead) == hs.EXIT_FAILED
+
+
+# --- email -------------------------------------------------------------------
+
+
+@pytest.fixture
+def smtp(monkeypatch):
+    """Records what is sent; set .error to make sign-in fail."""
+
+    class Server:
+        error = None
+        sent: list = []
+        steps: list = []
+
+        def __init__(self, host, port, timeout=None):
+            Server.steps.append(("connect", host, port))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def starttls(self, context):
+            Server.steps.append(("starttls",))
+
+        def login(self, user, password):
+            Server.steps.append(("login", user, password))
+            if Server.error:
+                error, Server.error = Server.error, None
+                raise error
+
+        def send_message(self, message):
+            Server.sent.append(message)
+
+    Server.sent, Server.steps = [], []
+    monkeypatch.setattr(hs.smtplib, "SMTP", Server)
+    return Server
+
+
+def test_gmail_setup_sends_a_test_then_saves(env, typed, smtp):
+    typed(["", "pat@gmail.com"], ["abcd efgh ijkl mnop"])
+    assert hs.configure_email(env, force=False) == hs.EXIT_OK
+    assert smtp.steps == [
+        ("connect", "smtp.gmail.com", 587),
+        ("starttls",),
+        ("login", "pat@gmail.com", "abcdefghijklmnop"),
+    ]
+    assert smtp.sent[0]["To"] == "pat@gmail.com"
+    assert env.get("SMTP_ENABLED") == "true"
+    assert env.get("SMTP_PASSWORD") == "abcdefghijklmnop"
+    assert env.get("ADMIN_EMAIL") == "pat@gmail.com"
+    assert hs.missing_email_settings(env) == []
+
+
+def test_settings_that_do_not_work_are_never_saved(env, typed, smtp):
+    smtp.error = smtplib.SMTPAuthenticationError(535, b"no")
+    typed(["y", "pat@gmail.com", "n"], ["wrong"])
+    before = env.path.read_text()
+    assert hs.configure_email(env, force=False) == hs.EXIT_OK
+    assert env.path.read_text() == before
+
+
+def test_outlook_is_refused_and_custom_server_accepted(env, typed, smtp):
+    typed(
+        ["pat@outlook.com", "pat@example.org", "mail.example.org", "465", "2525", ""],
+        ["it's", "s3cret$x"],
+    )
+    assert hs.configure_email(env, force=True) == hs.EXIT_OK
+    assert smtp.steps[0] == ("connect", "mail.example.org", 2525)
+    assert env.get("SMTP_USERNAME") == "pat@example.org"
+    assert env.get("SMTP_PASSWORD") == "s3cret$x"
+
+
+def test_declining_changes_nothing(env, typed):
+    typed(["n"])
+    before = env.path.read_text()
+    assert hs.configure_email(env, force=False) == hs.EXIT_OK
+    assert env.path.read_text() == before
+
+
+def test_email_is_not_offered_where_it_would_stop_the_api_starting(env, typed, capsys):
+    env.update({"INTERNAL_API_KEY": "short"})
+    typed()  # any prompt would raise StopIteration
+    assert hs.configure_email(env, force=False) == hs.EXIT_OK
+    assert "cannot be turned on yet" in capsys.readouterr().out
+
+
+def test_enabled_but_incomplete_email_is_reported(env, capsys):
+    env.update({"SMTP_ENABLED": "true"})
+    assert hs.configure_email(env, force=False) == hs.EXIT_OK
+    assert "SMTP_PASSWORD" in capsys.readouterr().out
+
+
+def test_no_terminal_never_blocks_a_deploy(env, monkeypatch):
+    monkeypatch.setattr(hs, "interactive", lambda: False)
+    assert hs.configure_email(env, force=False) == hs.EXIT_OK
+    assert hs.configure_email(env, force=True) == hs.EXIT_FAILED
+
+
+def test_ctrl_c_at_the_owner_prompt_keeps_the_network_out(monkeypatch):
+    def interrupt(*_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(hs, "ensure_owner", interrupt)
+    args = ["owner", "--webui-url", "http://x", "--api-url", "http://x"]
+    assert hs.main(args) == hs.EXIT_NEEDS_OWNER
+
+
+def test_strict_mode_blocker_matches_what_config_enforces():
+    """The guard is only useful while config.py still enforces these checks."""
+    config = (Path(__file__).resolve().parents[1] / "config.py").read_text()
+    assert 'or "localhost" not in self.BASE_URL' in config
+    assert "or self.SMTP_ENABLED" in config
+    assert "len(internal_key) < 32" in config

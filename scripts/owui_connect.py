@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Seed the snflwr-api proxy bearer credential AND the required child-safety
-disclosure banner (AI-content + crisis/988) into Open WebUI's database.
+disclosure banner (AI-content + crisis/988) into Open WebUI's database, and keep
+the proxy its only model provider.
 
 Open WebUI (v0.8.x / v0.9.x) does NOT read the Ollama connection key from an
 environment variable: its ``OLLAMA_API_CONFIGS`` PersistentConfig is hardcoded
@@ -161,13 +162,42 @@ def _apply_tasks_off(config: dict) -> dict:
     return config
 
 
+# The safety pipeline runs in the snflwr-api proxy, so a chat that reaches a model
+# any other way is unchecked and never shows up for a parent. Open WebUI has two
+# such ways: its own OpenAI connection, on by default and live as soon as someone
+# saves a key, and "direct connections", which let each user add a provider. With
+# BYPASS_MODEL_ACCESS_CONTROL every student sees every connected model. Open WebUI
+# reads ENABLE_OPENAI_API / ENABLE_DIRECT_CONNECTIONS only when its database is
+# created, so existing installs are corrected here. Saved keys are left in place.
+_OTHER_PROVIDERS = ("openai", "direct")
+
+
+def _only_proxy_models(config: dict) -> bool:
+    return all(
+        (config.get(name) or {}).get("enable") is False for name in _OTHER_PROVIDERS
+    )
+
+
+def _apply_only_proxy_models(config: dict) -> dict:
+    openai = config.get("openai") or {}
+    if openai.get("enable") and any(openai.get("api_keys") or []):
+        print(
+            "Turned off Open WebUI's OpenAI connection: chats through it skipped "
+            "the safety checks and the parent dashboard."
+        )
+    for name in _OTHER_PROVIDERS:
+        config[name] = {**(config.get(name) or {}), "enable": False}
+    return config
+
+
 def _ui_settings_ok(config: dict) -> bool:
-    """Banner seeded AND background task generation off."""
-    return _banner_present(config) and _tasks_off(config)
+    """Banner seeded, background task generation off, no provider but the proxy."""
+    return _banner_present(config) and _tasks_off(config) and _only_proxy_models(config)
 
 
 def _apply_ui_settings(config: dict) -> dict:
-    return _apply_tasks_off(_apply_disclosure_banner(config))
+    config = _apply_tasks_off(_apply_disclosure_banner(config))
+    return _apply_only_proxy_models(config)
 
 
 # Open WebUI 0.10 replaced the single JSON-blob ``config`` row (id, data, version)
@@ -185,7 +215,12 @@ _KV_KEYS = (
     "task.title.enable",
     "task.tags.enable",
     "task.follow_up.enable",
+    "openai.enable",
+    "direct.enable",
 )
+
+# Read to tell an unused OpenAI connection from a working one; never written.
+_KV_READ_ONLY = ("openai.api_keys",)
 
 
 def _kv_rows_to_config(rows) -> dict:
@@ -216,8 +251,9 @@ def _config_to_kv(config: dict) -> list:
 def _seed_kv(cur, placeholder: str, key: str, proxy_url: str) -> int:
     """Seed via the 0.10+ key-value schema. Caller commits. Returns 0 or 2."""
     p = placeholder
-    in_list = ", ".join([p] * len(_KV_KEYS))
-    cur.execute(f'SELECT "key", value FROM config WHERE "key" IN ({in_list})', _KV_KEYS)
+    wanted = _KV_KEYS + _KV_READ_ONLY
+    in_list = ", ".join([p] * len(wanted))
+    cur.execute(f'SELECT "key", value FROM config WHERE "key" IN ({in_list})', wanted)
     config = _kv_rows_to_config(cur.fetchall())
     if _already_ok(config.get("ollama") or {}, key, proxy_url) and _ui_settings_ok(
         config

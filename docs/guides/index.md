@@ -8,6 +8,7 @@ Setup and configuration guides.
 
 - [Quick Start](QUICKSTART.md)
 - [Full Setup](SETUP.md)
+- [Using snflwr.ai from Other Devices at Home](HOME_NETWORK_ACCESS.md)
 - [Admin Setup Guide](ADMIN_SETUP_GUIDE.md)
 - [Admin Bootstrap](ADMIN_BOOTSTRAP.md)
 - [Admin Model Restriction Guide](ADMIN_MODEL_RESTRICTION_GUIDE.md)

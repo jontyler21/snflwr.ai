@@ -8,7 +8,7 @@
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
 import { formatDuration } from '../core/format.js';
-import { el } from '../core/dom.js';
+import { el, freshPane } from '../core/dom.js';
 import { statCard } from '../components/card.js';
 import { skeleton } from '../components/skeleton.js';
 import { svgChart } from '../components/svgChart.js';
@@ -148,9 +148,9 @@ function showTranscriptModal(session) {
     });
 }
 
-async function loadActivityData(mainEl, profileId, days) {
-  mainEl.textContent = '';
-  mainEl.appendChild(
+async function loadActivityData(host, profileId, days) {
+  const pane = freshPane(host);
+  pane.appendChild(
     el('div', { class: 'loading' }, [
       el('span', { class: 'spinner' }),
       document.createTextNode(' Loading...'),
@@ -181,11 +181,11 @@ async function loadActivityData(mainEl, profileId, days) {
     loadError = (err && (err.detail || err.message)) || 'Could not load activity data.';
   }
 
-  mainEl.textContent = '';
+  pane.textContent = '';
 
   if (loadError) {
-    mainEl.appendChild(
-      errorCard(loadError, () => loadActivityData(mainEl, profileId, days))
+    pane.appendChild(
+      errorCard(loadError, () => loadActivityData(host, profileId, days))
     );
   }
 
@@ -197,7 +197,7 @@ async function loadActivityData(mainEl, profileId, days) {
   statRow.appendChild(statCard({ label: 'Sessions (' + days + 'd)', value: totalSessions }));
   statRow.appendChild(statCard({ label: 'Questions', value: totalQuestions }));
   statRow.appendChild(statCard({ label: 'Time', value: formatDuration(totalMinutes) }));
-  mainEl.appendChild(statRow);
+  pane.appendChild(statRow);
 
   const chartSessions = sessions.slice(0, 14).reverse();
   const chartSeries = chartSessions.map((s) => Number(s.duration_minutes) || 0);
@@ -211,7 +211,7 @@ async function loadActivityData(mainEl, profileId, days) {
   });
 
   if (chartSeries.length > 0) {
-    mainEl.appendChild(
+    pane.appendChild(
       svgChart({
         series: chartSeries,
         labels: chartLabels,
@@ -280,9 +280,9 @@ async function loadActivityData(mainEl, profileId, days) {
     sessionCard.className = 'card';
     sessionCard.appendChild(el('div', { class: 'card-header' }, [el('h3', { text: 'Recent Sessions' })]));
     sessionCard.appendChild(tableWrap);
-    mainEl.appendChild(sessionCard);
+    pane.appendChild(sessionCard);
   } else if (!loadError) {
-    mainEl.appendChild(el('div', { class: 'msg-info', text: 'No session activity in this period.' }));
+    pane.appendChild(el('div', { class: 'msg-info', text: 'No session activity in this period.' }));
   }
 }
 

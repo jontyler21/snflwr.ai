@@ -1,7 +1,7 @@
 # snflwr.ai - Home Server / Self-Hosted Stack
 #
 # Single-command deployment for home servers and personal VPS.
-# No model baking, no PostgreSQL, no nginx. Just run:
+# No model baking, no PostgreSQL. HTTPS for other devices is built in. Just run:
 #
 #   ./deploy.sh                  (auto-detects GPU, generates secrets)
 #
@@ -173,12 +173,26 @@ services:
       # encrypted data becomes unrecoverable across restarts.
       - DB_ENCRYPTION_ENABLED=${DB_ENCRYPTION_ENABLED:-true}
       - DB_ENCRYPTION_KEY=${DB_ENCRYPTION_KEY}
+      # Locks the file holding the key to names, emails and chats. A file written
+      # before this was set still loads.
+      - MASTER_KEY_PASSPHRASE=${MASTER_KEY_PASSPHRASE:-}
       # API config
       - API_PORT=39150
       - API_HOST=0.0.0.0
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       # CORS - Open WebUI is on the same host
       - CORS_ORIGINS=http://localhost:${WEBUI_PORT:-3000},http://127.0.0.1:${WEBUI_PORT:-3000}
+      # New dashboard accounts come from the family's admin, not from whoever
+      # opens the sign-in page. First-run setup is unaffected.
+      - PARENT_REGISTRATION_ENABLED=${PARENT_REGISTRATION_ENABLED:-false}
+      # Where links in alert and consent emails point. scripts/home_setup.py sets
+      # it to the HTTPS dashboard so they open from a parent's phone.
+      - BASE_URL=${BASE_URL:-http://localhost:39150}
+      # Rate limits are per client address, which behind the gateway is only in
+      # X-Forwarded-For. Without this every device shares one limit and a child
+      # retrying a password locks a parent out. Trusting any peer is safe here:
+      # this port is reachable only from this compose network and this computer.
+      - FORWARDED_ALLOW_IPS=*
       # SMTP (optional - for parent alert emails)
       - SMTP_ENABLED=${SMTP_ENABLED:-false}
       - SMTP_HOST=${SMTP_HOST:-}
@@ -203,8 +217,10 @@ services:
       # bridges both nets: reachable by OWUI (frontend) AND reaches Ollama (backend).
       - snflwr-frontend-net
       - snflwr-backend-net
-    expose:
-      - "39150"
+    # This computer only. Other devices use the HTTPS gateway, which forwards the
+    # dashboard paths and nothing else.
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-39150}:39150"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:39150/health')"]
       interval: 30s
@@ -222,14 +238,25 @@ services:
     # -- live render, block message, banner, model list -- before adopting it.
     image: ghcr.io/open-webui/open-webui:${OWU_IMAGE_TAG:-v0.11.3}
     container_name: snflwr-frontend
+    # New installs set WEBUI_BIND=127.0.0.1 in .env.home: plain HTTP stays on this
+    # computer and other devices use the HTTPS gateway. Unset means every
+    # interface, which is what installs from before the gateway rely on, so an
+    # upgrade does not cut off a child's tablet. WEBUI_BIND=0.0.0.0 turns plain
+    # HTTP for other devices back on.
     ports:
-      - "${WEBUI_PORT:-3000}:8080"
+      - "${WEBUI_BIND:+${WEBUI_BIND}:}${WEBUI_PORT:-3000}:8080"
     volumes:
       - open-webui-data:/app/backend/data
     environment:
       # OWU talks to snflwr-api's Ollama proxy — NOT directly to Ollama.
       # Safety pipeline is enforced at the proxy layer.
       - OLLAMA_BASE_URL=http://snflwr-api:39150
+      # ...and it is the only model provider. Open WebUI otherwise enables an
+      # OpenAI connection by default, which would not pass through the proxy.
+      # These apply to a new database; scripts/owui_connect.py, run by deploy.sh,
+      # applies the same to an existing one.
+      - ENABLE_OPENAI_API=false
+      - ENABLE_DIRECT_CONNECTIONS=false
       # Bearer for the proxy. snflwr-api accepts INTERNAL_API_KEY as a
       # server-to-server credential; without this, every chat returns 401.
       # NOTE (2026-06-18): Open WebUI v0.8.12 does NOT read this env for Ollama
@@ -408,6 +435,10 @@ services:
       - SNFLWR_DATA_DIR=/app/data
       - DB_ENCRYPTION_ENABLED=${DB_ENCRYPTION_ENABLED:-true}
       - DB_ENCRYPTION_KEY=${DB_ENCRYPTION_KEY}
+      # Each backup carries the key to names, emails and chats, locked with this
+      # passphrase. Neither it nor DB_ENCRYPTION_KEY is in the backup.
+      - MASTER_KEY_PASSPHRASE=${MASTER_KEY_PASSPHRASE:-}
+      - KEY_BACKUP_ENABLED=${KEY_BACKUP_ENABLED:-true}
       # Backup behaviour (all optional; sane defaults). Set BACKUP_ENABLED=false
       # to keep the sidecar idle without removing it.
       - BACKUP_ENABLED=${BACKUP_ENABLED:-true}
@@ -418,6 +449,16 @@ services:
       - RCLONE_REMOTE=${RCLONE_REMOTE:-}
       - RCLONE_CONFIG=${RCLONE_CONFIG:-}
       - BACKUP_HEARTBEAT_URL=${BACKUP_HEARTBEAT_URL:-}
+      # This sidecar also sends the parents' daily digest and tells ADMIN_EMAIL
+      # when a nightly job fails, so it needs the same email settings as the API.
+      - BASE_URL=${BASE_URL:-http://localhost:39150}
+      - SMTP_ENABLED=${SMTP_ENABLED:-false}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USERNAME=${SMTP_USERNAME:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL:-}
+      - ADMIN_EMAIL=${ADMIN_EMAIL:-}
     depends_on:
       snflwr-api:
         condition: service_healthy
@@ -436,6 +477,66 @@ services:
     networks:
       # backend only — a backup sidecar, no need to reach OWUI.
       - snflwr-backend-net
+
+  # Creates the home certificate authority the gateway signs with, then exits.
+  # Separate from Caddy because Caddy's own CA cannot be limited to home
+  # addresses, and families install this one on their children's devices.
+  snflwr-gateway-ca:
+    image: snflwr-api:latest
+    container_name: snflwr-gateway-ca
+    entrypoint: ["python", "/app/scripts/home_gateway_ca.py"]
+    command: ["--data-dir", "/data"]
+    user: "0:0"
+    network_mode: none
+    environment:
+      - HOME_LAN_HOST=${HOME_LAN_HOST:-localhost}
+    volumes:
+      - snflwr-gateway-data:/data
+    healthcheck:
+      disable: true
+    restart: "no"
+
+  # HTTPS gateway (Caddy, Apache 2.0) — how every other device in the home
+  # reaches chat (3443) and the parent dashboard (3444). 3080 is the page that
+  # sets a device up. See docs/guides/HOME_NETWORK_ACCESS.md.
+  #
+  # deploy.sh starts this last, once the owner account exists: Open WebUI makes
+  # the first person to sign up the administrator, so until then nobody else on
+  # the network may reach it.
+  snflwr-gateway:
+    image: caddy:${GATEWAY_IMAGE_TAG:-2.11-alpine}
+    container_name: snflwr-gateway
+    ports:
+      - "${GATEWAY_CHAT_PORT:-3443}:3443"
+      - "${GATEWAY_DASHBOARD_PORT:-3444}:3444"
+      - "${GATEWAY_SETUP_PORT:-3080}:3080"
+    environment:
+      - HOME_LAN_HOST=${HOME_LAN_HOST:-localhost}
+      - GATEWAY_CHAT_SITES=${GATEWAY_CHAT_SITES:-https://localhost:3443}
+      - GATEWAY_DASHBOARD_SITES=${GATEWAY_DASHBOARD_SITES:-https://localhost:3444}
+      - GATEWAY_CHAT_PORT=${GATEWAY_CHAT_PORT:-3443}
+      - GATEWAY_DASHBOARD_PORT=${GATEWAY_DASHBOARD_PORT:-3444}
+    volumes:
+      - ../caddy/Caddyfile.home:/etc/caddy/Caddyfile:ro
+      - ../caddy/connect:/srv/connect:ro
+      - snflwr-gateway-data:/data
+    depends_on:
+      snflwr-gateway-ca:
+        condition: service_completed_successfully
+      snflwr-api:
+        condition: service_healthy
+      open-webui:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      # frontend only — cannot reach Ollama.
+      - snflwr-frontend-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3080/fingerprint.txt || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   # SilverBullet (MIT) — self-hosted open-source Markdown Study Vault sidecar.
   # Shares snflwr-vault-data with snflwr-api (/app/data/vault <-> /space) so
@@ -471,6 +572,9 @@ volumes:
   snflwr-vault-data:
     driver: local
   snflwr-home-logs:
+    driver: local
+  # Home certificate authority. Deleting it means setting up every device again.
+  snflwr-gateway-data:
     driver: local
 
 networks:

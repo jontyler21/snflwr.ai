@@ -80,24 +80,27 @@ def test_session_manager_get_messages_decrypts_encrypted_conversation_store_rows
 def test_check_daily_time_limit_counts_elapsed_minutes_of_active_open_session(real_db):
     parent_id, profile_id = _seed_parent_and_child(real_db, daily_limit=30)
     sm = SessionManager(real_db)
-
     sess = sm.create_session(profile_id=profile_id, parent_id=parent_id)
-    # Backdate active open session by 45 minutes (same UTC day if possible, else skip midnight edge)
-    now_utc = datetime.now(timezone.utc)
-    if now_utc.hour == 0 and now_utc.minute < 46:
-        # Use a 5-minute limit and 2-minute backdate near midnight
-        real_db.execute_write(
-            "UPDATE child_profiles SET daily_time_limit_minutes = 1 WHERE profile_id = ?",
-            (profile_id,),
-        )
-        started = (now_utc - timedelta(minutes=2)).isoformat()
-    else:
-        started = (now_utc - timedelta(minutes=45)).isoformat()
-    sm._update_session_start(sess.session_id, started)
 
-    can_chat, remaining = sm.check_daily_time_limit(profile_id)
+    # The limit covers the current UTC day, so the clock is fixed at noon. On the real
+    # clock, a run just after midnight puts the session's start on the previous day.
+    noon = datetime.now(timezone.utc).replace(
+        hour=12, minute=0, second=0, microsecond=0
+    )
+
+    class NoonClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return noon.astimezone(tz)
+
+    sm._update_session_start(
+        sess.session_id, (noon - timedelta(minutes=45)).isoformat()
+    )
+
+    with patch("core.session_manager.datetime", NoonClock):
+        can_chat, remaining = sm.check_daily_time_limit(profile_id)
     assert can_chat is False
-    assert remaining <= 0
+    assert remaining == -15
 
 
 @pytest.mark.asyncio
