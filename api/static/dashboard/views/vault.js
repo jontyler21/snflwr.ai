@@ -6,6 +6,7 @@ import { apiRequest } from '../core/api.js';
 import { getParentId, getToken } from '../core/session.js';
 import { el, freshPane } from '../core/dom.js';
 import { card } from '../components/card.js';
+import { saveFile } from '../components/saveFile.js';
 import { showToast } from '../components/toast.js';
 
 const SUBJECTS = [
@@ -259,14 +260,7 @@ export async function render(container, params = {}) {
             throw new Error((errData && errData.detail) || `Export failed (${resp.status})`);
           }
           const blob = await resp.blob();
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `study_flashcards_${profileId.slice(0, 8)}.${ext}`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
+          saveFile(blob, `study_flashcards_${profileId.slice(0, 8)}.${ext}`);
           showToast(`Exported flashcards (.${ext})`, 'success');
         } catch (err) {
           showToast(err.message || 'Export failed', 'error');

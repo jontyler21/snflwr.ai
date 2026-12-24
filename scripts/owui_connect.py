@@ -324,12 +324,11 @@ def _kv_rows_to_config(rows) -> dict:
     """Nest ``[("ollama.enable", "true"), ...]`` into ``{"ollama": {"enable": True}}``."""
     config: dict = {}
     for dotted, raw in rows:
-        value = raw if not isinstance(raw, (str, bytes)) else json.loads(raw)
         node = config
         *parents, leaf = dotted.split(".")
         for part in parents:
             node = node.setdefault(part, {})
-        node[leaf] = value
+        node[leaf] = json.loads(raw)
     return config
 
 
@@ -350,7 +349,12 @@ def _seed_kv(cur, placeholder: str, key: str, proxy_url: str) -> int:
     p = placeholder
     wanted = _KV_KEYS + _KV_READ_ONLY
     in_list = ", ".join([p] * len(wanted))
-    cur.execute(f'SELECT "key", value FROM config WHERE "key" IN ({in_list})', wanted)
+    # As text: psycopg2 decodes a json column by itself and sqlite3 does not, and a
+    # decoded text can't be told from one that is still JSON.
+    cur.execute(
+        f'SELECT "key", CAST(value AS TEXT) FROM config WHERE "key" IN ({in_list})',
+        wanted,
+    )
     config = _kv_rows_to_config(cur.fetchall())
     if _already_ok(config.get("ollama") or {}, key, proxy_url) and _ui_settings_ok(
         config

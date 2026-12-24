@@ -15,6 +15,7 @@ import { el } from '../core/dom.js';
 import { showSafetySetup } from '../components/safetySetup.js';
 import { showChatLogin } from '../components/chatLogin.js';
 import { attachModalA11y } from '../components/modal.js';
+import { saveFile } from '../components/saveFile.js';
 import { skeleton } from '../components/skeleton.js';
 import { showToast } from '../components/toast.js';
 import { confirmDialog } from '../components/confirm.js';
@@ -95,19 +96,12 @@ function exportProfile(profileId, name) {
       return r.blob();
     })
     .then((blob) => {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
       const slug = String(name || 'export')
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_+|_+$/g, '') || 'export';
       const date = new Date().toISOString().slice(0, 10);
-      a.download = 'child_data_' + slug + '_' + date + '.json';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      saveFile(blob, 'child_data_' + slug + '_' + date + '.json');
       showToast('Export downloaded', 'success');
     })
     .catch((err) => {

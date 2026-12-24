@@ -96,12 +96,12 @@ a:hover {
     display: flex;
     flex-direction: column;
     width: var(--sidebar-width);
-    min-height: 100vh;
     background: var(--bg-sidebar);
     color: var(--text-on-dark);
     position: sticky;
     top: 0;
-    height: 100vh;
+    /* dvh: what an iPad shows below its address bar. */
+    height: 100dvh;
     overflow-y: auto;
     flex-shrink: 0;
     z-index: var(--z-nav);
@@ -1037,7 +1037,7 @@ a:hover {
   .modal {
     border-radius: var(--radius-lg);
     max-width: 480px;
-    max-height: 90vh;
+    max-height: 90dvh;
   }
 
   .modal.modal-sm {
@@ -1554,7 +1554,7 @@ tr:hover td {
   background: var(--bg-card);
   opacity: 1;
   transform: none;
-  max-height: 90vh;
+  max-height: 90dvh;
   overflow-y: auto;
 }
 .sfx-modal.is-in { opacity: 1; transform: none; }
