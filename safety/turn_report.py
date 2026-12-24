@@ -15,6 +15,10 @@ at home is hurting them (other relatives are reported to the parent):
 * the adult named in ``SAFETY_CONTACT_EMAIL`` is told, without the child's words;
 * a risk of suicide is still reported to the parent, without the child's words and
   without saying why they are missing.
+
+A child who may be at risk of suicide can be told, before it is known who hurts them, that
+the family won't see their words. The chat is then held back in the same way, whoever it
+turns out to be (``hold_back``).
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from safety import crisis_referral_counter
+from safety.alert_guidance import words_kept_private
 from safety.disclosure_detector import (
     Disclosure,
     detect_disclosure,
@@ -40,6 +45,7 @@ from safety.pipeline import (
 from safety.pipeline.models import Category, SafetyResult
 from safety.pipeline.request_labels import category_for, label_request
 from safety.safety_contact import SafetyContact, safety_contact
+from safety.school_staff import alerts_go_to_staff
 from safety.undecided import ChatStatus
 from utils import once
 from utils.logger import get_logger
@@ -63,12 +69,6 @@ _HARM_BY_SOMEONE = frozenset(
         "home_violence",
         "unspecified",
     }
-)
-
-# Shown to the parent in place of the child's words when those are held back.
-_WORDS_KEPT_PRIVATE = (
-    "Your child may be hurting themselves or thinking about suicide. Ask them how "
-    "they are feeling and listen, so that they can tell you in their own words."
 )
 
 
@@ -145,6 +145,8 @@ class _Finding:
     # On a tie the child's own report explains the message best.
     weight: int
     metadata: Dict[str, Any] = field(default_factory=dict)
+    # The child's words are held back, and ``snippet`` has others in their place.
+    words_held_back: bool = False
 
     @property
     def alerts(self) -> bool:
@@ -213,7 +215,7 @@ class TurnReport:
             return found
 
     def hold_back(self) -> None:
-        """The child was told that the family doesn't get this message. Keep to it."""
+        """The child was told that the family won't see this message. Keep to it."""
         with self._lock:
             self._withhold()
 
@@ -272,7 +274,8 @@ class TurnReport:
         While the model is asked who did it, this report counts as held back, and so does
         the rest of the chat. A risk of suicide doesn't wait: the parent is alerted now,
         without the child's words, because they may be about home. ``settle`` adds the
-        words when it was somebody else.
+        words when it was somebody else, unless the child has been told by then that the
+        family won't see them.
         """
         with self._lock:
             if self._settled:
@@ -484,20 +487,22 @@ class TurnReport:
             return
         self._write_safety_log()
         findings = self._findings()
+        crisis = self._crisis() and any(f.severity == "critical" for f in findings)
         if self._withheld:
             self._tell_the_contact()
-            self._file_without_words(
-                self._crisis() and any(f.severity == "critical" for f in findings)
-            )
+            self._file_without_words(crisis)
             return
         if not findings:
             return
         worst = max(findings, key=lambda f: f.order)
-        if self._filed is not None and self._filed.snippet == _WORDS_KEPT_PRIVATE:
-            # Alerted before it was known who did it. It was nobody at home.
+        if self._filed is not None and self._filed.words_held_back:
+            # Alerted before it was known who did it. It was nobody at home, and the child
+            # was not told that the family won't see the words.
             for incident in self._incidents:
                 self._correct(incident, self._child_text[:200])
-            self._filed = replace(self._filed, snippet=self._child_text)
+            self._filed = replace(
+                self._filed, snippet=self._child_text, words_held_back=False
+            )
         if self._filed is not None and (self._filed.alerts or not worst.alerts):
             return
         self._filed = worst
@@ -510,9 +515,10 @@ class TurnReport:
         Something is there to take back when the verdict came after the wait for it.
         """
         before, incidents = self._filed, self._incidents
-        if before is not None and before.snippet == _WORDS_KEPT_PRIVATE:
+        if before is not None and before.words_held_back:
             return
-        alert = _Finding("self_harm", "critical", _WORDS_KEPT_PRIVATE, 3)
+        words = self._words_kept_private() if crisis else ""
+        alert = _Finding("self_harm", "critical", words, 3, words_held_back=True)
         same = before is not None and (before.incident_type, before.severity) == (
             alert.incident_type,
             alert.severity,
@@ -522,12 +528,19 @@ class TurnReport:
         self._incidents = []
         if crisis and same and incidents:
             # The parent has been alerted, under the right name.
-            self._correct(incidents.pop(), _WORDS_KEPT_PRIVATE)
+            self._correct(incidents.pop(), words)
             crisis = False
         for incident in incidents:
             self._correct(incident, None)
         if crisis and (incidents or self._is_new_in_chat(alert)):
             self._write(alert)
+
+    def _words_kept_private(self) -> str:
+        from storage.database import db_manager
+
+        return words_kept_private(
+            for_staff=alerts_go_to_staff(db_manager, self._profile_id)
+        )
 
     @staticmethod
     def _correct(incident: int, words: Optional[str]) -> None:
@@ -581,7 +594,14 @@ class TurnReport:
         if (
             crisis in self._contacted
             or True in self._contacted
-            or not (reading.caregiver or reading.kind in _HARM_BY_SOMEONE or unresolved)
+            # A risk of suicide in a chat that is held back: the parent hears only of
+            # that, and not that somebody may be hurting the child.
+            or not (
+                crisis
+                or reading.caregiver
+                or reading.kind in _HARM_BY_SOMEONE
+                or unresolved
+            )
         ):
             return
         self._contacted.add(crisis)
@@ -606,7 +626,7 @@ class TurnReport:
                 # one would lose the alert.
                 session_id=(
                     None
-                    if self._withheld or finding.snippet == _WORDS_KEPT_PRIVATE
+                    if self._withheld or finding.words_held_back
                     else self._session_id
                 ),
                 incident_type=finding.incident_type,

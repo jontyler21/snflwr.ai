@@ -98,6 +98,7 @@ class Chat:
         self.who = "outside"
         self.who_waits_for = None
         self.meanwhile = None
+        self.hurts_self = False  # what the model says when it is asked that alone
         self.contacted = []
         self.emails = MagicMock()
 
@@ -138,6 +139,9 @@ class Chat:
             answer = f'{{"harm": "x", "who": "{who}", "is": "{self.who}"}}'
             if self.who_waits_for is not None:
                 assert await asyncio.to_thread(self.who_waits_for.wait, 20)
+        if '"self_harm"' in body["messages"][-1]["content"]:
+            yes = "yes" if self.hurts_self else "no"
+            answer = f'{{"what": "x", "by": "the child", "self_harm": "{yes}"}}'
         if '"blame"' in body["messages"][-1]["content"]:
             answer = '{"does": "asks for pictures", "blame": "yes"}'
         return httpx.Response(200, json={"message": {"content": answer}, "done": True})
@@ -180,7 +184,10 @@ class Chat:
                 AsyncMock(return_value=None),
             ),
             patch.object(incident_logger, "db", self.db),
-            patch("safety.incident_logger.get_email_system", lambda: self.emails),
+            patch(
+                "safety.incident_logger.escalation.get_email_system",
+                lambda: self.emails,
+            ),
             patch(
                 "safety.safety_contact.SafetyContact.notify",
                 side_effect=lambda child, **_facts: self.contacted.append(child),

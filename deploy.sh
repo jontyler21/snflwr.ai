@@ -71,9 +71,11 @@ source scripts/lib/gpu_check.sh
 email_warning() {
     echo "  $(_bold "$(_yellow 'SAFETY ALERT EMAILS ARE OFF')")"
     echo "  If a child writes something that needs your attention, nobody is told."
+    echo "  Nor can an adult outside the home be told if a child says that somebody at home"
+    echo "  is hurting them. The child then gets help lines only."
     echo "  Until email is set up, check the parent dashboard often."
     echo "  Children under 13 also cannot chat until you confirm by email."
-    echo "  Turn alerts on:  $(_bold './deploy.sh --setup-email')"
+    echo "  Turn alerts on, and name that adult:  $(_bold './deploy.sh --setup-email')"
 }
 
 # The parent account is told nothing about harm by a parent or another adult at home.

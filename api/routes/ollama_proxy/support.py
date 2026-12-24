@@ -19,7 +19,11 @@ from typing import Awaitable, Callable, Optional
 
 from safety.disclosure_detector import Disclosure, may_be_personal
 from safety.disclosure_queue import DisclosureQueue, _Job
-from safety.disclosure_response import UNCERTAIN_REPLY, reply_for
+from safety.disclosure_response import (
+    UNCERTAIN_REPLY,
+    reply_for,
+    says_words_stay_private,
+)
 from safety.disclosure_semantic import Verdict
 from safety.pipeline import SafetyPipeline, _looks_like_crisis, safety_pipeline
 from safety.pipeline.models import Category, SafetyResult, Severity
@@ -197,12 +201,13 @@ class TurnSupport:
     def _supportive_reply(self) -> Optional[str]:
         reading = self.report.reading
         kind = "suicidal_ideation" if self._is_crisis() else reading.kind
-        who_is_open = self.report.who_is_open
-        reply = reply_for(
-            kind, self._age, caregiver=reading.caregiver, who_is_open=who_is_open
-        )
-        if reply is not None and reading.caregiver and not who_is_open:
-            # It says so to the child. A verdict that comes later can't change that.
+        who = {
+            "caregiver": reading.caregiver,
+            "who_is_open": self.report.who_is_open,
+        }
+        reply = reply_for(kind, self._age, **who)
+        if says_words_stay_private(kind, **who):
+            # A verdict that comes later can't change what the child was told.
             self.report.hold_back()
         return reply
 

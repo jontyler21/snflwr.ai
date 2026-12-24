@@ -112,7 +112,9 @@ chat. That lowers the risk to the child. It does not remove it:
   search children's chats: every setup turns that off. A person who runs the server can
   turn it back on, or open the chat database and the logs directly.
 - With no `SAFETY_CONTACT_EMAIL`, or with email off, no adult is told. The child gets the
-  help lines only. A school can't open the tutor to students without both. A home can.
+  help lines only. A school can't open the tutor to students without both. A home can. A
+  home without email isn't asked for a contact, who could not be reached. `deploy.sh` and the
+  dashboard say so, and `./deploy.sh --setup-email` asks for one after email is set up.
 - Nobody who has an account here is told as the safety contact, because a parent could name
   themselves. Accounts refuse the contact's address, and it is compared with every account
   before each email, because an account can be older than the setting. A school's operator
@@ -182,11 +184,23 @@ chat. That lowers the risk to the child. It does not remove it:
   shares this between them. While Redis is down or too slow
   to answer, only the workers of one server do.
 - When the risk is suicide, the parent is alerted at once. Unless it is known by then that
-  the message is not about home, the alert leaves out the child's words. If the report turns
-  out to be about somebody else, the words are added on the dashboard, and the email, which
-  has gone out, stays without them. If not, the safety contact is told. The alert shows a fixed sentence where other alerts
-  show what the child wrote. A parent who knows other alerts can notice that, and may guess
-  why. No child-safeguarding professional has looked at this yet.
+  the message is not about home, the alert leaves out the child's words.
+- A child at risk of suicide who also reports harm is often answered before it is known who
+  did it. The reply then says that the family may get a message, and that it won't say what
+  the child wrote. That is kept for good, also when it turns out to be about somebody else:
+  the words and that whole chat never show in the parent's alerts, dashboard, saved chats,
+  digest or export. **The price is that the parent learns of the risk of suicide, and not
+  that somebody outside the home may be hurting their child.** The safety contact is told
+  of both. The parent sees the words only when no such reply was given and the report turns
+  out to be about somebody else. They are then added on the dashboard, and the email, which
+  has gone out, stays without them.
+- An alert without the child's words shows a fixed sentence where other alerts show what
+  the child wrote. A parent who knows other alerts can notice that, and may guess why. No
+  child-safeguarding professional has looked at this yet.
+- In a school, the alerts about a student who was added from the class list go to the
+  administrator's account, and no parent is told. The alert about a risk of suicide is worded
+  for school staff and sends them to the school counselor. The other alerts still have the
+  words for a parent.
 - The verdict on who is meant can come after the 60 seconds that an alert waits for it. If
   it then names somebody at home, the alert and the chat are removed, but a parent may have
   read the email, and the log keeps the line that an incident was stored. The safety contact is told so.
