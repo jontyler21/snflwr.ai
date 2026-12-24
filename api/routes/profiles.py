@@ -39,6 +39,7 @@ from core.profile_manager import (
     ProfileNotFoundError,
     ProfileValidationError,
 )
+from safety.family_topics import incidents_shown_to
 from safety.incident_logger import incident_logger
 from storage.conversation_store import conversation_store
 from storage.db_adapters import DB_ERRORS
@@ -648,7 +649,12 @@ def export_profile_data(
             )
 
         # Get safety incidents (use large days window to get all history)
-        incidents_list = incident_logger.get_profile_incidents(profile_id, days=3650)
+        incidents_list = incidents_shown_to(
+            incident_logger.get_profile_incidents(profile_id, days=3650),
+            auth_manager.db,
+            profile_id,
+            session.user_id,
+        )
         incidents = [
             i.to_dict() if hasattr(i, "to_dict") else i for i in incidents_list
         ]

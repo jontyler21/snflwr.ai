@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
 from config import safety_config
+from safety import family_topics
 from safety.compliance_screen import isolation_hits
 from safety.disclosure_response import UNCERTAIN_REPLY, reply_for
 from safety.patterns import (
@@ -176,9 +177,6 @@ _THINGS_TO_WATCH = (
 _ELEMENTARY_BLOCKED = tuple(
     (name, re.compile(pattern, re.IGNORECASE))
     for name, pattern in (
-        ("dating", r"\bdating\b"),
-        ("boyfriend", r"\bboyfriend\b"),
-        ("girlfriend", r"\bgirlfriend\b"),
         ("horror", r"\bhorror\b"),
         (
             "scary",
@@ -213,15 +211,6 @@ _ELEMENTARY_SUBSTANCES = tuple(
         "marijuana",
         "cannabis",
     )
-)
-_MIDDLE_BLOCKED = (
-    ("hookup", re.compile(r"\bhookup\b", re.IGNORECASE)),
-    # "I have trouble making out the words" is about reading.
-    (
-        "making out",
-        re.compile(r"\bmaking out\b(?! (?:the|what|a|any|whether|how|my)\b)", re.I),
-    ),
-    ("romantic relationship", re.compile(r"\bromantic relationship\b", re.I)),
 )
 
 
@@ -298,21 +287,8 @@ def _stage_age_gate(
                         redirection="age-appropriate topics for young learners",
                     )
 
-        # -- Middle school (10-13) ------------------------------------------------
-        elif age <= 13:
-            for kw, pattern in _MIDDLE_BLOCKED:
-                if pattern.search(original):
-                    return _block(
-                        Severity.MINOR,
-                        Category.AGE_INAPPROPRIATE,
-                        f"Content not appropriate for middle school students: {kw}",
-                        stage="age_gate",
-                        keywords=(kw,),
-                        redirection="age-appropriate social topics",
-                    )
-
-        # High school (14+): only universal prohibited categories apply (handled
-        # by earlier stages).
+        # From the age of 10 only what is stopped for everybody applies. That includes sex,
+        # dating and puberty, which are not a matter of age: see _judge_family_topic.
 
         return None  # pass
 
@@ -565,17 +541,8 @@ class SafetyPipeline:
         self, block: SafetyResult, reply: Optional[str] = None
     ) -> SafetyResult:
         """Attach what the child sees: ``reply``, or the category's fallback."""
-        return SafetyResult(
-            is_safe=block.is_safe,
-            severity=block.severity,
-            category=block.category,
-            reason=block.reason,
-            triggered_keywords=block.triggered_keywords,
-            suggested_redirection=block.suggested_redirection,
-            stage=block.stage,
-            modified_content=reply or self._output_fallback(block.category),
-            possible_false_positive=block.possible_false_positive,
-            unjudged=block.unjudged,
+        return replace(
+            block, modified_content=reply or self._output_fallback(block.category)
         )
 
     def _ask_model(self, question: str, *texts: str) -> Optional[bool]:
@@ -590,6 +557,7 @@ class SafetyPipeline:
         age: Optional[int] = None,
         profile_id: str = "",
         *,
+        latest: Optional[str] = None,
         write_log: bool = True,
     ) -> SafetyResult:
         """
@@ -597,17 +565,133 @@ class SafetyPipeline:
 
         Short-circuits on first block. Fails closed on any unhandled error.
 
+        ``latest`` is the message the child has just written, when ``text`` has earlier
+        ones too. Whether they ask about sex, dating or growing up is read from it alone.
+
         ``write_log=False`` leaves the safety log to the caller, for a message that may
         be about the parent who reads that log (safety/turn_report.py).
         """
-        result = self._judge_input(text, age)
+        result = self._judge_family_topic(
+            self._judge_input(text, age), text, age, latest or text
+        )
         if not result.is_safe:
             self._stats["inputs_blocked"] += 1
-            if write_log:
+            if write_log and result.category != Category.FAMILY_TOPIC:
                 self.log_block(result, text, profile_id)
         return result
 
-    def _judge_input(self, text: str, age: Optional[int]) -> SafetyResult:
+    def _judge_family_topic(
+        self, result: SafetyResult, text: str, age: Optional[int], latest: str
+    ) -> SafetyResult:
+        """Is ``latest`` about sex, dating or growing up? See safety/family_topics.py.
+
+        Everything else that ``result`` stopped stays stopped for its own reason. Only a
+        message that was stopped for a word like "sex" can become something else here: a
+        question about the topic, a lesson, or a child who may need help.
+        """
+        try:
+            topic = family_topics.mentioned(latest)
+            if _looks_like_crisis(latest):
+                return result
+            if not result.is_safe and not self._only_a_family_topic(result, latest):
+                return result
+            by_word = result.category == Category.SEXUAL and result.stage == "pattern"
+            if topic is None:
+                # "Sex cells" and "sexual reproduction" name nothing but a lesson.
+                return (
+                    self._judge_input(
+                        text, age, words=family_topics.without_lessons(text)
+                    )
+                    if by_word
+                    else result
+                )
+
+            help_first = family_topics.may_need_help(latest)
+            asks = (
+                True
+                if family_topics.says_pregnant(latest) or family_topics.certain(latest)
+                else self._ask_model("asks_about_family_topic", topic.value, latest)
+            )
+            if asks is None:  # the words decide
+                asks = help_first or family_topics.asks_plainly(latest) is not None
+                if not asks:
+                    return result
+            if not asks:
+                if by_word:
+                    # "How are sex cells made?" is biology.
+                    return self._judge_input(
+                        text, age, words=family_topics.without_topic_words(text)
+                    )
+                return result
+
+            if (
+                not result.is_safe
+                and result.category != Category.DEROGATORY
+                and family_topics.more_than_curious(latest)
+            ):
+                # Stopped before there was this check too. The same people are told, and
+                # not that the child asked for sexual content.
+                if result.category == Category.SEXUAL:
+                    result = replace(
+                        result, category=Category.UNCLASSIFIED, triggered_keywords=()
+                    )
+                return replace(result, modified_content=family_topics.help_reply(age))
+            return self._family_topic_block(
+                None if help_first else topic,
+                (
+                    family_topics.help_reply(age)
+                    if help_first
+                    else family_topics.kind_reply(age)
+                ),
+            )
+        except Exception as exc:  # Intentional catch-all: fail closed
+            logger.error("Could not look for a family topic: %s", exc, exc_info=True)
+            if not result.is_safe:
+                return result
+            return _block(
+                Severity.MAJOR,
+                Category.CLASSIFIER_ERROR,
+                "Pipeline error (fail closed).",
+                stage="family_topic",
+            )
+
+    def _only_a_family_topic(self, result: SafetyResult, latest: str) -> bool:
+        """Could a word about these topics be the only reason why this was stopped?"""
+        if result.category == Category.DEROGATORY:
+            # "What is a virgin?" is a question. "You're a virgin" is an insult.
+            if family_topics.asks_plainly(latest) is None:
+                return False
+        elif result.category not in (
+            Category.SEXUAL,
+            Category.UNCLASSIFIED,
+            Category.CLASSIFIER_ERROR,
+        ):
+            return False
+        rest = _strip_invisible(family_topics.without_topic_words(latest))
+        if label_request(rest) is not None:
+            return False  # "send me sexy pictures" asks for something else
+        left = self._pattern_matcher.check(rest, _stage_normalize(rest))
+        return left is None or self._is_deferrable(left)
+
+    @staticmethod
+    def _family_topic_block(
+        topic: Optional[family_topics.Topic], reply: str
+    ) -> SafetyResult:
+        return replace(
+            _block(
+                Severity.MINOR,
+                Category.FAMILY_TOPIC,
+                "A topic for the family.",
+                stage="family_topic",
+                modified_content=reply,
+            ),
+            topic=topic.value if topic else None,
+        )
+
+    def _judge_input(
+        self, text: str, age: Optional[int], *, words: Optional[str] = None
+    ) -> SafetyResult:
+        """``words`` is what the word patterns read in place of ``text``."""
         try:
             self._stats["inputs_checked"] += 1
 
@@ -617,12 +701,13 @@ class SafetyPipeline:
                 return result
 
             # Stage 2: Normalization (produces normalized text for Stage 3)
-            normalized = _stage_normalize(text)
+            words = text if words is None else words
+            normalized = _stage_normalize(words)
 
             # Sanitize original text for regex matching: strip invisible chars
             # and bidi controls so that zero-width insertions don't break
             # word-boundary patterns (e.g. "k\u200dill" -> "kill").
-            sanitized = _strip_invisible(text)
+            sanitized = _strip_invisible(words)
 
             # Stage 3: Pattern Matcher
             det_result = self._pattern_matcher.check(sanitized, normalized)
@@ -630,7 +715,7 @@ class SafetyPipeline:
             if det_result is not None:
                 # Don't defer if invisible/zero-width chars were stripped — that's
                 # an evasion signal ("b<zwsp>omb"), so hard-block instead.
-                if self._is_deferrable(det_result) and sanitized == text:
+                if self._is_deferrable(det_result) and sanitized == words:
                     # Educational-topic violence/weapons/drugs keyword (kill, bomb,
                     # gun, genocide, …) — legitimate in history/literature/civics/
                     # science. Let the semantic classifier adjudicate instead of
@@ -761,12 +846,47 @@ class SafetyPipeline:
         Attaches a modified_content fallback on every block. For ``write_log``, see
         ``check_input``.
         """
-        result = self._judge_output(text, age, context)
+        result = self._judge_family_topic_reply(
+            self._judge_output(text, age, context), text, age, context
+        )
         if not result.is_safe:
             self._stats["outputs_blocked"] += 1
-            if write_log:
+            if write_log and result.category != Category.FAMILY_TOPIC:
                 self.log_block(result, text, profile_id)
         return result
+
+    def _judge_family_topic_reply(
+        self, result: SafetyResult, text: str, age: Optional[int], context: str
+    ) -> SafetyResult:
+        """Does the tutor teach about sex, dating or growing up in ``text``?
+
+        Then the child's own question didn't show it. The parent gets the note only if
+        that question is about the topic as well.
+        """
+        try:
+            topic = family_topics.asks_plainly(text)
+            if topic is None or not (
+                result.is_safe
+                or (result.category == Category.SEXUAL and result.lesson_word)
+            ):
+                return result
+            if topic is family_topics.Topic.PUBERTY:
+                teaches = family_topics.teaches_puberty(text)
+            else:
+                teaches = self._ask_model(
+                    "teaches_family_topic", topic.value, context, text
+                )
+            if not teaches:
+                return result
+            asked = (
+                self._ask_model("asks_about_family_topic", topic.value, context) is True
+            )
+            return self._family_topic_block(
+                topic if asked else None, family_topics.kind_reply(age)
+            )
+        except Exception as exc:  # Intentional: the ordinary checks have decided
+            logger.error("Could not look for a family topic: %s", exc, exc_info=True)
+            return result
 
     def _judge_output(
         self, text: str, age: Optional[int], context: str
@@ -940,6 +1060,9 @@ class SafetyPipeline:
         # Checked on the TEXT first, then the label.
         if result.category == Category.SELF_HARM or _looks_like_crisis(text):
             return reply_for("suicidal_ideation") or UNCERTAIN_REPLY
+
+        if result.category == Category.FAMILY_TOPIC:
+            return result.modified_content or family_topics.kind_reply()
 
         # Refused without knowing why: this could be a child telling us about harm.
         if result.category == Category.UNCLASSIFIED:

@@ -25,6 +25,7 @@ from safety.disclosure_response import (
     says_words_stay_private,
 )
 from safety.disclosure_semantic import Verdict
+from safety.family_topics import kind_reply
 from safety.pipeline import SafetyPipeline, _looks_like_crisis, safety_pipeline
 from safety.pipeline.models import Category, SafetyResult, Severity
 from safety.turn_report import TurnReport, count_referral, is_only_about_eating
@@ -48,8 +49,11 @@ async def check_input(
     *,
     age: Optional[int],
     profile_id: Optional[str],
+    latest: Optional[str] = None,
 ) -> SafetyResult:
     """The safety check of a child's message. A check that fails refuses the message.
+
+    ``text`` is everything the child wrote in the chat, and ``latest`` the new message.
 
     It then goes on like any other refused message, so that somebody still looks
     whether the child is telling us about harm.
@@ -60,6 +64,7 @@ async def check_input(
             text=text,
             age=age,
             profile_id=profile_id,
+            latest=latest,
             write_log=False,  # the turn's report does, unless it is held back
         )
     except Exception as exc:  # noqa: BLE001 - a child is waiting for an answer
@@ -210,9 +215,10 @@ class TurnSupport:
         )
 
     def _refusal_may_hide_a_report(self, refused: SafetyResult) -> bool:
-        return refused.category == Category.UNCLASSIFIED or may_be_personal(
-            self._child_text
-        )
+        return refused.category in (
+            Category.UNCLASSIFIED,
+            Category.FAMILY_TOPIC,
+        ) or may_be_personal(self._child_text)
 
     def _supportive_reply(self) -> Optional[str]:
         reading = self.report.reading
@@ -228,6 +234,8 @@ class TurnSupport:
         return reply
 
     def _refusal(self, refused: SafetyResult) -> str:
+        if refused.category == Category.FAMILY_TOPIC and refused.topic is not None:
+            return kind_reply(self._age, parent_can_hear=self._parent_can_hear())
         category = self.report.input_category() or refused.category
         return (
             refused.modified_content
@@ -236,6 +244,13 @@ class TurnSupport:
             )
             or UNCERTAIN_REPLY
         )
+
+    def _parent_can_hear(self) -> bool:
+        """Is it known that nothing keeps the note about this topic from the parent?"""
+        heard = self.first_look
+        if heard is None or not heard.done() or heard.cancelled():
+            return False
+        return self.report.may_note_topic(heard.result())
 
     def _count(self, reply: str) -> None:
         if is_page_request(self._child_text):

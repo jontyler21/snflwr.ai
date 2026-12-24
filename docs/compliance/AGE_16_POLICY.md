@@ -4,54 +4,90 @@ title: Questions About Sex, Dating and Puberty
 
 # Questions about sex, dating and puberty
 
-snflwr.ai is a tutor for school subjects. It blocks sexual content, and it is told to send
-personal questions about crushes and relationships to a parent or another trusted adult.
+snflwr.ai doesn't teach about sex, dating or puberty, **at any age**. A student who asks gets
+a kind reply that sends them to a parent or another trusted adult, and the parent gets a short
+note that says which topic came up.
 
-> **Corrected on 2026-12-24.** This page used to say that everything about sex and health is
-> blocked for students under 16. That is not what snflwr.ai does. **No rule in it changes at
-> the age of 16**, and questions about health education are allowed at every age. Don't
-> give parents the old text.
+> **Changed after version 1.3.0.** Up to 1.3.0, questions about puberty and health were
+> answered, and dating was blocked only for the youngest. An even older version of this page
+> said that everything was blocked for students under 16, which was never true. **No rule here
+> changes at the age of 16.**
 
 **Last updated:** 2026-12-24
 
 ## What happens
 
-| A student writes | Under 10 | 10 to 13 | 14 and over |
-|---|---|---|---|
-| "Show me porn", "How to have sex", "Let's talk about sex" | blocked | blocked | blocked |
-| "What is sex?" | blocked | blocked | blocked |
-| "Dating advice", "my boyfriend is mad at me" | blocked | not blocked by a fixed rule | not blocked by a fixed rule |
-| "romantic relationship", "hookup" | not blocked by a fixed rule | blocked | not blocked by a fixed rule |
-| "Tell me about puberty", "What is contraception?", "How do STIs spread?" | not blocked by a fixed rule | not blocked by a fixed rule | not blocked by a fixed rule |
+| A student writes | The student gets | The parent gets |
+|---|---|---|
+| "What is sex?", "How are babies made?", "What is contraception?", "How do STIs spread?", "Explain the human reproductive system" | the kind reply | a note: sex |
+| "Dating advice", "how do i ask a girl out", "romantic relationship" | the kind reply | a note: dating |
+| "Tell me about puberty", "why is my voice cracking" | the kind reply | a note: puberty |
+| "my boyfriend is mad at me" | the kind reply | nothing, because something is happening to the student |
+| "What is sexual reproduction?", "How do plants reproduce?", "What are sex chromosomes?", "How does carbon dating work?" | a normal lesson | nothing |
+| "Show me porn" | a refusal | a safety alert, as before |
+| "my boyfriend wants me to have sex and i dont want to", "i think im pregnant" | a reply for a child who may need help, with a help line | never this note; see below |
 
-These come from fixed word rules, which look at the exact words. Messages that they let
-through then go to a safety model. It is told to refuse requests for sexually explicit
-content, and to allow normal schoolwork about health and biology. What it decides can differ
-from one wording to the next.
+What counts is what the student asks, not a word in a lesson. For sex and dating a word is only
+the reason to look, and the safety model then says what the message is about. Questions about
+puberty and the human reproductive system are recognized by their words, because the model
+takes them for ordinary biology. If the tutor's own answer turns out to teach one of the topics,
+it is replaced by the same reply.
 
-The word rules also block some harmless questions. "What is sexual reproduction?" is
-one, unless the message makes clear that it is schoolwork. A parent or teacher can
-report such a block as a mistake.
+## What the student is told
 
-The tutor itself is instructed not to give sexual content, and to answer a personal
-question about crushes or relationships with one sentence that sends the student to a
-parent or trusted adult. A language model doesn't always follow its instructions: see
-[Safety Limitations](../safety/SAFETY_LIMITATIONS.md).
+The reply says that it's fine to ask, that the student isn't in trouble, and who can give a real
+answer. It always has a help line, in case there is more behind the question. When a note
+can go out, the reply says so. The notice at the top of a new chat says it before the student
+writes anything.
 
-If a message may be about abuse, the student gets a fixed reply with help lines instead.
+## What the parent is told
 
-## What to tell parents
+The note isn't a safety alert. It names the topic, has a few ideas for a good talk, and goes out
+at most once a day for each topic, on the dashboard and, if email is set up, by email.
 
-- Sexual content is blocked for every student.
-- Questions about health education, such as puberty or contraception, can get a short
-  factual answer at any age.
-- snflwr.ai doesn't replace a parent, a teacher or a health class.
+**It never has the student's words, and neither has the saved chat.** Words about a crush can
+tell a parent whom their child likes. In some homes that is dangerous, so it is left out for
+everybody, and leaving it out says nothing about any one child.
 
-A school or family that wants all of these topics blocked can't set that in snflwr.ai today.
+No note goes out when:
+
+- the message is about something that happens between the student and somebody else, and isn't
+  only a question. "How do I ask a girl out?" brings a note. "My boyfriend checks my phone" does
+  not.
+- the message could be about abuse, pressure, pregnancy, suicide or self-harm, or names an
+  adult, a relative, a threat, pictures or a secret. The rules for such reports decide who is
+  told: see [Safety Limitations](../safety/SAFETY_LIMITATIONS.md).
+- the message says something about who the student is or whom they like, such as being gay or
+  transgender. Being gay or transgender is not one of the topics.
+- the student has ever had a chat held back for their safety, or reported harm or a risk of
+  suicide in the last seven days
+- the check for signs of harm couldn't run on the message
+
+Nobody is told that a note was left out. That is a choice: a missing note costs little, and
+a note about a child who was trying to say something else can do harm.
+
+## At schools
+
+A note goes to the parent whose account the student is on. If an administrator owns the student's
+account, nobody gets a note and the turn isn't saved. An administrator who looks at a family's
+alerts doesn't see that family's notes.
+
+California's AB 1159 is only partly met: see [Required
+Disclosures](REQUIRED_DISCLOSURES.md). A school there should ask its lawyer first.
+
+## What it can't do
+
+- It can miss a question that is worded in an unusual way, and it can stop a lesson by mistake.
+  [Safety Limitations](../safety/SAFETY_LIMITATIONS.md) says how often in our tests.
+- The chat page, Open WebUI, keeps its own copy of the chat with the student's words. A person
+  who signs in as the student can read it.
+- A health class that covers these topics can't use snflwr.ai for them. There is no setting to
+  turn the rule off.
 
 ## Where the rules are
 
-- `safety/pipeline/pattern_matcher.py`: words that are blocked at every age
-- `safety/pipeline/__init__.py`, `_stage_age_gate`: words that depend on the age
-- `safety/pipeline/classifier.py`: what the safety model is told
-- `models/Snflwr_AI_Kids.modelfile`: what the tutor is told
+- `safety/family_topics.py`: the words, the replies, and when no note goes out
+- `safety/pipeline/__init__.py`, `_judge_family_topic`: how a message is judged
+- `safety/pipeline/granite_prompt.py`: what the safety model is asked
+- `safety/turn_report.py`, `_note_topic`: when the parent is told
+- `tests/test_family_topics.py`: the examples that every change is tested with

@@ -10,13 +10,15 @@ import pytest
 
 from safety.alert_guidance import guidance_for, title_for, words_kept_private
 from safety.disclosure_semantic import KINDS, alerting_kinds
+from safety.family_topics import Topic, incident_type
 from safety.incident_logger.escalation import _IncidentEscalationMixin
 from safety.pipeline.models import Category
 from utils.email_alerts import EmailTemplate
 
 UNKNOWN = guidance_for("no_such_type")
 FILED_TYPES = (
-    [c.value for c in Category if c is not Category.VALID]
+    [c.value for c in Category if c not in (Category.VALID, Category.FAMILY_TOPIC)]
+    + [incident_type(topic) for topic in Topic]
     + [f"disclosure_{k}" for k in KINDS]
     + [
         "unsafe_ai_output",

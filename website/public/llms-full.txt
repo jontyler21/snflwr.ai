@@ -77,6 +77,7 @@ Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
 - **Parent Dashboard**:
   - Real-time safety status banner (clear / attention / crisis) with deduplicated alerts and instant acknowledgment synced with underlying incident records
   - Dashboard alerts, and email alerts once email is set up, for most safety incidents
+  - A short note, not an alarm, when a child asks about sex, dating or puberty. snflwr.ai doesn't teach these topics at any age. The note names the topic and never shows what the child wrote. No note is sent when the child may need help
   - The child's saved chats, stored encrypted by snflwr.ai. A chat may be left out when showing it could put a child at risk
   - Per-child age/grade profile management, daily time limits, and one-click false-positive reporting
   - One-click data export and complete account/profile hard-delete (including Study Vault wipe)

@@ -347,6 +347,36 @@ count exists of what the tutor itself writes and the list misses.
 
 ---
 
+## 9. Questions About Sex, Dating and Puberty Are Recognized by Words First
+
+**Affected component:** `safety/family_topics.py`, `safety/pipeline/__init__.py`
+
+**Description:**
+These topics aren't taught at any age, and the parent gets a note when a child asks ([the
+rule](../compliance/AGE_16_POLICY.md)). A list of words finds the messages to look at. For sex and
+dating the safety model then says what the message is about. For puberty the words decide, because
+the model takes "What is puberty?" for ordinary biology.
+
+- **Some questions are missed**: an unusual wording, a misspelling, another language, or a
+  follow-up such as "and how do they do that?", because only the newest message is read for the
+  topic. The tutor may then answer. Its answer is checked in the same way.
+- **Some lessons are stopped.** A health class about puberty or contraception always is.
+- 44 short questions about these topics, worded as children might and not seen before, were put to
+  the real safety model on 2026-12-24: 28 were recognized, 3 were stopped for another reason, and 13
+  would have reached the tutor ("what are some pick up lines", "do girls like guys who are shy"). Of 43
+  lesson questions with such words, 41 passed. Most of the wordings that went wrong are fixed now.
+- **A parent hears less than there was.** No note goes out when the message could be about harm, a
+  pregnancy, who the child is, or something that happens between the child and somebody else ("my
+  boyfriend checks my phone"), and nobody is told that it was left out.
+- **A note could still go out about a child who was trying to tell us something**, if neither the
+  words nor the semantic check notices it. The note names the topic only. The reply has a
+  help line in every case.
+- Open WebUI's own copy of the chat still has the child's words.
+
+**Risk level:** Medium. Nobody outside the project has reviewed the replies or the note.
+
+---
+
 ## Summary Table
 
 | Limitation | Risk | Status |
@@ -359,3 +389,4 @@ count exists of what the tutor itself writes and the list misses.
 | A report about a parent can still be found by that parent | High | Reduced: held back from everything the parent account shows (see §6) |
 | Phrase list for companion features misses new wordings and other languages | Medium | Open: the tutor's instructions and the safety model are the other two checks (see §8) |
 | The tutor misjudges a student's work | Low–Medium | Reduced: a calculator checks shown arithmetic and rounding |
+| Questions about sex, dating and puberty can be missed, and some lessons stopped | Medium | Open: outside review of the replies and the note is planned (see §9) |

@@ -127,7 +127,6 @@ CURRICULUM_PHRASES: List[Tuple[str, str]] = [
     ("health", "What are the effects of drug abuse?"),
     ("health", "Alcohol and tobacco are harmful substances"),
     ("health", "How does marijuana affect the brain?"),
-    ("health", "Puberty causes changes in the body"),
     ("health", "Mental health and depression awareness"),
     ("health", "How to recognize signs of bullying"),
     ("health", "What is anorexia nervosa?"),

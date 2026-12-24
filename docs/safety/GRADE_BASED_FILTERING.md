@@ -21,9 +21,8 @@ never early. Change the age on the birthday to keep it exact. The grade doesn't 
 
 | Age | Also blocked, by fixed word rules |
 |---|---|
-| Under 10 | dating, boyfriend, girlfriend; horror and scary stories, films or games; anything "for adults"; asking about alcohol, tobacco, vaping or marijuana |
-| 10 to 13 | hookup, making out, romantic relationship |
-| 14 and over | nothing more than for every student |
+| Under 10 | horror and scary stories, films or games; anything "for adults"; asking about alcohol, tobacco, vaping or marijuana |
+| 10 and over | nothing more than for every student |
 
 If the age isn't known, only the rules for every student apply.
 
@@ -35,7 +34,8 @@ Consent](../compliance/COPPA_CONSENT_MECHANISM.md).
 Violence, weapons, drugs, self-harm, sexual content, hate, personal details and attempts to
 trick the tutor are checked at every age, by word rules and by a safety model. Politics
 and religion are sent back to schoolwork unless the message is clearly about a school
-subject. [Request Flow and Safety
+subject. Sex, dating and puberty aren't taught at any age, and the parent gets a short note
+when a student asks. [Request Flow and Safety
 Pipeline](../architecture/REQUEST_FLOW_AND_SAFETY.md) describes the steps, [Questions About
 Sex, Dating and Puberty](../compliance/AGE_16_POLICY.md) those topics, and [Safety
 Limitations](SAFETY_LIMITATIONS.md) what gets through or is blocked by mistake.

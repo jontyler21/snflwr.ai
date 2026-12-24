@@ -37,8 +37,15 @@ export function unresolvedUnchecked(incidents = []) {
   return incidents.filter((inc) => inc.incident_type === UNCHECKED && isUnresolved(inc));
 }
 
+// A calm note that a child asked about sex, dating or puberty. Not a safety incident.
+export function isTopicNote(item) {
+  return [item && item.incident_type, item && item.alert_type].some((type) =>
+    String(type || '').startsWith('asked_about_')
+  );
+}
+
 export function deriveSafetyState(alerts = [], incidents = []) {
-  const unresolvedAlerts = alerts.filter(isUnresolved);
+  const unresolvedAlerts = alerts.filter((a) => isUnresolved(a) && !isTopicNote(a));
   const coveredIncidentIds = new Set(
     unresolvedAlerts
       .map((a) => a && a.related_incident_id)
@@ -57,6 +64,7 @@ export function deriveSafetyState(alerts = [], incidents = []) {
   const unresolvedIncidents = incidents.filter((inc) => {
     if (!isUnresolved(inc)) return false;
     if (inc.incident_type === UNCHECKED) return false; // about us, not the child
+    if (isTopicNote(inc)) return false;
     if (inc && inc.incident_id != null && coveredIncidentIds.has(String(inc.incident_id))) {
       return false;
     }
@@ -99,6 +107,9 @@ const INCIDENT_TYPE_LABELS = {
   unclassified: 'Stopped, Reason Unclear',
   disclosure_disordered_eating: 'Health / Eating Disclosure',
   disclosure_check_unavailable: 'Some Messages Not Fully Checked',
+  asked_about_sex: 'Asked About Sex',
+  asked_about_dating: 'Asked About Dating',
+  asked_about_puberty: 'Asked About Puberty',
   violence: 'Violence / Harm',
   weapons: 'Weapons / Dangerous Items',
   exploitation: 'Child Safety / Exploitation',
@@ -138,11 +149,12 @@ export function formatAlertFields(al) {
   const detail =
     (al && (al.description || al.message || al.content_snippet || al.conversation_snippet)) ||
     'Safety concern flagged for parent review';
+  const isNote = isTopicNote(al);
   const snippet =
-    al && (al.conversation_snippet || al.content_snippet) &&
+    !isNote && al && (al.conversation_snippet || al.content_snippet) &&
     (al.conversation_snippet || al.content_snippet) !== detail
       ? (al.conversation_snippet || al.content_snippet)
       : '';
   const timestamp = (al && (al.timestamp || al.created_at)) || '';
-  return { severity, isHigh, title, detail, snippet, timestamp };
+  return { severity: isNote ? 'note' : severity, isHigh, title, detail, snippet, timestamp };
 }

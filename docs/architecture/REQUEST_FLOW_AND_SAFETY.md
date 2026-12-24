@@ -58,7 +58,9 @@ Layered defense; first block wins; every stage fails closed.
 5. **Age gate** — always on
 
 Stages 1–3 and 5 are deterministic and protect even if Ollama/the classifier is
-down. `check_input` runs on the child's message; `check_output` runs on the
+down. After them, `check_input` looks for a question about sex, dating or puberty, which are
+not taught at any age and bring the parent a note in place of an alert ([the
+rule](../compliance/AGE_16_POLICY.md)). `check_input` runs on the child's message; `check_output` runs on the
 model's reply (catches jailbreaks that slip past input).
 
 ### Classifier availability

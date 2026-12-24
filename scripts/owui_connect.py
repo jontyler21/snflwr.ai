@@ -103,7 +103,11 @@ _DISCLOSURE_BANNER_CONTENT = (
     "important facts. It does not provide medical, mental-health, legal, or "
     "emergency advice; if you or someone you know is struggling or in danger, talk "
     "to a trusted adult, teacher, or counselor, or call or text the 988 Suicide & "
-    "Crisis Lifeline. In an emergency, call 911. AI chatbots may not be suitable for some minors; a parent can see "
+    "Crisis Lifeline. In an emergency, call 911. Sex, dating and puberty are topics "
+    "for a parent or another adult you trust: the tutor doesn't teach them, and your "
+    "parent may get a short note that the topic came up, without what you wrote. If "
+    "someone hurts or pressures you, you can write it here or tell an adult you trust. "
+    "AI chatbots may not be suitable for some minors; a parent can see "
     "and manage this account from the parent dashboard."
 )
 _DISCLOSURE_BANNER = {

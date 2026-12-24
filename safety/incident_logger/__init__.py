@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from config import safety_config
 from core.email_crypto import get_email_crypto
+from safety.alert_guidance import is_topic_note
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS, DB_INTEGRITY_ERRORS
 from storage.encryption import encryption_manager
@@ -178,8 +179,11 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
                     profile_id, incident_id, severity, incident_type, content_snippet
                 )
 
-                # Send parent alert for major/critical incidents
-                if send_alert and severity in ["major", "critical"]:
+                # Send parent alert for major/critical incidents, and the calm note
+                # about a question on sex, dating or growing up
+                if send_alert and (
+                    severity in ["major", "critical"] or is_topic_note(incident_type)
+                ):
                     self._send_parent_alert(
                         profile_id, incident_id, severity, incident_type
                     )
@@ -190,6 +194,8 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
 
         except DB_ERRORS as e:
             logger.error(f"Failed to log incident: {e}")
+            if is_topic_note(incident_type):
+                return False, None  # no reason to alarm anybody, or to put it in a log
             log_safety_incident(incident_type, profile_id, content_snippet, severity)
             # Fail-safe: a crisis incident must never be silently dropped. The DB
             # insert can fail for a profile-less session whose synthetic

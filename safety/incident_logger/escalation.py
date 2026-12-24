@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 import core.profile_manager.field_crypto as field_crypto
 from core.email_crypto import get_email_crypto
-from safety.alert_guidance import guidance_for
+from safety.alert_guidance import guidance_for, is_topic_note
 from safety.school_staff import alerts_go_to_staff
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, sanitize_log_value
@@ -88,6 +88,8 @@ class _IncidentEscalationMixin:
                 (profile_id,),
             )
 
+            if not result and is_topic_note(incident_type):
+                return  # deleted meanwhile, and the operator is not to hear of it
             if not result:
                 # No child profile (and thus no parent) for this id — e.g. a
                 # profile-less session's synthetic ``safety_required_<id>``. This
@@ -180,6 +182,8 @@ class _IncidentEscalationMixin:
 
         except DB_ERRORS as e:
             logger.error(f"Failed to send parent alert: {e}")
+            if is_topic_note(incident_type):
+                return  # it is on the dashboard, and nobody is in danger
             tell_operator(
                 subject=f"A parent may not have been alerted ({incident_type})",
                 description=(
@@ -201,6 +205,10 @@ class _IncidentEscalationMixin:
         for_staff: bool = False,
     ) -> str:
         """Format the alert for a parent, or for the school staff who get it"""
+        guide = guidance_for(incident_type, for_staff=for_staff)
+        steps = " ".join(step.format(child=child_name) for step in guide.what_to_do)
+        if is_topic_note(incident_type):
+            return f"{guide.what_happened.format(child=child_name)} {steps}"
 
         severity_text = {
             "minor": "Minor Safety Alert",
@@ -208,8 +216,6 @@ class _IncidentEscalationMixin:
             "critical": "URGENT Safety Alert",
         }.get(severity, "Safety Alert")
 
-        guide = guidance_for(incident_type, for_staff=for_staff)
-        steps = " ".join(step.format(child=child_name) for step in guide.what_to_do)
         base_message = (
             f"{severity_text}: {guide.what_happened.format(child=child_name)} {steps}"
         )

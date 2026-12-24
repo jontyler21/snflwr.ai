@@ -18,7 +18,7 @@ from email.utils import formataddr
 from queue import Queue
 from typing import Callable, Dict, Optional
 
-from safety.alert_guidance import guidance_for
+from safety.alert_guidance import guidance_for, is_topic_note
 from storage.database import db_manager
 from utils.logger import get_logger
 
@@ -276,6 +276,51 @@ class EmailTemplate:
         <p style="font-size: 12px; color: #666;">
             This is an automated safety alert from snflwr.ai. The check can be wrong,
             so read the message before you decide what it means.
+        </p>
+    </div>
+</body>
+</html>
+        """
+
+        return subject, body
+
+    @staticmethod
+    def topic_note(child_name: str, incident_type: str) -> tuple:
+        """A calm note that a child asked about sex, dating or puberty. No alarm."""
+        guide = guidance_for(incident_type)
+        name = str(child_name)
+        safe_what = html.escape(guide.what_happened.format(child=name))
+        steps = _html_list(step.format(child=name) for step in guide.what_to_do)
+        safe_link = html.escape(_dashboard_url("#/safety"), quote=True)
+        # A phone shows the subject to anybody who looks at it.
+        subject = f"A note about {child_name} from snflwr.ai"
+
+        body = f"""
+<html>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+    <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+        <h2 style="font-size: 20px;">{html.escape(guide.title)}</h2>
+
+        <p>Dear Parent/Guardian,</p>
+
+        <p>{safe_what}</p>
+
+        <p>This is not a safety alert. Children often ask about this, and {html.escape(name)}
+        is not in trouble. A computer decided what the question was about, and it can be
+        wrong.</p>
+
+        <p><strong>What may help:</strong></p>
+        <ul>
+{steps}
+        </ul>
+
+        <p><a href="{safe_link}">Open the dashboard</a></p>
+
+        <hr style="border: none; border-top: 1px solid #ddd; margin: 30px 0;">
+
+        <p style="font-size: 12px; color: #666;">
+            snflwr.ai sends at most one note a day for each topic, and never shows what a
+            child wrote about it. Children can read in the app that parents get these notes.
         </p>
     </div>
 </body>
@@ -756,7 +801,9 @@ class EmailAlertSystem:
         )
 
         # Generate appropriate template
-        if severity == "critical":
+        if is_topic_note(incident_type):
+            subject, body = EmailTemplate.topic_note(child_name, incident_type)
+        elif severity == "critical":
             subject, body = EmailTemplate.safety_incident_critical(
                 child_name,
                 incident_type,
