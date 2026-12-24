@@ -251,11 +251,13 @@ sudo ufw allow 443/tcp
 **Problem:** Getting 429 Too Many Requests
 
 **Solution:**
+The limits count per visitor address, and everybody behind a school's address shares
+them. "A whole school behind one address" in `enterprise/README.md` lists them. Raise the
+one that nginx names in its log, in `enterprise/nginx/nginx.conf`, then restart nginx.
+
 ```bash
-# Check rate limit in enterprise/nginx/nginx.conf
-# Adjust these values:
-limit_req zone=api_limit burst=200 nodelay;   # API endpoints
-limit_req zone=auth_limit burst=10 nodelay;   # Auth endpoints
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml exec nginx \
+  grep limiting /var/log/nginx/snflwr_error.log | tail
 ```
 
 ### WebSocket Connection Fails
