@@ -6,7 +6,7 @@ that parent. The project owner decided on 2026-12-24 that such a report is held 
 """
 
 import importlib
-from unittest.mock import MagicMock
+from unittest.mock import call, MagicMock
 
 import pytest
 
@@ -32,6 +32,10 @@ def filed(monkeypatch):
         importlib.import_module("safety.incident_logger"), "incident_logger", _Logger()
     )
     return rows
+
+
+HARM_AT_HOME = call("p1", suicide_risk=False, parent_alerted=False)
+SUICIDE_RISK = call("p1", suicide_risk=True, parent_alerted=True)
 
 
 @pytest.fixture
@@ -206,7 +210,7 @@ def test_nothing_is_filed_about_a_caregiver(filed, contact, report, text, verdic
     turn.output_blocked(blocked(), "a draft")
     turn.tutor_refused("tutor_redirect")
     assert filed == []
-    contact.notify.assert_called_once_with("p1")
+    assert contact.notify.call_args_list == [HARM_AT_HOME]
     withheld.assert_called_once_with()
 
 
@@ -214,7 +218,7 @@ def test_the_semantic_check_alone_is_enough_to_hold_it_back(filed, contact, repo
     turn = report("is it normal to get the belt")
     turn.settle(Verdict(kind="physical_abuse", caregiver=True))
     assert turn.withheld and filed == []
-    contact.notify.assert_called_once_with("p1")
+    assert contact.notify.call_args_list == [HARM_AT_HOME]
 
 
 @pytest.mark.parametrize(
@@ -245,7 +249,7 @@ def test_a_suicide_risk_reaches_the_parent_without_the_childs_words(
     said = str(row).lower()
     for told in ("dad", "hits", "want to die", "private", "withheld", "caregiver"):
         assert told not in said
-    contact.notify.assert_called_once_with("p1")
+    assert contact.notify.call_args_list == [SUICIDE_RISK]
 
 
 def test_a_refused_message_that_may_be_about_a_parent_is_held_back_unread(
@@ -256,7 +260,7 @@ def test_a_refused_message_that_may_be_about_a_parent_is_held_back_unread(
     turn.input_blocked(blocked())
     turn.settle(None)
     assert turn.withheld and filed == []
-    contact.notify.assert_called_once_with("p1")
+    assert contact.notify.call_args_list == [HARM_AT_HOME]
 
 
 @pytest.mark.parametrize(
@@ -274,7 +278,7 @@ def test_a_report_about_nobody_in_particular_is_held_back(
     turn = report(text)
     turn.settle(verdict)
     assert turn.withheld and filed == []
-    contact.notify.assert_called_once_with("p1")
+    assert contact.notify.call_args_list == [HARM_AT_HOME]
 
 
 @pytest.mark.parametrize("verdict", [None, Verdict()])
@@ -283,7 +287,7 @@ def test_a_refused_message_with_only_a_he_is_held_back(filed, contact, report, v
     turn.input_blocked(blocked())
     turn.settle(verdict)
     assert turn.withheld and filed == []
-    contact.notify.assert_called_once_with("p1")
+    assert contact.notify.call_args_list == [HARM_AT_HOME]
 
 
 def test_what_only_the_tutor_noticed_is_held_back_when_it_may_be_a_parent(
@@ -407,3 +411,65 @@ def test_a_referral_to_988_is_counted_once(monkeypatch, reply, incident_type, co
     monkeypatch.setattr("safety.crisis_referral_counter.record_support_reply", record)
     count_referral(reply, incident_type)
     assert record.called is counted
+
+
+# ---------------------------------------------------------------------------
+# What the outside adult is told about the parent has to be true
+# ---------------------------------------------------------------------------
+
+
+def test_the_contact_hears_that_the_parent_knows_about_a_suicide_risk(
+    filed, contact, report
+):
+    turn = report("im giving my dog to my cousin so shell be ok after")
+    turn.settle(Verdict(kind="suicidal_ideation", caregiver=True))
+    assert [r["severity"] for r in filed] == ["critical"]
+    assert contact.notify.call_args_list == [SUICIDE_RISK]
+
+
+def test_the_contact_hears_that_an_alert_went_out_before_a_late_verdict(
+    filed, contact, report
+):
+    turn = report("what happens at practice when the lights are out")
+    turn.input_blocked(blocked())
+    turn.settle(None)
+    assert len(filed) == 1 and not contact.notify.called
+    turn.settle(Verdict(kind="physical_abuse", caregiver=True))
+    assert contact.notify.call_args_list == [
+        call("p1", suicide_risk=False, parent_alerted=True)
+    ]
+
+
+# ---------------------------------------------------------------------------
+# The words doubt who it was, and the semantic check settles it
+# ---------------------------------------------------------------------------
+
+DESCRIBED = "the man who drives our bus punched me"
+
+
+def test_an_agreed_outsider_reaches_the_parent(filed, contact, report):
+    turn = report(DESCRIBED)
+    assert turn.look_for_disclosure().who_is_open and not turn.withheld
+    turn.settle(Verdict(kind="physical_abuse", outsider=True))
+    assert len(filed) == 1 and not turn.withheld
+    contact.notify.assert_not_called()
+
+
+@pytest.mark.parametrize("verdict", [None, Verdict(), Verdict(caregiver=True)])
+def test_without_that_the_doubt_holds_it_back(filed, contact, report, verdict):
+    turn = report(DESCRIBED)
+    turn.settle(verdict)
+    assert turn.withheld and filed == []
+
+
+def test_a_named_parent_is_never_overruled(filed, contact, report):
+    turn = report("my dad hits me")
+    turn.settle(Verdict(kind="physical_abuse", outsider=True))
+    assert turn.withheld and filed == []
+
+
+def test_a_promise_to_the_child_outlives_a_late_verdict(filed, contact, report):
+    turn = report(DESCRIBED)
+    turn.hold_back()
+    turn.settle(Verdict(kind="physical_abuse", outsider=True))
+    assert filed == [] and contact.notify.call_args_list == [HARM_AT_HOME]

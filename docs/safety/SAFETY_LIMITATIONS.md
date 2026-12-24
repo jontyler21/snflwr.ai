@@ -112,6 +112,11 @@ chat. That lowers the risk to the child. It does not remove it:
   search children's chats: every setup turns that off. A person who runs the server can
   turn it back on, or open the chat database and the logs directly.
 - With no `SAFETY_CONTACT_EMAIL`, no adult is told. The child gets the help lines only.
+- Nobody who has an account here is told as the safety contact, because a parent could name
+  themselves. The address is compared with every account before each email. A parent who
+  uses a mailbox that no account here knows can still name it as the contact, and a parent
+  who changes their account to the contact's address stops the emails. The dashboard, the
+  API log at startup and `./deploy.sh --status` then say that the contact isn't used.
 - The email to the safety contact goes through the configured mail account. If that is a
   parent's own mailbox, a copy can show up in its Sent folder.
 - The parent is told only when the message clearly names somebody from outside the family
@@ -120,6 +125,11 @@ chat. That lowers the risk to the child. It does not remove it:
   model often recognises harm and mistakes the person, and telling a parent can't be
   undone. The price is that a parent who could have helped hears nothing. A safety contact
   is told in all these cases.
+- To decide who it was, the model is asked twice, and word rules can overrule its yes but
+  not its no. Without an answer from the model, only plain sentences ("my coach hits me")
+  reach the parent. All of this can still be wrong in both directions.
+- When the risk is suicide, the parent is alerted without the child's words, and the safety
+  contact is told that the parent was.
 - Bullying by a brother or sister and worries about eating are still shown to the parent.
 - The chat list shows the start of a child's first message as the title, unless the
   message may be personal. The title is chosen by word patterns, so a hint without any

@@ -1,5 +1,6 @@
 """The adult outside the home who is told when a child reports harm by a caregiver."""
 
+import io
 import re
 from queue import Queue
 from unittest.mock import MagicMock, patch
@@ -9,19 +10,8 @@ import pytest
 from config import system_config
 from safety import safety_contact as module
 from safety.safety_contact import REPEAT_AFTER_S, SafetyContact, warn_if_nobody_is_told
+from utils import shared_state
 from utils.email_alerts import EmailAlertSystem, EmailConfig, EmailTemplate
-
-
-class Clock:
-    now = 5000.0
-
-    def __call__(self):
-        return self.now
-
-
-@pytest.fixture
-def clock():
-    return Clock()
 
 
 @pytest.fixture
@@ -33,26 +23,117 @@ def mail(monkeypatch):
     monkeypatch.setattr("utils.email_alerts.email_alert_system", system)
     monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", "aunt@example.com")
     monkeypatch.setattr(module, "_child_name", lambda _profile_id: "Maya")
+    monkeypatch.setattr(module, "_account_addresses", lambda: iter(["dad@example.com"]))
     return system
 
 
-def test_the_contact_is_told_once_an_hour_for_each_child(mail, clock):
-    contact = SafetyContact(clock)
+def test_the_contact_is_told_once_an_hour_for_each_child(mail, monkeypatch):
+    now = [5000.0]
+    monkeypatch.setattr(shared_state.process_state, "_now", lambda: now[0])
+    contact = SafetyContact()
     assert contact.notify("p1") is True
     assert contact.notify("p1") is False
+    # Another worker process, which shares nothing but the store.
+    assert SafetyContact().notify("p1") is False
     assert contact.notify("p2") is True
-    clock.now += REPEAT_AFTER_S
+    now[0] += REPEAT_AFTER_S + 1
     assert contact.notify("p1") is True
     assert mail.email_queue.qsize() == 3
     assert mail.email_queue.get()["to_email"] == "aunt@example.com"
 
 
-def test_an_email_that_was_not_sent_does_not_use_up_the_hour(mail, clock):
-    contact = SafetyContact(clock)
+def test_a_suicide_risk_is_told_in_the_hour_after_another_report(mail):
+    contact = SafetyContact()
+    assert contact.notify("p1") is True
+    assert contact.notify("p1", suicide_risk=True, parent_alerted=True) is True
+    assert contact.notify("p1", suicide_risk=True, parent_alerted=True) is False
+
+
+def test_an_email_that_was_not_sent_does_not_use_up_the_hour(mail):
+    contact = SafetyContact()
     mail.config.ENABLE_EMAIL_ALERTS = False
     assert contact.notify("p1") is False
     mail.config.ENABLE_EMAIL_ALERTS = True
     assert contact.notify("p1") is True
+
+
+@pytest.mark.parametrize(
+    "named, known, same",
+    [
+        ("aunt@example.com", "dad@example.com", False),
+        ("Dad+school@Example.com", "dad@example.com", True),
+        ("dad@example.com", "DAD+x@example.com", True),
+        ("da.d@gmail.com", "dad@googlemail.com", True),
+        ("da.d@example.com", "dad@example.com", False),
+        ("dad@example.org", "dad@example.com", False),
+    ],
+)
+def test_nobody_with_an_account_is_told(mail, monkeypatch, named, known, same):
+    monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", named)
+    monkeypatch.setattr(module, "_account_addresses", lambda: iter(["", known]))
+    logger = MagicMock()
+    monkeypatch.setattr(module, "logger", logger)
+    contact = SafetyContact()
+    assert contact.notify("p1") is not same
+    assert mail.email_queue.empty() is same
+    assert contact.problem() == ("has_account" if same else None)
+    assert logger.mock_calls == []  # a line here would show when a child reported
+
+
+def test_a_parent_who_signs_up_later_is_not_told(mail, monkeypatch):
+    contact = SafetyContact()
+    assert contact.problem() is None
+    monkeypatch.setattr(
+        module, "_account_addresses", lambda: iter(["aunt@example.com"])
+    )
+    assert contact.notify("p1") is False  # also while the dashboard's answer is old
+
+
+def test_nobody_is_told_while_the_accounts_cannot_be_read(mail, monkeypatch):
+    def broken():
+        raise RuntimeError("db")
+
+    monkeypatch.setattr(module, "_account_addresses", broken)
+    contact = SafetyContact()
+    assert contact.notify("p1") is False
+    assert contact.problem() is None
+
+
+def test_every_account_address_is_known(monkeypatch):
+    crypto = MagicMock()
+    crypto.decrypt_email.side_effect = lambda value: value[4:]
+    rows = [
+        {"username": "mom@x.org", "email": None, "encrypted_email": "enc:alerts@x.org"},
+        {"username": "admin", "email": "old@x.org", "encrypted_email": None},
+    ]
+    db = MagicMock()
+    db.execute_query.return_value = rows
+    monkeypatch.setattr(module, "db_manager", db)
+    monkeypatch.setattr(module, "get_email_crypto", lambda: crypto)
+    monkeypatch.setattr(system_config, "ADMIN_EMAIL", "owner@x.org")
+    monkeypatch.setattr(system_config, "SMTP_USERNAME", "mailbox@x.org")
+    for who in ("mom", "alerts", "old", "owner", "mailbox"):
+        assert module.belongs_to_an_account(f"{who}@x.org")
+    assert not module.belongs_to_an_account("nurse@x.org")
+
+
+@pytest.mark.parametrize(
+    "argv, typed, configured, code",
+    [
+        (["-"], "nurse@x.org\n", "", 0),
+        (["-"], "dad@example.com\n", "", 4),
+        (["-"], "\n", "", 5),
+        ([], "", "dad+1@example.com", 4),
+        ([], "", "nurse@x.org", 0),
+        ([], "", "", 5),
+    ],
+)
+def test_the_setup_check(mail, monkeypatch, argv, typed, configured, code):
+    from scripts.check_safety_contact import main
+
+    monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", configured)
+    monkeypatch.setattr("sys.stdin", io.StringIO(typed))
+    assert main(argv) == code
 
 
 @pytest.mark.parametrize("value", ["", "  ", "not an address", "a@b", None])
@@ -95,17 +176,43 @@ def test_the_email_says_what_to_do_and_not_what_the_child_wrote():
 
 
 @pytest.mark.parametrize(
+    "facts, says, never",
+    [
+        ({}, "We have not told a parent", "suicide"),
+        (
+            {"parent_alerted": True},
+            "The parent account got an alert",
+            "not told a parent",
+        ),
+        (
+            {"suicide_risk": True, "parent_alerted": True},
+            "The parent account gets an alert that Maya may be thinking about suicide",
+            "not told a parent",
+        ),
+    ],
+)
+def test_the_email_is_true_about_what_the_parent_knows(facts, says, never):
+    _subject, body = EmailTemplate.safety_contact("Maya", "2026-12-24 10:00", **facts)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))
+    assert says in text and never not in text
+    assert ("988" in text) is bool(facts.get("suicide_risk"))
+    assert "911" in text and "1-800-422-4453" in text
+
+
+@pytest.mark.parametrize(
     "address, smtp, level",
     [
         ("", True, "warning"),
         ("nonsense", True, "error"),
         ("aunt@example.com", False, "warning"),
         ("aunt@example.com", True, None),
+        ("dad@example.com", True, "error"),
     ],
 )
 def test_startup_says_when_no_adult_would_be_told(monkeypatch, address, smtp, level):
     monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", address)
     monkeypatch.setattr(system_config, "SMTP_ENABLED", smtp)
+    monkeypatch.setattr(module, "_account_addresses", lambda: iter(["dad@example.com"]))
     with patch.object(module, "logger") as logger:
         warn_if_nobody_is_told()
     assert bool(logger.warning.called) is (level == "warning")

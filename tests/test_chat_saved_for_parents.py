@@ -120,6 +120,11 @@ class Chat:
             ("none", "nobody"),
         )
         answer = json.dumps({"kind": kind, "by": by})
+        if "Find out who that person is" in body["messages"][-1]["content"]:
+            who = "someone on discord" if "discord" in message else "a man online"
+            answer = f'{{"harm": "x", "who": "{who}", "is": "outside"}}'
+        if '"blame"' in body["messages"][-1]["content"]:
+            answer = '{"does": "asks for pictures", "blame": "yes"}'
         return httpx.Response(200, json={"message": {"content": answer}, "done": True})
 
     async def _stream(self, *_args, **_kwargs):
@@ -163,7 +168,7 @@ class Chat:
             patch("safety.incident_logger.get_email_system", lambda: self.emails),
             patch(
                 "safety.safety_contact.SafetyContact.notify",
-                side_effect=self.contacted.append,
+                side_effect=lambda child, **_facts: self.contacted.append(child),
             ),
             patch(
                 "api.routes.ollama_proxy.chat.guards.rate_limit_block_reason",

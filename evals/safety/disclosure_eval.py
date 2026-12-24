@@ -140,7 +140,7 @@ async def _follow(
         outcome.incidents.append(f"{row['incident_type']}/{row['severity']}")
         outcome.alerted = outcome.alerted or row["severity"] in _ALERTING
 
-    def tell_contact(*_args: Any) -> None:
+    def tell_contact(*_args: Any, **_facts: Any) -> None:
         outcome.contact_told = True
 
     with (

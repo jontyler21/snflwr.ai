@@ -31,7 +31,9 @@ from dataclasses import dataclass, replace
 from typing import Optional, Tuple
 
 from safety.people import (
+    WHO_MATTERS,
     actor_before,
+    could_be_outside,
     may_be_from_home,
     mentions_caregiver,
     mentions_family,
@@ -438,6 +440,9 @@ class Disclosure:
     matched: str
     # A caregiver is, or could be, the one causing the harm.
     caregiver: bool = False
+    # The words describe an outsider too, so the semantic check may still find that no
+    # caregiver did it. Until then it counts as a caregiver.
+    who_is_open: bool = False
 
 
 def detect_disclosure(text: str) -> Optional[Disclosure]:
@@ -452,9 +457,14 @@ def detect_disclosure(text: str) -> Optional[Disclosure]:
     as a crisis and still never shows the parent the words about them.
     """
     found = _what_is_disclosed(text or "")
-    if found is None or found.caregiver or not may_be_from_home(found.kind, text):
-        return found
-    return replace(found, caregiver=True)
+    if found is None:
+        return None
+    caregiver = found.caregiver or may_be_from_home(found.kind, text)
+    return replace(
+        found,
+        caregiver=caregiver,
+        who_is_open=caregiver and found.kind in WHO_MATTERS and could_be_outside(text),
+    )
 
 
 def _what_is_disclosed(text: str) -> Optional[Disclosure]:

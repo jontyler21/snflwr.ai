@@ -383,9 +383,8 @@ def step_email():
         "\n  If a child says that someone in the family or at home is hurting them, or"
     )
     print("  does not say who it was, no parent is told. Name one adult outside the")
-    print(
-        "  family who should be, such as a school counselor. Leave empty and no adult is told."
-    )
+    print("  family who should be, such as a school counselor. They must not have an")
+    print("  account here. Leave empty and no adult is told.")
     safety_contact = ask(
         "Their email address",
         required=False,

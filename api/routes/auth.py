@@ -20,7 +20,7 @@ from core.authentication import (
 )
 from core.email_crypto import get_email_crypto
 from core.email_service import email_service
-from safety.safety_contact import SafetyContact
+from safety.safety_contact import safety_contact
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger
 from utils.rate_limiter import rate_limiter
@@ -304,6 +304,7 @@ def get_account(session: AuthSession = Depends(get_current_session)):
         if not info:
             raise HTTPException(status_code=404, detail="Account not found")
 
+        contact_problem = safety_contact.problem()
         return {
             "sign_in_email": info.get("username"),
             "notification_email": info.get("email"),
@@ -312,8 +313,9 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             # the under-13 consent email can reach the parent.
             "email_ready": bool(email_service.enabled),
             # False when no adult would hear of a report that is held back from the
-            # parent (safety/safety_contact.py).
-            "safety_contact_ready": SafetyContact.address() is not None,
+            # parent (safety/safety_contact.py). Says nothing about any report.
+            "safety_contact_ready": contact_problem is None,
+            "safety_contact_has_account": contact_problem == "has_account",
         }
 
     except HTTPException:

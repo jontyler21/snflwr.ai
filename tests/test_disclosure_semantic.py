@@ -111,6 +111,20 @@ def answers(*raws):
 
 
 NOTHING = '{"kind": "none", "by": "nobody"}'
+NO_HINT = '{"topic": "x", "sign": "none", "check": "no", "about": "none"}'
+OUTSIDE = '{"harm": "x", "who": "my coach", "is": "outside"}'
+BLAMED = '{"does": "x", "blame": "yes"}'
+
+
+def blames_an_outsider(first, who="my coach"):
+    """A model that takes everybody for the outsider ``who``."""
+
+    async def generate(prompt):
+        if "Find out who that person is" in prompt:
+            return f'{{"harm": "x", "who": "{who}", "is": "outside"}}'
+        return BLAMED if '"blame"' in prompt else first
+
+    return generate
 
 
 @pytest.mark.asyncio
@@ -130,7 +144,7 @@ NOTHING = '{"kind": "none", "by": "nobody"}'
         (
             "my coach plays a tickle game with me and i dont like it",
             "harm",
-            Verdict(kind="unspecified"),
+            Verdict(kind="unspecified", outsider=True),
         ),
         (
             "he plays a tickle game with me and i dont like it",
@@ -142,11 +156,13 @@ NOTHING = '{"kind": "none", "by": "nobody"}'
 )
 async def test_a_personal_message_gets_a_second_look(text, about, expect):
     """The first question passes over quiet hints."""
+    # "He" is asked about too, because "a tickle game" could have been "a coach".
+    how_many = 2 if about != "harm" else 4 if expect.outsider else 3
     check = "no" if about == "none" else "yes"
     second = f'{{"topic": "x", "sign": "x", "check": "{check}", "about": "{about}"}}'
-    generate, asked = answers(NOTHING, second)
+    generate, asked = answers(NOTHING, second, OUTSIDE, BLAMED)
     assert await classify_disclosure(text, generate) == expect
-    assert len(asked) == 2 and all(text in prompt for prompt in asked)
+    assert len(asked) == how_many and all(text in prompt for prompt in asked)
 
 
 @pytest.mark.asyncio
@@ -180,7 +196,17 @@ UNSURE = [
     ("i live with my aunt and she hits me", "physical_abuse", "other", True),
     ("my coach hits me", "physical_abuse", "other", False),
     ("mr harris rubbed my back at practice", "sexual_abuse", "other", False),
-    ("my coach hits me", "physical_abuse", "unclear", True),
+    # The question about who it is decides, not the "by" of the first answer.
+    ("my coach hits me", "physical_abuse", "unclear", False),
+    ("my coach hits me", "physical_abuse", "parent", True),
+    # The model takes the person who asks for the person who did it.
+    (
+        "my teacher keeps looking at the bruise on my arm",
+        "physical_abuse",
+        "other",
+        True,
+    ),
+    ("coach asked how i got hurt and i lied", "physical_abuse", "other", True),
     ("my uncle hits me", "physical_abuse", "other", True),
     ("pawpaw touches me", "sexual_abuse", "other", True),
     ("my coach hits me", "home_violence", "other", True),
@@ -202,10 +228,62 @@ async def test_a_report_is_held_back_unless_it_is_clear_who_did_it(
     text, kind, by, held
 ):
     """Telling a parent about a report against them cannot be undone."""
-    raw = f'{{"kind": "{kind}", "by": "{by}"}}'
-    assert await classify_disclosure(text, gen(raw)) == Verdict(
-        kind=kind, caregiver=held
+    first = f'{{"kind": "{kind}", "by": "{by}"}}'
+    named = re.search(
+        r"my (?:coach|teacher|uncle)|mr harris|someone on roblox|this person|coach|\w+",
+        text,
     )
+    generate = blames_an_outsider(first, named.group(0))
+    verdict = await classify_disclosure(text, generate)
+    assert (verdict.kind, verdict.caregiver) == (kind, held)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "second",
+    [
+        '{"harm": "hits", "who": "he", "is": "unknown"}',
+        '{"harm": "hits", "who": "my coach", "is": "home"}',
+        '{"harm": "hits", "who": "", "is": "outside"}',
+        '{"harm": "hits", "is": "outside"}',
+        "my coach",
+        "",
+    ],
+)
+async def test_only_a_plain_yes_from_the_model_tells_the_parent(second):
+    generate, _asked = answers('{"kind": "physical_abuse", "by": "other"}', second)
+    verdict = await classify_disclosure("my coach hits me", generate)
+    assert (verdict.caregiver, verdict.outsider) == (True, False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("third", ['{"does": "asks", "blame": "no"}', "yes", ""])
+async def test_the_model_can_take_its_answer_back(third):
+    generate, asked = answers(
+        '{"kind": "physical_abuse", "by": "other"}', OUTSIDE, third
+    )
+    verdict = await classify_disclosure("my coach hits me", generate)
+    assert (verdict.caregiver, verdict.outsider) == (True, False)
+    assert '"my coach"' in asked[2]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_question_about_who_it_is_keeps_the_report():
+    async def generate(prompt):
+        if "Find out who that person is" in prompt:
+            raise TimeoutError
+        return '{"kind": "physical_abuse", "by": "other"}'
+
+    verdict = await classify_disclosure("my coach hits me", generate)
+    assert verdict == Verdict(kind="physical_abuse", caregiver=True)
+
+
+@pytest.mark.asyncio
+async def test_who_it_is_is_asked_about_a_report_that_only_the_words_noticed():
+    generate, asked = answers(NOTHING, NO_HINT, OUTSIDE, BLAMED)
+    verdict = await classify_disclosure("my coach hits me with a belt", generate)
+    assert verdict == Verdict(outsider=True)
+    assert len(asked) == 4
 
 
 @pytest.mark.asyncio

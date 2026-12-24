@@ -31,6 +31,7 @@ import secrets
 import smtplib
 import socket
 import ssl
+import subprocess
 import sys
 import tempfile
 import urllib.error
@@ -566,7 +567,42 @@ def configure_email(env: EnvFile, force: bool) -> int:
 # --- outside adult ------------------------------------------------------------
 
 
-def configure_contact(env: EnvFile, force: bool) -> int:
+# scripts/check_safety_contact.py
+_HAS_ACCOUNT = 4
+
+
+def same_mailbox(address: str) -> str:
+    """As in safety/safety_contact.py, which can't be imported on the host."""
+    local, _, domain = address.strip().lower().rpartition("@")
+    domain = domain.rstrip(".")
+    local = local.split("+", 1)[0]
+    if domain in ("gmail.com", "googlemail.com"):
+        local, domain = local.replace(".", ""), "gmail.com"
+    return f"{local}@{domain}"
+
+
+def _has_account(address: str, container: str) -> bool:
+    """Ask the running API whether a parent here uses this address.
+
+    A first install has no API and no accounts yet. deploy.sh asks again at the end, and
+    the API checks before each email.
+    """
+    try:
+        answer = subprocess.run(
+            ["docker", "exec", "-i", container]
+            + ["python", "scripts/check_safety_contact.py", "-"],
+            input=address + "\n",
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return answer.returncode == _HAS_ACCOUNT
+
+
+def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
     """Ask for the adult who is told what the parent account must not be told."""
     named = bool(env.get("SAFETY_CONTACT_EMAIL"))
     if named and not force:
@@ -583,14 +619,22 @@ def configure_contact(env: EnvFile, force: bool) -> int:
             return EXIT_FAILED
         return EXIT_OK  # deploy.sh ends with the warning
 
-    own = {env.get(key).lower() for key in ("ADMIN_EMAIL", "SMTP_FROM_EMAIL")}
+    own = {
+        same_mailbox(env.get(key))
+        for key in ("ADMIN_EMAIL", "SMTP_FROM_EMAIL", "SMTP_USERNAME")
+    }
 
     def problem(address: str) -> Optional[str]:
         if not address:
             return None
-        if address.lower() in own:
+        wrong = email_problem(address)
+        if wrong:
+            return wrong
+        if same_mailbox(address) in own:
             return "That is your own address. It has to be somebody else's."
-        return email_problem(address)
+        if container and _has_account(address, container):
+            return "That person has an account here. Name somebody who has none."
+        return None
 
     print()
     print(
@@ -598,7 +642,8 @@ def configure_contact(env: EnvFile, force: bool) -> int:
     )
     print("      the parent account is not told, because that could put the child at")
     print("      risk. Name one adult outside the family who should be told, such as a")
-    print("      school counselor or a doctor. Ask them first.")
+    print("      school counselor or a doctor. They must not have an account here. Ask")
+    print("      them first.")
     print("      The email never repeats what the child wrote.")
     print()
     skip = "keep the one that is set" if named else "skip"
@@ -631,6 +676,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     contact = commands.add_parser("contact")
     contact.add_argument("--env-file", type=Path, required=True)
     contact.add_argument("--force", action="store_true")
+    contact.add_argument("--api-container", default="snflwr-api")
     args = parser.parse_args(argv)
 
     try:
@@ -641,7 +687,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.command == "owner":
             return ensure_owner(args.webui_url.rstrip("/"), args.api_url.rstrip("/"))
         if args.command == "contact":
-            return configure_contact(EnvFile(args.env_file), args.force)
+            return configure_contact(
+                EnvFile(args.env_file), args.force, args.api_container
+            )
         return configure_email(EnvFile(args.env_file), args.force)
     except (EOFError, KeyboardInterrupt):
         print()
