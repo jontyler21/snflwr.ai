@@ -30,6 +30,7 @@ import core.profile_manager.field_crypto as field_crypto
 from config import system_config
 from core.contact_address import contact_address, same_mailbox
 from core.email_crypto import get_email_crypto
+from safety.school_staff import alerts_go_to_staff
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 from utils import once
@@ -163,6 +164,7 @@ class SafetyContact:
                 suicide_risk=notice.suicide_risk,
                 parent_alerted=notice.parent_alerted,
                 child_details=_child_details(notice.profile_id),
+                staff_account=alerts_go_to_staff(db_manager, notice.profile_id),
                 on_failure=partial(self._not_delivered, notice, tried),
             )
             return _Outcome.QUEUED if queued else _Outcome.NOT_NEEDED

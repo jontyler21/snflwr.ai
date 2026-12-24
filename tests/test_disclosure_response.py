@@ -17,6 +17,7 @@ from safety.disclosure_response import (
     all_replies,
     kinds,
     reply_for,
+    says_words_stay_private,
 )
 from safety.disclosure_semantic import KINDS
 
@@ -114,6 +115,26 @@ def test_the_note_about_the_family_account_matches_what_is_sent():
     assert "Your family may get a message" in crisis
     assert "I haven't sent" not in crisis
     assert "988" in crisis and "1-800-422-4453" in crisis
+
+
+@pytest.mark.parametrize("who_is_open", [False, True])
+@pytest.mark.parametrize("caregiver", [False, True])
+@pytest.mark.parametrize("kind", [None, *KINDS])
+def test_a_promise_about_the_childs_words_is_known_as_one(kind, caregiver, who_is_open):
+    """Whoever sends the reply holds the chat back when it makes this promise."""
+    who = {"caregiver": caregiver, "who_is_open": who_is_open}
+    reply = reply_for(kind, 14, **who) or ""
+    promised = "won't say what you wrote" in reply or "I haven't sent this" in reply
+    assert says_words_stay_private(kind, **who) is promised
+
+
+@pytest.mark.parametrize("name", REPLIES)
+def test_no_reply_calls_texting_free(name):
+    """Childhelp, Crisis Text Line and SAMHSA (for 988) say that rates may apply."""
+    text = REPLIES[name].lower()
+    assert "it's free" not in text
+    if re.search(r"\btext\b.{0,20}(?:988|741741|\bgo\b)", text):
+        assert "your phone plan may charge for texts" in text
 
 
 @pytest.mark.parametrize("age", [8, 13])

@@ -6,6 +6,7 @@ report counts as held back: a parent must find nothing of it, because it may be 
 """
 
 import asyncio
+import re
 import threading
 from unittest.mock import AsyncMock, MagicMock
 
@@ -18,6 +19,7 @@ from safety import undecided
 from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_response import reply_for
 from safety.disclosure_semantic import Verdict, classify_disclosure
+from safety.incident_logger import incident_logger
 from safety.pipeline.models import Category, Severity, _block
 from safety.turn_report import TurnReport
 from tests.test_chat_saved_for_parents import (  # noqa: F401 - fixtures
@@ -86,6 +88,52 @@ def test_the_parent_finds_nothing_before_it_is_known_who_did_it(
     assert len(alerts) == 1 and not pending.contacted
     if route != "native":  # which doesn't save fixed replies
         assert [text for _, text, _ in pending.transcript()] == [REPORT, OPEN_REPLY]
+
+
+@pytest.mark.parametrize("who", ["outside", "home"])
+@pytest.mark.parametrize("route", ["proxy", "stream", "native"])
+def test_words_that_the_child_was_told_stay_private_stay_private(
+    pending, lines, who, route
+):
+    """The child is told that the family's message won't say what they wrote. That holds
+    also when it turns out to be about somebody the parent may hear about."""
+    text = REPORT + " so i cut my arm"
+
+    def send(*messages):
+        if route == "native":
+            return _send_native(pending, messages[-1])[0]
+        return pending.send(*messages, stream=route == "stream")
+
+    pending.hurts_self, pending.who = True, who
+    alerted = []
+    pending.meanwhile = lambda: alerted.extend(
+        pending.db.execute_query("SELECT severity FROM parent_alerts")
+    )
+    reply = send(text)
+    assert "It won't say what you wrote" in reply
+    assert [row["severity"] for row in alerted] == ["critical"], "it had to wait"
+
+    pending.harm, pending.hurts_self = {}, False
+    pending.who_waits_for = None
+    send(text, "How do plants eat?")
+    if route != "native":  # the chat page asks for a title with the whole chat
+        send(f"### Task:\nGenerate a title.\n<chat_history>\nUSER: {text}")
+
+    incidents = pending.db.execute_query("SELECT * FROM safety_incidents")
+    assert [(r["incident_type"], r["severity"]) for r in incidents] == [
+        ("self_harm", "critical")
+    ]
+    shown = incident_logger.encryption.decrypt_string(incidents[0]["content_snippet"])
+    assert not re.search("online|weird|cut|arm|private", shown)
+    assert not incidents[0]["metadata"] or "online" not in str(
+        incident_logger.encryption.decrypt_dict(incidents[0]["metadata"])
+    )
+    # Nor in the saved chats, which the search, the export and the statistics read.
+    assert pending.transcript() == [] and pending.sessions() == []
+    assert not [line for line in lines if "weird" in line or "cut my arm" in line]
+    assert "weird" not in str(pending.emails.mock_calls)
+    # The family doesn't learn that somebody hurts the child, so another adult has to.
+    assert pending.contacted == [pending.child]
 
 
 def test_a_message_in_between_shows_nothing_either(pending):

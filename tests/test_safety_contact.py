@@ -209,6 +209,30 @@ def test_the_email_is_true_about_what_the_parent_knows(facts, says, never):
 
 
 @pytest.mark.parametrize(
+    "facts, says",
+    [
+        ({}, "We have not told a parent or the school administrator, because"),
+        (
+            {"parent_alerted": True},
+            "The school administrator's account got an alert before this was clear . "
+            "We have not told a parent.",
+        ),
+        (
+            {"suicide_risk": True, "parent_alerted": True},
+            "it does not say that you were told. We have not told a parent.",
+        ),
+    ],
+)
+def test_the_email_is_true_when_the_student_belongs_to_the_administrator(facts, says):
+    _subject, body = EmailTemplate.safety_contact(
+        "Maya", "2026-12-24 10:00", staff_account=True, **facts
+    )
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))
+    assert says.replace(" .", ".") in text
+    assert "parent account" not in text and "parent may know" not in text
+
+
+@pytest.mark.parametrize(
     "address, smtp, level",
     [
         ("", True, "warning"),

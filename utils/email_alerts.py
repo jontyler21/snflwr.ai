@@ -131,10 +131,16 @@ class EmailTemplate:
 
     @staticmethod
     def safety_incident_critical(
-        child_name: str, incident_type: str, incident_id: int, timestamp: str
+        child_name: str,
+        incident_type: str,
+        incident_id: int,
+        timestamp: str,
+        *,
+        for_staff: bool = False,
     ) -> tuple:
         """Critical safety incident template"""
-        guide = guidance_for(incident_type)
+        guide = guidance_for(incident_type, for_staff=for_staff)
+        hello = "Hello," if for_staff else "Dear Parent/Guardian,"
         name = str(child_name)
         safe_title = html.escape(guide.title)
         safe_what = html.escape(guide.what_happened.format(child=name))
@@ -152,7 +158,7 @@ class EmailTemplate:
             <h2 style="margin: 0;">URGENT Safety Alert</h2>
         </div>
 
-        <p>Dear Parent/Guardian,</p>
+        <p>{hello}</p>
 
         <p><strong>{safe_what}</strong></p>
 
@@ -197,9 +203,12 @@ class EmailTemplate:
         return subject, body
 
     @staticmethod
-    def safety_incident_major(child_name: str, incident_type: str) -> tuple:
+    def safety_incident_major(
+        child_name: str, incident_type: str, *, for_staff: bool = False
+    ) -> tuple:
         """One major safety incident: what happened and what to do about it."""
-        guide = guidance_for(incident_type)
+        guide = guidance_for(incident_type, for_staff=for_staff)
+        hello = "Hello," if for_staff else "Dear Parent/Guardian,"
         name = str(child_name)
         safe_what = html.escape(guide.what_happened.format(child=name))
         safe_title = html.escape(guide.title)
@@ -224,7 +233,7 @@ class EmailTemplate:
             <h2 style="margin: 0;">{safe_title}</h2>
         </div>
 
-        <p>Dear Parent/Guardian,</p>
+        <p>{hello}</p>
 
         <p>{safe_what}</p>
 
@@ -260,26 +269,36 @@ class EmailTemplate:
         suicide_risk: bool = False,
         parent_alerted: bool = False,
         child_details: str = "",
+        staff_account: bool = False,
     ) -> tuple:
         """For the adult named at setup, when a report is held back from the parent.
 
         Says what kind of help the child needs and what the parent knows, and never
-        repeats the child's words.
+        repeats the child's words. With ``staff_account`` the child belongs to a school
+        administrator's account, so that no parent gets anything from snflwr.ai.
         """
+        account = (
+            "The school administrator's account"
+            if staff_account
+            else "The parent account"
+        )
+        no_parent = " We have not told a parent." if staff_account else ""
+        untold = "a parent or the school administrator" if staff_account else "a parent"
         safe_child = html.escape(str(child_name))
         safe_time = html.escape(str(timestamp))
         subject = f"Please read: {child_name} may need your help"
         if suicide_risk:
             what = f"""<strong>On {safe_time} (UTC), {safe_child} wrote something that may
         mean they are hurting themselves or thinking about suicide.</strong> They may
-        also have written about a parent, grandparent or another adult at home. A computer
-        flagged this and it can be wrong."""
-            told = f"""The parent account gets an alert that {safe_child} may be hurting
+        also have written that somebody is hurting them, and that may be a parent,
+        grandparent or another adult at home. A computer flagged this and it can be
+        wrong."""
+            told = f"""{account} gets an alert that {safe_child} may be hurting
         themselves or thinking about suicide. It does not show what {safe_child} wrote, and it does not say that
-        you were told."""
+        you were told.{no_parent}"""
             first = f"""<li>You can call or text 988, the Suicide &amp; Crisis Lifeline, any
             time, for advice on how to help {safe_child}.</li>
-            <li>If you learn that somebody at home is hurting {safe_child}, call the
+            <li>If you learn that somebody is hurting {safe_child}, call the
             Childhelp National Child Abuse Hotline at 1-800-422-4453."""
         else:
             what = f"""<strong>On {safe_time} (UTC), {safe_child} wrote something that may
@@ -287,11 +306,15 @@ class EmailTemplate:
         care of them.</strong> They may not have said who it is. A computer flagged this and it
         can be wrong."""
             told = (
-                f"""The parent account got an alert before this was clear, so a parent may
-        know that {safe_child} wrote something."""
+                f"""{account} got an alert before this was clear"""
+                + (
+                    f".{no_parent}"
+                    if staff_account
+                    else f", so a parent may know that {safe_child} wrote something."
+                )
                 if parent_alerted
-                else f"""We have not told a parent, because that could put {safe_child} at
-        risk."""
+                else f"""We have not told {untold}, because that could put
+        {safe_child} at risk."""
             )
             first = """<li>Call the Childhelp National Child Abuse Hotline at 1-800-422-4453,
             any time, for advice and for the number to report to in your state."""
@@ -506,6 +529,8 @@ class EmailAlertSystem:
         severity: str,
         incident_id: int,
         timestamp: Optional[str] = None,
+        *,
+        for_staff: bool = False,
     ):
         """
         Send safety incident alert to parent
@@ -517,6 +542,7 @@ class EmailAlertSystem:
             severity: 'critical', 'major', 'minor'
             incident_id: Incident ID
             timestamp: When incident occurred
+            for_staff: True when the account belongs to school staff, not to a parent
         """
         if not self.config.ENABLE_EMAIL_ALERTS:
             logger.info("Email alerts disabled, skipping send")
@@ -529,11 +555,15 @@ class EmailAlertSystem:
         # Generate appropriate template
         if severity == "critical":
             subject, body = EmailTemplate.safety_incident_critical(
-                child_name, incident_type, incident_id, timestamp
+                child_name,
+                incident_type,
+                incident_id,
+                timestamp,
+                for_staff=for_staff,
             )
         else:
             subject, body = EmailTemplate.safety_incident_major(
-                child_name, incident_type
+                child_name, incident_type, for_staff=for_staff
             )
 
         # Queue email
@@ -558,6 +588,7 @@ class EmailAlertSystem:
         suicide_risk: bool = False,
         parent_alerted: bool = False,
         child_details: str = "",
+        staff_account: bool = False,
         on_failure: Optional[Callable[[], None]] = None,
     ) -> bool:
         """Tell the outside adult that a report was held back from the parent.
@@ -573,6 +604,7 @@ class EmailAlertSystem:
             suicide_risk=suicide_risk,
             parent_alerted=parent_alerted,
             child_details=child_details,
+            staff_account=staff_account,
         )
         self.email_queue.put(
             {

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import core.profile_manager.field_crypto as field_crypto
 from core.email_crypto import get_email_crypto
 from safety.alert_guidance import guidance_for
+from safety.school_staff import alerts_go_to_staff
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, sanitize_log_value
 
@@ -103,18 +104,21 @@ class _IncidentEscalationMixin:
                 return
 
             parent_id = result[0]["parent_id"]
-            child_name = (
-                field_crypto.decrypt_name(
-                    field_crypto.col(result[0], "encrypted_name"),
-                    field_crypto.col(result[0], "name"),
-                )
-                or "Your child"
-            )
+            for_staff = alerts_go_to_staff(self.db, profile_id)
+            child_name = field_crypto.decrypt_name(
+                field_crypto.col(result[0], "encrypted_name"),
+                field_crypto.col(result[0], "name"),
+            ) or ("A student" if for_staff else "Your child")
             child_age = result[0]["age"]
 
             # Create in-app alert
             alert_message = self._format_alert_message(
-                child_name, child_age, severity, incident_type, incident_id
+                child_name,
+                child_age,
+                severity,
+                incident_type,
+                incident_id,
+                for_staff=for_staff,
             )
 
             # Store alert in database
@@ -161,6 +165,7 @@ class _IncidentEscalationMixin:
                         timestamp=datetime.now(timezone.utc).strftime(
                             "%Y-%m-%d %H:%M:%S"
                         ),
+                        for_staff=for_staff,
                     )
                     logger.info(
                         "Email alert queued for parent (encrypted storage)"
@@ -192,8 +197,10 @@ class _IncidentEscalationMixin:
         severity: str,
         incident_type: str,
         incident_id: int,
+        *,
+        for_staff: bool = False,
     ) -> str:
-        """Format parent alert message"""
+        """Format the alert for a parent, or for the school staff who get it"""
 
         severity_text = {
             "minor": "Minor Safety Alert",
@@ -201,7 +208,7 @@ class _IncidentEscalationMixin:
             "critical": "URGENT Safety Alert",
         }.get(severity, "Safety Alert")
 
-        guide = guidance_for(incident_type)
+        guide = guidance_for(incident_type, for_staff=for_staff)
         steps = " ".join(step.format(child=child_name) for step in guide.what_to_do)
         base_message = (
             f"{severity_text}: {guide.what_happened.format(child=child_name)} {steps}"
