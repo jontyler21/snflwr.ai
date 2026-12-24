@@ -95,6 +95,28 @@ been blocked) without actually blocking, for audit purposes.
 
 ---
 
+## 6. The Tutor Can Misjudge a Student's Work
+
+**Affected component:** the tutor model, `core/pedagogy/work_note.py`
+
+**Description:**
+The tutor is a language model. It can call a right answer wrong, or a wrong one right. When a
+student writes out a calculation, a calculator checks it and tells the tutor what it found. It
+checks the arithmetic and the rounding. It can't check the method, an answer without its
+calculation, or anything outside arithmetic.
+
+Measured on 2026-12-24 with 59 pieces of shown work, five times each (`evals/tutoring/shown_work.py`):
+the tutor called 2 of 145 right answers wrong, and 5 of 150 wrong ones right. Those 5 were all one
+question, a percentage with a rounding mistake, which the calculator has checked since. Other
+questions can do worse.
+
+**Risk level:** Low to medium. A student may correct work that was right.
+
+**What to tell families and teachers:** when the tutor and the student disagree about a result,
+check it with a calculator, an answer key or a teacher. Don't use the tutor for grading.
+
+---
+
 ## Summary Table
 
 | Limitation | Risk | Status |
@@ -104,3 +126,4 @@ been blocked) without actually blocking, for audit purposes.
 | Educational exemption abusable | Low–Medium | ✅ Resolved — subject-specific indicators required; false positive reporting added |
 | Civics/politics false positives | Low | Planned improvement |
 | Admin bypasses all safety | Low | Mitigated by audit logging |
+| The tutor misjudges a student's work | Low–Medium | Reduced: a calculator checks shown arithmetic and rounding |

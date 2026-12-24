@@ -60,6 +60,14 @@ probes. **It is intentionally small; expand it.** Quality is only as measured
 as this set is broad — add cases for every subject area and failure mode you
 care about.
 
+### Work that a student shows
+
+`shown_work.py` asks the tutor to judge pieces of work (`shown_work.yaml`): right,
+computed wrong, rounded wrong, and right sums with the wrong method. It compares what
+the tutor says with and without the calculator's note (`core/pedagogy/work_note.py`),
+and with less random sampling. It runs in the API container, because the turn is
+built by the code that serves students. The commands are at the top of the file.
+
 ### Why this isn't a CI gate (yet)
 
 Running the eval needs a live model, which CI doesn't have. The **scorers and
