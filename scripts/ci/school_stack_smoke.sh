@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts the school stack from its documented steps (enterprise/README.md) and
 # checks that it works. Run from a clean checkout; it writes .env.production and
-# a self-signed certificate there, and it needs ports 80 and 443.
+# a self-signed certificate there, and it needs ports 80 and 443 of 127.0.0.1.
 #
 # Asserts:
 #   1. START: the setup wizard, the build script and the start command in the
@@ -32,7 +32,19 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 TINY_MODEL="${TINY_MODEL:-smollm:135m}"
 HEALTH_TIMEOUT_S="${HEALTH_TIMEOUT_S:-420}"
-COMPOSE=(docker compose --env-file .env.production -f docker/compose/docker-compose.yml)
+# The one difference from the guide: nginx listens on 127.0.0.1 only. GitHub's
+# machines can run a proxy of their own on 127.0.0.2:443, and then nothing can
+# listen on port 443 of every address (seen 2026-12-24).
+LOCAL_PORTS=$(mktemp --suffix=.yml)
+cat > "$LOCAL_PORTS" <<'YAML'
+services:
+  nginx:
+    ports: !override
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
+YAML
+COMPOSE=(docker compose --env-file .env.production -f docker/compose/docker-compose.yml
+    -f "$LOCAL_PORTS")
 SMTP_TEST_PASSWORD='p$HOME a #b"$x&'
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -47,6 +59,7 @@ on_exit() {
         sudo -n ss -ltnp '( sport = :80 or sport = :443 )' || true
         "${COMPOSE[@]}" logs --no-color --tail 60 || true
     fi
+    rm -f "$LOCAL_PORTS"
     exit "$rc"
 }
 trap on_exit EXIT
