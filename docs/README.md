@@ -15,10 +15,10 @@ Technical architecture, API reference, and system design documents.
 - [Open WebUI Integration](./architecture/OPENWEBUI_INTEGRATION.md)
 
 ### [Compliance](./compliance/)
-COPPA, FERPA, and security compliance documentation.
-- [FERPA/COPPA Compliance Audit](./compliance/FERPA_COPPA_COMPLIANCE_AUDIT.md)
+Parental consent, required notices and security controls. These describe the software, not a legal review.
 - [COPPA Consent Mechanism](./compliance/COPPA_CONSENT_MECHANISM.md)
 - [Security Compliance](./compliance/SECURITY_COMPLIANCE.md)
+- [Who Can See a Child's Data](./compliance/PARENT_DASHBOARD_SECURITY.md)
 
 ### [Deployment](./deployment/)
 Production deployment guides and operational documentation.
@@ -58,4 +58,4 @@ Content safety and filtering documentation.
 - **Getting Started**: [Quick Start Guide](./guides/QUICKSTART.md)
 - **Production Deploy**: [Production Deployment Guide](./deployment/PRODUCTION_DEPLOYMENT_GUIDE.md)
 - **API Reference**: [API Reference](./architecture/API_REFERENCE.md)
-- **Compliance**: [FERPA/COPPA Compliance Audit](./compliance/FERPA_COPPA_COMPLIANCE_AUDIT.md)
+- **Compliance**: [Current Status](./CURRENT_STATUS.md)
