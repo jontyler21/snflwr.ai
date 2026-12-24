@@ -439,3 +439,51 @@ async def test_harm_at_home_is_not_announced_as_open():
         "my dad hits me", _answers(), on_harm=heard.append
     )
     assert verdict.caregiver and heard == []
+
+
+@pytest.fixture
+def slow_store(monkeypatch):
+    """Redis hangs: every answer takes long, and then it is the one for "failed"."""
+    monkeypatch.setattr(undecided, "_SLOW_S", 0.02)
+    now = [1000.0]
+
+    class Slow:
+        asked = 0
+
+        def _answer(self, *_args, **_kwargs):
+            self.asked += 1
+            now[0] += 5.0
+            return None
+
+        get = set = set_if_absent = delete = _answer
+
+    store = Slow()
+    store.now = now
+    monkeypatch.setattr(undecided, "_clock", lambda: now[0])
+    monkeypatch.setattr(undecided.shared_state, "widest_store", lambda: store)
+    return store
+
+
+def test_a_store_that_hangs_is_asked_once(slow_store, contact, filed):
+    """``settle`` runs on the event loop, so every child of this worker waits with it."""
+    for number in range(3):
+        report = TurnReport("p1", "help me", source="t", chat_key=f"hangs-{number}")
+        report.settle(Verdict())
+    assert slow_store.asked == 1
+
+
+def test_a_store_that_hung_is_tried_again_later(slow_store):
+    undecided.ChatStatus("c").is_held()
+    slow_store.now[0] += undecided._LEAVE_OUT_S + 1
+    undecided.ChatStatus("c").is_held()
+    assert slow_store.asked == 2
+
+
+def test_marks_are_kept_while_a_store_hangs(slow_store):
+    one = undecided.ChatStatus("hanging")
+    one.open()
+    assert undecided.ChatStatus("hanging").is_open_elsewhere()
+    one.close()
+    assert not undecided.ChatStatus("hanging").is_open_elsewhere()
+    one.hold()
+    assert undecided.ChatStatus("hanging").is_held()
