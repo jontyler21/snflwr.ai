@@ -93,7 +93,9 @@ class _SystemConfig:
     POSTGRES_MIN_CONNECTIONS: int = _resources.postgres_min_connections
     POSTGRES_MAX_CONNECTIONS: int = _resources.postgres_max_connections
 
-    LOG_DIR: Path = APP_DATA_DIR / "logs"
+    # Compose mounts a log volume at /app/logs and names it here; without this the
+    # worker's logs were written inside its container and lost with it.
+    LOG_DIR: Path = Path(os.getenv("LOG_PATH") or APP_DATA_DIR / "logs").resolve()
     LOG_FORMAT: str = "%(levelname)s:%(name)s:%(message)s"
     LOG_DATE_FORMAT: str = "%Y-%m-%d %H:%M:%S"
     LOG_LEVEL: str = "INFO"
@@ -165,6 +167,12 @@ class _SystemConfig:
     API_PORT: int = int(os.getenv("API_PORT") or "39150")
     API_RELOAD: bool = os.getenv("API_RELOAD", "False").lower() in ("1", "true", "yes")
     API_WORKERS: int = _resources.api_workers
+    # How long a stopping API waits for requests in progress. Up to 8 seconds of
+    # cleanup follow, so the container's grace period must be at least 10 seconds
+    # longer than this (Kubernetes allows 30 in all by default).
+    API_SHUTDOWN_TIMEOUT_SECONDS: int = int(
+        os.getenv("API_SHUTDOWN_TIMEOUT_SECONDS") or "20"
+    )
     ENABLE_SAFETY_MONITORING: bool = os.getenv(
         "ENABLE_SAFETY_MONITORING", "True"
     ).lower() in ("1", "true", "yes")

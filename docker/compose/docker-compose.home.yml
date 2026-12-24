@@ -53,6 +53,16 @@ services:
       - snflwr-home-logs:/app/logs
     environment:
       - ENVIRONMENT=${ENVIRONMENT:-development}
+      # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
+      - LOG_PATH=/app/logs
+      - SERVICE_NAME=snflwr-api
+      # Optional error reports to a Sentry server you choose. Off by default.
+      - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-home}
+      # The home install runs with ENVIRONMENT=development, where reports are held
+      # back unless this is true. It has no effect while SENTRY_ENABLED is false.
+      - SENTRY_SEND_IN_DEV=${SENTRY_SEND_IN_DEV:-true}
       # Academic Study Vault (working memory + SilverBullet MIT sidecar)
       - VAULT_ENABLED=${VAULT_ENABLED:-true}
       - VAULT_PATH=/app/data/vault
@@ -127,7 +137,6 @@ services:
       # Database - SQLite, no external dependency
       - DB_TYPE=sqlite
       - SNFLWR_DATA_DIR=/app/data
-      - LOG_PATH=/app/logs
       # Redis disabled for home use (rate limiting falls back to in-memory)
       - REDIS_ENABLED=false
       # Security
@@ -190,6 +199,9 @@ services:
       ollama:
         condition: service_started
     restart: unless-stopped
+    # Up to 20 seconds for requests in progress (API_SHUTDOWN_TIMEOUT_SECONDS) and
+    # 8 for cleanup. Docker's default of 10 would cut off children's answers.
+    stop_grace_period: 40s
     networks:
       # bridges both nets: reachable by OWUI (frontend) AND reaches Ollama (backend).
       - snflwr-frontend-net
@@ -365,6 +377,9 @@ services:
       - -c
       - |
         echo "[backup-cron] started; daily backup at ${BACKUP_HOUR:-03}:00"
+        # Without a trap, process 1 ignores the stop signal. The shell runs it at
+        # once while waiting, and after the current command during a backup.
+        trap 'echo "[backup-cron] stopping"; exit 0' TERM
         # Liveness heartbeat for the healthcheck below — touched every loop
         # iteration so a wedged loop goes stale (the inherited API image's
         # HTTP healthcheck does not apply to this sleep-loop sidecar).
@@ -376,7 +391,8 @@ services:
           [ "$$target" -le "$$now" ] && target=$$(date -d "${BACKUP_HOUR:-03}:00 tomorrow" +%s)
           sleep_for=$$((target - now))
           echo "[backup-cron] next backup in $${sleep_for}s"
-          sleep "$$sleep_for"
+          sleep "$$sleep_for" &
+          wait $$!
           touch /tmp/backup-cron.alive
           echo "[backup-cron] running backup at $$(date -u +%FT%TZ)"
           python /app/scripts/backup_database.py backup \
@@ -394,9 +410,18 @@ services:
       - snflwr-home-logs:/app/logs
     environment:
       - ENVIRONMENT=${ENVIRONMENT:-development}
+      # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
+      - LOG_PATH=/app/logs
+      - SERVICE_NAME=snflwr-backup
+      # Optional error reports to a Sentry server you choose. Off by default.
+      - SENTRY_ENABLED=${SENTRY_ENABLED:-false}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-home}
+      # The home install runs with ENVIRONMENT=development, where reports are held
+      # back unless this is true. It has no effect while SENTRY_ENABLED is false.
+      - SENTRY_SEND_IN_DEV=${SENTRY_SEND_IN_DEV:-true}
       - DB_TYPE=sqlite
       - SNFLWR_DATA_DIR=/app/data
-      - LOG_PATH=/app/logs
       - DB_ENCRYPTION_ENABLED=${DB_ENCRYPTION_ENABLED:-true}
       - DB_ENCRYPTION_KEY=${DB_ENCRYPTION_KEY}
       # Each backup carries the key to names, emails and chats, locked with this
@@ -436,6 +461,8 @@ services:
       retries: 3
       start_period: 30s
     restart: unless-stopped
+    # Only used up when a backup or maintenance run is in progress.
+    stop_grace_period: 5m
     networks:
       # backend only — a backup sidecar, no need to reach OWUI.
       - snflwr-backend-net

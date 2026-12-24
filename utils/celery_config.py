@@ -23,7 +23,8 @@ from kombu import Exchange, Queue
 from kombu.exceptions import OperationalError as BrokerOperationalError
 
 from config import system_config
-from utils.logger import get_logger
+from utils.logger import get_logger, logger_manager
+from utils.sentry_config import init_sentry
 
 try:
     from redis.exceptions import RedisError
@@ -186,6 +187,24 @@ def debug_task(self):
     """Debug task to test Celery configuration"""
     logger.info(f"Request: {self.request!r}")
     return f"Celery is working! Task ID: {self.request.id}"
+
+
+# Error reporting: off unless the operator configured it. Started from the process
+# signals, not at import, because the API also imports this module.
+@signals.celeryd_init.connect
+def start_worker_error_reporting(**_kwargs):
+    init_sentry("worker")
+
+
+@signals.beat_init.connect
+def start_beat_error_reporting(**_kwargs):
+    init_sentry("beat")
+
+
+@signals.after_setup_logger.connect
+def keep_error_log(logger=None, **_kwargs):
+    """Celery has just replaced the root logger's handlers; restore errors.log."""
+    logger.addHandler(logger_manager.library_error_handler)
 
 
 # Task monitoring

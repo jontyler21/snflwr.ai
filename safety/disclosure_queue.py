@@ -194,6 +194,7 @@ class DisclosureQueue:
         self._maxsize = max(1, maxsize)
         self._queue: Optional["asyncio.Queue[_Job]"] = None
         self._tasks: list = []
+        self._in_progress = 0
         self._last_operator_alert = 0.0
         self.stats = _Stats()
         # Surface the residency footgun at construction, not in a postmortem.
@@ -223,9 +224,29 @@ class DisclosureQueue:
             self._maxsize,
         )
 
-    async def stop(self) -> None:
+    async def stop(self, drain_timeout: float = 0.0) -> None:
+        """Stop the workers, first giving queued turns `drain_timeout` seconds.
+
+        The queue lives in memory, so a turn left behind loses its semantic
+        check. What the regex found was already recorded by the route.
+        """
+        if self._queue is None:
+            return
+        if drain_timeout > 0:
+            try:
+                await asyncio.wait_for(self._queue.join(), drain_timeout)
+            except asyncio.TimeoutError:
+                logger.error(
+                    "Stopping with %d disclosure check(s) unfinished after %.1fs. "
+                    "The regex floor still recorded those turns.",
+                    self._queue.qsize() + self._in_progress,
+                    drain_timeout,
+                )
         for t in self._tasks:
             t.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        while not self._queue.empty():
+            self._settle(self._queue.get_nowait(), None)
         self._tasks = []
         self._queue = None
 
@@ -318,6 +339,7 @@ class DisclosureQueue:
         assert self._queue is not None
         while True:
             job = await self._queue.get()
+            self._in_progress += 1
             try:
                 await self._run_one(job)
             except asyncio.CancelledError:
@@ -333,6 +355,7 @@ class DisclosureQueue:
                 # Without it the route waits out its timeout on exactly the
                 # turns where something already went wrong.
                 self._settle(job, None)
+                self._in_progress -= 1
                 self._queue.task_done()
 
     async def _run_one(self, job: _Job) -> None:
