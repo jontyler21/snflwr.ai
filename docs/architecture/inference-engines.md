@@ -62,7 +62,8 @@ again in a moment" message and serves no tutoring turn at all.
 
 ## Context window
 
-The window is probed at install time, not calculated. On the reference card:
+The window is chosen at install time from the card memory that is free, not
+calculated. On the reference card, with nothing else using it:
 
 | Window | Result |
 |---|---|
@@ -71,9 +72,49 @@ The window is probed at install time, not calculated. On the reference card:
 | 32768 | out of memory — the model unloads |
 
 Arithmetic said 32768 would fit and it did not: the compute buffers a forward
-pass allocates are not in the resident figure. So the installer loads the model
-at 32k, 24k, 16k, 8k, 4k in turn, keeps the first that loads *and* answers, and
-writes it to `INFERENCE_NUM_CTX`.
+pass allocates are not in the resident figure. So `./deploy.sh` compares the
+measured figures above with what is free, takes the largest validated window that
+fits and writes it to `INFERENCE_NUM_CTX`. If not even 16384 fits, it stops and
+says to close what is using the card. The setup wizard also loads the model at
+the windows that should fit and keeps the first that loads *and* answers.
+
+A 24 GB card that also drives a desktop gets 16384. Measured 2026-12-23: 21.4 GiB
+free, 20.9 GiB used by the tutor.
+
+The tutor's 1.1 GB image reader stays off the card
+(`LLAMA_ARG_MMPROJ_OFFLOAD=false` on the Ollama service). Students cannot send
+images, and with it every load ran out of memory once before Ollama retried.
+
+## The safety models run on the processor
+
+Three models serve one tutoring turn, and only the tutor fits on a 24 GB card:
+
+| Model | Setting | Where | Memory |
+|---|---|---|---|
+| Tutor | `OLLAMA_DEFAULT_MODEL` | card | 20.9 GiB |
+| Safety classifier | `SAFETY_MODEL` | processor | 6.5 GB |
+| Disclosure check | `DISCLOSURE_MODEL` | processor | 7.8 GB |
+
+With the safety classifier on the card, each message unloaded the tutor and
+loaded it again: a child waited 30 to 50 seconds, against 1.6 for the tutor
+alone. `SAFETY_MODEL_NUM_GPU=-1` lets Ollama place it on a card with room for
+both (30 GB or more). `OLLAMA_MAX_LOADED_MODELS` has to be at least 3.
+
+On a processor, a safety check spends nearly all its time reading its prompt.
+The criteria therefore come first and stay the same, so that the model reads
+them once and each check reads only the new text
+(`safety/pipeline/granite_prompt.py`). The API has the model read them when it
+starts. After changing the prompt, the criteria or the model, certify it again:
+
+```bash
+DB_ENCRYPTION_ENABLED=false python -m evals.safety.bench_guard \
+    --models granite4.1-guardian:8b-q4_K_M --granite-modes production --keep-loaded
+```
+
+A turn is refused when the safety classifier cannot run. It is not refused when
+the disclosure check cannot run, because the pattern check has already read it.
+That gap is reported instead: an incident on the child's page, an email to
+`ADMIN_EMAIL`, and `disclosure_check` in `/health`.
 
 At runtime the serving plan serves that window **capped at the largest window a
 tutoring run has validated** for the backbone

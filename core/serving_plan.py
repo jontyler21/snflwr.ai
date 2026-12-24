@@ -68,6 +68,9 @@ class CertifiedBackbone:
     # changes the KV layout and gives the model more room to run past the guided
     # shape, which is a quality question, and quality questions get measured.
     max_validated_num_ctx: int = 0
+    # Card in use at max_validated_num_ctx, measured like vram_gb. 0 means it
+    # was not measured, and then no installer offers that window by itself.
+    max_validated_vram_gb: float = 0.0
     # Fingerprint of the SYSTEM PROMPT the sealed run actually measured.
     #
     # Everything else here certifies a NAME. The tutor's pedagogy, its homework
@@ -96,6 +99,17 @@ class CertifiedBackbone:
     @property
     def validated_ceiling(self) -> int:
         return max(self.num_ctx, self.max_validated_num_ctx)
+
+    def windows_that_fit(self, free_vram_gb: float) -> tuple[int, ...]:
+        """Validated windows this much FREE card memory can hold, largest first."""
+        measured = {self.num_ctx: self.vram_gb}
+        if self.max_validated_vram_gb > 0:
+            measured[self.validated_ceiling] = self.max_validated_vram_gb
+        return tuple(
+            num_ctx
+            for num_ctx, used_gb in sorted(measured.items(), reverse=True)
+            if free_vram_gb >= used_gb + FREE_VRAM_HEADROOM_GB
+        )
 
     @property
     def serving_sha256(self) -> str:
@@ -136,6 +150,7 @@ CERTIFIED_BACKBONES: tuple[CertifiedBackbone, ...] = (
         # larger window actually buys is multi-turn room, which that run did not
         # measure. Costs ~0.6 GiB more card (21.6 GiB resident at 24576).
         max_validated_num_ctx=24576,
+        max_validated_vram_gb=21.6,
         # The prompt the 2026-09-17 sealed run measured. Changing the tutor's
         # system prompt REQUIRES changing this line, and changing this line is a
         # claim that the bars were re-measured against the new prompt.
@@ -216,13 +231,13 @@ def sealed_prompt_for(model: str) -> str:
 
 
 def baked_num_ctx_for(model: str) -> int:
-    """The context window to BAKE into the Modelfile, or 0 if uncertified.
+    """The context window this deployment serves, or 0 if uncertified.
 
-    The Modelfile's `PARAMETER num_ctx` is the value used whenever a caller
-    reaches the model WITHOUT the API's per-request override -- `ollama run`,
-    a debug script, any new code path that forgets. Measured 2026-09-24, the
-    committed default of 8192 could not hold a minimal turn: one character of
-    student text evaluates 8,297 prompt tokens on the deployed tutor.
+    Install scripts bake it into the Modelfile, whose `PARAMETER num_ctx` is
+    what any caller gets that does not send its own: `ollama run`, a debug
+    script, the post-deploy check. Measured 2026-09-24, the old default of 8192
+    could not hold a minimal turn: one character of student text evaluates 8,297
+    prompt tokens on the deployed tutor.
 
     ⚠️ That does not refuse. Ollama context-shifts (`n_keep = 4` in its own
     log), so the failure is a SILENTLY TRUNCATED SYSTEM PROMPT -- the K-12
@@ -230,15 +245,15 @@ def baked_num_ctx_for(model: str) -> int:
     anyway. On a children's product that is worse than an error, because
     nothing reports it.
 
-    Returns `validated_ceiling`, NOT `num_ctx`. `num_ctx` is what a sealed run
-    measured; the ceiling is what a validation run showed the box can serve,
-    and it is what the API actually serves. Using `num_ctx` here would bake
-    16384 on a box running 24576 -- a Modelfile that disagrees with the
-    deployment it ships with.
+    It is the window the API sends, by the same rule. Until 2026-12-23 it was
+    always the validated ceiling, while an API without INFERENCE_NUM_CTX sent
+    the smaller sealed window. The post-deploy check therefore loaded 24576 on a
+    24 GB card that also drove a desktop and ran it out of memory, and the first
+    child's turn then reloaded the whole model at 16384.
     """
     for entry in CERTIFIED_BACKBONES:
         if entry.model == model:
-            return entry.validated_ceiling
+            return _serving_num_ctx(entry)
     return 0
 
 
@@ -261,6 +276,15 @@ def grade_carries_for(model: str) -> tuple[bool, str]:
 # 23,028 MiB card): too large a reserve would declare the box that produced the
 # sealed result "unsupported".
 GPU_RESERVE_GB = 1.0
+
+# Card memory that must stay free once the tutor is loaded, checked against
+# what is free on this machine at install time. GPU_RESERVE_GB judges the card
+# as sold; it cannot see the desktop, browser or game already using it.
+#
+# Measured 2026-12-23 on a 24 GB card that also drives a desktop: 21.44 GiB free
+# before, 20.9 GiB used by the tutor at 16384 and 21.4 GiB at 24576. The smaller
+# window must fit there with room for the desktop, and the larger one must not.
+FREE_VRAM_HEADROOM_GB = 0.25
 
 # vLLM slot sizing. KV per concurrent sequence at 16k context for a 31b-class
 # model, measured conservatively; the plan prefers under-committing because an
@@ -364,24 +388,50 @@ def _detect_vram_gb() -> float:
             return float(env)
         except ValueError:
             logger.warning("Ignoring non-numeric INFERENCE_VRAM_GB=%r", env)
+    total = _query_nvidia_smi_gb("memory.total")
+    return round(total, 1) if total else 0.0
+
+
+def _query_nvidia_smi_gb(field: str) -> Optional[float]:
+    """Largest value of a memory field over the visible GPUs, or None if unknown."""
     if not shutil.which("nvidia-smi"):
-        return 0.0
+        return None
     try:
         out = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            ["nvidia-smi", f"--query-gpu={field}", "--format=csv,noheader,nounits"],
             capture_output=True,
             text=True,
             timeout=10,
             check=False,
         )
         if out.returncode != 0:
-            return 0.0
+            return None
         values = [
             float(line.strip()) for line in out.stdout.splitlines() if line.strip()
         ]
-        return round(max(values) / 1024.0, 1) if values else 0.0
-    except Exception:  # noqa: BLE001
-        return 0.0
+        return max(values) / 1024.0 if values else None
+    except Exception:  # noqa: BLE001 - unreadable means unknown, never a crash
+        return None
+
+
+def detect_free_vram_gb() -> Optional[float]:
+    """Free memory of the GPU with the most of it, or None when unknown.
+
+    None is not zero: a card that cannot report its free memory is judged on its
+    total alone, as every install was before this was measured.
+    """
+    return _query_nvidia_smi_gb("memory.free")
+
+
+def free_vram_refusal(entry: "CertifiedBackbone", free_vram_gb: float) -> str:
+    """What to tell the operator when the card is big enough but too full."""
+    needed = entry.vram_gb + FREE_VRAM_HEADROOM_GB
+    return (
+        f"The tutor needs {needed:.1f} GB of free graphics memory and only "
+        f"{free_vram_gb:.1f} GB is free right now. The card is large enough, but "
+        "other programs are using it. Close games, other AI models and browser "
+        "windows, then run this again. 'nvidia-smi' lists what is using the card."
+    )
 
 
 def _detect_memory_gb() -> float:

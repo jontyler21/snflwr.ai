@@ -22,6 +22,18 @@ import pytest
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _no_background_disclosure_call():
+    """Keep the off-path disclosure check out of these tests.
+
+    It runs beside the turn and forwards its own model request, so which mocked
+    reply or recorded call it takes depends on scheduling. It has its own tests
+    (test_disclosure_queue_actually_runs.py).
+    """
+    with patch("api.routes.ollama_proxy.chat._disclosure_queue"):
+        yield
+
+
 def _make_app():
     """Build a TestClient-ready FastAPI app with auth bypassed via override.
 

@@ -127,10 +127,7 @@ for your specific needs. The process takes about 2 minutes.
 
     # Ollama setup (install, start service, pull model)
     chosen_model = setup_ollama(total_ram_gb=total_ram_gb)
-    if chosen_model:
-        probed_ctx = probe_context_window(chosen_model)
-        if probed_ctx:
-            config["INFERENCE_NUM_CTX"] = probed_ctx
+    probed_ctx = probe_context_window(chosen_model) if chosen_model else None
     if not chosen_model:
         print_warning(
             "Ollama setup incomplete - AI features will not work until Ollama is configured"
@@ -174,6 +171,9 @@ for your specific needs. The process takes about 2 minutes.
     # Record the chosen model so startup scripts use it
     if chosen_model:
         config["OLLAMA_DEFAULT_MODEL"] = chosen_model
+
+    if probed_ctx:
+        config["INFERENCE_NUM_CTX"] = probed_ctx
 
     # Record child safety model preference
     config["ENABLE_SAFETY_MODEL"] = safety_model_enabled
