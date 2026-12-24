@@ -1,0 +1,100 @@
+---
+title: How Long Data Is Kept
+---
+
+# How long data is kept
+
+A nightly job deletes data about children when its time is over. Nothing it deletes can
+be brought back, except from a backup.
+
+## Periods
+
+| What | Deleted | Setting (days) |
+|---|---|---|
+| Messages that snflwr.ai saved | 180 days after they were written | fixed |
+| Children's chats on the chat page | 180 days after their last use | fixed |
+| Safety records and alerts, resolved | 90 days after they were resolved | `SAFETY_LOG_RETENTION_DAYS` |
+| Safety records and alerts that nobody resolved | after 365 days, **30 days after a warning at the earliest** | `OPEN_INCIDENT_RETENTION_DAYS` |
+| Reports of messages blocked by mistake | after 180 days | `FALSE_POSITIVE_RETENTION_DAYS` |
+| Study Vault notes | 365 days after their last change, **30 days after a warning at the earliest** | `STUDY_NOTE_RETENTION_DAYS` |
+| Profiles of children under 13 whose parent doesn't consent | 30 days after the consent email | `CONSENT_WAIT_DAYS` |
+| When children were online | 180 days after the session was last used | `SESSION_RETENTION_DAYS` |
+| Learning statistics | after 730 days | fixed |
+| Recorded errors | 90 days after they last happened | `ERROR_RETENTION_DAYS` |
+| Log of who did what in snflwr.ai | after 365 days | `AUDIT_LOG_RETENTION_DAYS` |
+| Log files | after 30 days | `LOG_FILE_RETENTION_DAYS` |
+| Backups | after 30 days | `BACKUP_RETENTION_DAYS`, `OFFHOST_RETENTION_DAYS` |
+
+Set a period in `.env.home`, `.env.production`, `.env` or `enterprise/k8s/configmap.yaml`,
+and restart. A value that is too small or not a number stops the start, with the name of
+the setting. The consent email tells parents the periods you set, so keep your privacy
+policy in step with them.
+
+## Warnings
+
+Before a safety record that nobody resolved, a study note or a profile without consent is
+deleted, the parent sees the date on the Overview page of the dashboard. When email is
+on and the parent wants email, they also get one, and the 30 days start when it goes out.
+An email that can't be sent is tried again every day. The date on the dashboard stands
+in any case.
+
+- **A safety record:** press **Resolve** on the Safety page. It then stays for the period of
+  resolved records.
+- **A study note:** change it, or copy what you want to keep.
+- **A profile without consent:** give consent. Asking for the consent email again starts the
+  30 days again. The link in the email works for 7 days.
+
+Safety records that belong to no child any more are announced to the operator instead.
+
+Profiles that a school imported with its own consent record are not deleted this way.
+The parent's account always stays: the parent can delete it, or ask the operator to.
+
+## Deleting a child at once
+
+**Delete All Data** in the parent dashboard, and deleting a child or a family in the admin
+dashboard, remove the profile, chats, notes, safety records, alerts, statistics and the
+child's account on the chat page. If the chat page or the notes folder can't be reached,
+snflwr.ai tries again until it works.
+
+This is left afterwards:
+
+- the log of who did what, which holds identification numbers and no names, for up to a year
+- log files, for up to about 30 days
+- backups, until they expire. Restoring one brings the child's data back: delete the child again
+
+## What is not deleted by age
+
+- Chats of adults on the chat page.
+- Accounts and profiles in use. Deactivating a profile deletes nothing.
+- Pages that somebody made in SilverBullet outside a child's own folder.
+- The marks that keep a chat with a report of harm at home out of what parents see. They
+  hold none of the chat's words, and stay as long as the child's profile.
+
+## When it runs
+
+| Install | When |
+|---|---|
+| Home, with `deploy.sh` | every night at `BACKUP_HOUR` (03:00), after the backup |
+| School and Kubernetes | every day, by the Celery worker |
+| `start_snflwr.sh`, `start_snflwr.ps1`, `START_SNFLWR.bat` | while snflwr.ai is running: five minutes after the start, and once a day from then on |
+
+The last kind **makes no backup by itself**. Run
+`python scripts/backup_database.py backup` in its Python environment, and keep a copy
+somewhere else. Its `logs/api.log` is emptied at every start, so restart it at least once
+a month. `MAINTENANCE_IN_API` turns these jobs on or off when neither the start script
+nor Docker sets it. Without it, they run when Redis is off.
+
+If a job fails, the operator gets an email, and it is tried again the next day.
+
+## See what would be deleted
+
+This only counts:
+
+```bash
+# Docker
+docker exec -u snflwr snflwr-api python -m utils.data_retention_cli cleanup --dry-run
+# Without Docker, in the snflwr.ai folder with its Python environment active
+python -m utils.data_retention_cli cleanup --dry-run
+```
+
+It doesn't count notes, profiles without consent, the chat page or log files.

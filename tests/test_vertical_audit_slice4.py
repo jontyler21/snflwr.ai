@@ -66,7 +66,7 @@ async def test_admin_delete_profile_wipes_study_vault(real_db, tmp_path, monkeyp
     with (
         patch("api.routes.admin.DatabaseManager", return_value=real_db),
         patch("api.routes.admin.audit_log"),
-        patch("core.study_vault.study_vault", vault),
+        patch("core.child_deletion.study_vault", vault),
     ):
         res = await delete_profile(profile_id, session=_admin_session())
 
@@ -83,7 +83,7 @@ async def test_admin_batch_delete_profiles_wipes_study_vault(real_db, tmp_path, 
     with (
         patch("api.routes.admin.DatabaseManager", return_value=real_db),
         patch("api.routes.admin.audit_log"),
-        patch("core.study_vault.study_vault", vault),
+        patch("core.child_deletion.study_vault", vault),
     ):
         res = await batch_delete_profiles([profile_id], session=_admin_session())
 
@@ -100,7 +100,7 @@ async def test_admin_delete_account_cascades_study_vault_wipe(real_db, tmp_path,
     with (
         patch("api.routes.admin.DatabaseManager", return_value=real_db),
         patch("api.routes.admin.audit_log"),
-        patch("core.study_vault.study_vault", vault),
+        patch("core.child_deletion.study_vault", vault),
     ):
         res = await delete_account(parent_id, session=_admin_session())
 
@@ -117,7 +117,7 @@ async def test_admin_batch_delete_accounts_cascades_study_vault_wipe(real_db, tm
     with (
         patch("api.routes.admin.DatabaseManager", return_value=real_db),
         patch("api.routes.admin.audit_log"),
-        patch("core.study_vault.study_vault", vault),
+        patch("core.child_deletion.study_vault", vault),
     ):
         res = await batch_delete_accounts([parent_id], session=_admin_session())
 

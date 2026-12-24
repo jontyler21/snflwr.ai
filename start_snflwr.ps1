@@ -339,6 +339,8 @@ if ($existingPids) { Start-Sleep -Seconds 2 }
 
 # Start snflwr.ai API server in background
 Write-Host "Starting snflwr.ai API server..." -ForegroundColor Green
+# Nothing else here deletes data that is past its retention period.
+$env:MAINTENANCE_IN_API = "true"
 $apiProcess = Start-Process -FilePath "python" -ArgumentList "-m api.server" `
     -RedirectStandardOutput "logs\api.log" -RedirectStandardError "logs\api-error.log" `
     -PassThru -WindowStyle Hidden

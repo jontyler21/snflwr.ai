@@ -13,7 +13,7 @@ import asyncio
 import re
 import threading
 from collections.abc import MutableMapping
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -25,6 +25,7 @@ pytest.importorskip("email_validator")
 from scripts import bootstrap_admin
 
 import core.authentication as authentication
+import core.retention as retention
 from api.server import app
 from config import system_config
 from core.coppa_gate import coppa_consent_block_reason
@@ -1303,6 +1304,7 @@ FAMILY_ROUTES = {
         {"parent_id": "{parent}", "name": "Mia", "age": 9, "grade_level": "4th"},
     ),
     "GET /api/profiles/parent/{parent_id}": _NO_BODY,
+    "GET /api/profiles/parent/{parent_id}/upcoming-deletions": _NO_BODY,
     "GET /api/profiles/{profile_id}": _NO_BODY,
     "PATCH /api/profiles/{profile_id}": ({"name": "Mia"},),
     "DELETE /api/profiles/{profile_id}": _NO_BODY,
@@ -1438,6 +1440,27 @@ def test_a_parent_cannot_reach_another_familys_child(
     assert mailbox == []
 
 
+def test_the_dashboard_learns_what_is_deleted_soon(db, parent, family):
+    db.execute_write(
+        "UPDATE safety_incidents SET timestamp = ? WHERE incident_id = ?",
+        (
+            (datetime.now(timezone.utc) - timedelta(days=500)).isoformat(),
+            family["incident_id"],
+        ),
+    )
+    retention.record_notices(db)
+    path = f"/api/profiles/parent/{family['parent']}/upcoming-deletions"
+    soon = {d["kind"]: d for d in parent("GET", path)["deletions"]}
+    assert soon["incident"] == {
+        "kind": "incident",
+        "profile_id": family["child"],
+        "count": 1,
+        "delete_on": (datetime.now(timezone.utc) + timedelta(days=30))
+        .date()
+        .isoformat(),
+    }
+
+
 def test_only_admins_reach_the_admin_routes(stranger):
     ids = dict.fromkeys(("parent_id", "profile_id", "admin_id"), "x") | {"fp_id": 1}
     for path, methods in app.openapi()["paths"].items():
@@ -1477,6 +1500,106 @@ def test_a_chat_continues_only_the_childs_own_session(parent, family):
 
     sibling = _add_child(parent, datetime.now().year - 9, name="Leo")
     parent("POST", "/api/chat/send", {"profile_id": sibling, **message}, expect=403)
+
+
+# ---------------------------------------------------------------------------
+# Deleting a child leaves nothing about them
+# ---------------------------------------------------------------------------
+
+CHILD = "Marigold"
+
+
+@pytest.fixture
+def marigold(db, parent, admin, tmp_path, monkeypatch):
+    """A child with a chat, a safety alert, a report, a note and an old export."""
+    monkeypatch.setenv("VAULT_PATH", str(tmp_path / "vault"))
+    monkeypatch.setattr(system_config, "APP_DATA_DIR", tmp_path)
+    child = _add_child(parent, datetime.now().year - 14, name=CHILD)
+    session = session_manager.create_session(child, parent.id).session_id
+    chat = conversation_store.create_conversation(session, child).conversation_id
+    conversation_store.add_message(chat, "user", "I am scared of the dark")
+    incident_logger.log_incident(child, "bullying", "major", "they push me", {}, session)
+    parent(
+        "POST",
+        "/api/safety/false-positive",
+        {"profile_id": child, "message_text": "volcano", "block_reason": "x"},
+    )
+    study_vault.save_note(child, title="Cells", content="Cells are the unit of life.")
+    (tmp_path / "exports").mkdir()
+    (tmp_path / "exports" / f"user_{parent.id}_20260101_000000.json").write_text(CHILD)
+    (alert,) = parent("GET", f"/api/safety/alerts/{parent.id}")["alerts"]
+    assert CHILD in alert["description"]
+    return child
+
+
+def _tables(db):
+    query = "SELECT name FROM sqlite_master WHERE type = 'table'"
+    if db.db_type == "postgresql":
+        query = (
+            "SELECT table_name AS name FROM information_schema.tables "
+            "WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
+        )
+    return sorted(row["name"] for row in db.execute_query(query))
+
+
+def _rows_with(db, *words):
+    """Every row of every table in which one of the words appears."""
+    found = {}
+    for table in _tables(db):
+        rows = [str(dict(r)) for r in db.execute_query(f"SELECT * FROM {table}")]
+        rows = [row for row in rows if any(word in row for word in words)]
+        if rows:
+            found[table] = rows
+    return found
+
+
+WAYS_TO_DELETE = {
+    "a parent withdraws consent": lambda parent, admin, child: parent(
+        "POST",
+        "/api/parental-consent/revoke",
+        {"profile_id": child, "reason": f"{CHILD} goes to another school"},
+    ),
+    "an admin deletes the student": lambda parent, admin, child: admin(
+        "DELETE", f"/api/admin/profiles/{child}"
+    ),
+    "an admin deletes several": lambda parent, admin, child: admin(
+        "DELETE", "/api/admin/profiles", [child]
+    ),
+    "an admin deletes the parent": lambda parent, admin, child: admin(
+        "DELETE", f"/api/admin/accounts/{parent.id}"
+    ),
+    "an admin deletes several parents": lambda parent, admin, child: admin(
+        "DELETE", "/api/admin/accounts", [parent.id]
+    ),
+}
+
+
+@pytest.mark.parametrize("way", WAYS_TO_DELETE)
+def test_deleting_a_child_leaves_ids_in_the_audit_log_and_nothing_else(
+    db, parent, admin, marigold, tmp_path, way
+):
+    WAYS_TO_DELETE[way](parent, admin, marigold)
+
+    assert _rows_with(db, CHILD) == {}
+    assert set(_rows_with(db, marigold)) <= {"audit_log"}
+    for table in ("sessions", "messages", "safety_incidents", "parent_alerts"):
+        assert _count(db, table) == 0, table
+    left = [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert [p for p in left if CHILD in p.read_text(errors="ignore")] == []
+    assert not (tmp_path / "vault" / marigold).exists()
+
+
+def test_a_sibling_keeps_everything(db, parent, admin, marigold):
+    sibling = _add_child(parent, datetime.now().year - 15, name="Leopold")
+    incident_logger.log_incident(sibling, "bullying", "major", "they push me", {})
+    study_vault.save_note(sibling, title="Atoms", content="Atoms are very small.")
+
+    parent("POST", "/api/parental-consent/revoke", {"profile_id": marigold})
+
+    (alert,) = parent("GET", f"/api/safety/alerts/{parent.id}")["alerts"]
+    assert "Leopold" in alert["description"]
+    assert parent("GET", f"/api/safety/incidents/{sibling}")["count"] == 1
+    assert parent("GET", f"/api/vault/{sibling}/notes")["count"] == 1
 
 
 # ---------------------------------------------------------------------------

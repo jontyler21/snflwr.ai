@@ -126,7 +126,8 @@ archiving (`postgres-cnpg.yaml`) does not: encrypt that bucket.
   profile deletes the account's chats.
 - Backups keep deleted chats until the backup itself expires (`BACKUP_RETENTION_DAYS`).
 - Deactivating a child's profile deletes nothing.
-- Installs started with `start_snflwr*` run no scheduled jobs. There, use **Try again**.
+- Installs started with `start_snflwr*` run the daily cleanup only while snflwr.ai is
+  running. All periods are in [How Long Data Is Kept](DATA_RETENTION.md).
 
 Both need the same `WEBUI_SECRET_KEY` for snflwr.ai and the chat page. The Compose files
 and the Kubernetes manifests take care of that.

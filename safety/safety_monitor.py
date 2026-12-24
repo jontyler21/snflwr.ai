@@ -860,6 +860,7 @@ class SafetyMonitor:
         Returns:
             List of pending alerts
         """
+        self._forget_deleted_children()
         with self._lock:
             if parent_id:
                 mem_alerts = [
@@ -904,6 +905,32 @@ class SafetyMonitor:
             raise
 
         return mem_alerts + db_alerts
+
+    def _forget_deleted_children(self) -> None:
+        """Drop the alerts held in memory about children who are gone.
+
+        Their text names the child. Every server process holds its own, so the one
+        that deletes a child cannot do this for the others.
+        """
+        with self._lock:
+            ids = sorted({str(a.profile_id) for a in self._pending_alerts})
+        if not ids:
+            return
+        marks = ", ".join("?" for _ in ids)
+        rows = self.db.execute_query(
+            f"SELECT profile_id FROM child_profiles WHERE profile_id IN ({marks})",
+            tuple(ids),
+        )
+        if not isinstance(rows, list):
+            return
+        gone = set(ids) - {row["profile_id"] for row in rows}
+        with self._lock:
+            self._pending_alerts = [
+                a for a in self._pending_alerts if str(a.profile_id) not in gone
+            ]
+            for profile_id in gone:
+                self._monitoring_profiles.pop(profile_id, None)
+                self._conversation_history.pop(profile_id, None)
 
     def acknowledge_alert(self, alert_id: str) -> bool:
         """
@@ -962,19 +989,25 @@ class SafetyMonitor:
             # parent's Overview/Safety banner clears instead of re-surfacing the
             # same underlying incident as unresolved.
             if rel_id is not None:
+                # The cleanup counts from this moment.
+                resolved_at = datetime.now(timezone.utc).isoformat()
                 self.db.execute_write(
-                    "UPDATE safety_incidents SET resolved = TRUE, "
+                    "UPDATE safety_incidents SET resolved = TRUE, resolved_at = ?, "
                     "resolution_notes = COALESCE(NULLIF(resolution_notes, ''), 'Acknowledged by parent') "
                     "WHERE incident_id = ? AND (resolved IS NULL OR resolved = FALSE)",
-                    (int(rel_id),),
+                    (resolved_at, int(rel_id)),
                 )
                 if profile_id:
                     self.db.execute_write(
-                        "UPDATE safety_incidents SET resolved = TRUE, "
+                        "UPDATE safety_incidents SET resolved = TRUE, resolved_at = ?, "
                         "resolution_notes = COALESCE(NULLIF(resolution_notes, ''), 'Acknowledged with paired alert') "
                         "WHERE profile_id = ? AND (resolved IS NULL OR resolved = FALSE) "
                         "AND metadata LIKE ?",
-                        (profile_id, '%"paired_with_disclosure": true%'),
+                        (
+                            resolved_at,
+                            profile_id,
+                            '%"paired_with_disclosure": true%',
+                        ),
                     )
             logger.info(f"Persisted alert acknowledged: {sanitize_log_value(target)!r}")
             return True

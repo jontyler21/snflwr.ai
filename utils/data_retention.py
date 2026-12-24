@@ -7,11 +7,12 @@ Automated cleanup of old data according to retention policies
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 import schedule
 
 from config import safety_config
+from core import retention
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger
@@ -94,79 +95,34 @@ class DataRetentionManager:
             "tasks": {},
         }
 
-        # 1. Cleanup safety incidents
-        try:
-            deleted_count = self.cleanup_safety_incidents()
-            results["tasks"]["safety_incidents"] = {
+        jobs: Dict[str, Callable[[], int]] = {
+            "safety_incidents": self.cleanup_safety_incidents,
+            "false_positive_reports": lambda: retention.delete_old_reports(self.db),
+            "errors": lambda: retention.delete_old_errors(self.db),
+            "study_notes": lambda: retention.delete_old_notes(self.db),
+            "profiles_without_consent": (
+                lambda: retention.delete_profiles_without_consent(self.db)
+            ),
+            "audit_logs": self.cleanup_audit_logs,
+            "sessions": self.cleanup_sessions,
+            "conversations": self.cleanup_conversations,
+            "analytics": self.cleanup_analytics,
+            "auth_tokens": self.cleanup_expired_tokens,
+        }
+        for name, job in jobs.items():
+            try:
+                deleted_count = job()
+            except Exception as e:  # one job must not stop the others
+                results["tasks"][name] = {"status": "error", "error": str(e)}
+                logger.error(f"Cleanup of {name} failed: {e}")
+                continue
+            results["tasks"][name] = {
                 "status": "success",
                 "deleted_count": deleted_count,
             }
-            logger.info(f"Safety incidents cleanup: {deleted_count} records deleted")
-        except DB_ERRORS as e:
-            results["tasks"]["safety_incidents"] = {"status": "error", "error": str(e)}
-            logger.error(f"Safety incidents cleanup failed: {e}")
+            logger.info(f"Cleanup of {name}: {deleted_count} records deleted")
 
-        # 2. Cleanup audit logs
-        try:
-            deleted_count = self.cleanup_audit_logs()
-            results["tasks"]["audit_logs"] = {
-                "status": "success",
-                "deleted_count": deleted_count,
-            }
-            logger.info(f"Audit logs cleanup: {deleted_count} records deleted")
-        except DB_ERRORS as e:
-            results["tasks"]["audit_logs"] = {"status": "error", "error": str(e)}
-            logger.error(f"Audit logs cleanup failed: {e}")
-
-        # 3. Cleanup old sessions
-        try:
-            deleted_count = self.cleanup_sessions()
-            results["tasks"]["sessions"] = {
-                "status": "success",
-                "deleted_count": deleted_count,
-            }
-            logger.info(f"Sessions cleanup: {deleted_count} records deleted")
-        except DB_ERRORS as e:
-            results["tasks"]["sessions"] = {"status": "error", "error": str(e)}
-            logger.error(f"Sessions cleanup failed: {e}")
-
-        # 4. Cleanup old conversations
-        try:
-            deleted_count = self.cleanup_conversations()
-            results["tasks"]["conversations"] = {
-                "status": "success",
-                "deleted_count": deleted_count,
-            }
-            logger.info(f"Conversations cleanup: {deleted_count} records deleted")
-        except DB_ERRORS as e:
-            results["tasks"]["conversations"] = {"status": "error", "error": str(e)}
-            logger.error(f"Conversations cleanup failed: {e}")
-
-        # 5. Cleanup old analytics
-        try:
-            deleted_count = self.cleanup_analytics()
-            results["tasks"]["analytics"] = {
-                "status": "success",
-                "deleted_count": deleted_count,
-            }
-            logger.info(f"Analytics cleanup: {deleted_count} records deleted")
-        except DB_ERRORS as e:
-            results["tasks"]["analytics"] = {"status": "error", "error": str(e)}
-            logger.error(f"Analytics cleanup failed: {e}")
-
-        # 6. Cleanup expired auth tokens
-        try:
-            deleted_count = self.cleanup_expired_tokens()
-            results["tasks"]["auth_tokens"] = {
-                "status": "success",
-                "deleted_count": deleted_count,
-            }
-            logger.info(f"Auth tokens cleanup: {deleted_count} records deleted")
-        except DB_ERRORS as e:
-            results["tasks"]["auth_tokens"] = {"status": "error", "error": str(e)}
-            logger.error(f"Auth tokens cleanup failed: {e}")
-
-        # 7. Vacuum database to reclaim space
+        # Vacuum database to reclaim space
         try:
             self.vacuum_database()
             results["tasks"]["vacuum"] = {"status": "success"}
@@ -189,45 +145,18 @@ class DataRetentionManager:
 
     def cleanup_safety_incidents(self) -> int:
         """
-        Clean up old resolved safety incidents
-        Retention period: SAFETY_LOG_RETENTION_DAYS (default 90 days)
+        Clean up old safety incidents with their alerts (core/retention.py)
 
         Returns:
             Number of records deleted
         """
-        cutoff_date = (
-            datetime.now(timezone.utc)
-            - timedelta(days=safety_config.SAFETY_LOG_RETENTION_DAYS)
-        ).isoformat()
-
-        # Count records to be deleted
-        count_result = self.db.execute_query(
-            """
-            SELECT COUNT(*) as count
-            FROM safety_incidents
-            WHERE resolved = TRUE AND resolved_at < ?
-            """,
-            (cutoff_date,),
-        )
-        count = count_result[0]["count"] if count_result else 0
-
+        count = retention.delete_old_incidents(self.db)
         if count > 0:
-            # Delete old resolved incidents
-            self.db.execute_write(
-                """
-                DELETE FROM safety_incidents
-                WHERE resolved = TRUE AND resolved_at < ?
-                """,
-                (cutoff_date,),
-            )
-
-            # Log to audit trail
             self._audit_log(
                 event_type="data_retention",
-                action=f"Deleted {count} old safety incidents (older than {safety_config.SAFETY_LOG_RETENTION_DAYS} days)",
+                action=f"Deleted {count} old safety incidents",
                 success=True,
             )
-
         return count
 
     def cleanup_audit_logs(self) -> int:

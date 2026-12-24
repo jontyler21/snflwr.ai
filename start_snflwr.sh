@@ -559,7 +559,8 @@ trap cleanup SIGINT SIGTERM EXIT
 
 # Start snflwr.ai API server in background
 echo -e "${GREEN}Starting snflwr.ai API server...${NC}"
-python -m api.server > logs/api.log 2>&1 &
+# Nothing else here deletes data that is past its retention period.
+MAINTENANCE_IN_API=true python -m api.server > logs/api.log 2>&1 &
 API_PID=$!
 echo "API server PID: $API_PID"
 

@@ -559,8 +559,66 @@ class StudyVault:
         path.unlink()
         return True
 
+    def folder_of(self, profile_id: str) -> str:
+        """The name of a child's folder, or "" for an id that cannot have one."""
+        try:
+            return _sanitize_profile_id(profile_id)
+        except ValueError:
+            return ""
+
+    def folders(self) -> List[str]:
+        """The names of the folders in the vault, whoever they belong to."""
+        root = self.root_dir
+        if not root.is_dir():
+            return []
+        return sorted(p.name for p in root.iterdir() if p.is_dir())
+
+    def files(self, profile_id: str) -> List[Tuple[Path, datetime]]:
+        """Every file in a child's folder, and when it was last changed.
+
+        SilverBullet can add pictures and folders, so this is more than the notes.
+        A date inside a note counts only if it is later than the file's own: copying
+        a vault keeps the first and may reset the second, or the other way round.
+        Links are left out, because what they point to is not the child's.
+        """
+        try:
+            pdir = self._profile_dir(profile_id, create=False)
+        except ValueError:
+            return []
+        now = datetime.now(timezone.utc)
+        found: List[Tuple[Path, datetime]] = []
+        for folder, _, names in os.walk(pdir, followlinks=False):
+            for name in names:
+                path = Path(folder) / name
+                if path.is_symlink():
+                    continue
+                try:
+                    changed = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+                except FileNotFoundError:
+                    continue  # deleted a moment ago
+                inside = self._date_in(path)
+                if inside is not None and changed < inside <= now:
+                    changed = inside
+                found.append((path, changed))
+        return sorted(found)
+
+    @staticmethod
+    def _date_in(path: Path) -> Optional[datetime]:
+        """The ``updated_at`` of a note, or None."""
+        if path.suffix != ".md":
+            return None
+        try:
+            meta, _ = _parse_frontmatter(path.read_text(encoding="utf-8"))
+            when = datetime.fromisoformat(str(meta.get("updated_at")))
+        except (OSError, ValueError):
+            return None
+        return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
     def wipe_profile_vault(self, profile_id: str) -> int:
-        """Delete all notes and folder for a child profile (COPPA right to delete)."""
+        """Delete all notes and folder for a child profile (COPPA right to delete).
+
+        Raises OSError when something is left: a deletion that failed has to be seen.
+        """
         try:
             pdir = self._profile_dir(profile_id, create=False)
         except ValueError:
@@ -568,9 +626,12 @@ class StudyVault:
         if not pdir.exists():
             return 0
         count = sum(1 for _ in pdir.rglob("*.md"))
+        # One file that cannot be deleted must not keep the others.
         shutil.rmtree(pdir, ignore_errors=True)
         from utils.logger import sanitize_log_value
 
+        if pdir.exists():
+            raise OSError("Some files in a child's Study Vault could not be deleted")
         logger.info(
             "Wiped Study Vault for profile %s (%d notes removed)",
             sanitize_log_value(profile_id),

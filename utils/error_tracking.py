@@ -479,44 +479,6 @@ class ErrorTracker:
             logger.error(f"Failed to mark error as resolved: {e}")
             return False
 
-    def cleanup_old_errors(self, retention_days: int = 90) -> int:
-        """
-        Clean up old resolved errors
-
-        Args:
-            retention_days: Days to retain resolved errors
-
-        Returns:
-            Number of errors deleted
-        """
-        cutoff_date = (
-            datetime.now(timezone.utc) - timedelta(days=retention_days)
-        ).isoformat()
-
-        # Count before deletion
-        count_result = self.db.execute_query(
-            """
-            SELECT COUNT(*) as count
-            FROM error_tracking
-            WHERE resolved = 1 AND resolved_at < ?
-            """,
-            (cutoff_date,),
-        )
-        count = count_result[0]["count"] if count_result else 0
-
-        if count > 0:
-            self.db.execute_write(
-                """
-                DELETE FROM error_tracking
-                WHERE resolved = 1 AND resolved_at < ?
-                """,
-                (cutoff_date,),
-            )
-
-            logger.info(f"Cleaned up {count} old resolved errors")
-
-        return count
-
 
 # Global exception handler decorator
 def track_exceptions(severity: str = "error"):

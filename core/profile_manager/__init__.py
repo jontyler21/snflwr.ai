@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 import core.profile_manager.field_crypto as field_crypto
-from core import chat_page_copy
+from core import child_deletion
 from storage.db_adapters import DB_ERRORS
 from utils.cache import cached
 from utils.logger import get_logger, sanitize_log_value
@@ -393,29 +393,9 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
         """
         try:
             # A scheduled job then deletes the chat page's own copy of the chats.
-            chat_page_copy.request_deletion(
-                self.db,
-                [
-                    row["owui_user_id"]
-                    for row in self.db.execute_query(
-                        "SELECT owui_user_id FROM child_profiles WHERE profile_id = ?",
-                        (profile_id,),
-                    )
-                ],
-            )
-            self.db.execute_write(
-                "DELETE FROM child_profiles WHERE profile_id = ?", (profile_id,)
-            )
-            try:
-                from core.study_vault import study_vault
-
-                study_vault.wipe_profile_vault(profile_id)
-            except Exception as vault_exc:
-                logger.warning(
-                    "Study Vault cleanup failed on profile delete: %s", vault_exc
-                )
+            child_deletion.delete_children(self.db, [profile_id])
             return True
-        except DB_ERRORS as e:
+        except (*DB_ERRORS, child_deletion.NotDeleted) as e:
             raise ProfileError(f"Failed to delete profile: {e}")
 
     # Alias for backwards compatibility

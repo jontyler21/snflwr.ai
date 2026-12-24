@@ -486,6 +486,10 @@ class TestMonitorIncidentFlow:
 
     def test_pending_alerts_accumulate(self, monitor, mock_db):
         """Multiple violations should accumulate pending alerts."""
+        # Alerts about a child who is no longer in the database are dropped.
+        mock_db.execute_query.side_effect = lambda query, *_: (
+            [{"profile_id": "child-1"}] if "FROM child_profiles" in query else []
+        )
         monitor.start_monitoring("child-1", "parent-1")
 
         monitor.monitor_message(

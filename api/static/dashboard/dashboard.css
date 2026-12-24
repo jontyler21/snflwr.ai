@@ -580,6 +580,12 @@ a:hover {
   margin-bottom: var(--space-3);
 }
 
+.profile-deadline {
+  font-size: var(--text-sm);
+  color: var(--color-attention);
+  margin-bottom: var(--space-3);
+}
+
 /* --- Clickable cards (Overview stat cards + child cards link to their tab) --- */
 .stat-card-link,
 .profile-card-link {

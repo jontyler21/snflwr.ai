@@ -236,10 +236,13 @@ class TestSoftDeleteLifecycle:
 
     def test_delete_permanently_exists(self, mgr, mock_db):
         """Permanent delete should still exist but should be used cautiously."""
-        mock_db.execute_write.return_value = None
+        mock_db.execute_query.return_value = [
+            {"profile_id": "prof1", "parent_id": "p1", "owui_user_id": None}
+        ]
+        mock_db.execute_write.return_value = 1
         assert mgr.delete_profile_permanently("prof1") is True
-        query = mock_db.execute_write.call_args[0][0]
-        assert "DELETE FROM" in query
+        queries = [call.args[0] for call in mock_db.execute_write.call_args_list]
+        assert any(q.startswith("DELETE FROM child_profiles") for q in queries)
 
 
 # --------------------------------------------------------------------------
@@ -447,6 +450,9 @@ class TestDeleteAlias:
         assert mgr.delete_profile("prof1") is True
 
     def test_delete_permanently_db_error(self, mgr, mock_db):
+        mock_db.execute_query.return_value = [
+            {"profile_id": "prof1", "parent_id": "p1", "owui_user_id": None}
+        ]
         mock_db.execute_write.side_effect = sqlite3.Error("fail")
         with pytest.raises(ProfileError):
             mgr.delete_profile_permanently("prof1")

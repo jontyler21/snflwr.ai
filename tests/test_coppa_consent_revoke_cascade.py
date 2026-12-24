@@ -9,13 +9,13 @@ verify that revoke_parental_consent:
 
 1. Atomically removes the child profile and every row keyed (directly or
    transitively) on profile_id.
-2. Preserves sessions rows with profile_id NULL'd (session-level audit needs
-   the duration record, no child PII on it).
+2. Removes the child's sessions too: when a child was online is about the child,
+   and the row would keep the parent's id.
 3. Writes a 'parental_consent_revoked' row to audit_log that survives the
    cascade (audit_log has no FK to child_profiles).
 4. Rolls back the entire operation if the audit-log insert fails (no orphan
    deletion without a record).
-5. Returns False and writes nothing when the profile does not exist.
+5. Returns None and writes nothing when the profile does not exist.
 """
 
 import shutil
@@ -185,13 +185,13 @@ class TestRevokeCascadeDelete:
     def test_revoke_removes_child_profile_row(self, temp_db, seeded_profile):
         manager = AgeVerificationManager(temp_db)
 
-        ok = manager.revoke_parental_consent(
+        deletion = manager.revoke_parental_consent(
             profile_id=seeded_profile["profile_id"],
             parent_id=seeded_profile["parent_id"],
             reason="parent requested",
         )
 
-        assert ok is True
+        assert deletion.profile_ids == [seeded_profile["profile_id"]]
         assert _count(
             temp_db,
             "SELECT COUNT(*) FROM child_profiles WHERE profile_id = ?",
@@ -245,13 +245,7 @@ class TestRevokeCascadeDelete:
         )
         assert remaining == 0
 
-    def test_revoke_nulls_session_profile_id_but_keeps_row(
-        self, temp_db, seeded_profile
-    ):
-        """
-        sessions.profile_id is ON DELETE SET NULL by design: the duration
-        record stays for operational audit, but the child link is severed.
-        """
+    def test_revoke_removes_the_sessions(self, temp_db, seeded_profile):
         manager = AgeVerificationManager(temp_db)
 
         manager.revoke_parental_consent(
@@ -263,10 +257,7 @@ class TestRevokeCascadeDelete:
             "SELECT profile_id FROM sessions WHERE session_id = ?",
             (seeded_profile["session_id"],),
         )
-        assert len(rows) == 1
-        row = rows[0]
-        profile_id_val = row["profile_id"] if isinstance(row, dict) else row[0]
-        assert profile_id_val is None
+        assert rows == []
 
     def test_revoke_writes_audit_log_entry(self, temp_db, seeded_profile):
         manager = AgeVerificationManager(temp_db)
@@ -296,13 +287,13 @@ class TestRevokeCascadeDelete:
     def test_revoke_missing_profile_returns_false_no_audit(self, temp_db):
         manager = AgeVerificationManager(temp_db)
 
-        ok = manager.revoke_parental_consent(
+        deletion = manager.revoke_parental_consent(
             profile_id="does-not-exist",
             parent_id="par-ghost",
             reason="parent requested",
         )
 
-        assert ok is False
+        assert deletion is None
         assert _count(
             temp_db,
             "SELECT COUNT(*) FROM audit_log WHERE event_type = 'parental_consent_revoked'",
@@ -316,14 +307,14 @@ class TestRevokeCascadeDelete:
         """
         manager = AgeVerificationManager(temp_db)
 
-        with patch("core.age_verification.json.dumps",
+        with patch("core.child_deletion.json.dumps",
                    side_effect=RuntimeError("simulated audit failure")):
-            ok = manager.revoke_parental_consent(
+            deletion = manager.revoke_parental_consent(
                 profile_id=seeded_profile["profile_id"],
                 parent_id=seeded_profile["parent_id"],
             )
 
-        assert ok is False
+        assert deletion is None
         assert _count(
             temp_db,
             "SELECT COUNT(*) FROM child_profiles WHERE profile_id = ?",

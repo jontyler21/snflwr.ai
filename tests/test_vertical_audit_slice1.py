@@ -119,12 +119,12 @@ def test_revoke_parental_consent_wipes_study_vault_on_disk(real_db, tmp_path, mo
     assert (tmp_path / "vault" / profile_id).exists()
 
     age_mgr = AgeVerificationManager(real_db)
-    with patch("core.study_vault.study_vault", vault):
+    with patch("core.child_deletion.study_vault", vault):
         revoked = age_mgr.revoke_parental_consent(
             profile_id=profile_id, parent_id=parent_id, reason="COPPA test"
         )
 
-    assert revoked is True
+    assert revoked.notes_removed
     assert not (tmp_path / "vault" / profile_id).exists()
     assert real_db.execute_query(
         "SELECT 1 FROM child_profiles WHERE profile_id = ?", (profile_id,)

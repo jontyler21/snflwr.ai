@@ -112,6 +112,12 @@ class _SystemConfig:
     LOG_MAX_SIZE_MB: int = 10
     LOG_BACKUP_COUNT: int = 5
 
+    # The longest that a backup is kept, here or on another machine. Parents are told.
+    BACKUP_RETENTION_DAYS: int = max(
+        int(os.getenv("BACKUP_RETENTION_DAYS") or "30"),
+        int(os.getenv("OFFHOST_RETENTION_DAYS") or "0"),
+    )
+
     # Accepts OLLAMA_BASE_URL or OLLAMA_HOST env var (OLLAMA_BASE_URL takes priority)
     OLLAMA_HOST: str = os.getenv(
         "OLLAMA_BASE_URL", os.getenv("OLLAMA_HOST", "http://localhost:11434")
@@ -405,6 +411,11 @@ class _SystemConfig:
     # Redis Configuration (REQUIRED for production rate limiting)
     # Default false for development; production validation enforces Redis is enabled
     REDIS_ENABLED: bool = os.getenv("REDIS_ENABLED", "false").lower() == "true"
+    # Whether the API runs the nightly jobs itself (api/maintenance.py). They delete
+    # what is past its retention period. Without Redis there is no Celery to do it.
+    MAINTENANCE_IN_API: bool = (
+        os.getenv("MAINTENANCE_IN_API") or str(not REDIS_ENABLED)
+    ).lower() == "true"
     REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
     REDIS_PORT: int = int(os.getenv("REDIS_PORT") or "6379")
     REDIS_PASSWORD: str = os.getenv("REDIS_PASSWORD", "")
@@ -975,6 +986,23 @@ class ProductionConfigValidator:
         return errors, warnings_list
 
 
+def _retention_days(name: str, default: int, minimum: int = 1) -> int:
+    """How many days to keep something. A wrong value stops the start.
+
+    Falling back to the default would delete data that the operator meant to keep, or
+    keep what was promised to go.
+    """
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return default
+    if not raw.isdecimal() or not minimum <= int(raw) <= 3650:
+        raise ValueError(
+            f"{name} must be a whole number of days from {minimum} to 3650, not {raw!r}"
+        )
+    return int(raw)
+
+
+
 @dataclass
 class _SafetyConfig:
     PROHIBITED_KEYWORDS = {
@@ -1078,10 +1106,33 @@ class _SafetyConfig:
     # custom policy string.
     GRANITE_GUARDIAN_CRITERIA: str = os.getenv("GRANITE_GUARDIAN_CRITERIA", "k12_byoc")
 
-    # Data retention (COPPA compliance)
-    SAFETY_LOG_RETENTION_DAYS = 90
-    AUDIT_LOG_RETENTION_DAYS = 365
-    SESSION_RETENTION_DAYS = 180
+    # How long data about children is kept (16 CFR 312.10). Parents are told these
+    # periods in the consent email and the retention policy, so change those with them.
+    # What each one counts from is in core/retention.py and tasks/background_tasks.py.
+    SAFETY_LOG_RETENTION_DAYS: int = _retention_days(
+        "SAFETY_LOG_RETENTION_DAYS", 90, minimum=30
+    )
+    # Records nobody marked as reviewed. A warning goes out 30 days before.
+    OPEN_INCIDENT_RETENTION_DAYS: int = _retention_days(
+        "OPEN_INCIDENT_RETENTION_DAYS", 365, minimum=90
+    )
+    FALSE_POSITIVE_RETENTION_DAYS: int = _retention_days(
+        "FALSE_POSITIVE_RETENTION_DAYS", 180
+    )
+    # Counted from the last change. A warning goes out 30 days before.
+    STUDY_NOTE_RETENTION_DAYS: int = _retention_days(
+        "STUDY_NOTE_RETENTION_DAYS", 365, minimum=60
+    )
+    ERROR_RETENTION_DAYS: int = _retention_days("ERROR_RETENTION_DAYS", 90)
+    LOG_FILE_RETENTION_DAYS: int = _retention_days(
+        "LOG_FILE_RETENTION_DAYS", 30, minimum=7
+    )
+    # A consent link works for 7 days, so the profile has to stay that long.
+    CONSENT_WAIT_DAYS: int = _retention_days("CONSENT_WAIT_DAYS", 30, minimum=7)
+    AUDIT_LOG_RETENTION_DAYS: int = _retention_days(
+        "AUDIT_LOG_RETENTION_DAYS", 365, minimum=30
+    )
+    SESSION_RETENTION_DAYS: int = _retention_days("SESSION_RETENTION_DAYS", 180)
     CONVERSATION_RETENTION_DAYS = 180
     ANALYTICS_RETENTION_DAYS = 730
 
@@ -1180,6 +1231,12 @@ class _SafetyConfig:
         return {
             "safety_incidents": self.SAFETY_LOG_RETENTION_DAYS,
             "safety_logs": self.SAFETY_LOG_RETENTION_DAYS,
+            "open_safety_incidents": self.OPEN_INCIDENT_RETENTION_DAYS,
+            "false_positive_reports": self.FALSE_POSITIVE_RETENTION_DAYS,
+            "study_notes": self.STUDY_NOTE_RETENTION_DAYS,
+            "errors": self.ERROR_RETENTION_DAYS,
+            "log_files": self.LOG_FILE_RETENTION_DAYS,
+            "profiles_without_consent": self.CONSENT_WAIT_DAYS,
             "audit_logs": self.AUDIT_LOG_RETENTION_DAYS,
             "sessions": self.SESSION_RETENTION_DAYS,
             "conversations": self.CONVERSATION_RETENTION_DAYS,

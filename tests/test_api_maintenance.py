@@ -1,0 +1,142 @@
+"""The API runs the nightly jobs where nothing else does.
+
+Installs started with start_snflwr have no Celery and no backup container, so no
+retention period was ever applied there.
+"""
+
+import asyncio
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from api import maintenance
+from config import system_config
+
+
+@pytest.fixture
+def jobs(monkeypatch):
+    """What the thread calls, recorded. ``jobs.now`` moves the clock of claims."""
+    calls = []
+    held = {}
+    clock = SimpleNamespace(now=1_000_000.0, calls=calls, fail=None)
+
+    def claim(key, ttl):
+        if held.get(key, 0) > clock.now:
+            return False
+        held[key] = clock.now + ttl
+        return True
+
+    def run():
+        calls.append("jobs")
+        if clock.fail:
+            raise clock.fail
+        return 0
+
+    monkeypatch.setattr(maintenance.once, "claim", claim)
+    monkeypatch.setattr(maintenance, "_run_jobs", run)
+    monkeypatch.setattr(maintenance, "_delete_old_logs", lambda: calls.append("logs"))
+    monkeypatch.setattr(system_config, "MAINTENANCE_IN_API", True)
+    return clock
+
+
+def test_one_of_several_processes_does_it_once_a_day(jobs):
+    for _ in range(48):  # two days, with two processes that look every hour
+        maintenance.tick()
+        maintenance.tick()
+        jobs.now += 3600
+    assert sorted(jobs.calls) == ["jobs", "jobs", "jobs", "logs", "logs", "logs"]
+
+
+def test_only_the_logs_where_something_else_runs_the_jobs(jobs, monkeypatch):
+    monkeypatch.setattr(system_config, "MAINTENANCE_IN_API", False)
+    maintenance.tick()
+    assert jobs.calls == ["logs"]
+
+
+def test_a_crash_is_logged_and_tried_again_the_next_day(jobs, caplog):
+    jobs.fail = RuntimeError("disk full")
+    maintenance.tick()
+    jobs.now += 86400
+    jobs.fail = None
+    maintenance.tick()
+    assert jobs.calls.count("jobs") == 2
+
+
+def test_the_thread_waits_after_the_start_and_stops_with_the_api(jobs, monkeypatch):
+    monkeypatch.setattr(maintenance, "START_DELAY_SECONDS", 0.2)
+    runner = maintenance.Maintenance()
+    runner.start()
+    assert jobs.calls == []
+    deadline = time.time() + 5
+    while len(jobs.calls) < 2 and time.time() < deadline:
+        time.sleep(0.02)
+    assert sorted(jobs.calls) == ["jobs", "logs"]
+    runner.stop()
+    runner.join(5)
+    assert not runner.is_alive()
+
+
+def test_the_jobs_are_the_scheduled_ones(monkeypatch):
+    """The same function that the backup container calls."""
+    from scripts import run_maintenance
+
+    monkeypatch.setattr(run_maintenance, "run", lambda: 0)
+    imported = []
+    real = maintenance.importlib.import_module
+    monkeypatch.setattr(
+        maintenance.importlib,
+        "import_module",
+        lambda name: imported.append(name) or real(name),
+    )
+    maintenance._run_jobs()
+    assert imported == ["scripts.run_maintenance"]
+
+
+@pytest.mark.parametrize(
+    "setting, redis, expected",
+    [("", "false", "True"), ("", "true", "False"), ("true", "true", "True"),
+     ("false", "false", "False")],
+)
+def test_it_is_on_where_there_is_no_broker(setting, redis, expected, tmp_path):
+    code = "from config import system_config as c; print(c.MAINTENANCE_IN_API)"
+    root = Path(__file__).resolve().parents[1]
+    done = subprocess.run(
+        [sys.executable, "-W", "ignore", "-c", code],
+        cwd=root,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "SNFLWR_DATA_DIR": str(tmp_path),
+            "MAINTENANCE_IN_API": setting,
+            "REDIS_ENABLED": redis,
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert done.stdout.strip().splitlines()[-1:] == [expected], done.stderr
+
+
+def test_the_api_starts_and_stops_it(monkeypatch):
+    from api import lifecycle
+
+    events = []
+
+    class Recorded:
+        def start(self):
+            events.append("start")
+
+        def stop(self):
+            events.append("stop")
+
+    monkeypatch.setattr(maintenance, "Maintenance", Recorded)
+
+    async def run():
+        app = SimpleNamespace(state=SimpleNamespace())
+        async with lifecycle.lifespan(app):
+            assert events == ["start"]
+
+    asyncio.run(run())
+    assert events == ["start", "stop"]

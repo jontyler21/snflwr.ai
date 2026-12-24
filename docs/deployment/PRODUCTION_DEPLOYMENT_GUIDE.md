@@ -497,8 +497,13 @@ These tasks run automatically when Celery Beat is running:
 |------|----------|---------|
 | `cleanup_old_messages` | Every 6 hours | Remove old conversation messages |
 | `cleanup_old_sessions` | Every 12 hours | Clear expired auth sessions |
-| `cleanup_old_incidents` | Daily | Archive old safety incidents |
+| `cleanup_old_incidents` | Daily | Delete old safety records with their alerts |
+| `cleanup_study_notes`, `cleanup_errors`, `cleanup_false_positives` | Daily | Delete old study notes, errors and reports |
+| `cleanup_profiles_without_consent` | Daily | Delete under-13 profiles whose parent did not consent |
+| `send_deletion_notices` | Daily | Warn parents 30 days before something is deleted |
 | `send_daily_safety_digests` | Daily | Email digest to parents |
+
+[How Long Data Is Kept](../guides/DATA_RETENTION.md) lists the periods and their settings.
 
 ### Verify Celery is Running
 

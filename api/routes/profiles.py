@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 import core.profile_manager.field_crypto as field_crypto
+import core.retention as retention
 from api.middleware.auth import (
     VerifyParentAccess,
     VerifyProfileAccess,
@@ -392,6 +393,25 @@ def get_profiles_for_parent(
     except Exception as e:
         logger.exception(f"Unexpected error retrieving profiles: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.get("/parent/{parent_id}/upcoming-deletions")
+def get_upcoming_deletions(
+    parent_id: str,
+    session: AuthSession = Depends(VerifyParentAccess),
+):
+    """
+    What the scheduled cleanup will delete soon about this parent's children
+
+    [LOCKED] SECURED: Parents can only ask about their own children, admins about all
+    """
+    try:
+        deletions = retention.upcoming(auth_manager.db, parent_id)
+    except DB_ERRORS as e:
+        logger.error(f"Database error reading upcoming deletions: {e}")
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable")
+    audit_log("read", "upcoming_deletions", parent_id, session)
+    return {"deletions": deletions}
 
 
 @router.patch("/{profile_id}")
