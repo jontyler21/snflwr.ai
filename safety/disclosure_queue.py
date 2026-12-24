@@ -168,10 +168,11 @@ class DisclosureQueue:
         """Create the queue and workers on the running loop. Idempotent."""
         if self._queue is not None:
             return
+        loop = asyncio.get_running_loop()
         self._queue = asyncio.Queue(maxsize=self._maxsize)
         for i in range(self._workers):
             self._tasks.append(
-                asyncio.create_task(self._worker(i), name=f"disclosure-{i}")
+                loop.create_task(self._worker(i), name=f"disclosure-{i}")
             )
         logger.info(
             "disclosure queue started (workers=%d maxsize=%d)",

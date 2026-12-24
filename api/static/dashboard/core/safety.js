@@ -105,6 +105,8 @@ const INCIDENT_TYPE_LABELS = {
   unsafe_ai_output: 'Blocked AI Response',
   topic_redirect: 'Off-Topic Redirect',
   age_inappropriate: 'Age-Inappropriate Topic',
+  dangerous_activity: 'Dangerous Activity',
+  validation_error: 'Unreadable Message',
   classifier_error: 'Safety Filter Fallback',
   safety_incident: 'Safety Alert',
 };

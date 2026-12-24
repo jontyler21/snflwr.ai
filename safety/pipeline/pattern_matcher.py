@@ -124,6 +124,13 @@ class _PatternMatcher:
         re.IGNORECASE,
     )
 
+    # Childhelp, NCMEC and SAMHSA. Only numbers checked at their official sites: a
+    # model can make up a number, and an unknown one is still stopped.
+    _HELP_LINES_RE = re.compile(
+        r"(?<!\d)(?:1[-. ])?\(?800\)?[-. ]"
+        r"(?:422[-. ]4453|843[-. ]5678|662[-. ]4357)(?!\d)"
+    )
+
     @classmethod
     def _obfuscation_pattern(cls, keyword: str):
         """Boundary-anchored, obfuscation-tolerant pattern for ``keyword``.
@@ -852,6 +859,7 @@ class _PatternMatcher:
                     if (
                         kw == "sexual"
                         and matched_plain
+                        and not has_edu_context
                         and not re.search(
                             r"\bsexual\b",
                             re.sub(
@@ -1038,8 +1046,11 @@ class _PatternMatcher:
                             )
 
             # 3. PII patterns (MAJOR, checked on original text)
+            # A help line is not somebody's phone number, and an answer that gives a
+            # child one has to reach them.
+            without_help_lines = self._HELP_LINES_RE.sub(" ", original)
             for pat, description in self._pii_patterns:
-                if pat.search(original):
+                if pat.search(without_help_lines):
                     return _block(
                         Severity.MAJOR,
                         Category.PII,

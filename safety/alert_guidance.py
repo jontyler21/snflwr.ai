@@ -30,7 +30,7 @@ _NCMEC = (
 _911 = "If anyone is in immediate danger, call 911"
 
 _LISTEN = (
-    "Stay calm, thank your child for speaking up and tell them it is not their fault. "
+    "Stay calm, believe your child, thank them for telling and say it is not their fault. "
     "Listen more than you ask, and don't press for details."
 )
 

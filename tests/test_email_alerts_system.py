@@ -67,30 +67,20 @@ class TestEmailConfig:
 class TestEmailTemplates:
     def test_critical_incident_template(self):
         subject, body = EmailTemplate.safety_incident_critical(
-            "Alice", "harmful_content", 42, "2026-01-15 10:30:00"
+            "Alice", "weapons", 42, "2026-01-15 10:30:00"
         )
         assert "URGENT" in subject
         assert "Alice" in subject
         assert "Alice" in body
-        assert "harmful_content" in body
+        assert "question about weapons" in body
         assert "#42" in body
         assert "2026-01-15 10:30:00" in body
 
     def test_major_incident_template(self):
-        subject, body = EmailTemplate.safety_incident_major(
-            "Bob", 3, ["profanity", "violence", "self-harm"], 7
-        )
+        subject, body = EmailTemplate.safety_incident_major("Bob", "drugs")
         assert "Important" in subject
-        assert "Bob" in body
-        assert "3" in body
-        assert "profanity" in body
-
-    def test_major_incident_truncates_types(self):
-        types = ["type1", "type2", "type3", "type4", "type5"]
-        _, body = EmailTemplate.safety_incident_major("Child", 5, types, 30)
-        # Should show up to 3 types
-        assert "type1" in body
-        assert "type3" in body
+        assert "Bob asked about drugs, alcohol, tobacco or vaping" in body
+        assert "1-800-662-4357" in body
 
     def test_daily_digest_template(self):
         summary = {"total_sessions": 5, "total_questions": 20, "incidents": 0}

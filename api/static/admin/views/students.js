@@ -4,7 +4,7 @@ import { apiJson, session } from '../core/api.js';
 import { clear, el, emptyStateEl, fmtTime, formatGrade, loadingEl, timeAgo } from '../core/dom.js';
 import { confirmDialog, mkGradeSelect, mkInput, openModal, paginationBar, showErr } from '../components/modal.js';
 import { toast } from '../components/toast.js';
-import { formatIncidentTypeLabel } from '/dashboard/core/safety.js';
+import { formatIncidentTypeLabel } from '/dashboard/static/core/safety.js';
 
 const PAGE_SIZE = 50;
 

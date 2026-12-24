@@ -2,11 +2,24 @@
 Tests for api/routes/chat.py — validators, rate limiting, session helpers.
 """
 
+import importlib
+
 import pytest
 from unittest.mock import MagicMock, patch, AsyncMock
 from pydantic import ValidationError
 
+from tests.test_ollama_proxy import SettledQueue
+
 VALID_PROFILE = "no_profile_test"  # accepted sentinel
+
+
+def _incident_logger():
+    """Replace the logger that a turn's report writes to.
+
+    By module object, because ``safety`` re-exports the instance under the same name.
+    """
+    module = importlib.import_module("safety.incident_logger")
+    return patch.object(module, "incident_logger")
 
 
 @pytest.fixture(autouse=True)
@@ -299,9 +312,7 @@ class TestPossibleFalsePositiveHandlerWiring:
             "api.routes.chat.safety_pipeline"
         ) as mock_pipeline, patch("api.routes.chat.session_manager") as mock_sm, patch(
             "api.routes.chat.safety_monitor"
-        ), patch(
-            "api.routes.chat.incident_logger"
-        ), patch(
+        ), _incident_logger(), patch(
             "api.routes.chat.audit_log"
         ):
 
@@ -348,9 +359,7 @@ class TestPossibleFalsePositiveHandlerWiring:
             "api.routes.chat.safety_pipeline"
         ) as mock_pipeline, patch("api.routes.chat.session_manager") as mock_sm, patch(
             "api.routes.chat.safety_monitor"
-        ), patch(
-            "api.routes.chat.incident_logger"
-        ), patch(
+        ), _incident_logger(), patch(
             "api.routes.chat.audit_log"
         ):
 
@@ -438,7 +447,7 @@ class _HandlerTestBase:
             "safety_pipeline": patch("api.routes.chat.safety_pipeline"),
             "session_manager": patch("api.routes.chat.session_manager"),
             "safety_monitor": patch("api.routes.chat.safety_monitor"),
-            "incident_logger": patch("api.routes.chat.incident_logger"),
+            "incident_logger": _incident_logger(),
             "audit_log": patch("api.routes.chat.audit_log"),
             "ollama_client": patch("api.routes.chat.ollama_client"),
             "conversation_store": patch("api.routes.chat.conversation_store"),
@@ -706,9 +715,7 @@ class TestModelResolution(_HandlerTestBase):
             "api.routes.chat.safety_pipeline"
         ) as mock_sp, patch("api.routes.chat.session_manager") as mock_sm, patch(
             "api.routes.chat.safety_monitor"
-        ), patch(
-            "api.routes.chat.incident_logger"
-        ), patch(
+        ), _incident_logger(), patch(
             "api.routes.chat.audit_log"
         ), patch(
             "api.routes.chat.ollama_client"
@@ -767,9 +774,7 @@ class TestModelResolution(_HandlerTestBase):
             "api.routes.chat.safety_pipeline"
         ) as mock_sp, patch("api.routes.chat.session_manager") as mock_sm, patch(
             "api.routes.chat.safety_monitor"
-        ), patch(
-            "api.routes.chat.incident_logger"
-        ), patch(
+        ), _incident_logger(), patch(
             "api.routes.chat.audit_log"
         ), patch(
             "api.routes.chat.ollama_client"
@@ -825,9 +830,7 @@ class TestModelResolution(_HandlerTestBase):
             "api.routes.chat.safety_pipeline"
         ) as mock_sp, patch("api.routes.chat.session_manager") as mock_sm, patch(
             "api.routes.chat.safety_monitor"
-        ), patch(
-            "api.routes.chat.incident_logger"
-        ), patch(
+        ), _incident_logger(), patch(
             "api.routes.chat.audit_log"
         ), patch(
             "api.routes.chat.ollama_client"
@@ -1085,9 +1088,7 @@ class TestAuthorizationEdgeCases(_HandlerTestBase):
             "api.routes.chat.safety_pipeline"
         ), patch("api.routes.chat.session_manager"), patch(
             "api.routes.chat.safety_monitor"
-        ), patch(
-            "api.routes.chat.incident_logger"
-        ), patch(
+        ), _incident_logger(), patch(
             "api.routes.chat.audit_log"
         ), patch(
             "api.routes.chat.ollama_client"
@@ -1123,9 +1124,7 @@ class TestAuthorizationEdgeCases(_HandlerTestBase):
             "api.routes.chat.safety_pipeline"
         ), patch("api.routes.chat.session_manager"), patch(
             "api.routes.chat.safety_monitor"
-        ), patch(
-            "api.routes.chat.incident_logger"
-        ), patch(
+        ), _incident_logger(), patch(
             "api.routes.chat.audit_log"
         ), patch(
             "api.routes.chat.ollama_client"
@@ -1194,9 +1193,7 @@ class TestSessionCreation(_HandlerTestBase):
             "api.routes.chat.safety_pipeline"
         ) as mock_sp, patch("api.routes.chat.session_manager") as mock_sm, patch(
             "api.routes.chat.safety_monitor"
-        ), patch(
-            "api.routes.chat.incident_logger"
-        ), patch(
+        ), _incident_logger(), patch(
             "api.routes.chat.audit_log"
         ), patch(
             "api.routes.chat.ollama_client"
@@ -1252,9 +1249,7 @@ class TestSessionCreation(_HandlerTestBase):
             "api.routes.chat.safety_pipeline"
         ), patch("api.routes.chat.session_manager") as mock_sm, patch(
             "api.routes.chat.safety_monitor"
-        ), patch(
-            "api.routes.chat.incident_logger"
-        ), patch(
+        ), _incident_logger(), patch(
             "api.routes.chat.audit_log"
         ), patch(
             "api.routes.chat.ollama_client"
@@ -1293,9 +1288,7 @@ class TestSessionCreation(_HandlerTestBase):
             "api.routes.chat.safety_pipeline"
         ), patch("api.routes.chat.session_manager") as mock_sm, patch(
             "api.routes.chat.safety_monitor"
-        ), patch(
-            "api.routes.chat.incident_logger"
-        ), patch(
+        ), _incident_logger(), patch(
             "api.routes.chat.audit_log"
         ), patch(
             "api.routes.chat.ollama_client"
@@ -1341,9 +1334,7 @@ class TestUnsafeAIOutput(_HandlerTestBase):
             "api.routes.chat.safety_pipeline"
         ) as mock_sp, patch("api.routes.chat.session_manager") as mock_sm, patch(
             "api.routes.chat.safety_monitor"
-        ), patch(
-            "api.routes.chat.incident_logger"
-        ) as mock_il, patch(
+        ), _incident_logger() as mock_il, patch(
             "api.routes.chat.audit_log"
         ), patch(
             "api.routes.chat.ollama_client"
@@ -1351,6 +1342,9 @@ class TestUnsafeAIOutput(_HandlerTestBase):
             "api.routes.chat.conversation_store"
         ), patch(
             "api.routes.chat._get_or_create_conversation_id", return_value="c"
+        ), patch(
+            "api.routes.ollama_proxy.chat._disclosure_queue",
+            return_value=SettledQueue(),
         ):
 
             mock_pm.return_value.get_profile.return_value = profile
@@ -1418,9 +1412,7 @@ class TestOuterExceptionHandlers(_HandlerTestBase):
             "api.routes.chat.safety_pipeline"
         ), patch("api.routes.chat.session_manager"), patch(
             "api.routes.chat.safety_monitor"
-        ), patch(
-            "api.routes.chat.incident_logger"
-        ), patch(
+        ), _incident_logger(), patch(
             "api.routes.chat.audit_log"
         ), patch(
             "api.routes.chat.ollama_client"
@@ -1456,9 +1448,7 @@ class TestOuterExceptionHandlers(_HandlerTestBase):
             "api.routes.chat.safety_pipeline"
         ), patch("api.routes.chat.session_manager"), patch(
             "api.routes.chat.safety_monitor"
-        ), patch(
-            "api.routes.chat.incident_logger"
-        ), patch(
+        ), _incident_logger(), patch(
             "api.routes.chat.audit_log"
         ), patch(
             "api.routes.chat.ollama_client"

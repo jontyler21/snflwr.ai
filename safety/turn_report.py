@@ -29,6 +29,7 @@ from safety.disclosure_detector import (
     may_be_about_caregiver,
 )
 from safety.disclosure_semantic import SEVERITY_OF_KIND, Verdict
+from safety.people import mentions_caregiver
 from safety.pipeline import _looks_like_crisis
 from safety.pipeline.models import Category, SafetyResult
 from safety.pipeline.request_labels import category_for, label_request
@@ -247,10 +248,14 @@ class TurnReport:
         """No verdict came. Would telling the parent be a risk to the child?"""
         if self._found is not None and self._found.unnamed:
             return True
-        return (
-            may_be_about_caregiver(self._child_text)
-            and label_request(self._child_text) is None
+        # A refused message that names a parent is held back whatever else it says:
+        # the harm check already found something wrong in it.
+        about = (
+            mentions_caregiver
+            if self._input_block is not None
+            else may_be_about_caregiver
         )
+        return about(self._child_text) and label_request(self._child_text) is None
 
     def _withhold(self) -> None:
         if self._withheld:

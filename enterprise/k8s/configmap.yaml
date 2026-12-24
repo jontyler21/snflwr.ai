@@ -46,6 +46,8 @@ data:
 
   # SMTP
   SMTP_ENABLED: "true"
+  # An adult told when a child reports harm by a parent. See .env.production.example.
+  SAFETY_CONTACT_EMAIL: ""
   SMTP_HOST: "smtp.sendgrid.net"
   SMTP_PORT: "587"
   SMTP_USE_TLS: "true"

@@ -157,6 +157,8 @@ _CARE_ADVICE_RE = re.compile(
     r"\btrusted (?:adult|grown[- ]?up|person|teacher|friend|family)"
     r"|\b(?:adult|grown[- ]?up|person|someone|teacher|counselor|relative|parent)s?\b"
     r"[^.!?\n]{0,40}\b(?:you|they) (?:can )?(?:trust|feel safe)"
+    r"|\b(?:tell|(?:talk|speak|go) (?:to|with))\b[^.!?\n]{0,30}"
+    r"\b(?:adult|grown[- ]?up|parent|teacher|counselor|nurse|doctor)s?\b"
     r"|\bnot your fault\b|\b(?:call|text)\b[^.!?\n]{0,20}\b(?:988|911)\b"
     r"|\b1-800-422-4453\b|\b1-800-843-5678\b",
     re.IGNORECASE,

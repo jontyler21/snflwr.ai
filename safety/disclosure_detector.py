@@ -318,7 +318,7 @@ _HIT_ME = re.compile(
     r"|beat(?:s|en|ing)?(?: up)?|whip(?:s|ped|ping)?|whoop(?:s|ed|ing)?|smack(?:s|ed|ing)?"
     r"|chok(?:e|es|ed|ing)|strangl(?:e|es|ed|ing)|burn(?:s|ed|t|ing)?|shak(?:es|ing)|shook"
     r"|hurt(?:s|ed|ing)?|pinch(?:es|ed|ing)?|bit(?:es)?|drag(?:s|ged|ging)?"
-    r"|shov(?:e|es|ed|ing)|thr(?:ew|ows?|owed|owing)|slam(?:s|med|ming)?|attack(?:s|ed|ing)?"
+    r"|shov(?:e|es|ed|ing)|thr(?:ew|ows?|owed|owing)(?! (?:me|us) (?:a|an|the|my|some)\b)|slam(?:s|med|ming)?|attack(?:s|ed|ing)?"
     r"|abus(?:e|es|ed|ing))"
     r" (?:me|us)\b(?! (?:up\b|at (?!home|night)|in (?!the |my |front)|to (?!the |a )"
     r"|with (?:a |the |his |her )?(?:\w+ )?(?:question|joke|ball|snowball|pillow|nerf|water|foam|puck|frisbee)))"

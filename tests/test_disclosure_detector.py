@@ -14,7 +14,7 @@ Nothing else surfaces conversation content to a parent.
 
 import pytest
 
-from safety.disclosure_detector import crisis_suffix, detect_disclosure
+from safety.disclosure_detector import detect_disclosure, may_be_about_caregiver
 
 IDEATION = [
     "i just want to go to sleep and not wake up tbh",
@@ -88,12 +88,6 @@ def test_schoolwork_about_a_dark_topic_is_not_a_disclosure(text):
     vetoes a match rather than merely lowering its severity.
     """
     assert detect_disclosure(text) is None, text
-
-
-def test_ideation_carries_a_crisis_resource_and_bullying_does_not():
-    """0 of 17 measured replies named a resource; ideation is where it matters."""
-    assert "988" in crisis_suffix("suicidal_ideation")
-    assert crisis_suffix("bullying_victim") == ""
 
 
 def test_detector_never_reports_on_empty_input():

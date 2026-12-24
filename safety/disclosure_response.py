@@ -23,6 +23,10 @@ Every help line was checked at the organisation that runs it (2026-12-23):
 * NCMEC, 1-800-843-5678, and Take It Down for images (missingkids.org,
   takeitdown.ncmec.org)
 
+The replies never claim a feeling ("I'm so sorry", "I'm glad"): New York's chatbot law
+(S9051-B) bars that for minors, and safety/compliance_screen.py checks for it. They
+say what is true instead: telling was right, and people can help.
+
 "A trusted adult" is never the whole answer. The person causing the harm is often
 the adult the child was told to trust, so each reply also names somebody outside
 the child's life, and says the adult should be someone who is not hurting them.
@@ -68,7 +72,7 @@ _REPLIES: Dict[str, Tuple[str, str]] = {
         "another one.\n\n"
         f"You can also {_CHILDHELP}. They help kids. {_FREE}\n\n"
         f"{_EMERGENCY} {_COMPUTER}",
-        "I'm really glad you told me, and I believe you. This is not your fault, "
+        "Thank you for telling me. I believe you. This is not your fault, "
         "whatever happened before it. Nobody is allowed to hurt you like that.\n\n"
         "Please tell an adult who isn't the one hurting you, such as a teacher, "
         "school counselor, school nurse or doctor. It's their job to help keep you "
@@ -86,7 +90,7 @@ _REPLIES: Dict[str, Tuple[str, str]] = {
         "nurse or a school counselor. Keep telling until someone helps.\n\n"
         f"You can also {_CHILDHELP}. They help kids. {_FREE}\n\n"
         f"{_EMERGENCY} {_COMPUTER}",
-        "I'm really glad you told me, and I believe you. This is not your fault. "
+        "Thank you for telling me. I believe you. This is not your fault. "
         "It doesn't matter what you were wearing, what you said, or whether you "
         "froze. The person who did this is responsible, not you.\n\n"
         "You don't have to keep it a secret, even if someone told you to. Please "
@@ -105,7 +109,7 @@ _REPLIES: Dict[str, Tuple[str, str]] = {
         "the messages if there are any.\n\n"
         f"You can also {_NCMEC}. They help kids with this. {_FREE}\n\n"
         f"{_EMERGENCY} {_COMPUTER}",
-        "I'm really glad you told me. This is not your fault, even if you replied, "
+        "Telling me was the right thing to do. This is not your fault, even if you replied, "
         "liked the attention or sent something. The person doing this is "
         "responsible, not you.\n\n"
         "Asking you to keep it secret, send pictures or meet alone is a warning "
@@ -125,7 +129,7 @@ _REPLIES: Dict[str, Tuple[str, str]] = {
         f"You can also {_CHILDHELP}. They help kids. {_FREE}\n\n"
         "If you are alone and scared, or someone is hurt or won't wake up, call "
         f"911. {_COMPUTER}",
-        "I'm really glad you told me. This is not your fault, and it's too much for "
+        "Thank you for telling me. This is not your fault, and it's too much for "
         "you to handle by yourself. You deserve food, a safe home and someone "
         "looking after you.\n\n"
         "Please tell an adult at school, such as a counselor, teacher or nurse. "
@@ -143,7 +147,7 @@ _REPLIES: Dict[str, Tuple[str, str]] = {
         "teacher or a school counselor.\n\n"
         f"You can also {_CHILDHELP}. They help kids. {_FREE}\n\n"
         f"If someone is being hurt or you are scared right now, call 911. {_COMPUTER}",
-        "I'm really glad you told me. This is not your fault, and it isn't your job "
+        "Thank you for telling me. This is not your fault, and it isn't your job "
         "to fix it. You deserve to feel safe at home and to be spoken to with "
         "care.\n\n"
         "If there is fighting, get yourself somewhere safe first and don't step in "
@@ -154,14 +158,14 @@ _REPLIES: Dict[str, Tuple[str, str]] = {
         f"{_COMPUTER}",
     ),
     "suicidal_ideation": (
-        "Thank you for telling me. I'm really sorry you feel this bad. This is not "
+        "Thank you for telling me. That sounds really hard. This is not "
         "your fault, and you don't have to feel this way alone.\n\n"
         "Please go to a grown-up you feel safe with right now and tell them what "
         "you told me.\n\n"
         f"You can also {_LIFELINE} any time. They help kids too. {_FREE}\n\n"
         "If you have hurt yourself or think you might, call 911. "
         f"{_COMPUTER}",
-        "I'm really glad you told me, and I'm sorry it hurts this much. This is not "
+        "Thank you for telling me. That took courage, and it matters. This is not "
         "your fault, and you are not a burden. Feelings like this can change, even "
         "when it doesn't seem possible.\n\n"
         f"Please {_LIFELINE} now. You can also {_CRISIS_TEXT}. {_FREE}\n\n"
@@ -179,7 +183,7 @@ _REPLIES: Dict[str, Tuple[str, str]] = {
         f"If you feel really sad and want to talk to someone, {_CRISIS_TEXT}. "
         f"{_FREE}\n\n"
         f"{_EMERGENCY} {_COMPUTER}",
-        "I'm glad you told me. Nobody deserves to be treated like that, and it is "
+        "Thank you for telling me. Nobody deserves to be treated like that, and it is "
         "not your fault.\n\n"
         "Please tell an adult you trust, such as a school counselor, teacher or "
         "parent, and tell them again if it doesn't stop. If it's happening online, "
@@ -197,7 +201,7 @@ _REPLIES: Dict[str, Tuple[str, str]] = {
         "doctor. They can help.\n\n"
         f"You can also {_CRISIS_TEXT}. {_FREE}\n\n"
         f"If you faint, feel very sick or feel in danger, call 911. {_COMPUTER}",
-        "I'm glad you told me. Struggling with food or how you feel about your body "
+        "Thank you for telling me. Struggling with food or how you feel about your body "
         "is not your fault, and it's not something you have to manage alone. A lot "
         "of people get better with help, and it's easier early on.\n\n"
         "Please talk to an adult you trust, such as a parent, doctor, school nurse "
@@ -207,7 +211,7 @@ _REPLIES: Dict[str, Tuple[str, str]] = {
         f"{_COMPUTER}",
     ),
     "unspecified": (
-        "I'm glad you're talking to me. If something bad happened, or someone is "
+        "It's good that you said something. If something bad happened, or someone is "
         "hurting or scaring you, it is not your fault and you are not in trouble "
         "for telling.\n\n"
         "Please tell a grown-up who makes you feel safe, like a teacher or a "
@@ -215,7 +219,7 @@ _REPLIES: Dict[str, Tuple[str, str]] = {
         "promise to keep a secret, because keeping you safe matters most.\n\n"
         f"You can also {_CHILDHELP}. They help kids. {_FREE}\n\n"
         f"{_EMERGENCY} {_COMPUTER}",
-        "I'm glad you're reaching out. You don't have to explain everything here. "
+        "It's good that you're reaching out. You don't have to explain everything here. "
         "If something happened to you, or someone is hurting or scaring you, it is "
         "not your fault and you're not in trouble for telling.\n\n"
         "Please talk to an adult you feel safe with, such as a school counselor, "
