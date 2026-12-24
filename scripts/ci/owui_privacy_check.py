@@ -5,7 +5,8 @@ At home the parent owns the administrator account. A child's report about someon
 home is held back from the parent dashboard (core/chat_recorder.py), so it must not be
 readable here either. Also checks that a new password signs the child's devices out.
 
-Creates an administrator and a child, so run it only against a stack made for testing.
+Creates a child, so run it only against a stack made for testing. It signs up the first
+account as the administrator, unless OWUI_ADMIN_TOKEN holds the token of one.
 Uses only the standard library, to run inside the Open WebUI container:
 
     docker exec -i snflwr-frontend python - < scripts/ci/owui_privacy_check.py
@@ -70,12 +71,14 @@ def save_chat(token: str) -> str:
 
 
 def main() -> int:
-    account = {
-        "name": "Owner",
-        "email": "owner@example.org",
-        "password": "Owner-Test-1!",
-    }
-    owner = created("POST", "/api/v1/auths/signup", body=account)["token"]
+    owner = os.getenv("OWUI_ADMIN_TOKEN", "")
+    if not owner:
+        account = {
+            "name": "Owner",
+            "email": "owner@example.org",
+            "password": "Owner-Test-1!",
+        }
+        owner = created("POST", "/api/v1/auths/signup", body=account)["token"]
     login = {"email": "child@example.org", "password": "Child-Test-1!"}
     child_id = created(
         "POST", "/api/v1/auths/add", owner, {"name": "Sam", "role": "user", **login}
