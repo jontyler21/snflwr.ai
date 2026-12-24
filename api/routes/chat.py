@@ -287,6 +287,17 @@ async def send_chat_message(
             session = None
             if request.session_id:
                 session = session_manager.get_session(request.session_id)
+                # The conversation is found through the session, so another child's
+                # session would put that child's messages in front of the tutor and
+                # save this turn among them. Refused for admins too.
+                if session and session.profile_id != request.profile_id:
+                    logger.warning(
+                        f"Access denied: {sanitize_log_value(auth_session.user_id)!r} tried to continue a session that does not belong to profile {sanitize_log_value(request.profile_id)!r}"
+                    )
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Access denied: This session belongs to another profile",
+                    )
 
             if not session:
                 # Try to reuse an existing active session for this profile

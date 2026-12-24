@@ -1,0 +1,6 @@
+# SQLCipher for the encrypted chat database. The same version as the API image
+# (requirements.lock); one hash for each Python version Open WebUI may ship.
+sqlcipher3-binary==0.6.0 \
+    --hash=sha256:421abf7a81e134bd808a7933d296f408aaf75475d6561d4a21e1f285b75445aa \
+    --hash=sha256:c8a7076a18b4f6fc9b580b0f24aa526d6a47605b1e3e6491ee3e9f2977940d8e \
+    --hash=sha256:8a6afbdef7cbbb33b1228ce96edc1bfe7f15bdf2a5e8bdab87261ab52e4111e6

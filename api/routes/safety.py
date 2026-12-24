@@ -203,7 +203,7 @@ async def submit_false_positive(
     """
     Submit a false positive report for a blocked message.
 
-    [LOCKED] SECURED: Must be authenticated as parent or admin.
+    [LOCKED] SECURED: Parents can only report for their own children, admins for all
     """
     import json
 
@@ -213,6 +213,7 @@ async def submit_false_positive(
             raise HTTPException(
                 status_code=403, detail="Parent or admin access required"
             )
+        await VerifyProfileAccess(body.profile_id, session)
 
         fp_id = auth_manager.db.insert_false_positive(
             profile_id=body.profile_id,

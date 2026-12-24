@@ -5,13 +5,15 @@
 #
 # 1. Starts the PostgreSQL version and init scripts that docker-compose.yml uses,
 #    with TLS on, and fills both databases: the app's own schema in snflwr_db, and
-#    a schema owned by the unprivileged openwebui role in openwebui.
-# 2. Backs both up with `backup_database.py backup` inside the image.
-# 3. Destroys the server, its data and the app's data folder with the encryption key,
-#    and starts empty ones. Only the backups and the passphrase are left.
-# 4. Restores both databases and the key with `backup_database.py restore` inside the
-#    image, compares every row, sequence and object definition with what was there
-#    before, and decrypts a value.
+#    a schema owned by the unprivileged openwebui role in openwebui. Adds a Study
+#    Vault note and a file uploaded to Open WebUI.
+# 2. Backs everything up with `backup_database.py backup` inside the image, and checks
+#    that no chat, note or upload can be read in the backups.
+# 3. Destroys the server, its data and every folder, the encryption key included, and
+#    starts empty ones. Only the backups and the passphrase are left.
+# 4. Restores all of it with `backup_database.py restore --run` inside the image,
+#    compares every row, sequence and object definition with what was there before,
+#    reads the note and the upload, and decrypts a value.
 # 5. Checks that failed backups, damaged dumps and a wrong passphrase are reported.
 #
 # Needs Docker and openssl. Every container, volume and network it makes is removed
@@ -31,7 +33,7 @@ passphrase=''  # set below: the key is first created without one, as on older in
 
 cleanup() {
   docker rm -fv "$id-db" >/dev/null 2>&1 || true
-  docker volume rm -f "$id-backups" "$id-data" >/dev/null 2>&1 || true
+  docker volume rm -f "$id-backups" "$id-data" "$id-vault" "$id-chat" >/dev/null 2>&1 || true
   docker network rm "$id" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
@@ -61,10 +63,19 @@ start_server() {
 }
 
 # Run a command in the API image as the school worker does: production mode, TLS
-# required, backups on their own volume, through the image's own entrypoint.
-in_image() {
+# required, backups on their own volume, through the image's own entrypoint. Open WebUI's
+# folder is read-only there. `restorer` is Compose's restore service: root, no
+# entrypoint, and that folder writable.
+in_image() { run_image -v "$id-chat:/open-webui-data:ro" "$image" "$@"; }
+restorer() {
+  run_image -v "$id-chat:/open-webui-data" --entrypoint python "$image" \
+    scripts/backup_database.py "$@"
+}
+run_image() {
   docker run --rm -i --network "$id" \
     -v "$id-data:/app/data" -v "$id-backups:/app/data/backups" \
+    -v "$id-vault:/app/data/vault" -e VAULT_PATH=/app/data/vault \
+    -e OWUI_BACKUP_ENABLED=true \
     -e ENVIRONMENT=production -e LOG_LEVEL=WARNING \
     -e DB_TYPE=postgresql -e POSTGRES_HOST=postgres -e POSTGRES_PORT=5432 \
     -e POSTGRES_USER=snflwr -e POSTGRES_PASSWORD="${db_password:-$pg_password}" \
@@ -73,7 +84,7 @@ in_image() {
     -e INTERNAL_API_KEY="$owui_password$pg_password" \
     -e BACKUP_PATH=/app/data/backups -e MASTER_KEY_PASSPHRASE="$passphrase" \
     -e OWUI_PG_BACKUP_ENABLED=true -e OWUI_DB_PASSWORD="$owui_password" \
-    "$image" "$@"
+    "$@"
 }
 
 sql() {  # sql <database> [psql options]; reads SQL on stdin
@@ -143,6 +154,10 @@ INSERT INTO chat SELECT 'c' || i, 'u' || (i % 200 + 1),
   json_build_object('messages', json_build_array('What is ' || i || ' × 2?'))
 FROM generate_series(1, 5000) i;
 SQL
+in_image sh -c 'mkdir /app/data/vault/drill && echo "# A half is 1/2" > /app/data/vault/drill/note.md'
+# Open WebUI runs as root and is the only one that writes here.
+docker run --rm -v "$id-chat:/d" --entrypoint sh "$image" -c \
+  'mkdir /d/uploads && echo "worksheet 7" > /d/uploads/worksheet.txt'
 for database in snflwr_db openwebui; do fingerprint "$database" > "$work/$database.before"; done
 tables=$(grep -cE '^public\.' "$work/snflwr_db.before")
 [ "$tables" -gt 10 ] || fail "only $tables tables in snflwr_db: the app schema was not created"
@@ -160,21 +175,44 @@ in_image python scripts/backup_database.py backup
 in_image sh -c 'ls -l /app/data/backups'
 in_image python scripts/backup_database.py verify
 main_dump=$(in_image sh -c 'ls /app/data/backups/snflwr_postgres_*.sql.gz')
-owui_dump=$(in_image sh -c 'ls /app/data/backups/snflwr_owui_postgres_*.sql.gz')
+owui_dump=$(in_image sh -c 'ls /app/data/backups/snflwr_owui_postgres_*.sql.sealed')
+in_image python scripts/backup_database.py verify --file "$owui_dump"
 locked_key=$(in_image sh -c 'ls /app/data/backups/snflwr_key_*.locked')
 [ "$key_before" = "$(in_image sha256sum /app/data/.encryption_key)" ] || fail "the backup changed the key in use"
 if in_image grep -raqF "$passphrase" /app/data/backups; then fail "the passphrase is in the backups"; fi
+# "PGDMP" starts every PostgreSQL dump, and 1f 8b every gzip file.
+in_image python - <<'PY' || fail "chats, notes or uploads can be read in the backups"
+from pathlib import Path
+
+found = {p.name.rsplit("_", 2)[0]: p.read_bytes()
+         for p in Path("/app/data/backups").glob("snflwr_*.sealed")}
+assert set(found) == {"snflwr_owui_postgres", "snflwr_uploads", "snflwr_vault"}, set(found)
+for name, content in found.items():
+    assert not content.startswith((b"PGDMP", b"\x1f\x8b")), name
+    assert b"student1@" not in content and b"openwebui" not in content, name
+print("chats, notes and uploads: not readable in the backups")
+PY
+run=$(basename "$locked_key" .locked)
+run=${run#snflwr_key_}
 
 step "Losing the server and the key, and starting empty ones"
 docker rm -fv "$id-db" >/dev/null
-docker volume rm "$id-data" >/dev/null
+docker volume rm "$id-data" "$id-vault" "$id-chat" >/dev/null
 start_server
 [ "$(echo 'SELECT count(*) FROM pg_tables WHERE schemaname = $$public$$' | sql snflwr_db -At)" = 0 ] \
   || fail "the new server is not empty"
 
 step "Restoring and comparing"
-in_image python scripts/backup_database.py restore --file "$main_dump"
-in_image python scripts/backup_database.py restore --file "$owui_dump"
+right_passphrase=$passphrase
+passphrase=not-the-right-passphrase
+if restorer restore --run "$run" >"$work/out" 2>&1; then
+  fail "the key was restored with a wrong passphrase"
+fi
+[ "$(echo 'SELECT count(*) FROM pg_tables WHERE schemaname = $$public$$' | sql snflwr_db -At)" = 0 ] \
+  || fail "the restore went on without the key"
+echo "wrong passphrase: rejected, and nothing restored"
+passphrase=$right_passphrase
+restorer restore --run "$run"
 for database in snflwr_db openwebui; do
   fingerprint "$database" > "$work/$database.after"
   diff "$work/$database.before" "$work/$database.after" || fail "$database differs after the restore"
@@ -183,14 +221,10 @@ for database in snflwr_db openwebui; do
     "sequences and definitions identical"
 done
 
-right_passphrase=$passphrase
-passphrase=not-the-right-passphrase
-if in_image python scripts/backup_database.py restore --file "$locked_key" >"$work/out" 2>&1; then
-  fail "the key was restored with a wrong passphrase"
-fi
-echo "wrong passphrase: rejected"
-passphrase=$right_passphrase
-in_image python scripts/backup_database.py restore --file "$locked_key"
+# The entrypoint first says that it hands the restored files to the app's user.
+[ "$(in_image cat /app/data/vault/drill/note.md | tail -1)" = "# A half is 1/2" ] || fail "the note is not back"
+[ "$(in_image cat /open-webui-data/uploads/worksheet.txt | tail -1)" = "worksheet 7" ] || fail "the upload is not back"
+echo "note and upload: back"
 in_image python - <<'PY'
 from storage.encryption import encryption_manager
 from storage.database import db_manager
@@ -206,8 +240,9 @@ before=$(listing)
 if db_password=wrong in_image python scripts/backup_database.py backup >"$work/out" 2>&1; then
   fail "a backup with a wrong password exited 0"
 fi
-# The openwebui dump still succeeds with its own password; snflwr_db must leave nothing.
-new=$(comm -13 <(sort <<<"$before") <(listing | sort) | grep -v '^snflwr_owui_postgres_' || true)
+# The rest is still saved; snflwr_db must leave nothing.
+new=$(comm -13 <(sort <<<"$before") <(listing | sort) \
+  | grep -vE '^snflwr_(owui_postgres|uploads|vault)_' || true)
 [ -z "$new" ] || fail "a failed backup left files behind: $new"
 echo "wrong password: reported, and no file left that looks like a backup"
 

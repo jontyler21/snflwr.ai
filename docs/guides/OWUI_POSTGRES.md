@@ -11,6 +11,11 @@ Chroma vectors (`vector_db/`) and uploads stay on the `open-webui-data` volume.
 - `docker/compose/docker-compose.yml` wires `DATABASE_URL` for OWUI and passes
   `OWUI_DB_PASSWORD` to the Postgres init hook.
 
+## Encryption
+Neither PostgreSQL nor Open WebUI encrypts this database. It holds every chat in
+readable form, so put it on an encrypted disk: see
+[Where Children's Chats Are Stored](CHAT_STORAGE.md).
+
 ## Fresh install
 Nothing extra: on first `postgres` start, `enterprise/init-openwebui.sh` creates
 the `openwebui` role + database, and OWUI's Alembic migrations build the schema on
@@ -31,14 +36,12 @@ still on the volume.
 ## Backup / DR
 - `OWUI_PG_BACKUP_ENABLED=true` makes `scripts/backup_database.py` also `pg_dump`
   the `openwebui` database, joining the off-host + retention flow. The artifact is
-  `snflwr_owui_postgres_<ts>.sql` (or `….sql.gz` when `COMPRESS_BACKUPS=true`).
-  Note: despite the `.sql` extension it is **pg_dump custom format** (`-F c`), so
-  it must be restored with `pg_restore` — not piped through `psql`.
-  `python scripts/backup_database.py restore --file <artifact>` does that, and
+  `snflwr_owui_postgres_<ts>.sql.sealed`: a **pg_dump custom format** (`-F c`) dump,
+  encrypted because the chats in it are readable. Only
+  `python scripts/backup_database.py restore --file <artifact>` opens it, and
   picks the openwebui database and role from the file name. See DR_RUNBOOK.md.
-- `vector_db/` + `uploads/` are covered only by the OWUI volume backup
-  (`OWUI_BACKUP_ENABLED`), which needs docker access and so runs on the Docker
-  host, not in the Compose worker.
+- `uploads/` is saved too (`OWUI_BACKUP_ENABLED`, on in Compose). `vector_db/` is not:
+  rebuild it under Admin Settings > Documents after a restore.
 
 ## Rollback of the whole feature
 Drop `DATABASE_URL` from `open-webui` and restart. Optionally

@@ -1,0 +1,1 @@
+import snflwr_chat_db; snflwr_chat_db.install()
