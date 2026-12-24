@@ -50,7 +50,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # --format model)`, so one stray line makes the model name garbage -- the whole
 # point of this script is to hand shell a value it can trust. Swallow the import
 # noise and keep stdout for the answer.
-logging.disable(logging.CRITICAL)
+if __name__ == "__main__":  # importing this file must not silence its caller
+    logging.disable(logging.CRITICAL)
 with contextlib.redirect_stdout(io.StringIO()):
     from core.serving_plan import (  # noqa: E402 - after sys.path
         CERTIFIED_BACKBONES,
