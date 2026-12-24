@@ -8,7 +8,7 @@ const stats = [
   { num: '5,650+', label: 'Automated Tests' },
   { num: '85%+', label: 'Coverage' },
   { num: '5-stage', label: 'Safety Pipeline' },
-  { num: '100%', label: 'Offline Capable' },
+  { num: 'Local', label: 'AI Models' },
 ]
 
 export default function Hero() {

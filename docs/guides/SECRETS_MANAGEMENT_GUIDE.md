@@ -24,11 +24,10 @@
 
 ## Current Security Status
 
-### ✅ **SECURE - Already Protected**
+### What git never picks up
 
-Your codebase is **currently secure** with comprehensive `.gitignore` protection:
+`.gitignore` keeps these out of the repository. It protects them from nothing else:
 
-**Protected Locations:**
 - ✅ `.env` files (all variants: `.env`, `.env.local`, `.env.production`, etc.)
 - ✅ `data/` directory (databases, encryption keys)
 - ✅ `logs/` directory (may contain sensitive data)
@@ -40,7 +39,6 @@ Your codebase is **currently secure** with comprehensive `.gitignore` protection
 - ✅ No actual secrets in version control (git ls-files checked)
 - ✅ `enterprise/k8s/secrets.yaml.example` contains only placeholders ("CHANGE-THIS" markers)
 - ✅ Documentation shows examples only (no real keys)
-- ✅ Encryption keys stored outside project directory (platform-specific locations)
 
 ### ⚠️ **ATTENTION REQUIRED**
 
@@ -55,7 +53,7 @@ Your codebase is **currently secure** with comprehensive `.gitignore` protection
 
 ### 1. **Encryption Keys** 🔴 CRITICAL
 
-**Purpose:** Database encryption (AES-256), PII encryption (emails)
+**Purpose:** Database encryption (AES-256 with SQLCipher, home installs) and encryption of single fields such as names, emails and saved messages (Fernet, AES-128)
 
 **Secrets:**
 ```bash
@@ -267,23 +265,14 @@ build/
 
 ### Encryption Key Storage
 
-**Platform-Specific Locations (OUTSIDE project directory):**
+The key for single fields is made at the first start, in `.encryption_key` in the data
+folder: `./data` in the project folder, or where `SNFLWR_DATA_DIR` says. `MASTER_KEY_FILE`
+names another file.
 
-```bash
-# Windows
-%APPDATA%\SnflwrAI\.encryption_key
-
-# macOS
-~/Library/Application Support/SnflwrAI/.encryption_key
-
-# Linux
-~/.local/share/snflwr_ai/.encryption_key
-```
-
-**Security:**
-- File permissions: `0o600` (owner read/write only)
-- NOT in project directory (won't be committed)
-- Automatically created on first run
+- Only the server's own user can read the file (`0o600`).
+- `.gitignore` keeps `data/` out of git.
+- The key lies beside the data it protects. Set `MASTER_KEY_PASSPHRASE` to lock it, and
+  keep a copy of both somewhere else.
 
 ---
 
@@ -895,15 +884,6 @@ print(f'Decryption test: {decrypted[:10]}...')  # Should show email prefix
 
 ## Summary
 
-### ✅ You're Already Secure
-
-Your codebase has **excellent security hygiene**:
-- Comprehensive `.gitignore` (protects all secrets)
-- No hardcoded secrets (verified)
-- Encryption keys stored outside project
-- Template files use placeholders only
-- Documentation uses examples, not real secrets
-
 ### 🔒 Before Deployment, You Must:
 
 1. **Generate production secrets** (use `generate-secrets.sh`)
@@ -937,12 +917,6 @@ python scripts/bootstrap_admin.py --email admin@example.com
 # 6. Start application
 python main.py
 ```
-
----
-
-**Your secrets are safe. Deploy with confidence!** 🚀
-
-**Questions? Review this guide or consult the security team.**
 
 ---
 

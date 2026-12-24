@@ -90,7 +90,7 @@ The snflwr.ai platform has been tested under various concurrent user loads. The 
    - Impact: Registration and login (write-heavy) degrade significantly
 
 2. **Argon2 Password Hashing**
-   - Enterprise-grade security comes with CPU cost
+   - Slow on purpose, so that stolen hashes are hard to crack
    - Each registration/login requires ~200-300ms of CPU time
    - Under concurrent load, CPU becomes bottleneck
    - Impact: Password operations (registration, login) are slowest
@@ -295,8 +295,7 @@ python tests/load/test_concurrent_users.py --users 25
    - Consider async processing for large deployments
 
 2. **Email Encryption Overhead**
-   - Required for COPPA compliance
-   - Cannot be removed
+   - Protects parents' addresses, and cannot be turned off
    - Minimal performance impact (< 10ms per operation)
 
 ---
@@ -313,24 +312,7 @@ python tests/load/test_concurrent_users.py --users 25
 
 ## Conclusion
 
-The snflwr.ai platform demonstrates **production-ready stability** with 0% error rate across all load tests. Performance is **excellent for small-to-medium deployments** (< 50 concurrent users) using the current SQLite architecture.
+These tests ran in December 2025, on version 1.0 and one computer, and measured sign-up and sign-in, not tutoring. After a schema fault was fixed, no request failed with 10 and with 50 users at once. Sign-up slowed from 0.3 to 2.2 seconds.
 
-**Production Deployment Guidance:**
-- **< 20 users:** Deploy with SQLite, excellent performance expected
-- **20-50 users:** Deploy with SQLite, acceptable performance expected
-- **50+ users:** Strongly recommend PostgreSQL migration before deployment
+Schools use PostgreSQL. How many students can chat at once depends on the graphics card, not on this: see the [Scaling Guide](SCALING_GUIDE.md). Run the tests on your own server before many people use it.
 
-**Critical Finding:** All database schema bugs have been fixed. The system is functionally stable and ready for production deployment within the recommended user count limits.
-
-**Next Steps:**
-1. ✅ Load testing complete
-2. 📋 Consider PostgreSQL migration for large deployments
-3. 📋 Implement production monitoring
-4. 📋 Set up performance alerts
-5. 📋 Conduct stress testing (100+ users) if needed
-
----
-
-**Report Generated:** 2025-12-21
-**Prepared By:** Claude (AI Assistant)
-**System Version:** snflwr.ai v1.0 Pre-Production

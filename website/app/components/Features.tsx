@@ -89,7 +89,7 @@ const features = [
         <path d="M8 21h8M12 17v4" />
       </svg>
     ),
-    title: 'Enterprise & District Ready',
+    title: 'For Schools and Districts',
     desc: 'PostgreSQL, Redis Sentinel, Celery, Prometheus/Grafana, Uptime Kuma monitoring, horizontal scaling, and audit logging for school districts.',
     accent: false,
   },
@@ -151,8 +151,8 @@ export default function Features() {
             Everything you need for safe AI in K-12
           </h2>
           <p className="text-white/65 leading-relaxed">
-            Designed for educators, parents, and school districts who need real
-            safety guarantees — not just content policies that can be edited in a browser.
+            Designed for educators, parents, and school districts who need safety
+            controls on the server — not just content policies that can be edited in a browser.
           </p>
         </div>
 

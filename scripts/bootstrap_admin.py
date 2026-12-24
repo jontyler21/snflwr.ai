@@ -14,7 +14,7 @@ Usage:
 
 Features:
 - Interactive or command-line mode
-- Argon2 password hashing (enterprise-grade)
+- Argon2 password hashing
 - Email encryption (Fernet + SHA256)
 - Password strength validation
 - Creates nothing unless the chat page confirms the administrator

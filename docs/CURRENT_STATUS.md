@@ -1,76 +1,56 @@
 ---
 title: Current Status (canonical)
-last_updated: 2026-07-07
+last_updated: 2026-12-24
 ---
 
-# snflwr.ai — Current Status
+# snflwr.ai: current status
 
-> This is the single source of truth for launch-readiness. (Older point-in-time
-> "production readiness" report docs were removed — they overstated readiness;
-> this file and `PRODUCTION_READINESS_LOCAL_DEPLOYMENT.md` supersede them.)
+This page says how far snflwr.ai is, and is the one to trust if another page differs. We
+wrote it ourselves. Nobody outside the project has audited, graded or certified snflwr.ai.
 
-## TL;DR
+## In short
 
-**Engineering is strong — an A-grade build across safety, security, code, and
-ops. The product is NOT launch-ready, and the blockers are legal and business,
-not code.** It cannot yet be legally sold to schools or parents.
+Version 1.2.0 was published on 2026-12-24. It can be installed at home and at a school.
+**It is not ready to be offered to families or schools**, for legal and business reasons:
 
-| Area | State |
+- Its privacy policy, terms of service and school agreement are **drafts and not in effect**.
+- No lawyer has reviewed the software or these documents.
+- No business is registered. COPPA requires the notice to parents to name an operator with an
+  address and telephone number.
+- The [license](https://github.com/jontyler21/snflwr.ai/blob/main/LICENSE) lets nobody use the
+  software without a signed agreement.
+- No child-safeguarding professional has reviewed what a child in distress is told, or
+  who hears about it.
+
+The software has features that support COPPA and FERPA, such as parental consent, export,
+deletion on a schedule and encryption. That is **not the same as complying with these
+laws**.
+
+## What has been tested
+
+| What | How |
 |---|---|
-| Engineering / codebase | Strong — ~3,700 tests, 85% coverage gate, 3.10–3.12 × PG/Redis CI matrix, mypy/pylint/bandit enforcing, versioned migrations |
-| Safety architecture | Strong — layered pipeline **verified live in prod** (deterministic stages + `llama-guard3:8b`); crisis escalation; fail-closed; crisis incidents persist even for profile-less sessions |
-| Deployment / ops | Strong — off-host scheduled backups, guarded upgrades + auto-rollback, GPU self-heal, CNPG Postgres + Redis Sentinel HA (opt-in), DR drill in CI |
-| Tutoring quality | Good (B+) — judged composite ~89–91; a live, fail-open guidance-enforcer withholds answers on homework-integrity turns |
-| Legal / compliance | **Blocked** — all 3 legal docs are DRAFT; no business entity registered |
-| Business / SaaS | **Blocked** — billing built but off; no entity; no pricing live |
-| **Launch-ready?** | **No** — gated by legal + business (D+), not code |
+| Code | More than 5,650 automated tests, with 85% of the code covered, on SQLite and PostgreSQL |
+| Install and upgrade | Home and school (Docker Compose), also from 1.1.0 to 1.2.0 |
+| Tutor and safety models | On one computer with a 24 GB NVIDIA card. What they get wrong is in [Safety Limitations](safety/SAFETY_LIMITATIONS.md) |
+| Kubernetes | The files in a small test cluster, without a graphics card |
 
-## Compliance reality
+## What has not been tested
 
-The codebase implements **COPPA/FERPA-supporting architecture** (parental
-consent flow, data minimization, retention cleanup, encryption at rest, audit
-trails, and the required AI-content + crisis/988 disclosures surfaced in the
-chat UI and dashboard). That is **not the same as being legally compliant or
-certified.** Legal compliance is blocked because:
+- Email through a real mail provider
+- Real iPhones, iPads and Android devices
+- A real Kubernetes cluster, or more than one graphics card
+- A school with many students at once
+- Use by real children over a longer time
 
-- The Terms of Service, Privacy Policy, and Data Processing Agreement in `legal/`
-  are all **DRAFT — NOT IN EFFECT**.
-- **No business entity is registered**, so COPPA § 312.4(d)(1)'s required
-  operator name, mailing address, and phone cannot be published.
+## Before the first family or school
 
-See `legal/LAWYER_REVIEW_CHECKLIST.md` for the full blocker list (8 operator
-pre-publication blockers + 12 counsel-review items).
+1. Settle the license and register a business.
+2. Have a lawyer finish the legal documents and review how consent works.
+3. Have a child-safeguarding professional review the replies and alerts.
+4. Set up email, name the safety contact, and test both.
 
-## Critical path to launch
-
-1. **Register a business entity** (the keystone — unblocks the COPPA operator
-   disclosures, governing law, billing go-live, and `LICENSE_ENFORCED`).
-2. **Counsel finalizes** the three legal documents (~2 weeks).
-3. **Turn on billing** (built — Lemon Squeezy + offline license tokens — but
-   `LICENSE_ENFORCED` defaults off until go-live).
-4. Configure `ADMIN_EMAIL` + SMTP so safety/parent alerts actually send. *(The
-   required UI disclosures are already surfaced — see
-   `docs/compliance/REQUIRED_DISCLOSURES.md`.)*
-
-## What changed recently
-
-**2026-07** — build hardened to ~A across the board. The four build-side HIGH
-items closed & merged: CI quality gates now enforce (mypy/pylint/bandit),
-versioned migration runner (replaces ad-hoc SQL), and the Postgres+Redis single
-points of failure eliminated via CloudNativePG + Redis Sentinel HA (opt-in
-overlays). Child-safety MEDs closed (fail-closed profile gate + rate limiter;
-classifier fails closed on input **and** output; crisis incidents persist even
-for profile-less sessions). Security MEDs closed (INTERNAL_API_KEY rotation;
-Sentry PII scrubbing). Parent onboarding + child identity linking, and Open WebUI
-promoted to a first-class enterprise k8s workload (CNPG-backed PII, NetworkPolicy
-isolation, TLS ingress). CNPG off-cluster PITR made a documented opt-in (was a
-`CHANGE-ME` footgun). New **pedagogy guidance-enforcer** (fail-open, off by
-default) that withholds the answer on homework-integrity turns. The live home box
-was redeployed to `main` and the ML safety classifier confirmed active in prod.
-
-**2026-06** — backbone → `gemma4:e4b`; guarded upgrade framework; semantic safety
-classifier; crisis escalation; database actually encrypted at rest (was silently
-plaintext); per-child COPPA consent gate on both routes; opt-in `gemma4:31b`
-high-end tier (GPU ≥26GB); hold-back streaming; self-healing GPU watchdog.
-
-See `CHANGELOG.md` and `docs/architecture/REQUEST_FLOW_AND_SAFETY.md`.
+More: [Parental Consent](compliance/COPPA_CONSENT_MECHANISM.md) and [Required
+Disclosures](compliance/REQUIRED_DISCLOSURES.md) for the questions that are open,
+[Security Controls](compliance/SECURITY_COMPLIANCE.md) for what is protected, and the
+[releases](https://github.com/jontyler21/snflwr.ai/releases) for what changed.

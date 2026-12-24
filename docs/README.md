@@ -17,7 +17,7 @@ Technical architecture, API reference, and system design documents.
 ### [Compliance](./compliance/)
 Parental consent, required notices and security controls. These describe the software, not a legal review.
 - [COPPA Consent Mechanism](./compliance/COPPA_CONSENT_MECHANISM.md)
-- [Security Compliance](./compliance/SECURITY_COMPLIANCE.md)
+- [Security Controls](./compliance/SECURITY_COMPLIANCE.md)
 - [Who Can See a Child's Data](./compliance/PARENT_DASHBOARD_SECURITY.md)
 
 ### [Deployment](./deployment/)
@@ -44,12 +44,12 @@ Setup and configuration guides.
 
 ### Status
 - **[Current Status (canonical)](./CURRENT_STATUS.md)** — the single source of truth for launch-readiness
-- [Production Readiness: Local Deployment](./PRODUCTION_READINESS_LOCAL_DEPLOYMENT.md) — API/DB/security + GPU runtime & deployment-methods assessment
+- [Code review of March and June 2026](./PRODUCTION_READINESS_LOCAL_DEPLOYMENT.md): an old report, not the current state
 
 ### [Safety](./safety/)
 Content safety and filtering documentation.
 - [Request Flow & Safety Pipeline](./architecture/REQUEST_FLOW_AND_SAFETY.md) — how every turn is gated (canonical)
-- [Grade-Based Filtering](./safety/GRADE_BASED_FILTERING.md)
+- [What Changes With a Child's Age](./safety/GRADE_BASED_FILTERING.md)
 - [Safety Limitations](./safety/SAFETY_LIMITATIONS.md)
 - [Manual Safety Test Checklist](./safety/MANUAL_SAFETY_TEST_CHECKLIST.md)
 

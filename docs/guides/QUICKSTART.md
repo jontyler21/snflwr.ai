@@ -331,7 +331,7 @@ rm .env .env.backup
 
 ---
 
-## Privacy Guarantee
+## What stays with you, and what doesn't
 
 **Family/USB Mode:**
 - ✅ ALL data stored on YOUR USB drive

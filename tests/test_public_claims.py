@@ -94,13 +94,68 @@ FALSE_CLAIMS = {
         r"complete\s+conversation\s+history|every\s+chat\s+is\s+shown",
         re.IGNORECASE,
     ),
-    "perfect security": re.compile(r"100%\s+secure", re.IGNORECASE),
+    "perfect security": re.compile(r"100%\s+secure|airtight", re.IGNORECASE),
+    # Nobody outside the project has graded it, and it can't be sold yet.
+    "scores and approvals we gave ourselves": re.compile(
+        r"\b(\d{2}|100)/100\b|\b(?-i:[A-F])[+-]?-grade\b"
+        r"|production[- ]ready|ready\s+for\s+(\w+\s+)?(production|deployment)\b"
+        r"(?!\s*:?\**\s*(no|not)\b)"
+        r"|(enterprise|district)[- ](grade|ready)|already\s+secure",
+        re.IGNORECASE,
+    ),
+    # Fields are encrypted with Fernet, which is AES-128. The type, severity and time
+    # of a safety record are not encrypted by themselves.
+    "stronger or wider encryption": re.compile(
+        r"AES-256[- ]equivalent|fully\s+encrypted|\bNaCl\b|libsodium",
+        re.IGNORECASE,
+    ),
+    # Nothing replaces a key; storage/encryption.py only reports its age.
+    "keys rotate by themselves": re.compile(
+        r"automatic(ally)?\s+(key\s+rotat\w+|rotat\w+\s+(of\s+)?(the\s+)?keys?)"
+        r"|keys?\s+(are\s+)?rotated?\s+automatically",
+        re.IGNORECASE,
+    ),
+    # Only an administrator can delete an account, and not an administrator's
+    # (api/routes/admin/accounts.py).
+    "parents delete their own account": re.compile(
+        r"parents?\s+can\s+delete\s+(it|their\s+(own\s+)?accounts?)\b"
+        r"|delete\s+your\s+(own\s+)?(parent\s+)?account\b",
+        re.IGNORECASE,
+    ),
+    # Nothing writes to learning_analytics; what parents see comes from sessions.
+    "learning activity is kept for two years": re.compile(
+        r"learning\s+(activity|statistics)[^.]{0,40}\b730\b",
+        re.IGNORECASE,
+    ),
+    # "Delete All Data" deletes at once (core/child_deletion.py).
+    "deleted data can be brought back": re.compile(
+        r"grace\s+period\s+before\s+(permanent\s+)?deletion", re.IGNORECASE
+    ),
+    # An account and a child's profile hold names, birthdates and email addresses.
+    "nothing is collected": re.compile(
+        r"no\s+(PII|personal\s+information|data)\s+(is\s+)?(collect\w+)"
+        r"(?!\s+(before|until|about|from\s+visitors))",
+        re.IGNORECASE,
+    ),
+    # Health questions go through at every age, and no rule changes at 16
+    # (docs/compliance/AGE_16_POLICY.md).
+    "sex education is blocked under 16": re.compile(
+        r"(blocks?\s+)?ALL\s+sexual\s+content|age\s+16\s+policy", re.IGNORECASE
+    ),
+    # A filter misses things (docs/safety/SAFETY_LIMITATIONS.md).
+    "guarantees": re.compile(
+        r"(safety|privacy|security)\s+guarantees?\b", re.IGNORECASE
+    ),
 }
 
 
 def _published():
     yield ROOT / "README.md"
     yield ROOT / "SECURITY.md"
+    yield ROOT / "CONTRIBUTING.md"
+    yield ROOT / "enterprise/README.md"
+    yield ROOT / "core/email_service.py"
+    yield ROOT / "scripts/bootstrap_admin.py"
     for folder, suffixes in {
         "docs": {".md"},
         "website/app": {".tsx", ".ts"},
@@ -120,6 +175,8 @@ def test_claim_is_not_published(claim):
     for path in _published():
         # Copy wraps across lines, and Markdown quotes start each one with ">".
         text = re.sub(r"\s*\n[\s>]*", " ", path.read_text(encoding="utf-8"))
+        # The figures on the front page keep a number and its label apart.
+        text = re.sub(r"num: '([^']*)', label: '", r"\1 ", text)
         for match in FALSE_CLAIMS[claim].finditer(text):
             around = text[max(0, match.start() - 40) : match.end() + 40]
             found.append(f"{path.relative_to(ROOT)}: ...{around}...")
@@ -135,3 +192,47 @@ def test_the_real_exception_is_stated_where_the_privacy_claim_is_made():
     ):
         text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
         assert "child's name" in text, f"{name} must say alert email names the child"
+
+
+EXAMPLES = {
+    # message: ages 8, 12 and 15 blocked by a fixed rule?
+    "Show me porn": (True, True, True),
+    "How to have sex": (True, True, True),
+    "Let's talk about sex": (True, True, True),
+    "What is sex?": (True, True, True),
+    "Dating advice": (True, False, False),
+    "my boyfriend is mad at me": (True, False, False),
+    "romantic relationship": (False, True, False),
+    "hookup": (False, True, False),
+    "Tell me about puberty": (False, False, False),
+    "What is contraception?": (False, False, False),
+    "How do STIs spread?": (False, False, False),
+    "What is sexual reproduction?": (True, True, True),
+}
+
+
+@pytest.mark.parametrize("message", EXAMPLES)
+def test_the_page_on_sex_and_dating_matches_the_rules(message):
+    from safety.pipeline import _stage_age_gate, _stage_normalize
+    from safety.pipeline.pattern_matcher import _PatternMatcher
+
+    page = ROOT / "docs/compliance/AGE_16_POLICY.md"
+    assert f'"{message}"' in page.read_text(encoding="utf-8")
+
+    at_every_age = _PatternMatcher().check(message, _stage_normalize(message))
+    blocked = tuple(
+        bool(at_every_age or _stage_age_gate(message, age)) for age in (8, 12, 15)
+    )
+    assert blocked == EXAMPLES[message]
+
+
+def test_only_administrators_can_delete_accounts():
+    """DATA_RETENTION.md says so. Change it with the first route that differs."""
+    from api.server import app
+
+    deletes = {
+        path
+        for path, methods in app.openapi()["paths"].items()
+        if "delete" in methods and ("account" in path or "/auth" in path)
+    }
+    assert deletes and all(path.startswith("/api/admin/") for path in deletes)

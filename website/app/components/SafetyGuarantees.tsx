@@ -37,7 +37,7 @@ export default function SafetyGuarantees() {
       <div className="relative z-10 max-w-5xl mx-auto px-6 sm:px-8 lg:px-12">
         <div className="text-center mb-14 max-w-2xl mx-auto">
           <p className="text-xs font-bold uppercase tracking-[0.15em] text-amber-400 mb-4">
-            Safety &amp; Privacy Guarantees
+            Safety &amp; Privacy Controls
           </p>
           <h2
             id="safety-heading"

@@ -4,14 +4,19 @@
 # Production Deployment Checklist
 ## snflwr.ai - Pre-Launch Verification
 
-**Last Updated:** 2026-12-19
+**Last Updated:** 2026-12-24
+
+Nothing here is ticked for you: every box is a check on **your** installation. What is still
+open in snflwr.ai itself, the legal work above all, is in [Current
+Status](../CURRENT_STATUS.md).
+
 **Live Staging Sign-Off:** Run [`scripts/staging_verify.py`](../../scripts/staging_verify.py) and follow the [Live External-Service Staging Verification Runbook](STAGING_VERIFICATION.md) before production cutover.
 
 ---
 
 ## Pre-Deployment Requirements
 
-### 1. Environment Configuration ✅
+### 1. Environment Configuration
 
 - [ ] Generate `.env.production` with `python3 scripts/setup_production.py`. It covers the settings below; check them if you edit the file by hand.
 - [ ] Generate secure `JWT_SECRET_KEY`
@@ -31,7 +36,7 @@
   docker exec -u snflwr snflwr-api python scripts/validate_env.py --env production
   ```
 
-### 2. SMTP Email Configuration ✅
+### 2. SMTP Email Configuration
 
 - [ ] Create SendGrid account (or other SMTP provider)
 - [ ] Generate API key
@@ -48,7 +53,7 @@
 
 **Reference:** [SMTP Setup Guide](../guides/SMTP_SETUP_GUIDE.md)
 
-### 3. Database Initialization ✅
+### 3. Database Initialization
 
 - [ ] The API created its tables on first start (Docker Compose), or run `python database/init_db.py` without Docker
 - [ ] Create first admin account, before you share the address:
@@ -58,7 +63,7 @@
 - [ ] Test admin login
 - [ ] Configure automated backups
 
-### 4. Security Verification ✅
+### 4. Security Verification
 
 - [ ] JWT secret is NOT default value
 - [ ] Encryption key is set
@@ -72,7 +77,7 @@
   python tests/test_api_security.py
   ```
 
-### 5. SSL/TLS Configuration ⚠️
+### 5. SSL/TLS Configuration
 
 - [ ] Obtain SSL certificate (Let's Encrypt recommended)
 - [ ] Configure nginx reverse proxy
@@ -82,7 +87,7 @@
 
 **Reference:** [HTTPS Deployment Guide](HTTPS_DEPLOYMENT_GUIDE.md)
 
-### 6. Monitoring & Logging 📋
+### 6. Monitoring & Logging
 
 - [ ] Configure log rotation
 - [ ] Set up error tracking (Sentry optional)
@@ -94,7 +99,7 @@
   - Email delivery failures
 - [ ] Test alert notifications
 
-### 7. Performance Testing 📋
+### 7. Performance Testing
 
 - [ ] Run load tests (concurrent users)
 - [ ] Test chat endpoint under load
@@ -105,7 +110,7 @@
 
 **Reference:** See `tests/load/` in the [repository](https://github.com/jontyler21/snflwr.ai/tree/main/tests/load)
 
-### 8. Backup & Recovery 📋
+### 8. Backup & Recovery
 
 - [ ] Configure automated daily backups
 - [ ] Test backup restoration
@@ -113,7 +118,7 @@
 - [ ] Set up off-site backup storage
 - [ ] Test disaster recovery procedure
 
-### 9. Documentation 📋
+### 9. Documentation
 
 - [ ] Admin documentation complete
 - [ ] Parent user guide available
@@ -122,17 +127,17 @@
 - [ ] Troubleshooting guide available
 - [ ] Emergency contact info documented
 
-### 10. Legal & Compliance ⚖️
+### 10. Legal & Compliance
 
 - [ ] Privacy policy created and accessible
 - [ ] Terms of service finalized
-- [ ] COPPA compliance verified:
+- [ ] A lawyer has reviewed how you meet COPPA:
   - Parent consent mechanism
   - Data minimization
   - Parent access to child data
   - Data deletion procedures
   - Third-party disclosure policy
-- [ ] FERPA compliance (if applicable)
+- [ ] A lawyer has reviewed how you meet FERPA (if applicable)
 - [ ] Data retention policies documented
 
 ---
@@ -230,14 +235,10 @@ docker compose --env-file .env.production -f docker/compose/docker-compose.yml l
 
 ```bash
 # View real-time logs
-tail -f logs/snflwr_ai.log
+docker logs -f snflwr-api
 
 # View error logs only
-tail -f logs/snflwr_ai.log | grep ERROR
-
-# View audit logs
-sqlite3 ~/.local/share/snflwr_ai/snflwr.db \
-  "SELECT * FROM audit_log ORDER BY timestamp DESC LIMIT 20;"
+docker logs snflwr-api 2>&1 | grep ERROR
 ```
 
 ### Key Metrics to Monitor
@@ -270,70 +271,8 @@ sqlite3 ~/.local/share/snflwr_ai/snflwr.db \
 
 ## Rollback Procedure
 
-If issues are detected after deployment:
-
-### Immediate Rollback
-
-```bash
-# Stop current version
-sudo systemctl stop snflwr-api
-
-# Restore previous version
-cd /home/snflwr
-mv snflwr-ai snflwr-ai-failed
-mv snflwr-ai-backup snflwr-ai
-
-# Restore database
-cp /var/backups/snflwr_ai/snflwr-$(date +%Y%m%d).db \
-   ~/.local/share/snflwr_ai/snflwr.db
-
-# Restart service
-sudo systemctl start snflwr-api
-```
-
-### Verify Rollback
-
-```bash
-# Check health
-curl https://yourdomain.com/health
-
-# Check logs
-sudo journalctl -u snflwr-api -n 100
-```
-
----
-
-## Production Readiness Score
-
-| Category | Score | Status |
-|----------|-------|--------|
-| Security | 95/100 | ✅ READY |
-| Configuration | 100/100 | ✅ READY |
-| Testing | 90/100 | ✅ READY |
-| Documentation | 85/100 | ⚠️ GOOD |
-| Monitoring | 70/100 | ⚠️ NEEDS WORK |
-| Performance | 85/100 | ✅ GOOD |
-| **OVERALL** | **95/100** | **✅ PRODUCTION-READY** |
-
----
-
-## Critical Path
-
-**Minimum Required for Launch:**
-
-1. ✅ Security features complete (Argon2, JWT, authorization)
-2. ✅ Email notifications configured (COPPA compliance)
-3. ✅ Environment configuration validated
-4. 📋 Admin account created
-5. 📋 SSL/TLS enabled
-6. 📋 Basic monitoring in place
-
-**Recommended Before Launch:**
-
-7. 📋 Load testing completed
-8. 📋 Backup procedures tested
-9. 📋 Documentation finalized
-10. 📋 Legal compliance verified
+The [Upgrade Guide](../guides/UPGRADING.md) says how to go back to the version from before, and the [Disaster Recovery
+Runbook](../guides/DR_RUNBOOK.md) how to restore a backup. Try both before you need them.
 
 ---
 
@@ -384,4 +323,3 @@ sudo journalctl -u snflwr-api -n 100
    - Enhanced analytics
    - Mobile optimization
 
-snflwr.ai is production-ready!

@@ -121,12 +121,12 @@ and emails are encrypted.
 </td>
 <td align="center">
 
-**Enterprise &amp; District Ready**
+**For schools and districts**
 
 PostgreSQL, Redis Sentinel, Celery,
 Prometheus/Grafana, Uptime Kuma,
-horizontal scaling, and COPPA/FERPA
-audit trails.
+horizontal scaling, and a log of who
+opened or changed a student's data.
 
 </td>
 <td align="center">
@@ -372,7 +372,7 @@ without weakening output checking.
 | Layer | Implementation |
 |-------|---------------|
 | **Encryption at rest** | Home (SQLite): AES-256 via SQLCipher. Home and school: field-level encryption of names, birthdates, emails and the chats that snflwr.ai stores. Open WebUI keeps its own copy of chats, which home installs made with `deploy.sh` encrypt and school servers and other installs do not. Turn on disk encryption in every case: [details](docs/guides/CHAT_STORAGE.md) |
-| **Encryption in transit** | TLS 1.3 |
+| **Encryption in transit** | TLS 1.2 or 1.3 |
 | **Password hashing** | Argon2id (PBKDF2 fallback) |
 | **Authentication** | Hashed opaque session tokens + CSRF double-submit protection |
 | **Privacy** | AI and storage are local. Email alerts (with the child's name), web search, off-site backup, error reporting and remote inference send data out only if you turn them on |
@@ -409,8 +409,8 @@ Enterprise deployments include Grafana dashboards, Prometheus alerting, Uptime K
 | Getting Started | [Setup](docs/guides/SETUP.md) &middot; [Quickstart](docs/guides/QUICKSTART.md) |
 | Administration | [Admin Guide](docs/guides/ADMIN_SETUP_GUIDE.md) |
 | Security | [Database Encryption](docs/guides/DATABASE_ENCRYPTION.md) &middot; [Compliance](docs/compliance/SECURITY_COMPLIANCE.md) |
-| Safety | [Request Flow & Safety](docs/architecture/REQUEST_FLOW_AND_SAFETY.md) &middot; [Grade Filtering](docs/safety/GRADE_BASED_FILTERING.md) |
-| Compliance | [COPPA Consent](docs/compliance/COPPA_CONSENT_MECHANISM.md) &middot; [Age Policy](docs/compliance/AGE_16_POLICY.md) |
+| Safety | [Request Flow & Safety](docs/architecture/REQUEST_FLOW_AND_SAFETY.md) &middot; [Rules by Age](docs/safety/GRADE_BASED_FILTERING.md) |
+| Compliance | [COPPA Consent](docs/compliance/COPPA_CONSENT_MECHANISM.md) &middot; [Sex, Dating and Puberty](docs/compliance/AGE_16_POLICY.md) |
 | Deployment | [Production](docs/deployment/PRODUCTION_DEPLOYMENT_GUIDE.md) &middot; [USB](docs/deployment/USB_DEPLOYMENT_GUIDE.md) |
 | Architecture | [Overview](docs/architecture/ARCHITECTURE.md) &middot; [API Examples](docs/architecture/API_EXAMPLES.md) |
 | Troubleshooting | [Guide](docs/guides/TROUBLESHOOTING_GUIDE.md) |

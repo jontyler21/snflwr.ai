@@ -1,25 +1,25 @@
 ---
 ---
 
-# Production Readiness Assessment: Local Deployment
+# Code review of March and June 2026: local deployment
+
+> **An old report, kept for its details.** It describes the code of March and June 2026, not the current
+> version, and we wrote it ourselves. For today, see [Current Status](CURRENT_STATUS.md).
 
 **Date**: 2026-03-02 (§1–10) · **Updated**: 2026-06-26 (§11 — GPU/model runtime & deployment methods)
 **Scope**: Local deployment (bare-metal, single-node, Docker Compose) + GPU runtime & home/enterprise deployment methods
-**Overall Grade**: **B+ (85/100)** -- Strong foundations, actionable gaps remain
 
 ---
 
 ## Executive Summary
 
-snflwr.ai demonstrates mature production engineering in its security architecture, COPPA/FERPA compliance controls, and fail-closed safety pipeline. The codebase is well-structured with clear separation of concerns across `api/`, `core/`, `safety/`, `storage/`, and `utils/`.
+The review covered `api/`, `core/`, `safety/`, `storage/` and `utils/`. Several of the issues below have been fixed since.
 
-**Ready for deployment** with the caveats documented below. The issues found are fixable in a focused sprint -- none are architectural dead-ends.
-
-For the GPU/model runtime and the home-vs-enterprise deployment methods (not covered in the original 2026-03-02 review), see **§11**. In short: **home deployment is finalized** (one-command install, guarded auto-rollback upgrades, self-healing GPU, hold-back streaming); **enterprise** is method-complete with the load-balancer routing/failover validated, but **multi-GPU throughput scaling remains unproven** (it requires real multi-GPU hardware).
+For the GPU/model runtime and the home-vs-enterprise deployment methods (not covered in the original 2026-03-02 review), see **§11**. In short: routing and failover between several Ollama copies were tried on one graphics card. Whether more cards really serve more students has **not been tested**.
 
 ---
 
-## 1. Configuration & Environment (A-)
+## 1. Configuration & Environment
 
 ### Strengths
 - Two-tier `.env` loading: `.env.production` overrides `.env` (config.py:8-20)
@@ -38,7 +38,7 @@ For the GPU/model runtime and the home-vs-enterprise deployment methods (not cov
 
 ---
 
-## 2. Server Startup & Lifespan (A-)
+## 2. Server Startup & Lifespan
 
 ### Strengths
 - `lifespan` async context manager pattern (not deprecated `@app.on_event`)
@@ -58,7 +58,7 @@ For the GPU/model runtime and the home-vs-enterprise deployment methods (not cov
 
 ---
 
-## 3. Middleware Stack (A)
+## 3. Middleware Stack
 
 ### Strengths
 - **Request size limit**: 10MB default, configurable, handles both Content-Length and chunked transfers (server.py:220-277)
@@ -78,7 +78,7 @@ For the GPU/model runtime and the home-vs-enterprise deployment methods (not cov
 
 ---
 
-## 4. Authentication & Authorization (A)
+## 4. Authentication & Authorization
 
 ### Strengths
 - Argon2id primary, PBKDF2 fallback for password hashing
@@ -97,7 +97,7 @@ For the GPU/model runtime and the home-vs-enterprise deployment methods (not cov
 
 ---
 
-## 5. Database Layer (B+)
+## 5. Database Layer
 
 ### Strengths
 - Dual-backend: SQLite (dev/USB) and PostgreSQL (production) with adapter abstraction
@@ -132,7 +132,7 @@ database/migrations/add_privacy_policy_tracking.sql
 
 ---
 
-## 6. Docker & Compose (B)
+## 6. Docker & Compose
 
 ### Strengths (Dockerfile)
 - Multi-stage build: compile deps in builder, slim runtime image
@@ -160,7 +160,7 @@ database/migrations/add_privacy_policy_tracking.sql
 
 ---
 
-## 7. Startup Scripts (B+)
+## 7. Startup Scripts
 
 ### `start_snflwr.sh` (645 lines)
 **Strengths**: Resource detection, model selection by RAM, port conflict resolution, graceful cleanup trap, multi-attempt Docker pull with backoff, health check loops, headless mode support.
@@ -179,7 +179,7 @@ Interactive wizard generating `.env.production`. Good secure token generation. *
 
 ---
 
-## 8. Test Suite Health (B+)
+## 8. Test Suite Health
 
 ### Results Summary
 
@@ -213,7 +213,7 @@ Interactive wizard generating `.env.production`. Good secure token generation. *
 
 ---
 
-## 9. Safety Pipeline (A)
+## 9. Safety Pipeline
 
 - 5-stage pipeline: input validation, normalization, pattern matching, semantic classification, age gate
 - **Fail-closed by design**: broad `except Exception` blocks in `safety/pipeline.py` block content on any error
@@ -223,7 +223,7 @@ Interactive wizard generating `.env.production`. Good secure token generation. *
 
 ---
 
-## 10. Compliance Controls (A-)
+## 10. Compliance Controls
 
 ### COPPA
 - Age verification required (`AGE_VERIFICATION_REQUIRED = True`)
@@ -244,7 +244,7 @@ Interactive wizard generating `.env.production`. Good secure token generation. *
 
 > The 2026-03-02 review (§1–10) covered the API/DB/security layers of a single-node deploy. This section covers the GPU/model runtime and the home-vs-enterprise deployment methods, validated on the reference box (1× RTX 3090 Ti, 23 GB).
 
-### Home deployment — FINALIZED (A)
+### Home deployment
 - One-command install (`install.py`, hardware-aware) + `docker/compose/docker-compose.home.yml` (+ `docker-compose.gpu.yml`).
 - **Hardware-aware model sizing** (`start_snflwr.sh`): the answer model and the llama-guard safety classifier are sized to detected VRAM/RAM so **both stay resident** — every tutor turn runs input+output through the guard, so co-residency avoids per-turn reload thrash.
 - **Guarded upgrades** (`deploy.sh --upgrade <owui|ollama|model>`, `scripts/guarded_upgrade.sh`): pull → snapshot → swap → smoke-test (tutoring + safety canary) → **auto-rollback** on failure. Ollama pinned off `:latest`.
@@ -256,7 +256,7 @@ Interactive wizard generating `.env.production`. Good secure token generation. *
 - **`gemma4:31b` tier** (`SNFLWR_ENABLE_GEMMA_31B`) — **CORRECTED 2026-09-12.** The previous entry said 31b and e4b were "near-tied on quality (99.3 vs 98.5)" from a 34-case single run; a 0.8 gap is inside that harness's noise. Three repeats on 48 cases measure **31b 88.8 vs e4b 80.3** (gap 8.5 against a largest within-model spread of 2.1), and a blind judged re-run agrees: composite **95.4 vs 82.9**, pedagogy **1.917 vs 1.708**. 31b is measurably better. The **VRAM ≥ 26 GB gate was also wrong twice**: 31b measures **19.4 GB** resident and fits a 23 GB card, and its stated reason — that 31b cannot co-reside with the ~5 GB guard — no longer holds, because the guard is CPU-pinnable (`SAFETY_MODEL=llama-guard3-cpu:latest`, same weights, 1.9s vs 1.8s, 0% GPU) and was verified running alongside a 17.8 GB model on the card. The real trade is **throughput**: 31b serves ~8 turns/min against e4b's ~30.
 - **Single-GPU throughput ceiling**: ~13–15 tutor turns/min, and it **plateaus** — concurrency raises per-turn latency, not throughput. Scaling is horizontal (more GPUs), not a bigger model or more concurrency per card.
 
-### Enterprise deployment — METHOD COMPLETE, throughput scaling UNPROVEN (B+)
+### Enterprise deployment: throughput scaling unproven
 - k8s manifest set (`enterprise/k8s/`): API, workers, student chat, PostgreSQL with failover, Redis, Ollama, backup, network rules and ingress. One GPU; see its README. Images pinned.
 - **Horizontal scale-out** = nginx LB → N Ollama replicas (`docker-compose.ollama-cluster.yml`), one model per GPU.
 - **Routing layer VALIDATED** on the single-GPU box (`docker-compose.ollama-cluster.singlegpu.yml`, 2 replicas sharing GPU 0, models mounted read-only from the live volume):
@@ -269,26 +269,6 @@ Interactive wizard generating `.env.production`. Good secure token generation. *
 ### Remaining for enterprise sign-off
 - [ ] **Multi-GPU throughput load test** (2–3 real GPUs) confirming turns/min scales with cards. The single-GPU harness is ready — point `device_ids` at the cards and rerun against the LB endpoint.
 - [ ] **License enforcement go-live** (`LICENSE_ENFORCED` currently `false`; offline Ed25519-token gate built, Phases 1–2).
-
----
-
-## Scorecard
-
-| Area | Grade | Notes |
-|------|-------|-------|
-| Configuration | A- | Excellent env-driven config, production validation |
-| Server Startup | A- | Fail-fast checks, graceful shutdown |
-| Middleware | A | Comprehensive security stack |
-| Auth/AuthZ | A | Argon2id, RBAC, audit logging |
-| Database | B+ | Good dual-backend, but no migration tracking |
-| Docker | B | Works but needs version pinning, signal fixes |
-| Scripts | B+ | Feature-rich but some hardcoded values |
-| Test Suite | B+ | 98% pass rate, 59% coverage, test-only failures |
-| Safety Pipeline | A | Fail-closed, 95% coverage |
-| Compliance | A- | Strong COPPA/FERPA controls |
-| GPU/Model Runtime | A- | Self-healing GPU, guarded upgrades, streaming; e4b+8b-guard validated on 1 card (§11) |
-| Deployment Methods | B+ | Home finalized; enterprise routing/failover validated, multi-GPU throughput unproven (§11) |
-| **Overall** | **B+ (85/100)** | |
 
 ---
 

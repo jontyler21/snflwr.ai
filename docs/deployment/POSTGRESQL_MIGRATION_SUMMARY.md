@@ -1,9 +1,11 @@
 ---
 ---
 
-# PostgreSQL Migration - Completion Summary
+# How PostgreSQL support was added
 
-**Status:** ✅ COMPLETE
+> **An old report, kept for its details.** It describes the code of December 2025, not the current
+> version, and we wrote it ourselves. For today, see [Current Status](../CURRENT_STATUS.md).
+
 **Date:** 2025-12-21
 **Branch:** `claude/security-monitoring-production-VxlGr`
 
@@ -116,8 +118,6 @@ python main.py  # Automatically uses PostgreSQL
 - **Auto-cleanup:** Connections returned to pool after use
 
 ### Backward Compatibility
-- **100% compatible** with existing code
-- **No changes** required to application logic
 - **Switch databases** by changing one environment variable
 - **Same API** for both SQLite and PostgreSQL
 
@@ -193,22 +193,3 @@ Before deploying:
 4. **Run load tests** to verify 5-10x performance improvement
 5. **Configure backups** (automated pg_dump)
 6. **Monitor performance** (pg_stat_activity)
-
----
-
-## Success Criteria
-
-✅ **Database abstraction complete** - Unified interface for both databases
-✅ **Zero breaking changes** - All existing code works unchanged
-✅ **Migration tools ready** - Automated init and migration scripts
-✅ **Documentation complete** - Comprehensive deployment guide
-✅ **Production ready** - Can deploy PostgreSQL immediately
-
-**Expected outcome:** 5-10x performance improvement for concurrent users, enabling scalable production deployments for schools and districts.
-
----
-
-**Migration Status:** COMPLETE ✅
-**Ready for Production:** YES ✅
-**Documentation:** COMPLETE ✅
-**Backward Compatible:** 100% ✅

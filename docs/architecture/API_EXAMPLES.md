@@ -773,30 +773,6 @@ class SnflwrClient {
 - **Authenticated:** 300 requests per minute per user
 - **Admin:** 1000 requests per minute
 
-## Webhooks (Enterprise Feature)
+## Webhooks
 
-Configure webhooks to receive real-time notifications:
-
-```json
-POST /admin/webhooks
-{
-  "url": "https://your-app.com/webhooks/snflwr",
-  "events": ["safety_incident", "time_limit_reached"],
-  "secret": "your-webhook-secret"
-}
-```
-
-Webhook payload example:
-```json
-{
-  "event": "safety_incident",
-  "timestamp": "2025-12-27T11:10:05Z",
-  "data": {
-    "incident_id": 42,
-    "child_id": 1,
-    "severity": "medium",
-    "incident_type": "inappropriate_language"
-  },
-  "signature": "sha256=..."
-}
-```
+There are none yet. Alerts go out by email and appear in the dashboard.

@@ -2,11 +2,9 @@
 Email Service for Parent Safety Alerts
 Handles SMTP email delivery for safety notifications
 
-[LOCKED] COPPA Compliant:
 - Uses encrypted parent emails from database
-- Only sends to verified parent accounts
-- Includes opt-out mechanism
-- Logs all email sends for audit trail
+- Parents can turn alert emails off
+- Logs safety alerts, address checks and password resets to audit_log
 """
 
 import asyncio
@@ -768,7 +766,9 @@ class EmailService:
             alerts are deleted {safety_config.SAFETY_LOG_RETENTION_DAYS} days after they are
             resolved, or after {safety_config.OPEN_INCIDENT_RETENTION_DAYS} days if nobody resolves
             them, study notes {safety_config.STUDY_NOTE_RETENTION_DAYS} days after they were last
-            changed, and learning activity after {safety_config.ANALYTICS_RETENTION_DAYS} days.
+            changed, and learning activity {safety_config.SESSION_RETENTION_DAYS} days after each
+            session was last used. Only the total numbers of sessions and questions stay with the
+            profile.
         </p>
         <p style="font-size: 14px;">
             You can review or delete {safe_child_name}'s information, or withdraw consent, at any

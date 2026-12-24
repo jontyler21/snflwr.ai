@@ -3,7 +3,7 @@
 
 # Database Encryption at Rest
 
-snflwr.ai supports AES-256 encryption at rest for SQLite databases using SQLCipher, providing enterprise-grade database security.
+snflwr.ai supports AES-256 encryption at rest for SQLite databases using SQLCipher.
 
 ---
 
@@ -29,12 +29,12 @@ chat page keeps, see [Where Children's Chats Are Stored](CHAT_STORAGE.md).
 
 ## Overview
 
-**SQLCipher** is an SQLite extension that provides transparent 256-bit AES encryption of database files. It's a production-ready solution used by many applications for database security.
+**SQLCipher** is an SQLite extension that provides transparent 256-bit AES encryption of database files. Many other applications use it.
 
 ### Why Database Encryption?
 
 - **Data Protection:** Protects sensitive user data if database file is accessed
-- **Compliance:** Meets COPPA/FERPA requirements for data protection
+- **Compliance:** Is one of the measures that COPPA and FERPA expect. It does not make an installation compliant by itself
 - **USB Security:** Prevents data theft if USB drive is lost or stolen
 - **Enterprise Requirements:** Many organizations require encryption at rest
 
@@ -581,7 +581,7 @@ A: The database cannot be recovered without the key. Always keep secure backups 
 A: Yes, use the key rotation procedure documented above.
 
 **Q: Is encryption required?**  
-A: No, but it's strongly recommended for production and required for COPPA/FERPA compliance.
+A: No, but snflwr.ai refuses to start in production without it.
 
 **Q: Does this work with PostgreSQL?**  
 A: No, this is SQLite-specific. PostgreSQL has its own encryption options (TDE, pgcrypto).

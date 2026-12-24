@@ -5,7 +5,7 @@
 ## Configuring Parent Safety Alert Notifications
 
 **Last Updated:** 2025-12-21
-**Required for:** COPPA compliance - Parents must be notified of safety incidents
+**Needed for:** the consent of parents of children under 13, and alerts by email
 
 ---
 
@@ -458,7 +458,7 @@ Before going live:
 
 ## Email Audit Trail
 
-All email sends are logged to the `audit_log` table for compliance:
+Safety alerts, address checks and password resets are logged to the `audit_log` table. Consent emails, deletion notices and digests are not:
 
 ```sql
 SELECT

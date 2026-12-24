@@ -4,9 +4,9 @@
 # Technical Debt & Future Improvements
 
 **Last Updated**: 2026-01-01
-**Status**: Enterprise-Ready Improvements Applied
 
-This document tracks remaining known issues from the comprehensive security audit that are deferred as technical debt. These are lower-priority items that don't block production deployment.
+> **An old list, kept for its details.** It comes from a review of our own code in January 2026.
+> Line numbers and some of the points no longer match the code.
 
 ---
 
