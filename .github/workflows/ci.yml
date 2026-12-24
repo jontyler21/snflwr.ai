@@ -105,7 +105,9 @@ jobs:
         mypy api/ core/ safety/ storage/ utils/ --ignore-missing-imports --no-strict-optional
         # scripts/ is not a package, so it must be checked in its own invocation
         # (combining it with the above trips a module-path mapping error).
-        mypy scripts/ --ignore-missing-imports --no-strict-optional
+        # The app imports scripts.backup_database, so a script that imports the app
+        # is found under two names unless modules are named from the root.
+        mypy scripts/ --explicit-package-bases --ignore-missing-imports --no-strict-optional
 
     # ⛔ MERGE-BLOCKING: a variable read on a path where it was never assigned.
     #
