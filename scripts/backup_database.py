@@ -125,6 +125,15 @@ class DatabaseBackup:
         self.owui_db_user = os.getenv("OWUI_DB_USER", "openwebui").strip()
         self.owui_db_password = os.getenv("OWUI_DB_PASSWORD", "")
 
+        # The key that decrypts names, emails and chats is not in the database, so a
+        # backup without it cannot be read on a new server. A copy locked with
+        # MASTER_KEY_PASSPHRASE goes with every backup, and a run that cannot make
+        # one fails after everything else is saved. Turn this off only when the key
+        # is kept somewhere else.
+        self.key_backup_enabled = (
+            os.getenv("KEY_BACKUP_ENABLED", "true").lower() == "true"
+        )
+
         # Heartbeat / dead-man's-switch. A scheduled backup that silently stops
         # running is a backup that didn't happen. When set, a successful run
         # pings this URL and a failed run pings <URL>/fail, so an external
@@ -425,6 +434,20 @@ class DatabaseBackup:
             return False, str(e)
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def backup_encryption_key(self) -> tuple[bool, str]:
+        """Save a passphrase-locked copy of the master key. Returns (ok, path/reason)."""
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        key_file = self.backup_path / f"snflwr_key_{timestamp}.locked"
+        try:
+            # The import itself loads the key, and fails when it cannot be opened.
+            from storage.key_backup import write_locked_key
+
+            write_locked_key(key_file)
+        except Exception as exc:
+            return False, str(exc)
+        logger.info(f"[OK] Locked encryption key saved: {key_file}")
+        return True, str(key_file)
 
     def _rclone_cmd(self, *args: str) -> list:
         """Build an rclone argv list, injecting --config when configured.
@@ -867,6 +890,20 @@ class DatabaseBackup:
                 logger.error(f"[FAIL] Open WebUI Postgres backup failed: {pg_result}")
                 failures.append(f"Open WebUI database: {pg_result}")
 
+        # The encryption key, locked. Only next to a database backup it belongs to.
+        if db_ok and self.key_backup_enabled:
+            key_ok, key_result = self.backup_encryption_key()
+            if key_ok:
+                artifacts.append(key_result)
+            else:
+                logger.error(f"[FAIL] Encryption key backup failed: {key_result}")
+                failures.append(f"encryption key: {key_result}")
+        elif db_ok:
+            logger.warning(
+                "KEY_BACKUP_ENABLED=false: this backup can only be read with an "
+                "encryption key kept somewhere else"
+            )
+
         # Push off-host. Fail-closed: a local-only backup is not a success
         # when off-host is enabled.
         if artifacts and self.offhost_enabled:
@@ -1023,6 +1060,30 @@ def restore_postgresql(
             temp_file.unlink(missing_ok=True)
 
 
+def restore_encryption_key(backup_file: Path) -> bool:
+    """Put a locked key back. Run with the app stopped."""
+    import tempfile
+
+    # Importing the storage package loads the key in the data directory, or creates
+    # one. On a new server that key may be locked with another passphrase, and the
+    # import would fail before the right key could replace it. So import against an
+    # empty directory.
+    data_dir = system_config.APP_DATA_DIR
+    with tempfile.TemporaryDirectory(prefix="snflwr_key_") as empty_dir:
+        system_config.APP_DATA_DIR = Path(empty_dir)
+        try:
+            from storage.key_backup import KeyBackupError, restore_locked_key
+        finally:
+            system_config.APP_DATA_DIR = data_dir
+
+    try:
+        logger.info(f"[OK] Encryption {restore_locked_key(backup_file)}")
+        return True
+    except (KeyBackupError, OSError) as exc:
+        logger.error(f"Encryption key restore failed: {exc}")
+        return False
+
+
 def main():
     """Main execution"""
     import argparse
@@ -1036,7 +1097,8 @@ def main():
     parser.add_argument(
         "--file",
         type=str,
-        help="Backup file path for restore; backup file NAME for pull",
+        help="Backup file path for restore (a database dump or a locked "
+        "encryption key, told apart by name); backup file NAME for pull",
     )
 
     args = parser.parse_args()
@@ -1083,7 +1145,9 @@ def main():
 
         db_type = system_config.DATABASE_TYPE.lower()
 
-        if db_type == "sqlite":
+        if backup_file.name.startswith("snflwr_key_"):
+            success = restore_encryption_key(backup_file)
+        elif db_type == "sqlite":
             success = restore_sqlite(backup_file)
         elif db_type == "postgresql":
             # The artifact name says which database it came from. Restoring an

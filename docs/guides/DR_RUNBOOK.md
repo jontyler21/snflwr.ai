@@ -30,15 +30,15 @@ Wired by the `scripts/backup_database.py backup` CLI. The script:
 - Reads each PostgreSQL dump back in full before it counts as a backup. A failed or unreadable dump leaves no `snflwr_*` file behind.
 - Reports any failure the same way: exit code 1 (a failed Celery task in Compose), an email to `ADMIN_EMAIL` when SMTP is on, and a ping to `<BACKUP_HEARTBEAT_URL>/fail`.
 
-**SQLite backups copy the encrypted file as-is.** The encryption key is *not* in the backup. Restoring a SQLite backup on a host that does not have the same `DB_ENCRYPTION_KEY` (or operator passphrase + `encryption.meta.json`) will produce a file the app cannot open. See `ENCRYPTION_KEY_RECOVERY.md` before you find this out at 3am.
+**SQLite backups copy the encrypted file as-is.** The database key (`DB_ENCRYPTION_KEY`) is *not* in the backup. Restoring a SQLite backup on a host that does not have the same `DB_ENCRYPTION_KEY` (or operator passphrase + `encryption.meta.json`) will produce a file the app cannot open. See `ENCRYPTION_KEY_RECOVERY.md` before you find this out at 3am.
 
-**PostgreSQL backups do not contain the encryption key either.** Names, birthdates, emails, chats and incident text are encrypted inside the database with the key in `$APP_DATA_DIR/.encryption_key`. A dump restored without that file has every row, but those columns cannot be read, by anyone. Copy the file once, after the first start, and keep it away from the backups:
+**The key that encrypts names, emails and chats is backed up locked.** Names, birthdates, emails, chats and incident text are encrypted inside both database types with the key in `$APP_DATA_DIR/.encryption_key`. Without it a restored database has every row, but nobody can read those columns. Every run therefore writes `snflwr_key_<UTC-timestamp>.locked` next to the dump: the same key, locked with `MASTER_KEY_PASSPHRASE`.
 
-```bash
-docker cp snflwr-api:/app/data/.encryption_key ./snflwr-encryption-key
-```
-
-Store it like a master password: whoever holds this file and a backup can read everything. If `MASTER_KEY_PASSPHRASE` was set when the file was created, the file is useless without that passphrase, so store both, separately. Copy it again if the key is ever replaced.
+- Set `MASTER_KEY_PASSPHRASE` to 16 characters or more in the environment of the process that runs the backup and of the API. `scripts/setup_production.py` generates one. For an existing install: `python -c 'import secrets; print(secrets.token_urlsafe(32))'`. Adding it does not change the key in use.
+- **Save the passphrase somewhere other than this server**, in a password manager for example. It is never written to a backup. Without it the locked key cannot be opened, and the backup cannot be read.
+- Do not change or remove it afterwards. Backups made earlier open only with the passphrase they were made with, and a key file that is itself locked needs it for the API to start.
+- A run that cannot make a usable locked key saves the databases and then reports failure. That happens when the passphrase is missing, too short or still the example value, and when the key does not open the data in the database (the backup process and the API must use the same data directory or `MASTER_KEY_FILE`).
+- `KEY_BACKUP_ENABLED=false` turns this off. Do that only if you keep a copy of the key file yourself.
 
 **Use PostgreSQL client tools of the server's major version (16).** The API image has them. On bare metal, install `postgresql-client-16`: older clients refuse to dump, and dumps from 17 or later make a restore into 16 report `unrecognized configuration parameter "transaction_timeout"`.
 
@@ -115,7 +115,7 @@ kubectl -n snflwr-ai create job --from=cronjob/snflwr-db-backup backup-manual   
 
 Local backups protect against `rm -rf` and SQLite corruption. They do **not** protect against host failure. A backup nobody has copied off-box is a backup that didn't happen.
 
-**This is now built into the backup script** via rclone. When enabled, every successful local backup (and its `.json` metadata) is pushed to the configured remote, and the backup run **fails closed** — a non-zero exit — if the off-host copy cannot be made, so your scheduler/monitoring alarms instead of silently keeping a local-only copy.
+**This is now built into the backup script** via rclone. When enabled, every successful local backup (with its `.json` metadata and the locked encryption key) is pushed to the configured remote, and the backup run **fails closed** — a non-zero exit — if the off-host copy cannot be made, so your scheduler/monitoring alarms instead of silently keeping a local-only copy.
 
 rclone ships inside the Docker image; on bare metal `install.py` offers to install it (or `curl https://rclone.org/install.sh | sudo bash`).
 
@@ -140,7 +140,7 @@ With Docker Compose, put the finished `rclone.conf` in `enterprise/rclone/` (see
 If you prefer rsync to a host on a separate network segment instead, disable the built-in path (`OFFHOST_BACKUP_ENABLED=false`) and wire your own post-backup step:
 
 ```bash
-rsync -avz --include='*.gz' --include='*.json' --exclude='*' \
+rsync -avz --include='*.gz' --include='*.json' --include='*.locked' --exclude='*' \
     $BACKUP_PATH/ snflwr-backup@backup.host:/backups/snflwr/
 ```
 
@@ -154,8 +154,9 @@ If the machine itself is gone, the local `$BACKUP_PATH` is gone with it. Pull th
 
 ```bash
 # List what's off-host (newest first), then pull the one you want.
-rclone lsf "$RCLONE_REMOTE" --include "*.gz" | sort | tail -5
+rclone lsf "$RCLONE_REMOTE" --include "snflwr_*" | sort
 python scripts/backup_database.py pull --file snflwr_sqlite_<TIMESTAMP>.db.gz
+python scripts/backup_database.py pull --file snflwr_key_<TIMESTAMP>.locked
 # -> lands in $BACKUP_PATH; now restore from it as below.
 ```
 
@@ -163,23 +164,32 @@ python scripts/backup_database.py pull --file snflwr_sqlite_<TIMESTAMP>.db.gz
 
 ## Restore — SQLite
 
-```bash
-# 1. Stop the snflwr-api container so the DB file is quiescent.
-docker compose -f docker/compose/docker-compose.home.yml stop snflwr-api
+On a Docker home install, everything runs from the shipped image, which has the backups in its data volume. `DC` keeps the commands short:
 
-# 2. List backups, newest first.
-ls -lt $BACKUP_PATH/snflwr_sqlite_*.db.gz | head -5
+```bash
+DC="docker compose --env-file .env.home -f docker/compose/docker-compose.home.yml"
+
+# 1. Stop everything that uses the database.
+$DC stop snflwr-api backup-cron
+
+# 2. List backups, newest first. On a new computer, first put your saved .env.home
+#    in place: it holds DB_ENCRYPTION_KEY and MASTER_KEY_PASSPHRASE, and the backups
+#    cannot be read without them. Then pull the backup files as described above, with
+#    `$DC run --rm --no-deps backup-cron` in front of each command.
+$DC run --rm --no-deps backup-cron python scripts/backup_database.py list
 
 # 3. Restore. The script saves the current DB as `.db.pre-restore` first.
-python scripts/backup_database.py restore --file $BACKUP_PATH/snflwr_sqlite_<TIMESTAMP>.db.gz
+$DC run --rm --no-deps backup-cron python scripts/backup_database.py restore --file /app/data/backups/snflwr_sqlite_<TIMESTAMP>.db.gz
 
-# 4. Start snflwr-api and watch the logs.
-docker compose -f docker/compose/docker-compose.home.yml up -d snflwr-api
-docker compose -f docker/compose/docker-compose.home.yml logs -f snflwr-api
+# 4. Only on a new computer: put the encryption key back BEFORE the API starts.
+$DC run --rm --no-deps backup-cron python scripts/backup_database.py restore --file /app/data/backups/snflwr_key_<TIMESTAMP>.locked
 
-# 5. Verify the app is serving requests against the restored DB.
-curl -fsS http://localhost:39150/health
+# 5. Start again and watch the logs.
+$DC up -d
+$DC logs -f snflwr-api
 ```
+
+Without Docker, run the same `python scripts/backup_database.py` commands in the install folder, with the files in `$BACKUP_PATH`.
 
 The `.db.pre-restore` safety copy is your one chance to back out if you restored the wrong file. **Do not delete it for at least 24 hours.**
 
@@ -196,23 +206,26 @@ DC="docker compose --env-file .env.production -f docker/compose/docker-compose.y
 $DC stop snflwr-api open-webui celery-worker celery-beat
 $DC up -d --wait postgres
 
-# 2. Only on a new server: bring the backups back from off-host. Pull both files.
+# 2. Only on a new server: set MASTER_KEY_PASSPHRASE in .env.production to
+#    the one you saved, then bring the backups back from off-host. Pull all three.
 $DC run --rm --no-deps celery-worker python scripts/backup_database.py pull --file snflwr_postgres_<TIMESTAMP>.sql.gz
 $DC run --rm --no-deps celery-worker python scripts/backup_database.py pull --file snflwr_owui_postgres_<TIMESTAMP>.sql.gz
+$DC run --rm --no-deps celery-worker python scripts/backup_database.py pull --file snflwr_key_<TIMESTAMP>.locked
 
 # 3. Restore both databases. The file name decides which database is restored.
 $DC run --rm --no-deps celery-worker python scripts/backup_database.py restore --file /app/data/backups/snflwr_postgres_<TIMESTAMP>.sql.gz
 $DC run --rm --no-deps celery-worker python scripts/backup_database.py restore --file /app/data/backups/snflwr_owui_postgres_<TIMESTAMP>.sql.gz
 
-# 4. Only on a new server: put the saved encryption key back BEFORE the API starts.
+# 4. Only on a new server: put the encryption key back BEFORE the API starts.
 #    An API that starts without it creates a new key, which opens none of the data.
-$DC up --no-start --no-deps snflwr-api
-docker cp ./snflwr-encryption-key snflwr-api:/app/data/.encryption_key
+$DC run --rm --no-deps celery-worker python scripts/backup_database.py restore --file /app/data/backups/snflwr_key_<TIMESTAMP>.locked
 
 # 5. Start again.
 $DC up -d
 $DC exec snflwr-api python -c "import urllib.request as u; print(u.urlopen('http://localhost:8000/health').status)"
 ```
+
+If a different key was already there, it is kept next to the restored one as `.encryption_key.replaced-<TIMESTAMP>`. If `MASTER_KEY_FILE` is set (Kubernetes), the restore refuses: the locked file is itself a valid key file, so provide it there together with the passphrase.
 
 A restore that exits with code 1 did not complete; the reason is in the last lines of its output. On bare metal, run the same `restore --file` commands with the PostgreSQL 16 client tools installed.
 
@@ -237,11 +250,11 @@ A restore that exits with code 1 did not complete; the reason is in the last lin
 
 It does **not** prove:
 
-- Encryption key recovery works (separate document, separate concern).
+- Encryption key recovery works (`tests/test_key_backup.py` and the drill below).
 - An off-host backup destination is reachable (depends on your rclone / rsync config).
 - Postgres restore works (see below).
 - The full app can serve user traffic against the restored DB (the test imports the schema; it does not run the FastAPI lifespan).
 
-`scripts/ci/backup_restore_drill.sh <api-image>` proves the PostgreSQL side, and runs every Monday in `.github/workflows/dr-drill.yml`. The shipped image backs up both databases, the server and its data are destroyed, the same image restores into an empty PostgreSQL 16, and every row, sequence and definition is compared. It also checks that a failed backup and a truncated dump are reported. Run it yourself after changing the image, the backup script or the PostgreSQL version.
+`scripts/ci/backup_restore_drill.sh <api-image>` proves the PostgreSQL side, and runs every Monday in `.github/workflows/dr-drill.yml`. The shipped image backs up both databases and the locked key, the server, its data and the key are destroyed, the same image restores into an empty PostgreSQL 16, every row, sequence and definition is compared, and an encrypted value is read back with only the backup and the passphrase. It also checks that a failed backup and a truncated dump are reported. Run it yourself after changing the image, the backup script or the PostgreSQL version.
 
 Schedule a quarterly *live* drill where you restore last week's backup into a staging environment, point a TestClient at it, and run the smoke suite. The engineering test catches regressions; the live drill catches everything the test can't simulate (disk-full conditions, off-host copy lag, key-vault outages, the cron timer never having fired).
