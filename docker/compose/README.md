@@ -11,10 +11,12 @@ docker compose -f docker/compose/docker-compose.yml up -d
 ## Home Stack (Single-Box Family / Classroom Appliance)
 
 ```bash
-docker compose -f docker/compose/docker-compose.home.yml up -d
+./deploy.sh
 ```
 
-`docker-compose.home.yml` runs SQLite/SQLCipher, Ollama, Snflwr API (safety proxy + Parent/Admin Dashboards), Open WebUI, automated encrypted backups, and the **SilverBullet (MIT) Academic Study Vault**.
+Use `deploy.sh` rather than `docker compose up`: it creates the keys in `.env.home`, has you create the owner account before other devices can connect, and works out the HTTPS addresses. See [Using snflwr.ai from other devices at home](../../docs/guides/HOME_NETWORK_ACCESS.md).
+
+`docker-compose.home.yml` runs SQLite/SQLCipher, Ollama, Snflwr API (safety proxy + Parent/Admin Dashboards), Open WebUI, automated encrypted backups, the **SilverBullet (MIT) Academic Study Vault**, and a Caddy HTTPS gateway for the other devices in the home.
 
 ## Add-on Files
 

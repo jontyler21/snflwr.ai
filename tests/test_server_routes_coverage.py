@@ -158,6 +158,19 @@ class TestSetupEndpoints:
         assert data["initialized"] is True
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("is_open", [True, False])
+    async def test_setup_status_reports_open_registration(self, app, is_open):
+        """The sign-in page hides "Create parent account" when it is closed."""
+        with patch("storage.database.db_manager") as mock_db, \
+             patch("api.routes.system.system_config") as mock_config:
+            mock_db.execute_query.return_value = [{"count": 1}]
+            mock_config.PARENT_REGISTRATION_ENABLED = is_open
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                response = await client.get("/api/system/setup-status")
+        assert response.status_code == 200
+        assert response.json()["registration_open"] is is_open
+
+    @pytest.mark.asyncio
     async def test_setup_status_db_error(self, app):
         import sqlite3
         with patch("storage.database.db_manager") as mock_db:

@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -59,6 +61,80 @@ def test_caddyfile_routes_all_tier1_surfaces() -> None:
     assert "reverse_proxy snflwr-whiteboard:80" in text
     assert "reverse_proxy snflwr-library:8080" in text
     assert "reverse_proxy open-webui:8080" in text
+
+
+def _caddy_backend(path: str) -> str:
+    """Which backend the Caddyfile sends ``path`` to: snflwr-api or Open WebUI."""
+    text = CADDYFILE.read_text(encoding="utf-8")
+    block = re.search(r"@snflwr_pages \{\s*path ([^\n]+)", text)
+    regexes = re.findall(r"@snflwr_\w+ path_regexp (\S+)", text)
+    assert block and len(regexes) == 2
+    if any(fnmatchcase(path, pattern) for pattern in block[1].split()):
+        return "snflwr-api"
+    if any(re.search(pattern, path) for pattern in regexes):
+        return "snflwr-api"
+    return "open-webui"
+
+
+def test_caddyfile_sends_every_snflwr_api_route_to_snflwr_api() -> None:
+    from api.server import app
+
+    # Defined by both services; behind the shared address they are Open WebUI's.
+    shared = {"/api/version", "/api/embeddings"}
+    # "/" shows chat here, and Prometheus scrapes /metrics inside the network.
+    not_exposed = {"/", "/metrics"}
+
+    paths = {re.sub(r"\{[^}]+\}", "x", p) for p in app.openapi()["paths"]}
+    paths |= {
+        "/api/ws/monitor",
+        "/dashboard",
+        "/dashboard/static/app.js",
+        "/admin",
+        "/admin/static/admin.js",
+        "/static/fonts/Roboto-Variable.ttf",
+    }
+    assert len(paths) > 50
+    missed = {
+        p
+        for p in paths - shared - not_exposed
+        if _caddy_backend(p) != "snflwr-api"
+    }
+    assert missed == set()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/",
+        "/auth",
+        "/c/123",
+        "/api/config",
+        "/api/version",
+        "/api/models",
+        "/api/v1/auths/signin",
+        "/api/v1/chats/",
+        "/api/chat/completions",
+        "/api/chat/completed",
+        "/api/tasks/stop/1",
+        "/ws/socket.io/",
+        "/static/favicon.png",
+    ],
+)
+def test_caddyfile_leaves_open_webui_its_own_routes(path: str) -> None:
+    """With /api/* sent to snflwr-api, /api/config was a 404 and chat never loaded."""
+    assert _caddy_backend(path) == "open-webui"
+
+
+def test_caddyfile_never_pins_https_on_a_home_name() -> None:
+    """HSTS ignores the port, so on localhost it also breaks http://localhost:3000."""
+    text = CADDYFILE.read_text(encoding="utf-8")
+    assert "@home_name host localhost *.local" in text
+    assert "@public_name not host localhost *.local" in text
+    assert 'header @home_name Strict-Transport-Security "max-age=0"' in text
+    assert re.findall(r"Strict-Transport-Security \"max-age=31536000", text) == [
+        'Strict-Transport-Security "max-age=31536000'
+    ]
+    assert "header @public_name Strict-Transport-Security" in text
 
 
 def test_offline_library_catalog_and_download_host_safety(tmp_path: Path) -> None:

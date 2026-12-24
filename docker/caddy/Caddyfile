@@ -18,17 +18,41 @@
 	encode zstd gzip
 
 	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		-Server
 	}
 
-	# Parent/Admin Dashboards, Auth Action Pages, and Safety API
-	@snflwr_api {
-		path /dashboard /dashboard/* /admin /admin/* /api/* /verify-email /reset-password /preferences/* /health /health/* /docs /redoc /openapi.json /favicon.ico
+	# HSTS covers a whole host name, whatever the port. On a home name it would
+	# also force https onto http://localhost:3000 and the other plain-HTTP pages
+	# of this computer, which then stop opening. max-age=0 clears the one that
+	# earlier versions of this file sent.
+	@home_name host localhost *.local
+	@public_name not host localhost *.local
+	header @home_name Strict-Transport-Security "max-age=0"
+	header @public_name Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	# Parent/Admin Dashboards and Auth Action Pages
+	@snflwr_pages {
+		path /dashboard /dashboard/* /admin /admin/* /static/fonts/Roboto-* /verify-email /reset-password /preferences/* /health /health/* /docs /redoc /openapi.json /favicon.ico
 	}
+	handle @snflwr_pages {
+		reverse_proxy snflwr-api:39150
+	}
+
+	# /api/ is shared: snflwr-api and Open WebUI both define routes under it.
+	# These are the ones snflwr-api owns; the rest are Open WebUI's and fall
+	# through to the default route. /api/version and /api/embeddings exist in
+	# both and belong to Open WebUI here. Chat stays behind the safety service
+	# either way, because snflwr-api is Open WebUI's only model provider.
+	#
+	# tests/test_tier1_apps.py checks these lists against the real routes.
+	@snflwr_api path_regexp ^/api/(admin|analytics|apps|auth|billing|health|inference|internal|metrics|parental-consent|profiles|safety|system|thin-client|vault|ws)(/|$)
 	handle @snflwr_api {
+		reverse_proxy snflwr-api:39150
+	}
+	@snflwr_endpoints path_regexp ^/api/(chat|chat/end-session|chat/send|copy|delete|embed|generate|pull|show|tags)$
+	handle @snflwr_endpoints {
 		reverse_proxy snflwr-api:39150
 	}
 

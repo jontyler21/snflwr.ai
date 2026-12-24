@@ -412,6 +412,27 @@ class TestRegister:
 # LOGOUT
 # ============================================================================
 
+class TestRegistrationClosed:
+    """The home stack closes registration; accounts come from the family's admin."""
+
+    def test_register_is_refused_before_anything_is_created(self, mock_deps):
+        from api.routes.auth import RegisterRequest, register
+
+        request = RegisterRequest(
+            email="child@test.com",
+            password="SecurePass123!",
+            verify_password="SecurePass123!",
+        )
+        with patch("api.routes.auth.system_config") as config:
+            config.PARENT_REGISTRATION_ENABLED = False
+            with pytest.raises(HTTPException) as exc:
+                register(request, MagicMock(), {})
+
+        assert exc.value.status_code == 403
+        assert "administrator" in exc.value.detail
+        mock_deps["auth_manager"].create_parent_account.assert_not_called()
+
+
 class TestLogout:
 
     def test_logout_success(self, parent_session, mock_deps):
