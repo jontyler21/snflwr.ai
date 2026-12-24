@@ -1191,6 +1191,16 @@ class TestPubSubPaths:
         mock_pubsub.unsubscribe.assert_called_once()
         mock_pubsub.close.assert_called_once()
 
+    async def test_a_broadcast_after_the_stop_stays_in_this_process(self):
+        """Redis can be gone by then, and the incident must still be recorded."""
+        manager = ConnectionManager()
+        manager._redis_pubsub = MagicMock()
+        await manager.stop_pubsub()
+
+        with patch("utils.cache.cache") as mock_cache:
+            mock_cache._client = None
+            await manager.broadcast_to_parent("parent-1", {"type": "x"})
+
     async def test_publish_to_redis_no_pubsub_returns_early(self):
         """_publish_to_redis returns early if _redis_pubsub is None."""
         manager = ConnectionManager()

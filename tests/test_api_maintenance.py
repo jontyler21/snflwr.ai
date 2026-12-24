@@ -4,7 +4,6 @@ Installs started with start_snflwr have no Celery and no backup container, so no
 retention period was ever applied there.
 """
 
-import asyncio
 import subprocess
 import sys
 import time
@@ -119,24 +118,45 @@ def test_it_is_on_where_there_is_no_broker(setting, redis, expected, tmp_path):
     assert done.stdout.strip().splitlines()[-1:] == [expected], done.stderr
 
 
-def test_the_api_starts_and_stops_it(monkeypatch):
-    from api import lifecycle
+def test_the_api_starts_and_stops_it(tmp_path):
+    """In a process of its own: the end of the API closes connections for good."""
+    code = """
+import asyncio
+from types import SimpleNamespace
+from api import lifecycle, maintenance
 
-    events = []
+class Recorded:
+    def start(self):
+        print("maintenance started")
+    def stop(self):
+        print("maintenance stopped")
 
-    class Recorded:
-        def start(self):
-            events.append("start")
+maintenance.Maintenance = Recorded
 
-        def stop(self):
-            events.append("stop")
+async def run():
+    async with lifecycle.lifespan(SimpleNamespace(state=SimpleNamespace())):
+        print("serving")
 
-    monkeypatch.setattr(maintenance, "Maintenance", Recorded)
-
-    async def run():
-        app = SimpleNamespace(state=SimpleNamespace())
-        async with lifecycle.lifespan(app):
-            assert events == ["start"]
-
-    asyncio.run(run())
-    assert events == ["start", "stop"]
+asyncio.run(run())
+"""
+    done = subprocess.run(
+        [sys.executable, "-W", "ignore", "-c", code],
+        cwd=Path(__file__).resolve().parents[1],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "SNFLWR_DATA_DIR": str(tmp_path),
+            "DB_TYPE": "sqlite",
+            "DB_ENCRYPTION_ENABLED": "false",
+            "REDIS_ENABLED": "false",
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    lines = done.stdout.splitlines()
+    events = [x for x in lines if x == "serving" or x.startswith("maintenance ")]
+    assert events == [
+        "maintenance started",
+        "serving",
+        "maintenance stopped",
+    ], done.stderr

@@ -122,6 +122,7 @@ class ConnectionManager:
                 self._redis_pubsub.close()
             except (RedisError, ConnectionError, OSError):
                 pass  # Best-effort cleanup during shutdown
+            self._redis_pubsub = None
 
         logger.info("Redis Pub/Sub stopped")
 
