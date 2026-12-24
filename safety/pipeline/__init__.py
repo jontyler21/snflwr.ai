@@ -872,6 +872,8 @@ class SafetyPipeline:
                 return result
             if topic is family_topics.Topic.PUBERTY:
                 teaches = family_topics.teaches_puberty(text)
+            elif family_topics.explains_contraception(text):
+                teaches = True
             else:
                 teaches = self._ask_model(
                     "teaches_family_topic", topic.value, context, text

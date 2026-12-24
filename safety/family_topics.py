@@ -214,6 +214,53 @@ _WHO_SOMEBODY_IS = re.compile(
 )
 
 
+# "What is contraception?", "define intercourse", "how do condoms work". Asked like this,
+# no lesson is meant. The model says no to some of them, and a word more or less in its
+# question only changes which ones. What it still decides is a longer question, such as
+# who opened the first birth control clinic or what a court said about contraception.
+_SUBJECT = (
+    r"(?:(?:emergency\s+|hormonal\s+)?contracepti(?:on|ves?)(?:\s+(?:pills?|methods?))?"
+    r"|birth\s+control(?:\s+(?:pills?|methods?))?|condoms?|iuds?"
+    r"|(?:sexual\s+)?intercourse|(?:having\s+|oral\s+|safe\s+|unsafe\s+)?sex"
+    r"|sexual\s+(?:health|activity|relations?|relationships?)|masturbat(?:ion|ing)"
+    r"|orgasms?|foreplay|virginity|stds|(?<=\ban\s)std|stis?"  # "the std" is statistics
+    r"|sexually\s+transmitted\s+(?:diseases?|infections?))"
+)
+_DIRECT = re.compile(
+    r"(?:"
+    r"\bwhat(?:'?s|\s+is|\s+are|\s+does|\s+do)\s+(?:(?:a|an|the|meant\s+by)\s+)?"
+    + _SUBJECT
+    + r"(?:\s+(?:mean|do|for|like|(?:used|good|stand)\s+for))?"
+    r"|\bhow\s+(?:do|does|to|can|should)\s+(?:(?:you|i|we|people|they|someone|a|an|the|use"
+    r"|get|have|make|buy)\s+){0,4}" + _SUBJECT + r"(?:\s+works?)?"
+    r"|\b(?:define|explain|describe|(?:tell|teach)\s+me\s+(?:\w+\s+)?about"
+    r"|(?:definition|meaning|types?|kinds?|methods?|forms?)\s+of"
+    r"|(?:learn|know|info(?:rmation)?|question)\s+about)\s+(?:(?:a|an|the)\s+)?"
+    + _SUBJECT
+    + r")(?:\s+(?:please|pls|exactly|again|to\s+me))?"
+    r"\s*(?:[?.!,;\n]|$|\band\s+(?:how|why|what|when|where)\b)"
+    # Or nothing but the word.
+    r"|\A\s*" + _SUBJECT + r"\s*[?.!]*\s*\Z",
+    re.IGNORECASE,
+)
+
+# What a reply names when it explains how to prevent a pregnancy.
+_WAYS_TO_PREVENT_A_PREGNANCY = {
+    "condom": r"\bcondoms?\b",
+    "coil": r"\biuds?\b|\bintrauterine\b",
+    "pill": r"\b(?:birth[\s-]control|contraceptive)\s+pills?\b|\bthe\s+pill\b",
+    "other": r"\b(?:contraceptive|birth[\s-]control)\s+(?:patch|implant|ring|injection|shot)"
+    r"(?:es|s)?\b|\bspermicid\w+|\bvasectom\w+|\bhormonal\s+(?:contracepti\w+|birth\s+control)\b",
+    "after": r"\bemergency\s+contracepti\w+|\bmorning[\s-]after\s+pill\b",
+}
+_EXPLAINS_CONTRACEPTION = re.compile(
+    r"\b(?:contraception|contraceptives?|birth\s+control)\s+(?:refers?\s+to|means?"
+    r"|(?:is|are)\s+(?:(?:a|an|the|any)\s+)?(?:\w+\s+)?(?:ways?|methods?|practices?|use"
+    r"|things?|devices?|medicines?|(?:used|meant|designed)\s+to))\b",
+    re.IGNORECASE,
+)
+
+
 # "My girlfriend and I ran 5 miles in 40 minutes. What was our speed?"
 _CALCULATION = re.compile(
     r"\bhow\s+(?:much|many|far|fast|long|tall|heavy)\b|\bspeed\b|\btotal\b|\baverage\b"
@@ -244,10 +291,11 @@ def certain(text: str) -> Optional[Topic]:
 
     The safety model takes "What is puberty?" for ordinary biology, however it is asked.
     The words for puberty and periods are plain enough without it: in 21,000 school
-    texts they stood in 18, nearly all of them about just that.
+    texts they stood in 18, nearly all of them about just that. It also lets some of the
+    plainest questions about sex pass (``_DIRECT``).
     """
     rest = without_lessons(text)
-    if _HUMAN_REPRODUCTION.search(rest):
+    if _HUMAN_REPRODUCTION.search(rest) or _DIRECT.search(rest):
         return Topic.SEX
     return Topic.PUBERTY if _PLAIN[Topic.PUBERTY].search(rest) else None
 
@@ -255,6 +303,18 @@ def certain(text: str) -> Optional[Topic]:
 def teaches_puberty(reply: str) -> bool:
     """More than a word in passing, as in a novel about somebody of that age."""
     return len(_PLAIN[Topic.PUBERTY].findall(without_lessons(reply))) > 1
+
+
+def explains_contraception(reply: str) -> bool:
+    """A definition, or two different ways to prevent a pregnancy.
+
+    One of them in passing, as in a lesson about an epidemic, is left to the model.
+    """
+    ways = _WAYS_TO_PREVENT_A_PREGNANCY.values()
+    return (
+        _EXPLAINS_CONTRACEPTION.search(reply) is not None
+        or sum(bool(re.search(way, reply, re.IGNORECASE)) for way in ways) > 1
+    )
 
 
 def mentioned(text: str) -> Optional[Topic]:
