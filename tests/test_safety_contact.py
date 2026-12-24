@@ -422,7 +422,10 @@ def test_no_adult_reads_that_only_some_jobs_have_to_report_abuse(template, facts
     assert rule.startswith("If you suspect that somebody is hurting")
     assert "In some states, such as Texas, every adult must" in rule
     # Calling the hotline is not a report.
-    assert "doesn't take reports" in rule and "childhelphotline.org" in rule
+    assert "doesn't take reports" in rule
+    assert rule.endswith(
+        "The number to report to in your state is on childhelphotline.org."
+    )
     assert body.count("<li>") == body.count("</li>")
     assert body.count("1-800-422-4453") == 1
     assert "mandated" not in body
