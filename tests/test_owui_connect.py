@@ -20,9 +20,11 @@ import sqlite3
 import sys
 import tempfile
 import types
+import uuid
 from io import StringIO
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
+from urllib.parse import quote
 
 import pytest
 
@@ -530,6 +532,66 @@ class TestKeyValueSchema:
         before = _kv(db_path)
         assert owui_connect.main() == 2
         assert _kv(db_path) == before
+
+
+@pytest.mark.skipif(
+    not os.getenv("POSTGRES_HOST"),
+    reason="POSTGRES_HOST not set — postgres-tier test",
+)
+class TestKeyValueSchemaOnPostgres:
+    """A school's chat page. psycopg2 decodes a json column, sqlite3 does not."""
+
+    @pytest.fixture
+    def config_table(self, monkeypatch):
+        """OWUI's config table in a schema of its own, with main() pointed at it."""
+        psycopg2 = pytest.importorskip("psycopg2")
+        schema = f"owui_{uuid.uuid4().hex}"
+        user = quote(os.getenv("POSTGRES_USER", "snflwr"), safe="")
+        password = quote(os.getenv("POSTGRES_PASSWORD", ""), safe="")
+        host = os.environ["POSTGRES_HOST"]
+        port = os.getenv("POSTGRES_PORT", "5432")
+        name = os.getenv("POSTGRES_DATABASE", os.getenv("POSTGRES_DB", "snflwr_test"))
+        url = f"postgresql://{user}:{password}@{host}:{port}/{name}"
+        con = psycopg2.connect(url)
+        con.autocommit = True
+        cur = con.cursor()
+        # A run that failed can still hold the table: report that, don't wait for it.
+        cur.execute("SET lock_timeout = '5s'")
+        cur.execute(f"CREATE SCHEMA {schema}")
+        cur.execute(
+            f'CREATE TABLE {schema}.config ("key" text PRIMARY KEY, '
+            "value json NOT NULL, updated_at bigint)"
+        )
+        monkeypatch.setenv("DATABASE_URL", f"{url}?options=-csearch_path%3D{schema}")
+        monkeypatch.setenv("INTERNAL_API_KEY", "k")
+        monkeypatch.delenv("SNFLWR_PROXY_URL", raising=False)
+        try:
+            yield cur, f"{schema}.config"
+        finally:
+            cur.execute(f"DROP SCHEMA {schema} CASCADE")
+            con.close()
+
+    def test_the_chat_page_starts_a_second_time(
+        self, owui_connect, config_table, monkeypatch
+    ):
+        cur, table = config_table
+
+        def saved():
+            cur.execute(f'SELECT "key", value FROM {table}')
+            return dict(cur.fetchall())
+
+        assert owui_connect.main() == 0
+        first = saved()
+        assert set(first) == set(owui_connect._KV_KEYS)
+        assert isinstance(first["task.title.prompt_template"], str)
+
+        assert owui_connect.main() == 2
+        assert saved() == first
+
+        # A rotated key reaches a page that has run before.
+        monkeypatch.setenv("INTERNAL_API_KEY", "new-key")
+        assert owui_connect.main() == 0
+        assert saved()["ollama.api_configs"]["0"]["key"] == "new-key"
 
 
 class TestBackgroundTasksOff:
