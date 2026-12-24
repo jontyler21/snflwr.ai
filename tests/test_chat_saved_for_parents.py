@@ -878,9 +878,8 @@ def test_a_turn_is_never_saved_into_another_childs_session(chat):
     with chat.patches():
         assert chat_recorder.save_turn(turn)
     rows = chat.db.execute_query(
-        "SELECT s.profile_id AS session_child, c.profile_id AS chat_child "
-        "FROM messages m JOIN conversations c ON c.conversation_id = m.conversation_id "
-        "JOIN sessions s ON s.session_id = c.session_id"
+        "SELECT s.profile_id AS child, COUNT(*) AS saved FROM messages m "
+        "JOIN conversations c ON c.conversation_id = m.conversation_id "
+        "JOIN sessions s ON s.session_id = c.session_id GROUP BY s.profile_id"
     )
-    assert len(rows) == 4
-    assert all(row["session_child"] == row["chat_child"] for row in rows)
+    assert {r["child"]: r["saved"] for r in rows} == {chat.child: 2, other: 2}
