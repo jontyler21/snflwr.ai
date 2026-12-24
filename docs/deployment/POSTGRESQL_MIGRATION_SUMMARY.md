@@ -32,10 +32,9 @@
 ### 4. Migration Tools
 - **init_db_postgresql.py**: Automated database and schema creation
 - **migrate_to_postgresql.py**: Automated SQLite→PostgreSQL data migration
-  - Data type conversions (INTEGER→BOOLEAN, TEXT→TIMESTAMP)
-  - Foreign key order preservation
-  - Batch inserts for performance
-  - Verification and integrity checking
+  - Moves every table, or stops and moves nothing
+  - Compares every row after the copy
+  - See [Migration from SQLite](POSTGRESQL_DEPLOYMENT.md#migration-from-sqlite)
 
 ### 5. Configuration
 - Added `DB_TYPE` environment variable (sqlite/postgresql)

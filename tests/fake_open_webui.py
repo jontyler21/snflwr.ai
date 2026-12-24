@@ -23,7 +23,7 @@ class FakeOpenWebUI:
 
     def add(self, email, role="user", password="SecureP@ss123!", name="Someone"):
         user = {
-            "id": f"owui-{len(self.users) + 1}",
+            "id": self.new_id(),
             "email": email,
             "role": role,
             "name": name,
@@ -31,6 +31,9 @@ class FakeOpenWebUI:
         }
         self.users.append(user)
         return user
+
+    def new_id(self):
+        return f"owui-{len(self.users) + 1}"
 
     def user(self, email):
         return next((u for u in self.users if u["email"] == email), None)

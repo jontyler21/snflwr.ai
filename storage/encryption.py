@@ -110,6 +110,10 @@ from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# How every value from encrypt_string begins: a Fernet token starts with "gAAAAA",
+# and that is base64-encoded once more.
+ENCRYPTED_PREFIX = "Z0FBQUFB"
+
 # Master-key passphrase wrapping (audit C3) ------------------------------------
 # When MASTER_KEY_PASSPHRASE is set, the on-disk master key is encrypted under
 # a key derived from that passphrase via PBKDF2-HMAC-SHA256. Without the
