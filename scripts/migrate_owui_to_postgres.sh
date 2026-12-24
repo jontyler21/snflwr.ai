@@ -100,7 +100,11 @@ docker cp "$OWUI_CONTAINER:/app/backend/data/webui.db" "$WORKDIR/webui.db"
 for sidecar in webui.db-wal webui.db-shm; do
     docker cp "$OWUI_CONTAINER:/app/backend/data/$sidecar" "$WORKDIR/$sidecar" 2>/dev/null || true
 done
-cp "$WORKDIR/webui.db" "./webui_migrate_${TS}.db"
+# A home install keeps this database encrypted, and pgloader cannot read that.
+if ! head -c 15 "$WORKDIR/webui.db" | grep -qxF "SQLite format 3"; then
+    die "webui.db is encrypted. Set CHAT_DB_ENCRYPTION_ENABLED=false in .env.home, run ./deploy.sh, then run this again."
+fi
+( umask 077; cp "$WORKDIR/webui.db" "./webui_migrate_${TS}.db" )
 log "safety copy saved: ./webui_migrate_${TS}.db"
 
 # 3. Build the schema with Alembic by booting a throwaway OWUI against the empty DB.
