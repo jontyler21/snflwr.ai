@@ -59,10 +59,10 @@ Without `SMTP_ENABLED=true` and a working mail provider, no under-13 profile can
 opened. This is deliberate. The parent dashboard says so when a parent reaches the
 consent step.
 
-Home installs start with email off. To turn it on, edit `.env.home` on the computer that
-runs snflwr.ai: set `SMTP_ENABLED=true`, fill in the `SMTP_` lines, and run `./deploy.sh`
-again. [`SMTP_SETUP_GUIDE.md`](../guides/SMTP_SETUP_GUIDE.md) explains the values for
-common mail providers. Children aged 13 and over, and children whose parents have already
+Home installs start with email off. To turn it on, run `./deploy.sh --setup-email` on the
+computer that runs snflwr.ai. It sends a test email before saving the settings.
+[`SMTP_SETUP_GUIDE.md`](../guides/SMTP_SETUP_GUIDE.md) explains the values for common mail
+providers. Children aged 13 and over, and children whose parents have already
 consented, can chat without it.
 
 ## School imports

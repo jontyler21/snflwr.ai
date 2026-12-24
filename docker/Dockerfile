@@ -99,6 +99,9 @@ COPY --chown=snflwr:snflwr scripts/postdeploy_smoke.py ./scripts/postdeploy_smok
 # its subcheck makes the deploy fail with 'latency_bar.py is missing' -- which
 # is the check behaving correctly, and still a broken image.
 COPY --chown=snflwr:snflwr scripts/latency_bar.py ./scripts/latency_bar.py
+# Run by the one-shot `snflwr-gateway-ca` service in docker-compose.home.yml.
+# Without it in the image the HTTPS gateway never starts.
+COPY --chown=snflwr:snflwr scripts/home_gateway_ca.py ./scripts/home_gateway_ca.py
 
 # Setup steps of the school stack (enterprise/README.md). They need the app's
 # dependencies and its private database, so they run inside this container.
