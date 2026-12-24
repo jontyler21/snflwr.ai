@@ -34,7 +34,6 @@ import api.lifecycle as _lifecycle_mod  # _setup_rate_limiter moved here (refact
 from api.middleware import auth as _auth_mw
 
 _auth_routes.rate_limiter.check_rate_limit = _always_allow
-_admin_routes.rate_limiter.check_rate_limit = _always_allow
 _chat_routes.rate_limiter.check_rate_limit = _always_allow
 _profile_routes.rate_limiter.check_rate_limit = _always_allow
 _lifecycle_mod._setup_rate_limiter.check_rate_limit = _always_allow
