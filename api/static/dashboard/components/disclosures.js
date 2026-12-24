@@ -27,12 +27,21 @@ const SUPERVISION_NOTICE =
   'are in preparation; per-child parental consent is collected in the consent flow. ' +
   'AI chatbots may not be suitable for some minors.';
 
+// Washington HB 2225 asks for the crisis protocol in the application itself.
+function protocolLink() {
+  return el('a', {
+    href: '/dashboard/crisis-protocol',
+    text: 'How snflwr.ai responds when a child is in crisis',
+  });
+}
+
 // Persistent, app-wide footer: the two highest-priority notices (AI-generated
 // content + crisis resources). Appears under the main content on every view.
 export function renderDisclosureFooter() {
   return el('footer', { class: 'disclosure-footer', role: 'contentinfo' }, [
     el('p', { class: 'disclosure-ai', text: AI_NOTICE }),
     el('p', { class: 'disclosure-crisis', text: CRISIS_NOTICE }),
+    el('p', {}, [protocolLink()]),
   ]);
 }
 
@@ -44,6 +53,7 @@ export function renderDisclosuresBody() {
     el('p', { text: AI_NOTICE }),
     el('h3', { text: 'Not professional advice — crisis resources' }),
     el('p', { text: CRISIS_NOTICE }),
+    el('p', {}, [protocolLink()]),
     el('h3', { text: 'Intended use & supervision' }),
     el('p', { text: SUPERVISION_NOTICE }),
   ]);

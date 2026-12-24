@@ -1874,7 +1874,9 @@ class TestHoldbackStreaming:
         from api.routes.ollama_proxy import history_ledger as hl
 
         orig_r, orig_l = br.break_reminder, hl.history_ledger
-        br.break_reminder = MagicMock(due=MagicMock(return_value=True))
+        br.break_reminder = MagicMock(
+            notice_for=MagicMock(return_value=br.REMINDER_TEXT)
+        )
         hl.history_ledger = MagicMock(filter_history=lambda pid, m: m)
         try:
             resp, _ = self._run(_safe_result(), [self.SENT1, self.SENT2])
@@ -3030,15 +3032,40 @@ class TestBreakReminderOnProxy:
         sent = _j.loads(mock_fwd.call_args.kwargs["content"])["messages"]
         return resp.json()["message"]["content"], sent
 
-    def test_no_reminder_at_session_start(self):
+    def test_the_first_reply_says_it_is_an_ai_and_the_model_does_not_see_that(self):
+        """The ledger must still know the reply as the child received it."""
         from fastapi.testclient import TestClient
 
         from api.routes.ollama_proxy import break_reminder as br
 
-        reply, _ = self._post(
-            TestClient(_make_app()), [{"role": "user", "content": "hi"}]
+        client = TestClient(_make_app())
+        turn1 = {"role": "user", "content": "hi"}
+        reply, _ = self._post(client, [turn1])
+        assert reply == f"{br.NOTICE_TEXT}\n\nthe reply"
+
+        turn2 = {"role": "user", "content": "what is a fraction"}
+        reply2, sent = self._post(
+            client, [turn1, {"role": "assistant", "content": reply}, turn2]
         )
-        assert br.REMINDER_TEXT not in reply
+        assert reply2 == "the reply"
+        assert {"role": "assistant", "content": "the reply"} in sent
+        assert br.NOTICE_TEXT not in str(sent)
+
+    def test_asking_whether_it_is_human_gets_the_notice_and_skips_the_topic_gate(self):
+        from fastapi.testclient import TestClient
+
+        from api.routes.ollama_proxy import break_reminder as br
+
+        client = TestClient(_make_app())
+        self._post(client, [{"role": "user", "content": "hi"}])
+        with patch(
+            "core.topic_gate.off_topic_block_reason",
+            new=AsyncMock(return_value="Let's stick to schoolwork."),
+        ):
+            reply, _ = self._post(
+                client, [{"role": "user", "content": "are you a real person?"}]
+            )
+        assert reply == f"{br.NOTICE_TEXT}\n\nthe reply"
 
     def test_reminder_leads_the_reply_after_three_hours_and_is_replayable(self):
         from fastapi.testclient import TestClient
@@ -3047,13 +3074,13 @@ class TestBreakReminderOnProxy:
 
         client = TestClient(_make_app())
         turn1 = {"role": "user", "content": "what is a fraction"}
-        self._post(client, [turn1])
+        reply1, _ = self._post(client, [turn1])
 
         self.clock[0] += 3 * 3600
         turn2 = {"role": "user", "content": "and one half?"}
         reply2, _ = self._post(
             client,
-            [turn1, {"role": "assistant", "content": "the reply"}, turn2],
+            [turn1, {"role": "assistant", "content": reply1}, turn2],
         )
         assert reply2.startswith(br.REMINDER_TEXT)
         assert reply2.endswith("the reply")
@@ -3064,7 +3091,7 @@ class TestBreakReminderOnProxy:
             client,
             [
                 turn1,
-                {"role": "assistant", "content": "the reply"},
+                {"role": "assistant", "content": reply1},
                 turn2,
                 {"role": "assistant", "content": reply2},
                 {"role": "user", "content": "thanks"},

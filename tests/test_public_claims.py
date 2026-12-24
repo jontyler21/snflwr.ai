@@ -77,6 +77,7 @@ def _published():
     for folder, suffixes in {
         "docs": {".md"},
         "website/app": {".tsx", ".ts"},
+        "website/content": {".json"},
         "website/public": {".txt", ".svg"},
         "api/static/dashboard": {".js", ".html"},
         "installer": {".py"},

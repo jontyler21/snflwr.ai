@@ -1,7 +1,7 @@
 ---
 title: Required User-Facing Disclosures
 status: DRAFT — pending counsel review
-last_reviewed: 2026-12-23
+last_reviewed: 2026-12-24
 ---
 
 # Required User-Facing Disclosures
@@ -57,7 +57,7 @@ safety pipeline — see `safety/pipeline.py` `get_safe_response`.)*
 > By creating an account you agree to the **Terms of Service** (kept local until published)
 > and **Privacy Policy** (kept local until published).
 
-## 7. State chatbot-law notices  *(live — chat banner + in-chat reminder)*
+## 7. State chatbot-law notices  *(live — chat banner, notice in the chat, break reminder)*
 
 Every student is a known minor, so the product follows the strictest version of each
 rule for everyone instead of trying to work out which state a student is in. Whether
@@ -66,16 +66,25 @@ to meet them regardless.
 
 | Law | In force | What it asks for |
 |---|---|---|
-| New York S9051-B (Ch. 368, Laws of 2026; Gen. Bus. Law art. 48) | 2027-01-01 | No "unsafe AI companion features" for minors: flattery, claimed feelings or relationships, unprompted questions about emotions, recall of personal matters from earlier sessions. No tutoring exemption. |
-| Washington HB 2225 (Ch. 168, Laws of 2026) | 2027-01-01 | Notice that the chatbot is "artificially generated and not human" at the start and at least every hour. |
-| Connecticut PA 26-15 §5 | 2027-01-01 | The same notice, shown throughout or hourly for users under 18. |
-| Colorado HB 26-1263 | 2027-01-01 | The same notice, shown persistently. |
+| New York S9051-B (Ch. 368, Laws of 2026; Gen. Bus. Law art. 48) | 2027-01-01 | No "unsafe AI companion features" for minors: flattery, claimed feelings or relationships, unprompted questions about emotions, recall of personal matters from earlier sessions, encouraging secrecy or isolation. No tutoring exemption. |
+| Washington HB 2225 (Ch. 168, Laws of 2026) | 2027-01-01 | Notice that the chatbot is "artificially generated and not human" at the start and at least every hour; no claim to be human when asked. Crisis protocol and last year's number of crisis referrals on the website and in the app. |
+| Connecticut PA 26-15 §§4–6 | 2027-01-01 | The same notice, shown throughout or hourly for users under 18. Crisis protocol on the website. |
+| Colorado HB 26-1263 | 2027-01-01 | The same notice, shown throughout, or at the start and every three hours; also when the user asks. |
+| Oregon SB 1546 (Ch. 85, Laws of 2026) | 2027-01-01 | Break reminder every three hours; crisis protocol on the website; yearly report. |
 | California SB 243 (Bus. & Prof. Code §§22601–22606) | 2026-01-01 | Break prompt and not-human notice at least every three hours; suitability notice (§22604). |
 
 > AI chatbots may not be suitable for some minors; a parent can see and manage
 > this account from the parent dashboard.
 
 *(California §22604. Part of the chat banner and the dashboard supervision notice.)*
+
+> This is an AI tutor. It is a computer program, not a human, and its answers are
+> artificially generated.
+
+*(At the top of the first reply of every stretch of chat, in a new chat or a reopened
+one, and whenever the student asks whether the tutor is a person. The text is fixed, so
+it does not depend on the model. The banner alone is not enough: Open WebUI draws it only
+on a new, empty chat.)*
 
 > ⏰ Break reminder: you've been chatting for a while, so this is a good time to
 > stand up, stretch, or get a drink of water. Remember, this is an AI tutor. It is a
@@ -84,12 +93,24 @@ to meet them regardless.
 *(On the first reply after 50 minutes of continuing chat, so that it lands within
 the hour. Enforced per child on both chat routes by
 `api/routes/ollama_proxy/break_reminder.py`, at the top of the reply.
-`BREAK_REMINDER_INTERVAL_S` can shorten the interval; it cannot go past an hour. The
-persistent banner carries the not-human notice from the start of the session.)*
+`BREAK_REMINDER_INTERVAL_S` can shorten the interval; it cannot go past an hour.)*
+
+The crisis protocol is published at <https://snflwr.ai/crisis-protocol/> and in every install
+at `/dashboard/crisis-protocol`, linked from the dashboard. A school's page shows last
+year's number of referrals to 988 ("fewer than 10" for small numbers). A home's page does
+not, because the number could tell a parent about a report that was held back for the
+child's safety. Whether Washington accepts that is a question for counsel.
 
 The New York features are kept out by the persona and by a check on every student
 reply, streamed or not (`core/pedagogy/sycophancy_check.py`, on by default). It
-matches known phrasings; it is not a guarantee that no reply ever contains one.
+matches known phrasings; it is not a guarantee that no reply ever contains one. What it
+misses is in `docs/safety/SAFETY_LIMITATIONS.md` §8. A reply that asks for secrecy or
+talks a child out of getting help is refused by the safety pipeline.
+
+**Not covered by the product, for schools in California:** AB 1159 (in force 2027-01-01)
+bars keeping what a pupil writes about reproductive or sexual health, immigration status,
+sexual orientation or gender identity. Saved chats are kept whole, here and in Open
+WebUI, whatever they are about.
 
 ---
 
@@ -124,8 +145,8 @@ until the operating entity exists.** Do not invent them. Fill once registered
 >
 > **Chat-UI disclosure — DONE (auto-seeded):** the kids' chat is stock Open WebUI,
 > which has no built-in disclosure. `scripts/owui_connect.py` (run at deploy by
-> `deploy.sh` and by the k8s `open-webui-config-seed` Job) now seeds a persistent,
-> **non-dismissible** Open WebUI banner combining #1 (AI-generated content) + #2
+> `deploy.sh` and by the k8s `open-webui-config-seed` Job) now seeds a
+> **non-dismissible** Open WebUI banner, shown on every new, empty chat, combining #1 (AI-generated content) + #2
 > (crisis/988), reusing the vetted dashboard wording
 > (`api/static/dashboard/components/disclosures.js`). It writes `ui.banners` in
 > OWUI's DB (sqlite home / Postgres k8s) idempotently; OWUI must be restarted after
