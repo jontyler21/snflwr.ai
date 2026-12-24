@@ -34,6 +34,7 @@ def _canned_replies() -> dict:
 
     return {
         "chat._BUSY_MESSAGE": chat._BUSY_MESSAGE,
+        "chat._STARTING_MESSAGE": chat._STARTING_MESSAGE,
         "chat._TIMEOUT_MESSAGE": chat._TIMEOUT_MESSAGE,
         "chat._UNSUPPORTED_MESSAGE": chat._UNSUPPORTED_MESSAGE,
         "profile_gate.NO_PROFILE_MESSAGE": NO_PROFILE_MESSAGE,
@@ -101,6 +102,7 @@ _LITERAL_HOMES = {
     # them, so `from ...chat import _BUSY_MESSAGE` still works; the LITERAL now
     # lives in exactly one place, which is what this test enforces.
     "chat._BUSY_MESSAGE": {"core/proxy_messages.py"},
+    "chat._STARTING_MESSAGE": {"core/proxy_messages.py"},
     "chat._TIMEOUT_MESSAGE": {"core/proxy_messages.py"},
     "chat._UNSUPPORTED_MESSAGE": {"core/proxy_messages.py"},
     "profile_gate.NO_PROFILE_MESSAGE": {"core/profile_gate.py"},

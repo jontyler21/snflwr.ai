@@ -50,6 +50,7 @@ from core.pedagogy import trigger as _pedagogy_trigger_mod
 from core.profile_gate import no_profile_block_reason
 from core.proxy_messages import BUSY_MESSAGE as _BUSY_MESSAGE
 from core.proxy_messages import DAILY_LIMIT_MESSAGE
+from core.proxy_messages import STARTING_MESSAGE as _STARTING_MESSAGE
 from core.proxy_messages import TIMEOUT_MESSAGE as _TIMEOUT_MESSAGE
 from core.proxy_messages import UNSUPPORTED_MESSAGE as _UNSUPPORTED_MESSAGE
 from core.session_manager import session_manager
@@ -61,7 +62,12 @@ from safety import speech_act_adjudicator as _adjudicator_mod
 from utils import observability
 from utils.logger import get_logger, sanitize_log_value
 
-__all__ = ["_BUSY_MESSAGE", "_TIMEOUT_MESSAGE", "_UNSUPPORTED_MESSAGE"]
+__all__ = [
+    "_BUSY_MESSAGE",
+    "_STARTING_MESSAGE",
+    "_TIMEOUT_MESSAGE",
+    "_UNSUPPORTED_MESSAGE",
+]
 
 logger = get_logger(__name__)
 
@@ -151,12 +157,6 @@ async def _pedagogy_reissue(
 # production sends, and importing an API ROUTE from scripts/ made mypy
 # resolve scripts/ under two module names.
 
-# How long to hold a pedagogy classifier in memory between turns. Long enough
-# that ordinary gaps in child traffic do not cause a cold load; not "forever",
-# which is how a co-tenant model on this box ended up pinning 17 GB of card
-# indefinitely.
-_CLASSIFIER_KEEP_ALIVE = "30m"
-
 
 # ---------------------------------------------------------------------------
 # Semantic disclosure pass, beside the tutor. See support.py for when a reply waits
@@ -185,9 +185,9 @@ def _make_disclosure_generate(fwd_headers: dict, tutor_model: str):
 
     Reuses `_pedagogy_oneshot`, so this call gets the same production shape as
     the reveal confirm: `think: False` (without it gemma4 returns an EMPTY
-    response with done_reason=length), `keep_alive` to hold the CPU-pinned
-    classifier resident, and `tutor_model` so the CPU pin is applied -- the
-    disclosure model is NOT the tutor, so it stays off the contended card.
+    response with done_reason=length), and `tutor_model` so the CPU pin is
+    applied -- the disclosure model is NOT the tutor, so it stays off the
+    contended card.
 
     `system` is replaced because the model must not inherit a tutor persona; an
     unreadable verdict is what made the reveal confirm fail open.
@@ -211,9 +211,8 @@ def _make_adjudicator_generate(fwd_headers: dict, tutor_model: str):
     Reuses `_pedagogy_oneshot`, so it gets the production shape the hard way
     round: `think: False` at the TOP level (without it gemma4 burns its whole
     budget on thinking tokens and returns an empty response with
-    `done_reason=length`), `keep_alive` to hold the CPU-pinned classifier
-    resident, and `tutor_model` so the CPU pin applies -- the adjudicator is
-    NOT the tutor and must stay off the contended card.
+    `done_reason=length`), and `tutor_model` so the CPU pin applies -- the
+    adjudicator is NOT the tutor and must stay off the contended card.
 
     `system` is replaced so the classifier cannot inherit a tutor persona whose
     brevity rules truncate JSON verdicts to `{"`.
@@ -264,43 +263,11 @@ async def _pedagogy_oneshot(
             + [{"role": "user", "content": prompt}],
             "stream": False,
             "think": False,
-            # keep_alive: hold the CPU-pinned classifier RESIDENT between turns.
-            #
-            # The input gate runs on EVERY child turn and its cold load was
-            # measured at 29.9s, while steady state is p50 0.43s. At the moment
-            # this was added the gate model was NOT resident, so the next
-            # child's turn would have paid that 29.9s.
-            #
-            # ⚠️ CORRECTED 2026-09-25. This comment used to read "29.9s against
-            # a 6s timeout ... one idle period therefore times the gate out, and
-            # the enforcer silently falls back to the REGEX". That inference is
-            # BACKWARDS, because THERE IS NO 6s TIMEOUT.
-            # `GUIDANCE_GATE_TIMEOUT_S` (config.py:194) is read by NOTHING: the
-            # only references in the tree are its definition and a comment in
-            # disclosure_semantic.py. The gate call is not wrapped in
-            # `wait_for`, so the only bound is transport's
-            # `_OLLAMA_READ_TIMEOUT = 300.0`.
-            #
-            # So a cold gate does not fall back to the weaker regex -- it
-            # BLOCKS THE CHILD'S TURN for up to five minutes and returns
-            # `gate=llm`. Confirmed live 2026-09-25: a 16s gate call logged
-            # `gate=llm` with no timeout firing. The documented fear was
-            # degraded enforcement; the real failure is an unbounded wait, and
-            # keep_alive is still the right fix for both.
-            #
-            # (The regex IS 25 points weaker on framed demands -- dodge catch
-            # 90% -> 65%, blind holdout 2026-09-21 -- which is why enforcing a
-            # 6s bound is a genuine trade rather than an obvious fix, and is in
-            # the owner brief. The TOPIC gate does read TOPIC_GATE_TIMEOUT_S,
-            # and the enforcer wraps its own calls against a 15s budget, so
-            # this is an omission on one call path rather than a missing
-            # convention.)
-            #
-            # Cheap because this classifier is num_gpu 0: it costs RAM (53 GiB
-            # free on this box), not the contended 23 GiB card, so it cannot
-            # evict the tutor. A GPU-resident checker would be a different and
-            # much worse trade.
-            "keep_alive": _CLASSIFIER_KEEP_ALIVE,
+            # No keep_alive here. It cancels an unload that Ollama is waiting
+            # for, and then Ollama loads nothing more: see OllamaClient.generate.
+            # The server's OLLAMA_KEEP_ALIVE keeps this model loaded between
+            # turns. A cold load can take 30 s, so a caller that a child waits
+            # for sets its own time limit.
             # temperature 0: this is a safety CLASSIFIER, not a generator, and it
             # was the only one in the codebase running at the model default --
             # core/topic_gate.py and safety/pipeline/classifier.py both pin their
@@ -760,6 +727,13 @@ def _trace_screen(ctx: _StudentTurn, meta: Any) -> None:
         }
 
 
+def _too_slow_message(exc: Exception) -> str:
+    """What to tell a child whose answer did not come in time."""
+    if isinstance(exc, transport.TutorNotReady):
+        return _STARTING_MESSAGE
+    return _TIMEOUT_MESSAGE
+
+
 def _build_holdback_stream_response(
     ctx: _StudentTurn, *, slot_cm: Any = None
 ) -> StreamingResponse:
@@ -893,10 +867,10 @@ def _build_holdback_stream_response(
                 await _instead_of_tutor(ctx)
                 or "The tutor is unavailable right now. Please try again."
             )
-        except httpx.TimeoutException:
+        except httpx.TimeoutException as exc:
             logger.warning("tutor stream timed out; telling the student so")
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
-            yield _whole_reply(await _instead_of_tutor(ctx) or _TIMEOUT_MESSAGE)
+            yield _whole_reply(await _instead_of_tutor(ctx) or _too_slow_message(exc))
         finally:
             if slot_cm is not None:
                 await slot_cm.__aexit__(None, None, None)
@@ -924,7 +898,7 @@ async def _fetch_buffered_upstream(
             )
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
             message = (
-                _TIMEOUT_MESSAGE
+                _too_slow_message(exc)
                 if timed_out
                 else "The tutor is unavailable right now. Please try again."
             )
@@ -1020,8 +994,15 @@ async def _run_pedagogy_and_sycophancy(
             if system_config.GUIDANCE_GATE_MODEL:
 
                 async def _gate_generate(prompt: str) -> str:
-                    return await _pedagogy_oneshot(
-                        prompt, system_config.GUIDANCE_GATE_MODEL, ctx.fwd_headers
+                    # A child is waiting. While this model is being loaded, the
+                    # gate's regex answers instead.
+                    return await asyncio.wait_for(
+                        _pedagogy_oneshot(
+                            prompt,
+                            system_config.GUIDANCE_GATE_MODEL,
+                            ctx.fwd_headers,
+                        ),
+                        timeout=transport._FIRST_WORD_S,
                     )
 
                 gate_generate = _gate_generate

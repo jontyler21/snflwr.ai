@@ -8,14 +8,14 @@ journey:
      module names"
 
 `scripts/latency_bar.py` must know every canned reply, so it imports
-`core.canned_replies`, which needs these three. That gave `scripts/` a
+`core.canned_replies`, which needs these. That gave `scripts/` a
 transitive edge to an API route and broke `mypy scripts/` with
 "Source file found twice under different module names: backup_database and
 scripts.backup_database" -- while every test passed, because the error is a
 module-resolution problem and not a type error.
 
 A message a child reads is not a routing concern, so this is where it belongs.
-`chat.py` re-exports all three, so every existing `from ...chat import
+`chat.py` re-exports them, so every existing `from ...chat import
 _BUSY_MESSAGE` keeps working.
 """
 
@@ -36,6 +36,13 @@ BUSY_MESSAGE = (
 # ended. Only httpx.ConnectError was caught; a timeout is not a connect error.
 TIMEOUT_MESSAGE = (
     "That one took me too long to work out. Please send your question again."
+)
+
+# The tutor is still being loaded, which takes a minute or two after a pause or a
+# restart. The load goes on after this reply, so the next try is quick.
+STARTING_MESSAGE = (
+    "I am still waking up, which can take a minute or two. Please send your "
+    "question again in a moment."
 )
 
 # Hardware below the quality floor does not tutor with a smaller model: e4b and

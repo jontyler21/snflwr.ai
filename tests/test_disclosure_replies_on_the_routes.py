@@ -19,6 +19,8 @@ from fastapi.testclient import TestClient
 
 import api.routes.ollama_proxy.chat as chat_mod
 import api.routes.ollama_proxy.support as support_mod
+from api.routes.ollama_proxy.transport import TutorNotReady
+from core.proxy_messages import STARTING_MESSAGE
 from safety.disclosure_queue import DisclosureQueue
 from safety.disclosure_response import UNCERTAIN_REPLY, reply_for
 from safety.disclosure_semantic import DISCLOSURE_MODEL
@@ -79,10 +81,19 @@ def short_waits(monkeypatch):
 def send(monkeypatch):
     """Send one message through the proxy the children's chat uses."""
 
-    def _send(text, model=None, *, blocked=None, stream=False, tutor=TUTOR, out=None):
+    def _send(
+        text,
+        model=None,
+        *,
+        blocked=None,
+        stream=False,
+        tutor=TUTOR,
+        out=None,
+        in_parts=True,
+    ):
         model = model or Model()
         rows, contacted, done = [], [], threading.Event()
-        monkeypatch.setattr(chat_mod.system_config, "CHAT_STREAMING_ENABLED", True)
+        monkeypatch.setattr(chat_mod.system_config, "CHAT_STREAMING_ENABLED", in_parts)
         queue = DisclosureQueue(health=MagicMock(drain=AsyncMock()))
 
         async def _forward(_method, _path, content=None, **_kwargs):
@@ -228,6 +239,16 @@ def test_a_child_gets_the_reply_when_the_tutor_is_down(send, stream, failure):
         INDIRECT, Model("predatory_contact", "other"), stream=stream, tutor=failure
     )
     assert turn.reply == reply_for("predatory_contact", AGE)
+
+
+@pytest.mark.parametrize("in_parts", [True, False], ids=["parts", "at once"])
+def test_a_report_is_answered_while_the_tutor_is_loading(send, in_parts):
+    loading = {"tutor": TutorNotReady("x"), "stream": True, "in_parts": in_parts}
+    assert send(PLAIN, **loading).reply == STARTING_MESSAGE
+
+    turn = send(INDIRECT, Model("predatory_contact", "other"), **loading)
+    assert turn.reply == reply_for("predatory_contact", AGE)
+    assert turn.filed == [("disclosure_predatory_contact", "major")]
 
 
 def test_a_verdict_after_the_first_words_is_added_before_the_end(send, monkeypatch):

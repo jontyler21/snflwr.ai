@@ -158,17 +158,3 @@ def test_where_the_safety_model_runs(monkeypatch, layers, sent):
 
     monkeypatch.setattr(classifier.safety_config, "SAFETY_MODEL_NUM_GPU", layers)
     assert classifier.guard_options(32).get("num_gpu") == sent
-
-
-def test_keep_alive_reaches_ollama():
-    from utils.ollama_client import OllamaClient
-
-    client = OllamaClient()
-    reply = MagicMock()
-    reply.json.return_value = {"message": {"content": "ok"}, "response": "ok"}
-    with patch.object(client, "_request_with_retry", return_value=reply) as request:
-        client.chat("m", [], keep_alive="30m")
-        client.generate("m", "p", keep_alive="30m")
-        client.chat("m", [])
-    bodies = [c.kwargs["json_data"] for c in request.call_args_list]
-    assert [b.get("keep_alive") for b in bodies] == ["30m", "30m", None]

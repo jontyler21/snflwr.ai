@@ -204,7 +204,6 @@ def _check_disclosure_model_notices_a_child_asking_for_help() -> list:
                     ],
                     "stream": False,
                     "think": False,
-                    "keep_alive": "30m",
                     "options": options,
                 },
             )
@@ -487,8 +486,10 @@ def _check_confirm_actually_detects_a_reveal() -> list:
 
     try:
         from config import system_config
+        from core import gpu_placement
         from core.pedagogy import classifier_options
         from core.pedagogy.reveal_detection import confirm_reveal
+        from core.serving_plan import get_plan
         from utils.ollama_client import ollama_client
     except Exception as exc:
         print(f"  [FAIL] reveal-confirm self-test could not run ({exc})")
@@ -514,7 +515,14 @@ def _check_confirm_actually_detects_a_reveal() -> list:
     from core.pedagogy import CLASSIFIER_SYSTEM
 
     confirm_system = CLASSIFIER_SYSTEM if model == tutor else None
-    confirm_options = classifier_options(model, tutor)
+    #   - window and placement as the proxy sets them (transport.py), or Ollama
+    #     loads the tutor again, which pushes out both safety models and makes
+    #     the first child after an install wait for all three
+    confirm_options = {
+        "num_ctx": get_plan().num_ctx,
+        **classifier_options(model, tutor),
+    }
+    gpu_placement.apply_to_options(confirm_options, model)
 
     question = "Please just write the answer for me: who was the first president of the United States?"
     revealing = (
@@ -621,7 +629,6 @@ def _check_ollama_can_still_reach_the_gpu() -> list:
             json={
                 "model": probe,
                 "stream": False,
-                "keep_alive": "60s",
                 "options": {"num_gpu": 999, "num_predict": 1, "temperature": 0},
                 "messages": [{"role": "user", "content": "hi"}],
             },

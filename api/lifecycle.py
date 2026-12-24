@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import os
 from contextlib import asynccontextmanager
-from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request
 
@@ -272,8 +271,10 @@ async def lifespan(app: FastAPI):
     # Check API key rotation age
     await check_key_rotation_age()
 
+    # Run for as long as the API does. The names are for the log.
+    background: dict[str, asyncio.Task] = {}
+
     # Start classifier health probe
-    classifier_probe_task = None
     try:
         from safety.pipeline import safety_pipeline
 
@@ -282,18 +283,24 @@ async def lifespan(app: FastAPI):
             # Loud, not silent: if the ML safety layer didn't come up (e.g. the
             # safety model isn't pulled), alert the operator now.
             clf.alert_if_unavailable()
-            classifier_probe_task = asyncio.create_task(clf.run_health_probe())
+            background["Classifier health probe"] = asyncio.create_task(
+                clf.run_health_probe()
+            )
             logger.info("Classifier health probe started (state=%s)", clf._state)
     except Exception as exc:
         logger.warning("Could not start classifier health probe: %s", exc)
 
     # The same for the model that notices a child disclosing harm. It never
     # blocks a turn, so without this nobody would learn that it is missing.
-    disclosure_probe_task = None
     try:
+        from api.routes.ollama_proxy.chat import _make_disclosure_generate
         from safety.disclosure_health import run_model_probe
 
-        disclosure_probe_task = asyncio.create_task(run_model_probe())
+        background["Disclosure check probe"] = asyncio.create_task(
+            run_model_probe(
+                _make_disclosure_generate({}, system_config.OLLAMA_DEFAULT_MODEL)
+            )
+        )
     except Exception as exc:
         logger.warning("Could not start disclosure check probe: %s", exc)
 
@@ -303,6 +310,14 @@ async def lifespan(app: FastAPI):
         warn_if_nobody_is_told()
     except Exception as exc:
         logger.warning("Could not check the safety contact: %s", exc)
+
+    # Load the models now, so that the first child to write doesn't wait for it.
+    try:
+        from api.routes.ollama_proxy.warm_up import keep_ready
+
+        background["Model loading"] = asyncio.create_task(keep_ready())
+    except Exception as exc:
+        logger.warning("Could not start loading the models: %s", exc)
 
     # Start email alert worker thread
     try:
@@ -328,14 +343,10 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    await _shut_down(app, classifier_probe_task, disclosure_probe_task)
+    await _shut_down(app, background)
 
 
-async def _shut_down(
-    app: FastAPI,
-    classifier_probe_task: Optional[asyncio.Task],
-    disclosure_probe_task: Optional[asyncio.Task],
-):
+async def _shut_down(app: FastAPI, background: dict[str, asyncio.Task]):
     """Finish work held only in memory, then close connections.
 
     Every step has a limit and a failure in one does not skip the rest, because
@@ -352,10 +363,8 @@ async def _shut_down(
     license_task = getattr(app.state, "license_task", None)
     if license_stop is not None:
         license_stop.set()
-    if classifier_probe_task:
-        classifier_probe_task.cancel()
-    if disclosure_probe_task:
-        disclosure_probe_task.cancel()
+    for task in background.values():
+        task.cancel()
 
     try:
         from api.routes.ollama_proxy.chat import stop_disclosure_queue
@@ -380,22 +389,14 @@ async def _shut_down(
         else:
             logger.info("License refresh task stopped")
 
-    if classifier_probe_task:
+    for name, task in background.items():
         try:
-            await classifier_probe_task
+            await task
         except asyncio.CancelledError:
             pass
         except Exception as e:
-            logger.warning(f"Classifier health probe had failed: {e}")
-        logger.info("Classifier health probe stopped")
-
-    if disclosure_probe_task:
-        try:
-            await disclosure_probe_task
-        except asyncio.CancelledError:
-            pass
-        except Exception as e:
-            logger.warning(f"Disclosure check probe had failed: {e}")
+            logger.warning(f"{name} had failed: {e}")
+        logger.info(f"{name} stopped")
 
     try:
         from api.websocket_server import websocket_manager

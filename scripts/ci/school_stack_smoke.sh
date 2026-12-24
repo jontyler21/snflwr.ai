@@ -42,6 +42,8 @@ on_exit() {
     if [ "$rc" -ne 0 ] && [ -f .env.production ]; then
         echo; echo "=== Diagnostics"
         "${COMPOSE[@]}" ps -a || true
+        # What holds nginx's ports, in case it could not start for that reason.
+        sudo -n ss -ltnp '( sport = :80 or sport = :443 )' || true
         "${COMPOSE[@]}" logs --no-color --tail 60 || true
     fi
     exit "$rc"
