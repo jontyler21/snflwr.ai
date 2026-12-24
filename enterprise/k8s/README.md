@@ -296,6 +296,7 @@ kubectl -n snflwr-ai logs POD --previous   # why it stopped
 | No model in the student chat | Run `scripts/owui_k8s_seed_and_restart.sh` |
 | Certificate stays not ready | The host name does not point at Traefik yet: `kubectl -n snflwr-ai describe challenge` |
 | Every visitor has the same address in the logs | `externalTrafficPolicy` or `FORWARDED_ALLOW_IPS` does not fit your load balancer |
+| Students behind one address see "Too Many Requests" | More of them arrive together than the limit fits. Raise `average` and `burst` in `ingress.yaml`; the comment there has the number of requests a student makes |
 
 ## Remove it
 
