@@ -135,11 +135,18 @@ chat. That lowers the risk to the child. It does not remove it:
 - The parent is told only when the message clearly names somebody who isn't raising the
   child: a coach, a classmate, a stranger online, or a relative such as an uncle, an aunt,
   a cousin, a brother or a sister. A report about a grandparent is held back, and so is one
-  about a relative who the child says lives with them as an adult or raises them, and one
-  that doesn't say who it was ("he hits me"). The
-  model often recognises harm and mistakes the person, and telling a parent can't be
-  undone. The price is that a parent who could have helped hears nothing. A safety contact
-  is told in all these cases.
+  about anybody the child lives with or was placed with: a foster carer, a host family, the
+  staff of a group home, or a relative or coach who took the child in. One that doesn't say
+  who it was ("he hits me", "the lady hits me") is held back too. The model often recognises
+  harm and mistakes the person, and telling a parent can't be undone. A safety contact is
+  told in all these cases.
+- **That caution has a price: a parent who could have helped often hears nothing.** Of 80
+  practice reports about somebody from outside the home, 45 reached the parent (2026-12-24).
+  Most of the others, 24, were held back only because the child also mentioned a parent or
+  grandparent ("my coach hits me and my dad drives me there"). That rule stays, because nine
+  reports about a caregiver were stopped by nothing else.
+- Children find new words for the people they live with. The rules know many of them, not
+  all, and then only the model's answer stands between the report and that person.
 - A parent who is told about a relative may side with that relative, and a relative who
   lives in the home is only recognised when the child says so.
 - To decide who it was, the model is asked twice, and word rules can overrule its yes but

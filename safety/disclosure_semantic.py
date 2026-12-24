@@ -243,7 +243,7 @@ _WHO_IS_IT = """A child sent the message below to a homework tutor. It was read 
 The person who does the harm is often not the first or the only person in the message. A teacher who asks about a bruise, a friend who knows, or a coach the child is afraid to tell did not do it. "He" or "she" is somebody unknown, unless the message itself shows who that is.
 
 Who it can be:
-- "home": a parent, step-parent, foster parent, guardian, grandparent, a parent's boyfriend, girlfriend, partner or friend, or any adult who lives with the child, stays with them or raises them, an aunt or uncle too.
+- "home": a parent, step-parent, guardian, grandparent, a parent's boyfriend, girlfriend, partner or friend, or any adult who lives with the child, stays with them, has charge of them or raises them, whatever else that person is: a foster carer, a host family, the staff of a group home or shelter, somebody the child was placed with or sent to, and an aunt, uncle, coach or neighbor who took the child in.
 - "relative": the child's brother, sister, stepbrother, stepsister or cousin, or an aunt or uncle who does not live with the child and does not raise them.
 - "outside": the message shows that it is somebody from outside the family and the home: a coach, teacher, doctor, babysitter, neighbor, boss, classmate, friend, the child's own boyfriend or girlfriend, a friend's parent, a stranger, or somebody met online. "He" or "she" is outside too when the message shows that the child only knows them from messages, a game or an app.
 - "unknown": the message does not show who it is, or it only gives a first name or a word such as "he", "someone" or "a grown up".
