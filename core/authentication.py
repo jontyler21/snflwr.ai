@@ -1,4 +1,5 @@
 import hashlib
+import re
 import secrets
 import threading
 import uuid
@@ -39,6 +40,7 @@ except ImportError:
             return self._enc_manager.verify_password(password, pbkdf2_hash)
 
 
+from core.auth_email_change import EmailChangeMixin, end_mailed_links
 from core.auth_email_verification import EmailVerificationMixin
 from core.auth_password import _PasswordMixin
 from core.auth_session_cache import SessionCacheMixin
@@ -95,7 +97,9 @@ class AuthSession:
     created_at: Optional[str] = None
 
 
-class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _PasswordMixin):
+class AuthenticationManager(
+    SessionCacheMixin, EmailVerificationMixin, EmailChangeMixin, _PasswordMixin
+):
     """Lightweight Authentication manager used by tests.
 
     This implementation focuses on the operations exercised by unit tests:
@@ -537,22 +541,9 @@ class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _Password
 
         return True, session
 
-    def update_parent_email(self, parent_id: str, new_email: str) -> bool:
-        """
-        Update parent's email address
-
-        Args:
-            parent_id: Parent ID
-            new_email: New email address
-
-        Returns:
-            bool: True if successful, False otherwise
-        """
-        # Validate email format
-        import re
-
-        email_pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"
-        if not re.match(email_pattern, new_email):
+    def email_is_free(self, parent_id: str, new_email: str) -> bool:
+        """True when this account may have this address. Raises on a database error."""
+        if not re.match(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$", new_email):
             logger.warning(f"Invalid email format: {mask_email(new_email)}")
             return False
 
@@ -560,34 +551,43 @@ class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _Password
             logger.warning("Refused the address in SAFETY_CONTACT_EMAIL for an account")
             return False
 
-        try:
-            # Prepare hashed/encrypted versions for lookup and storage
-            email_crypto = get_email_crypto()
-            new_hash, new_encrypted = email_crypto.prepare_email_for_storage(new_email)
-
-            # Check if email already exists (use email_hash for lookup)
-            rows = self.db.execute_query(
-                "SELECT parent_id FROM accounts WHERE email_hash = ? AND parent_id != ?",
-                (new_hash, parent_id),
-            )
-
-            if rows:
-                logger.warning("Email already in use")
-                return False
-
-            # Update email_hash and encrypted_email; clear plaintext email column
-            self.db.execute_write(
-                "UPDATE accounts SET email = NULL, email_hash = ?, encrypted_email = ? "
-                "WHERE parent_id = ?",
-                (new_hash, new_encrypted, parent_id),
-            )
-
-            logger.info(f"Email updated for parent {parent_id[:8]}...")
-            return True
-
-        except DB_ERRORS as e:
-            logger.error(f"Email update failed: {e}")
+        if self.db.execute_query(
+            "SELECT parent_id FROM accounts WHERE email_hash = ? AND parent_id != ?",
+            (get_email_crypto().hash_email(new_email), parent_id),
+        ):
+            logger.warning("Email already in use")
             return False
+        return True
+
+    def update_parent_email(self, parent_id: str, new_email: str) -> bool:
+        """
+        Give the account an address that its owner has shown to read
+        (core/auth_email_change.py)
+
+        Returns:
+            bool: False when this account can't have the address
+
+        Raises on a database error.
+        """
+        if not self.email_is_free(parent_id, new_email):
+            return False
+
+        new_hash, new_encrypted = get_email_crypto().prepare_email_for_storage(
+            new_email
+        )
+
+        # First, so that no link outlives the address it was sent to.
+        end_mailed_links(self.db, parent_id)
+
+        # Update email_hash and encrypted_email; clear plaintext email column
+        self.db.execute_write(
+            "UPDATE accounts SET email = NULL, email_hash = ?, encrypted_email = ?, "
+            "email_verified = TRUE WHERE parent_id = ?",
+            (new_hash, new_encrypted, parent_id),
+        )
+
+        logger.info(f"Email updated for parent {parent_id[:8]}...")
+        return True
 
     def get_user_info(self, user_id: str) -> Optional[Dict]:
         """

@@ -38,6 +38,7 @@
 - [ ] Verify sender email address
 - [ ] Configure SMTP settings in .env.production
 - [ ] Set `SAFETY_CONTACT_EMAIL` to [the adult who hears about reports from home](../../enterprise/README.md#name-the-safety-contact), after asking them. Students cannot use the tutor without it
+- [ ] After the start, type the code that this adult got by email on the Overview page of `/admin`
 - [ ] Test SMTP connection:
   ```bash
   docker exec -u snflwr snflwr-api python scripts/validate_env.py --test-smtp

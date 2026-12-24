@@ -314,6 +314,38 @@ class EmailTemplate:
         return subject, html
 
     @staticmethod
+    def email_change_code(code: str) -> str:
+        return f"""
+<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px;">
+    <p>Hello,</p>
+    <p>Somebody wants to use this address for their snflwr.ai account. If it was you, type
+    this code in the dashboard:</p>
+    <p style="font-size: 24px; font-family: monospace; letter-spacing: 2px;">{html_escape(code)}</p>
+    <p>It works for one hour. If it was not you, ignore this email. Nothing changes without
+    the code.</p>
+</body>
+</html>
+"""
+
+    @staticmethod
+    def email_changed_notice() -> str:
+        return """
+<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px;">
+    <p>Hello,</p>
+    <p>Your snflwr.ai account now uses another email address. Alerts, consent requests and
+    password links go there, and no longer to this address.</p>
+    <p>If you did not change it, somebody else may be signed in to your account. Change your
+    password in the dashboard under Settings, which signs everybody out, and set your address
+    again. If you can't sign in, ask whoever runs snflwr.ai for you.</p>
+</body>
+</html>
+"""
+
+    @staticmethod
     def password_reset(user_name: str, reset_token: str) -> tuple[str, str]:
         """
         Generate password reset email
@@ -556,6 +588,28 @@ class EmailService:
         except (smtplib.SMTPException, *DB_ERRORS) as e:
             logger.exception(f"Failed to send verification email: {e}")
             return False, str(e)
+
+    def send_email_change_code(self, new_email: str, code: str) -> bool:
+        """Send the code that shows that somebody reads mail at ``new_email``.
+
+        Says nothing about the account, because a mistyped address is a stranger's.
+        """
+        sent, _ = self.send_email(
+            to_email=new_email,
+            subject="Your code for snflwr.ai",
+            html_content=EmailTemplate.email_change_code(code),
+        )
+        return sent
+
+    def send_email_changed_notice(self, old_email: str) -> None:
+        """Tell the old address that alerts no longer go there."""
+        sent, error = self.send_email(
+            to_email=old_email,
+            subject="The email address of your snflwr.ai account was changed",
+            html_content=EmailTemplate.email_changed_notice(),
+        )
+        if not sent:
+            logger.warning(f"The old address was not told about the change: {error}")
 
     def send_password_reset_email(
         self, user_id: str, user_email: str, user_name: str, reset_token: str

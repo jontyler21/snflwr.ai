@@ -266,6 +266,10 @@ At home the same steps work. Leave out `docker exec snflwr-db` and look at the l
 
 Someone made the first account on the chat page before the script ran. Use that person's email and password if they are an adult who should manage snflwr.ai. If it is a student, see [above](#if-a-student-became-an-administrator).
 
+### A student has the oldest account
+
+The chat page lets nobody else change its oldest account, whatever its role. **New Passwords** says so when that account is a student's. Make an adult's account the oldest: run the command of step 3 under [Make an adult the administrator](#2-make-an-adult-the-administrator), with the address of the chat page's administrator and the student's. Then make the new password again.
+
 ### "This admin exists already, with another password"
 
 Use the password that you sign in to `/admin` with.

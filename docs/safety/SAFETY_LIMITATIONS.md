@@ -126,12 +126,14 @@ chat. That lowers the risk to the child. It does not remove it:
   operator is told that a report could not be delivered. At home only the log says that a
   message could not be sent, because the operator there is a parent. A restart ends the
   attempts.
-- **A wrong address can go unnoticed.** Setup asks for it twice, which catches most typing
-  mistakes, but does not write to it, and a value set by hand in `.env` or in Kubernetes is
-  only checked for its form. The mail server accepts an email to a wrong address, and the
-  message that it could not be delivered goes to the sending mailbox, which at home can be
-  the parent's, often with the whole email in it. Send the contact an ordinary email first
-  and ask whether it arrived.
+- **Whether the address is right is known only after the contact confirms it.** When an address
+  is new, snflwr.ai emails it a code, and somebody has to type that code on the admin page or
+  on the server (`safety/contact_confirmation.py`). Until then a school's tutor stays closed,
+  and at home the dashboard, the API log and `./deploy.sh --status` say so. A report made in
+  the meantime still goes to that address. If it is wrong, a stranger may get the email, or
+  the message that it could not be delivered goes to the sending mailbox, which at home can
+  be the parent's, often with the whole email in it. The code proves that somebody read the
+  mailbox that day, not that they still do. Ask the contact now and then.
 - The email to the safety contact goes through the configured mail account. If that is a
   parent's own mailbox, a copy can show up in its Sent folder.
 - The parent is told only when the message clearly names somebody who isn't raising the

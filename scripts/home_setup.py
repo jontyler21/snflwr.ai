@@ -582,7 +582,8 @@ def configure_email(env: EnvFile, force: bool) -> int:
 
 
 # Exit codes of scripts/check_safety_contact.py. Anything else means that it didn't run.
-_USABLE, _HAS_ACCOUNT, _NO_ADDRESS = 0, 4, 5
+_USABLE, _HAS_ACCOUNT, _NO_ADDRESS, _NOT_CONFIRMED, _WRONG_CODE = 0, 4, 5, 6, 7
+_CHECK = ("python", "scripts/check_safety_contact.py")
 
 
 def same_mailbox(address: str) -> str:
@@ -612,8 +613,7 @@ def _docker(*args: str, typed: str = "") -> int:
 
 def _check_address(address: str, container: str) -> int:
     """Ask the API whether somebody with an account here reads mail to ``address``."""
-    command = ("python", "scripts/check_safety_contact.py", "-")
-    return _docker("exec", "-i", container, *command, typed=address + "\n")
+    return _docker("exec", "-i", container, *_CHECK, "-", typed=address + "\n")
 
 
 def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
@@ -701,8 +701,53 @@ def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
             )
         return EXIT_OK
     env.update({"SAFETY_CONTACT_EMAIL": address})
-    info("Saved. They get an email only when a child may need help.")
+    info("Saved. snflwr.ai emails them a code when it starts.")
+    info("Ask them for it, and then run: ./deploy.sh --confirm-safety-contact")
     return EXIT_OK
+
+
+def confirm_contact(container: str) -> int:
+    """Take the code that the adult got, which proves that the address is right."""
+    if not interactive():
+        warn("--confirm-safety-contact asks a question, so it needs a terminal.")
+        return EXIT_FAILED
+    state = _docker("exec", container, *_CHECK)
+    if state == _USABLE:
+        info("The adult outside the home has confirmed already.")
+        return EXIT_OK
+    if state == _HAS_ACCOUNT:
+        warn("The adult you named has an account here. Name somebody who has none:")
+        warn("./deploy.sh --setup-safety-contact")
+        return EXIT_FAILED
+    if state == _NO_ADDRESS:
+        warn("Nobody is named yet. Run ./deploy.sh --setup-safety-contact")
+        return EXIT_FAILED
+    if state != _NOT_CONFIRMED:
+        warn("snflwr.ai has to be running, in this version, to take the code.")
+        warn("Run ./deploy.sh first.")
+        return EXIT_FAILED
+
+    print()
+    print("      snflwr.ai emailed a code to the adult you named. Ask them for it.")
+    print("      If they got nothing, look at the address and the email settings, and")
+    print("      send it again on the admin page.")
+    print()
+    while True:
+        code = input("      The code (leave empty to stop): ").strip()
+        if not code:
+            return EXIT_FAILED
+        # As the user the API runs as, so that it can read any file made here.
+        answer = _docker(
+            *("exec", "-i", "-u", "snflwr", container, *_CHECK, "--confirm"),
+            typed=code + "\n",
+        )
+        if answer == _USABLE:
+            info("Confirmed. They get an email only when a child may need help.")
+            return EXIT_OK
+        if answer != _WRONG_CODE:
+            warn("The code could not be checked just now. Try again later.")
+            return EXIT_FAILED
+        warn("That is not the code we sent.")
 
 
 # --- command line ------------------------------------------------------------
@@ -725,6 +770,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     contact.add_argument("--env-file", type=Path, required=True)
     contact.add_argument("--force", action="store_true")
     contact.add_argument("--api-container", default="snflwr-api")
+    confirm = commands.add_parser("confirm-contact")
+    confirm.add_argument("--api-container", default="snflwr-api")
     args = parser.parse_args(argv)
 
     try:
@@ -738,6 +785,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return configure_contact(
                 EnvFile(args.env_file), args.force, args.api_container
             )
+        if args.command == "confirm-contact":
+            return confirm_contact(args.api_container)
         return configure_email(EnvFile(args.env_file), args.force)
     except (EOFError, KeyboardInterrupt):
         print()

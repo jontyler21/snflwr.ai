@@ -1166,6 +1166,25 @@ tbody tr:last-child td { border-bottom: none; }
     flex-wrap: wrap;
 }
 
+.code-form {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.code-input {
+    width: 9rem;
+    padding: 0.4rem 0.6rem;
+    border: 1px solid var(--stone-300);
+    border-radius: var(--radius);
+    font: inherit;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.code-input::placeholder { color: var(--stone-400); }
+
 .search-bar-top {
     padding: 1rem 1.5rem;
 }

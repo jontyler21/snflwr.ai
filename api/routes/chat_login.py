@@ -35,6 +35,11 @@ router = APIRouter()
 admin_router = APIRouter()
 
 _NOT_ANSWERING = "The chat page is not answering. Wait a minute and try again."
+_OLDEST_ACCOUNT = (
+    "This is the oldest account of the chat page, which lets nobody else change it. "
+    "An adult's account has to become the oldest first. "
+    'docs/guides/ADMIN_BOOTSTRAP.md says how, under "A student has the oldest account".'
+)
 
 
 def _refuse(detail: str) -> HTTPException:
@@ -76,12 +81,16 @@ def _owui_url() -> str:
 
 
 def _set_password(user_id: str, password: str, token: str) -> None:
-    requests.post(
+    response = requests.post(
         f"{_owui_url()}/api/v1/users/{user_id}/update",
         json={"password": password},
         headers={"Authorization": f"Bearer {token}"},
         timeout=10,
-    ).raise_for_status()
+    )
+    # A sign-in that is no longer good gets 401. This is only for the oldest account.
+    if response.status_code == 403:
+        raise _refuse(_OLDEST_ACCOUNT)
+    response.raise_for_status()
 
 
 def _ends_sign_ins(account: dict, password: str, token: str) -> bool:
