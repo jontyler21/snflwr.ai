@@ -27,7 +27,13 @@ from api.middleware.auth import audit_log, require_admin
 from api.middleware.csrf_protection import set_csrf_cookie
 from config import system_config
 from core.age_verification import AgeVerificationManager
-from core.authentication import AuthSession, auth_manager, hash_session_token
+from core.authentication import (
+    NOT_A_CHILDS_ACCOUNT,
+    AuthSession,
+    auth_manager,
+    hash_session_token,
+)
+from core.chat_admin import has_no_accounts
 from core.email_crypto import get_email_crypto
 from storage.database import DatabaseManager
 from storage.db_adapters import DB_ERRORS
@@ -72,6 +78,127 @@ def _get_owui_token(session: "AuthSession") -> str:
     except Exception as e:
         logger.warning(f"Failed to retrieve owui_token from DB: {e}")
         return ""
+
+
+def _owui_admin_token(session: "AuthSession") -> str:
+    """An Open WebUI administrator token that works now, or "" if there is none.
+
+    The session has none when the admin signed in with a snflwr.ai password. The
+    token that Open WebUI gave an administrator at their last admin sign-in is
+    used instead, but never a child's.
+
+    Raises ``requests.RequestException`` when Open WebUI does not answer.
+    """
+    import requests as http_client  # type: ignore[import-untyped]
+
+    rows = (
+        _pkg()
+        .DatabaseManager()
+        .execute_query(
+            "SELECT owui_token FROM accounts WHERE role = 'admin' AND is_active = TRUE "
+            "AND owui_token IS NOT NULL AND owui_token != '' AND "
+            f"{NOT_A_CHILDS_ACCOUNT.format(account='accounts.parent_id')} "
+            "ORDER BY last_login DESC"
+        )
+    )
+    own = _pkg()._get_owui_token(session)
+    stored = [_to_dict(row)["owui_token"] for row in rows]
+    for token in dict.fromkeys(t for t in [own, *stored] if t):
+        resp = http_client.get(
+            f"{system_config.OPEN_WEBUI_INTERNAL_URL.rstrip('/')}/api/v1/auths/",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=10,
+        )
+        if resp.status_code == 200 and resp.json().get("role") == "admin":
+            return token
+    return ""
+
+
+def _require_chat_administrator(session: "AuthSession") -> str:
+    """The token to add children with. Refuses until an adult runs the chat page,
+    because the first account made there becomes its administrator."""
+    import requests as http_client  # type: ignore[import-untyped]
+
+    try:
+        token = _pkg()._owui_admin_token(session)
+        if token:
+            return token
+        unclaimed = has_no_accounts(system_config.OPEN_WEBUI_INTERNAL_URL)
+    except http_client.RequestException as e:
+        logger.error(f"Open WebUI did not answer, so no child was added: {e}")
+        raise HTTPException(
+            status_code=503,
+            detail="The chat page is not answering, so nobody was added. Wait a "
+            "minute and try again.",
+        ) from e
+    if unclaimed:
+        detail = (
+            "Nobody was added, because the chat page has no administrator yet. At "
+            "a school, run scripts/bootstrap_admin.py with your email and password. "
+            "At home, run ./deploy.sh. Then sign in here again."
+        )
+    else:
+        detail = (
+            "Nobody was added, because you are not signed in to the chat page. Sign "
+            "out, then sign in here with the email and password of the chat page's "
+            "administrator."
+        )
+    raise HTTPException(status_code=409, detail=detail)
+
+
+def _token_to_delete_children(
+    db, session: "AuthSession", profile_ids: List[str]
+) -> str:
+    """The Open WebUI token to delete these children's chat logins with.
+
+    Refuses while one of them may be an administrator of the chat page. Open WebUI
+    can refuse to delete that account, and without the profile nothing would show
+    any more that it is a child's.
+    """
+    import requests as http_client  # type: ignore[import-untyped]
+
+    rows = (
+        db.execute_query(
+            "SELECT owui_user_id FROM child_profiles WHERE owui_user_id IS NOT NULL "
+            f"AND owui_user_id <> parent_id AND profile_id IN ({','.join('?' * len(profile_ids))})",
+            tuple(profile_ids),
+        )
+        if profile_ids
+        else []
+    )
+    linked = {_to_dict(row)["owui_user_id"] for row in rows}
+    if not linked:
+        return _pkg()._get_owui_token(session)
+    try:
+        token = _pkg()._owui_admin_token(session)
+        users = []
+        if token:
+            resp = http_client.get(
+                f"{system_config.OPEN_WEBUI_INTERNAL_URL.rstrip('/')}/api/v1/users/all",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=10,
+            )
+            resp.raise_for_status()
+            users = resp.json()["users"]
+    except (http_client.RequestException, ValueError, KeyError, TypeError) as e:
+        # Deleting a child's data must not wait for the chat page.
+        logger.warning(f"Could not check the chat page before a deletion: {e}")
+        return _pkg()._get_owui_token(session)
+    if not token:
+        raise HTTPException(
+            status_code=409,
+            detail="Nothing was deleted, because you are not signed in to the chat "
+            "page and the student's login there would stay. Sign out, then sign in "
+            "here with the email and password of the chat page's administrator.",
+        )
+    if any(u["id"] in linked and u["role"] == "admin" for u in users):
+        raise HTTPException(
+            status_code=409,
+            detail="Nothing was deleted, because a student is an administrator of "
+            'the chat page. First follow "If a student became an administrator" in '
+            "docs/guides/ADMIN_BOOTSTRAP.md.",
+        )
+    return token
 
 
 def _owui_find_user_by_email(open_webui_url: str, owui_token: str, email: str):
@@ -156,35 +283,53 @@ def _owui_delete_user(open_webui_url: str, owui_token: str, owui_user_id: str) -
 def _owui_create_user(
     open_webui_url: str, owui_token: str, name: str, email: str, password: str
 ):
-    """Create an Open WebUI user via the admin endpoint (works even when signup is disabled).
+    """Create an ordinary Open WebUI user via the admin endpoint.
+
+    Never through sign-up, which makes the first account the administrator.
 
     If the email is already registered (e.g. leftover pending account from a previous
     failed attempt), this activates the existing account instead of erroring.
     Returns (owui_user_id, error_detail) tuple.
     """
+    if not owui_token:
+        return None, "Not signed in to Open WebUI as its administrator"
+
     import requests as http_client  # type: ignore[import-untyped]
 
     from utils.logger import get_logger as _get_logger
 
     _log = _get_logger(__name__)
 
-    headers = {"Authorization": f"Bearer {owui_token}"} if owui_token else {}
-    endpoint = "/api/v1/auths/add" if owui_token else "/api/v1/auths/signup"
-    _log.info(f"Creating OWU user via {endpoint} (token present: {bool(owui_token)})")
+    headers = {"Authorization": f"Bearer {owui_token}"}
 
     try:
         resp = http_client.post(
-            f"{open_webui_url}{endpoint}",
+            f"{open_webui_url}/api/v1/auths/add",
             json={"name": name, "email": email, "password": password, "role": "user"},
             headers=headers,
             timeout=10,
         )
         _log.info(f"OWU create user response: {resp.status_code}")
         if resp.status_code == 200:
-            return resp.json().get("id"), None
+            user = resp.json()
+            if user.get("role") == "user":
+                return user.get("id"), None
+            # Whatever the reason, a child must not keep it.
+            _log.error(
+                f"OWU gave new user {user.get('id')!r} the role {user.get('role')!r}"
+            )
+            removed = _pkg()._owui_delete_user(
+                open_webui_url, owui_token, user.get("id")
+            ) or _pkg()._owui_activate_user(open_webui_url, owui_token, user)
+            error = (
+                "The chat page did not make this an ordinary user, so nobody was added"
+            )
+            if not removed:
+                error += f". REMOVE {email} there now, under Admin Panel, Users"
+            return None, error
 
         # If email already exists, find and activate the existing account.
-        if resp.status_code == 400 and owui_token:
+        if resp.status_code == 400:
             try:
                 detail = resp.json().get("detail", "")
             except Exception:
@@ -200,9 +345,15 @@ def _owui_create_user(
                 existing, err = _pkg()._owui_find_user_by_email(
                     open_webui_url, owui_token, email
                 )
+                if existing and existing.get("role") == "admin":
+                    return None, (
+                        "This email belongs to an administrator of the chat page, "
+                        "so it cannot be a student's"
+                    )
                 if existing:
-                    _pkg()._owui_activate_user(open_webui_url, owui_token, existing)
-                    return existing.get("id"), None
+                    if _pkg()._owui_activate_user(open_webui_url, owui_token, existing):
+                        return existing.get("id"), None
+                    return None, "The login already on the chat page was not activated"
                 return (
                     None,
                     f"Email already registered in Open WebUI and could not retrieve user: {err}",

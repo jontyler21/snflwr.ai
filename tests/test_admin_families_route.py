@@ -107,6 +107,7 @@ def test_admin_can_provision(mock_provision, admin_session):
     )
 
     with (
+        patch("api.routes.admin._owui_admin_token", return_value="owui-jwt"),
         patch("api.middleware.auth.auth_manager") as mock_am,
         patch(
             "api.middleware.csrf.validate_csrf_token",
@@ -186,6 +187,7 @@ def test_owui_create_failure_rolls_back_and_returns_400(admin_session):
     auth_manager.db.execute_update("DELETE FROM accounts WHERE username = ?", (email,))
 
     with (
+        patch("api.routes.admin._owui_admin_token", return_value="owui-jwt"),
         patch("api.middleware.auth.auth_manager") as mock_am,
         patch(
             "api.middleware.csrf.validate_csrf_token",
