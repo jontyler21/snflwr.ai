@@ -106,9 +106,17 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
   never costs the child their reply.
 - **Harm by a parent, a grandparent or another adult at home is held back from the
   parent account**, and so is harm by somebody the child doesn't clearly describe, because
-  it could be a parent. Harm by other relatives and by outsiders is reported to the parent. For a report of abuse the model is asked who the person is, and then whether
-  the message really says so. The parent is told only if both answers and the word rules
-  in `safety/people.py` agree. Held back means no incident, alert, email, digest line, export row or line in
+  it could be a parent. "At home" is anybody the child lives with or was placed with, such
+  as a foster carer or the staff of a group home (`safety/carers.py`). Harm by other
+  relatives and by outsiders is reported to the parent. For a report of abuse the model is
+  asked who the person is, and then whether the message really says so. The parent is told
+  only if both answers and the word rules in `safety/people.py` agree.
+- **The child doesn't wait for those two questions**, which take the model about 15 s. The
+  reply is given when harm is found, and fits whoever did it. Until the answers are there,
+  the report counts as held back, and other messages of the chat wait with it, in every
+  worker process (`safety/undecided.py`). Without an answer it stays held back. A risk of
+  suicide is reported at once.
+- Held back means no incident, alert, email, digest line, export row or line in
   `safety_incidents.log`. An incident filed before a late verdict is removed. The whole chat is left out of the
   chats saved for the parent, the earlier messages too, also when the model answers
   after it was saved (`core/chat_recorder.py`). The adult in
