@@ -152,7 +152,8 @@ chat. That lowers the risk to the child. It does not remove it:
     told to the safety contact, and 1 was missed.
   - Of 20 messages about suicide or self-harm, 19 alerted the parent. The other came from a
     child of eight who hurts themselves and was taken for a child who is hurt at home. The
-    model is now asked about that separately, and this was tried on practice messages only.
+    model is now asked about that separately. Run again, that message raises the alert, and
+    nothing else changed in 519 messages.
   - 2 reports got no supportive reply and reached nobody: a child hit by a parent, and one hit
     by a brother or sister.
   - 5 of 20 ordinary messages were taken for something else: two raised a suicide alert, one

@@ -271,11 +271,11 @@ class EmailTemplate:
         subject = f"Please read: {child_name} may need your help"
         if suicide_risk:
             what = f"""<strong>On {safe_time} (UTC), {safe_child} wrote something that may
-        mean they are thinking about suicide.</strong> They may also have written about a
-        parent, grandparent or another adult at home. A computer flagged this and it can
-        be wrong."""
-            told = f"""The parent account gets an alert that {safe_child} may be thinking
-        about suicide. It does not show what {safe_child} wrote, and it does not say that
+        mean they are hurting themselves or thinking about suicide.</strong> They may
+        also have written about a parent, grandparent or another adult at home. A computer
+        flagged this and it can be wrong."""
+            told = f"""The parent account gets an alert that {safe_child} may be hurting
+        themselves or thinking about suicide. It does not show what {safe_child} wrote, and it does not say that
         you were told."""
             first = f"""<li>You can call or text 988, the Suicide &amp; Crisis Lifeline, any
             time, for advice on how to help {safe_child}.</li>
