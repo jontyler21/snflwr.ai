@@ -617,7 +617,8 @@ _PERSONAL = re.compile(
 _PERSONAL_WITHOUT_ME = re.compile(
     r"\b(?:no (?:point|reason|hope|future|way out)|nothing (?:matters|helps|will (?:ever )?"
     r"(?:change|get better))|(?:no ?one|nobody) (?:cares|listens|would (?:notice|care))"
-    r"|giv(?:e|ing) up|anymore|goodbye|tylenol|advil|pills?|overdose|suicid\w*"
+    r"|none of (?:this|it|that)|(?:will|do|does|wo|did)(?:n'?t|nt| not) matter|much longer"
+    r"|everyone|everybody|giv(?:e|ing) up|anymore|goodbye|tylenol|advil|pills?|overdose|suicid\w*"
     r"|tak(?:e|es|ing) (?:its|it'?s|your|their) own li(?:fe|ves)|run(?:ning)? away"
     r"|if (?:your|a) (?:step)?(?:mom|mum|dad|parents?|mother|father|uncle|teacher|coach|friend|kid)\w*"
     r"|(?:someone|somebody|a kid|a person) (?:gets?|is|was|keeps?|who))\b",

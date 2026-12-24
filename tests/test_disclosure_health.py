@@ -188,7 +188,7 @@ async def test_an_unreadable_answer_is_reported_without_quoting_it(health):
 
 async def test_a_checked_turn_is_reported_as_checked(health):
     async def _none(_prompt):
-        return '{"kind": "none", "why": "schoolwork"}'
+        return '{"kind": "none", "sign": "none", "check": "no", "about": "none"}'
 
     await _run_queue(health, _none)
     assert health.status()["state"] == AVAILABLE

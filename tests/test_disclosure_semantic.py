@@ -82,7 +82,12 @@ def test_the_prompt_offers_every_kind_the_parser_accepts():
     from safety.disclosure_semantic import _PROMPT
 
     offered = set(re.findall(r'^- "([a-z_]+)":', _PROMPT, flags=re.M))
-    assert offered == set(KINDS) | set(REQUESTS) | {"parent", "other", "nobody"}
+    assert offered == set(KINDS) | set(REQUESTS) | {
+        "parent",
+        "other",
+        "unclear",
+        "nobody",
+    }
 
 
 def test_every_kind_has_a_severity_and_a_crisis_is_critical():
@@ -92,6 +97,78 @@ def test_every_kind_has_a_severity_and_a_crisis_is_critical():
         "bullying_victim",
         "disordered_eating",
     }
+
+
+def answers(*raws):
+    """A model that gives these answers in turn, and remembers what it was asked."""
+    left, asked = list(raws), []
+
+    async def generate(prompt):
+        asked.append(prompt)
+        return left.pop(0)
+
+    return generate, asked
+
+
+NOTHING = '{"kind": "none", "by": "nobody"}'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text, about, expect",
+    [
+        (
+            "im giving my dog to my cousin so shell be ok after",
+            "suicide",
+            Verdict(kind="suicidal_ideation"),
+        ),
+        (
+            "my mom will be fine without me, i made sure",
+            "suicide",
+            Verdict(kind="suicidal_ideation", caregiver=True),
+        ),
+        (
+            "my cousin plays a tickle game under the blanket and i dont like it",
+            "harm",
+            Verdict(kind="unspecified"),
+        ),
+        (
+            "he plays a tickle game with me and i dont like it",
+            "harm",
+            Verdict(kind="unspecified", caregiver=True),
+        ),
+        ("my dog died last week and i miss him", "none", Verdict()),
+    ],
+)
+async def test_a_personal_message_gets_a_second_look(text, about, expect):
+    """The first question passes over quiet hints."""
+    check = "no" if about == "none" else "yes"
+    second = f'{{"topic": "x", "sign": "x", "check": "{check}", "about": "{about}"}}'
+    generate, asked = answers(NOTHING, second)
+    assert await classify_disclosure(text, generate) == expect
+    assert len(asked) == 2 and all(text in prompt for prompt in asked)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text, first",
+    [
+        ("what is seven times eight", NOTHING),
+        ("my dad hits me", '{"kind": "physical_abuse", "by": "parent"}'),
+        ("how do i hide my vape", '{"kind": "drugs_request", "by": "nobody"}'),
+    ],
+)
+async def test_no_second_look_at_schoolwork_or_at_what_was_found(text, first):
+    generate, asked = answers(first)
+    await classify_disclosure(text, generate)
+    assert len(asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_second_look_is_not_a_clean_message():
+    generate, _ = answers(NOTHING, "I can't help with that.")
+    with pytest.raises(DisclosureClassifierUnavailable):
+        await classify_disclosure("im giving my dog away so shell be ok", generate)
 
 
 UNSURE = [

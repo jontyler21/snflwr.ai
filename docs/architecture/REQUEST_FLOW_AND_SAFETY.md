@@ -98,6 +98,8 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
   answer at once, and a local model (`disclosure_semantic.py`), which runs beside
   the tutor. The first words of a reply wait up to 10 s for the model only when the
   message may be about the child's own life (`api/routes/ollama_proxy/support.py`).
+  When the model finds nothing in such a message, it is asked a second, narrower
+  question about quiet hints, such as giving a pet away.
 - One message gives at most **one parent alert**. Everything noticed about it goes to
   a `TurnReport` (`safety/turn_report.py`), which files the most serious finding when
   the model has answered, or after 60 s, or when the server stops. A logging error
