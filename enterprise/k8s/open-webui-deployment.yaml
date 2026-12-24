@@ -55,6 +55,9 @@ spec:
         # --- connectivity ---
         - name: OLLAMA_BASE_URL
           value: "http://snflwr-api-service:8000"     # SAFETY PROXY, never ollama-service:11434
+        # The proxy is the only model provider (Open WebUI enables OpenAI by default)
+        - { name: ENABLE_OPENAI_API, value: "false" }
+        - { name: ENABLE_DIRECT_CONNECTIONS, value: "false" }
         - name: OLLAMA_API_KEY
           valueFrom:
             secretKeyRef: { name: snflwr-secrets, key: INTERNAL_API_KEY }
