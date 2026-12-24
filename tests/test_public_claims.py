@@ -94,6 +94,12 @@ FALSE_CLAIMS = {
         r"complete\s+conversation\s+history|every\s+chat\s+is\s+shown",
         re.IGNORECASE,
     ),
+    # In Texas and about 16 other states everybody has to report suspected child abuse
+    # (utils/email_alerts.py, _who_must_report).
+    "only some jobs have to report abuse": re.compile(
+        r"if\s+(your\s+job\s+makes\s+you|you\s+are|you're)\s+a\s+mandat(ed|ory)\s+reporter",
+        re.IGNORECASE,
+    ),
     "perfect security": re.compile(r"100%\s+secure|airtight", re.IGNORECASE),
     # Nobody outside the project has graded it, and it can't be sold yet.
     "scores and approvals we gave ourselves": re.compile(
@@ -165,6 +171,7 @@ def _published():
     yield ROOT / "CONTRIBUTING.md"
     yield ROOT / "enterprise/README.md"
     yield ROOT / "core/email_service.py"
+    yield ROOT / "utils/email_alerts.py"
     yield ROOT / "scripts/bootstrap_admin.py"
     for folder, suffixes in {
         "docs": {".md"},

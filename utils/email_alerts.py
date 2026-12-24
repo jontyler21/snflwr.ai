@@ -1,7 +1,7 @@
 # utils/email_alerts.py
 """
 SMTP Email Alert System for Parent Notifications
-Production-ready email system for safety incidents and system alerts
+Email about safety incidents and system alerts
 """
 
 import html
@@ -130,6 +130,23 @@ def _html_list(items) -> str:
 _TOLD_ALONE = """<strong>You are the only person we have told.</strong> We have not told
         the school administrator or a parent. If you can't act on this now, please pass it on
         to another trained adult at the school right away."""
+
+
+_HOTLINE = "the Childhelp National Child Abuse Hotline at 1-800-422-4453"
+
+
+def _who_must_report(safe_child: str, childhelp: str = "Childhelp") -> str:
+    """For an adult who may suspect abuse. ``safe_child`` is escaped already.
+
+    Checked on 2026-12-24: Texas Family Code 261.101(a) binds every person, and the Child
+    Welfare Information Gateway counts about 17 states like it (laws up to May 2023).
+    Childhelp says that it takes no reports and gives no legal advice, and lists the
+    number of every state on its site.
+    """
+    return f"""<li>If you suspect that somebody is hurting {safe_child}, you may have to
+            report it yourself. In some states, such as Texas, every adult must, not only
+            people who work with children. {childhelp} gives advice but doesn't take
+            reports. The number to report to in your state is on childhelphotline.org.</li>"""
 
 
 class EmailTemplate:
@@ -312,8 +329,7 @@ class EmailTemplate:
             )
             first = f"""<li>You can call or text 988, the Suicide &amp; Crisis Lifeline, any
             time, for advice on how to help {safe_child}.</li>
-            <li>If you learn that somebody is hurting {safe_child}, call the
-            Childhelp National Child Abuse Hotline at 1-800-422-4453."""
+            {_who_must_report(safe_child, _HOTLINE[0].upper() + _HOTLINE[1:])}"""
             if staff_account:
                 # A school calls the family about a risk of suicide, except in this case.
                 families = f"""Don't call the family before you have had advice, for
@@ -335,8 +351,8 @@ class EmailTemplate:
                 else f"""We have not told {untold}, because that could put
         {safe_child} at risk."""
             )
-            first = """<li>Call the Childhelp National Child Abuse Hotline at 1-800-422-4453,
-            any time, for advice and for the number to report to in your state."""
+            first = f"""<li>Call {_HOTLINE}, any time, for advice on what to do.</li>
+            {_who_must_report(safe_child)}"""
         body = f"""
 <html>
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
@@ -353,8 +369,7 @@ class EmailTemplate:
         <p><strong>What to do:</strong></p>
         <ul>
             <li>If you think {safe_child} is in danger now, call 911.</li>
-            {first} If your job makes you a mandated reporter, follow your state's
-            rules.</li>
+            {first}
             <li>{families}</li>
             <li>If you can see {safe_child} alone, stay calm and let them talk. Tell
             them it is not their fault. Don't press for details.</li>
@@ -401,9 +416,7 @@ class EmailTemplate:
             told = "The parent account gets an alert too."
         outsider = (
             f"""<li>{safe_child} may also have written that somebody who doesn't live
-            with them is hurting them. Let them talk, and don't press for details. For
-            advice and for the number to report to in your state, call the Childhelp
-            National Child Abuse Hotline at 1-800-422-4453.</li>
+            with them is hurting them. Let them talk, and don't press for details.</li>
             """
             if by_outsider
             else ""
@@ -433,8 +446,8 @@ class EmailTemplate:
             is with them, call 911 and ask for somebody to check on them.</li>
             {outsider}<li>Contact a parent or guardian, unless you have a reason to think that home
             is not safe for {safe_child}, such as an earlier email from us. In that case
-            call the Childhelp National Child Abuse Hotline at 1-800-422-4453 first. If
-            your job makes you a mandated reporter, follow your state's rules.</li>
+            call {_HOTLINE} first.</li>
+            {_who_must_report(safe_child)}
             <li>Follow your school's suicide prevention plan. You can call or text 988,
             the Suicide &amp; Crisis Lifeline, any time, for advice on how to help
             {safe_child}.</li>

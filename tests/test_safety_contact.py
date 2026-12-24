@@ -398,6 +398,36 @@ def test_the_email_is_true_when_the_student_belongs_to_the_administrator(facts, 
     assert "parent account" not in text and "parent may know" not in text
 
 
+@pytest.mark.parametrize(
+    "template, facts",
+    [
+        (EmailTemplate.safety_contact, {}),
+        (EmailTemplate.safety_contact, {"suicide_risk": True}),
+        (EmailTemplate.safety_contact, {"suicide_risk": True, "staff_account": True}),
+        (EmailTemplate.school_suicide_risk, {}),
+        (EmailTemplate.school_suicide_risk, {"by_outsider": True}),
+    ],
+)
+def test_no_adult_reads_that_only_some_jobs_have_to_report_abuse(template, facts):
+    """Until 1.3.0 it said "If your job makes you a mandated reporter". In Texas and about
+    16 other states a neighbor has to report it as well."""
+    _subject, body = template("<b>Maya</b>", "2026-12-24 10:00", **facts)
+    assert "<b>Maya" not in body
+    (rule,) = [
+        re.sub(r"\s+", " ", item)
+        for item in re.findall(r"(?s)<li>(.*?)</li>", body)
+        if "report" in item
+    ]
+    # A condition, so that it is also right when only suicide is on the table.
+    assert rule.startswith("If you suspect that somebody is hurting")
+    assert "In some states, such as Texas, every adult must" in rule
+    # Calling the hotline is not a report.
+    assert "doesn't take reports" in rule and "childhelphotline.org" in rule
+    assert body.count("<li>") == body.count("</li>")
+    assert body.count("1-800-422-4453") == 1
+    assert "mandated" not in body
+
+
 @pytest.mark.parametrize("staff", [True, False])
 def test_the_email_about_a_suicide_risk_at_school(staff):
     subject, body = EmailTemplate.school_suicide_risk(
