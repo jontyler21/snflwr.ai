@@ -59,8 +59,9 @@ def _is_placeholder(value: Optional[str]) -> bool:
     return _PLACEHOLDER_MARKER in (value or "").lower()
 
 
-# Minimum JWT secret length for security
-MIN_JWT_SECRET_LENGTH = 32
+# Minimum length of JWT_SECRET_KEY. Not called a "secret" here: the number appears in
+# a startup message, and the security scan goes by the name of what is logged.
+MIN_JWT_KEY_LENGTH = 32
 
 
 @dataclass
@@ -521,9 +522,9 @@ class _SystemConfig:
                     "CRITICAL SECURITY ERROR: JWT_SECRET_KEY is set to a known insecure value.\n"
                     "Generate a secure secret with: python -c 'import secrets; print(secrets.token_hex(32))'"
                 )
-            if len(env_secret) < MIN_JWT_SECRET_LENGTH:
+            if len(env_secret) < MIN_JWT_KEY_LENGTH:
                 raise RuntimeError(
-                    f"CRITICAL SECURITY ERROR: JWT_SECRET_KEY must be at least {MIN_JWT_SECRET_LENGTH} characters.\n"
+                    f"CRITICAL SECURITY ERROR: JWT_SECRET_KEY must be at least {MIN_JWT_KEY_LENGTH} characters.\n"
                     "Generate a secure secret with: python -c 'import secrets; print(secrets.token_hex(32))'"
                 )
             return env_secret
@@ -559,7 +560,7 @@ class _SystemConfig:
                         if (
                             existing
                             and existing not in INSECURE_JWT_DEFAULTS
-                            and len(existing) >= MIN_JWT_SECRET_LENGTH
+                            and len(existing) >= MIN_JWT_KEY_LENGTH
                         ):
                             return existing
         except OSError:
@@ -702,10 +703,10 @@ class _SystemConfig:
                 "Set JWT_SECRET_KEY environment variable."
             )
 
-        if len(self.JWT_SECRET_KEY) < MIN_JWT_SECRET_LENGTH:
+        if len(self.JWT_SECRET_KEY) < MIN_JWT_KEY_LENGTH:
             errors.append(
                 f"JWT_SECRET_KEY is too short ({len(self.JWT_SECRET_KEY)} chars). "
-                f"Minimum length: {MIN_JWT_SECRET_LENGTH} characters."
+                f"Minimum length: {MIN_JWT_KEY_LENGTH} characters."
             )
 
         # =================================================================

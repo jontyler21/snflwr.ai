@@ -546,3 +546,14 @@ def test_kubernetes_ingress_does_not_cache():
         annotations = ingress["metadata"].get("annotations", {})
         caching = [k for k, v in annotations.items() if "cache" in f"{k} {v}".lower()]
         assert not caching, f"{name} enables caching: {caching}"
+
+
+def test_a_slow_answer_about_a_missing_container_is_not_waited_for():
+    """nginx answered 502 for 26 s after the API was replaced.
+
+    Docker passes a name it doesn't know on to the outside DNS. When that didn't
+    answer, nginx waited out its default of 30 s, long after the new container was up.
+    """
+    before_servers = NGINX_CONF.read_text().split("server {", 1)[0]
+    timeout = re.search(r"^\s*resolver_timeout (\d+)s;", before_servers, flags=re.M)
+    assert timeout and int(timeout.group(1)) <= 2

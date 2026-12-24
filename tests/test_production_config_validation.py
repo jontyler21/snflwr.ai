@@ -11,7 +11,7 @@ import pytest
 from unittest.mock import patch, MagicMock
 from dataclasses import dataclass
 
-from config import _SystemConfig, INSECURE_JWT_DEFAULTS, MIN_JWT_SECRET_LENGTH
+from config import _SystemConfig, INSECURE_JWT_DEFAULTS, MIN_JWT_KEY_LENGTH
 
 # A valid long JWT secret for tests that need config to pass JWT checks
 _VALID_JWT = "a" * 64
@@ -45,7 +45,7 @@ class TestJWTSecretValidation:
         )
 
     def test_short_jwt_secret_flagged(self):
-        """JWT secrets shorter than MIN_JWT_SECRET_LENGTH must be rejected."""
+        """JWT secrets shorter than MIN_JWT_KEY_LENGTH must be rejected."""
         cfg = _make_config(JWT_SECRET_KEY="short")
         errors = cfg.validate_production_security()
         assert any("too short" in e for e in errors)
