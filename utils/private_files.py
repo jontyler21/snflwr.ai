@@ -67,13 +67,16 @@ def _make_private_on_windows(path: Path) -> None:
             f"*{me.group().decode()}:F",
             f"*{_SYSTEM}:F",
         )
-        private = _only_the_owner_is_listed(_access_list(path))
+        access_list = _access_list(path)
     except (OSError, subprocess.SubprocessError) as exc:
         raise NotPrivateError(
             f"Windows can't limit who reads it ({exc}). The drive must be NTFS"
         ) from exc
-    if not private:
-        raise NotPrivateError("others can read it. The drive must be NTFS")
+    if not _only_the_owner_is_listed(access_list):
+        listed = " ".join(access_list.split()[1:]) or "nothing"
+        raise NotPrivateError(
+            f"others can read it (access list: {listed}). The drive must be NTFS"
+        )
 
 
 def _run(program: str, *arguments: str) -> bytes:
