@@ -12,6 +12,7 @@ database error and carry on, so each test also fails if any statement was refuse
 import asyncio
 import re
 import threading
+from collections.abc import MutableMapping
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 
@@ -34,6 +35,7 @@ from safety.incident_logger import incident_logger
 from safety.safety_monitor import safety_monitor
 from storage.conversation_store import conversation_store
 from storage.database import DatabaseManager, db_manager
+from tests.fake_chat_page import KEY, FakeChatPage
 from tests.fake_open_webui import FakeOpenWebUI
 from utils.cache import cache
 from utils.rate_limiter import RateLimiter
@@ -102,10 +104,38 @@ def refused(db, monkeypatch):
 
 @pytest.fixture
 def chat_app(monkeypatch):
-    """Open WebUI, with the school's administrator."""
+    """Open WebUI, with the school's administrator. ``chats`` is what it holds."""
     fake = FakeOpenWebUI(monkeypatch)
     fake.add(ADMIN_EMAIL, "admin", PASSWORD, "Head Teacher")
-    return fake
+    fake.chats = FakeChatPage(_Roles(fake))
+    monkeypatch.setenv("OPEN_WEBUI_INTERNAL_URL", fake.chats.url)
+    monkeypatch.setattr(system_config, "WEBUI_SECRET_KEY", KEY)
+    yield fake
+    fake.chats.stop()
+
+
+class _Roles(MutableMapping):
+    """The accounts of ``FakeOpenWebUI`` as ``FakeChatPage`` wants them: id -> role."""
+
+    def __init__(self, chat_app):
+        self._app = chat_app
+
+    def __getitem__(self, user_id):
+        return {u["id"]: u["role"] for u in self._app.users}[user_id]
+
+    def __setitem__(self, user_id, role):
+        self._app.add(f"{user_id}@school.example.com", role)["id"] = user_id
+
+    def __delitem__(self, user_id):
+        self._app.users.remove(
+            next(u for u in self._app.users if u["id"] == user_id)
+        )
+
+    def __iter__(self):
+        return iter([u["id"] for u in self._app.users])
+
+    def __len__(self):
+        return len(self._app.users)
 
 
 @pytest.fixture
@@ -914,6 +944,105 @@ def test_admin_manages_accounts_and_students(db, admin, chat_app):
     assert set(chat_app.roles()) == {ADMIN_EMAIL}
 
 
+def _families(db, admin, chat_app):
+    """Two parents with a child each, whose chats are in both programs."""
+    parents, children = [], []
+    for name in ("ana", "ben"):
+        parents.append(
+            admin(
+                "POST",
+                "/api/admin/accounts",
+                {
+                    "name": name,
+                    "email": f"{name}@family.example.com",
+                    "password": PASSWORD,
+                },
+            )["parent_id"]
+        )
+        children.append(
+            admin(
+                "POST",
+                "/api/admin/profiles",
+                {
+                    "parent_id": parents[-1],
+                    "name": "Elena",
+                    "age": 14,
+                    "grade_level": "9th",
+                    "email": f"{name}@school.example.com",
+                    "password": PASSWORD,
+                },
+            )["profile_id"]
+        )
+        db.execute_write(
+            "INSERT INTO withheld_chats (chat_key, profile_id) VALUES (?, ?)",
+            (name, children[-1]),
+        )
+    for user in chat_app.users:
+        chat_app.chats.add_chat(user["id"], days_old=1)
+    return parents, children
+
+
+DELETIONS = {
+    "one child": lambda admin, parents, children: [
+        admin("DELETE", f"/api/admin/profiles/{child}") for child in children
+    ],
+    "several children": lambda admin, parents, children: [
+        admin("DELETE", "/api/admin/profiles", children)
+    ],
+    "one family": lambda admin, parents, children: [
+        admin("DELETE", f"/api/admin/accounts/{parent}") for parent in parents
+    ],
+    "several families": lambda admin, parents, children: [
+        admin("DELETE", "/api/admin/accounts", parents)
+    ],
+}
+
+
+@pytest.mark.parametrize("delete", DELETIONS.values(), ids=DELETIONS)
+def test_an_admins_deletion_reaches_the_chat_page(db, admin, chat_app, delete):
+    parents, children = _families(db, admin, chat_app)
+
+    assert all(answer["chats_removed"] for answer in delete(admin, parents, children))
+
+    assert set(chat_app.roles()) == {ADMIN_EMAIL}
+    assert {chat.owner for chat in chat_app.chats.chats.values()} == {admin.id}
+    assert _count(db, "withheld_chats") == 0
+    assert admin("GET", "/api/admin/chat-deletions") == {
+        "unfinished": 0,
+        "since": None,
+        "reason": None,
+    }
+
+
+@pytest.mark.parametrize("delete", DELETIONS.values(), ids=DELETIONS)
+def test_an_admin_sees_and_finishes_what_the_chat_page_still_has(
+    db, admin, chat_app, delete
+):
+    parents, children = _families(db, admin, chat_app)
+    chat_app.chats.stop()
+    chat_app.reachable = False
+
+    answers = delete(admin, parents, children)
+
+    assert not any(answer["chats_removed"] for answer in answers)
+    assert _count(db, "child_profiles") == 0
+    for method, path in (("GET", ""), ("POST", "/retry")):
+        state = admin(method, f"/api/admin/chat-deletions{path}")
+        # Which child, or why a chat was left out, is not for this page.
+        assert set(state) == {"unfinished", "since", "reason"}
+        assert state["unfinished"] == 2
+        assert state["reason"] == "The chat page did not answer."
+
+    chat_app.chats.start(chat_app.chats.port)
+    assert admin("POST", "/api/admin/chat-deletions/retry")["unfinished"] == 0
+    assert set(chat_app.roles()) == {ADMIN_EMAIL}
+
+
+def test_only_an_administrator_sees_unfinished_deletions(parent):
+    parent("GET", "/api/admin/chat-deletions", expect=403)
+    parent("POST", "/api/admin/chat-deletions/retry", expect=403)
+
+
 def test_admin_reviews_activity_and_alerts(db, admin):
     _import(admin, 9)
     child = _profile_of(db, 9)
@@ -997,6 +1126,63 @@ def test_parental_consent_from_request_to_withdrawal(db, parent, mailbox):
     )
     assert record["user_id"] == parent.id
     assert record["success"]
+
+
+@pytest.mark.parametrize("chat_page_runs", [True, False])
+def test_withdrawal_reaches_the_chat_page(
+    db, admin, parent, mailbox, chat_app, monkeypatch, chat_page_runs
+):
+    chat_page = chat_app.chats
+    alerts = []
+    monkeypatch.setattr(
+        email_service, "send_operator_alert", lambda **alert: alerts.append(alert)
+    )
+    child = _add_child(parent, datetime.now().year - 10)
+    path, form = _ask_for_consent(parent, child, mailbox)
+    parent("POST", path, form)
+    db.execute_write(
+        "UPDATE child_profiles SET owui_user_id = ? WHERE profile_id = ?",
+        (chat_page.add_child("owui-elena"), child),
+    )
+    chat_page.add_chat("owui-elena", days_old=1)
+    if not chat_page_runs:
+        chat_page.stop()
+
+    answer = parent("POST", "/api/parental-consent/revoke", {"profile_id": child})
+
+    assert _count(db, "child_profiles") == 0
+    assert answer["chat_account_removed"] is chat_page_runs
+    assert ("still has a copy" in answer["message"]) is not chat_page_runs
+    unfinished = admin("GET", "/api/admin/chat-deletions")["unfinished"]
+    if chat_page_runs:
+        assert chat_page.left_of("owui-elena") == []
+        assert (unfinished, alerts) == (0, [])
+    else:
+        assert unfinished == 1
+        (alert,) = alerts
+        assert "owui-elena" in alert["description"]
+
+
+def test_an_export_holds_every_chat(db, parent):
+    child = _add_child(parent, datetime.now().year - 15)
+    session = session_manager.create_session(child, parent.id).session_id
+    chat = conversation_store.create_conversation(session, child).conversation_id
+    conversation_store.add_message(chat, "user", "Question 0")
+    for n in range(1, 60):
+        db.execute_write(
+            "INSERT INTO conversations "
+            "(conversation_id, session_id, profile_id, created_at, updated_at) "
+            "SELECT ?, session_id, profile_id, created_at, updated_at "
+            "FROM conversations WHERE conversation_id = ?",
+            (f"chat-{n}", chat),
+        )
+        conversation_store.add_message(f"chat-{n}", "user", f"Question {n}")
+
+    export = parent("GET", f"/api/profiles/{child}/export")
+
+    assert export["total_conversations"] == 60
+    asked = {m["content"] for c in export["conversations"] for m in c["messages"]}
+    assert asked == {f"Question {n}" for n in range(60)}
 
 
 def test_teenager_needs_no_consent(db, parent):

@@ -14,6 +14,7 @@ time. ``api/routes/admin/__init__.py`` re-exports every symbol the tests patch,
 so ``_pkg.DatabaseManager`` etc. resolve to the (possibly patched) attribute.
 """
 
+import asyncio
 import importlib
 import secrets
 import uuid
@@ -26,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from api.middleware.auth import audit_log, require_admin
 from api.middleware.csrf_protection import set_csrf_cookie
 from config import system_config
-from core import child_login
+from core import chat_page_copy, child_login
 from core.age_verification import AgeVerificationManager
 from core.authentication import (
     NOT_A_CHILDS_ACCOUNT,
@@ -150,14 +151,14 @@ def _require_chat_administrator(session: "AuthSession") -> str:
     raise HTTPException(status_code=409, detail=detail)
 
 
-def _token_to_delete_children(
+def _refuse_to_leave_chat_logins(
     db, session: "AuthSession", profile_ids: List[str]
-) -> str:
-    """The Open WebUI token to delete these children's chat logins with.
+) -> None:
+    """Call before deleting these children. Raises a 409 if a login would stay.
 
-    Refuses while one of them may be an administrator of the chat page. Open WebUI
-    can refuse to delete that account, and without the profile nothing would show
-    any more that it is a child's.
+    One of them may be an administrator of the chat page. Open WebUI can refuse to
+    delete that account, and without the profile nothing would show any more that it
+    is a child's.
     """
     import requests as http_client  # type: ignore[import-untyped]
 
@@ -172,7 +173,7 @@ def _token_to_delete_children(
     )
     linked = {_to_dict(row)["owui_user_id"] for row in rows}
     if not linked:
-        return _pkg()._get_owui_token(session)
+        return
     try:
         token = _pkg()._owui_admin_token(session)
         users = []
@@ -187,7 +188,7 @@ def _token_to_delete_children(
     except (http_client.RequestException, ValueError, KeyError, TypeError) as e:
         # Deleting a child's data must not wait for the chat page.
         logger.warning(f"Could not check the chat page before a deletion: {e}")
-        return _pkg()._get_owui_token(session)
+        return
     if not token:
         raise HTTPException(
             status_code=409,
@@ -202,7 +203,6 @@ def _token_to_delete_children(
             'the chat page. First follow "If a student became an administrator" in '
             "docs/guides/ADMIN_BOOTSTRAP.md.",
         )
-    return token
 
 
 def _owui_find_user_by_email(open_webui_url: str, owui_token: str, email: str):
@@ -290,6 +290,38 @@ def _owui_delete_user(open_webui_url: str, owui_token: str, owui_user_id: str) -
     except Exception as e:
         _log.warning(f"OWU delete user {owui_user_id!r} failed: {e}")
         return False
+
+
+# How long a request waits for the chat page. It must not hang while the chat page is
+# down, or while an account holds years of chats.
+_CHAT_DELETION_SECONDS = 10.0
+
+
+async def _delete_chat_accounts(db, owui_user_ids: List[str]) -> bool:
+    """Delete accounts of the chat page that core.chat_page_copy has written down.
+
+    Returns whether all are gone. The rest is finished by the scheduled job, and the
+    admin page shows it until then.
+    """
+    if not owui_user_ids:
+        return True
+    work = asyncio.create_task(
+        asyncio.to_thread(chat_page_copy.finish_deletions, db, owui_user_ids)
+    )
+    try:
+        return not await asyncio.wait_for(
+            asyncio.shield(work), timeout=_CHAT_DELETION_SECONDS
+        )
+    except asyncio.TimeoutError:
+        work.add_done_callback(_log_late_failure)
+    except DB_ERRORS as e:
+        logger.error(f"Could not follow up on deleted chat accounts: {e}")
+    return False
+
+
+def _log_late_failure(work: "asyncio.Task") -> None:
+    if not work.cancelled() and work.exception():
+        logger.error(f"Deleting chat accounts failed: {work.exception()}")
 
 
 def _whose_login(owui_user_id: str) -> Optional[str]:

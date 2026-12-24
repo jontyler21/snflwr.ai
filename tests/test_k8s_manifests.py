@@ -512,6 +512,7 @@ def test_only_the_safety_checked_path_reaches_the_models():
     [
         ("open-webui", "snflwr-api", 8000),
         ("snflwr-api", "open-webui", 8080),
+        ("celery-worker", "open-webui", 8080),
         ("open-webui", "postgres", 5432),
         ("open-webui", "chat-sessions", 6379),
         ("open-webui-config-seed", "postgres", 5432),

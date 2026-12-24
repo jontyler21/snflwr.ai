@@ -112,13 +112,42 @@ archiving (`postgres-cnpg.yaml`) does not: encrypt that bucket.
 
 ## Deletion
 
-- Withdrawing consent, and deleting a child or a family in the admin dashboard,
-  also deletes the child's chat page account with all its chats. If the chat page
-  cannot be reached at that moment, or the parent is not signed in through it,
-  the account stays. After a withdrawal the operator is told by email to delete it by
-  hand (Admin Panel > Users). After a deletion in the admin dashboard, only the
-  log says so: check that the user is gone.
-- The scheduled cleanup, which deletes chats after 180 days, covers snflwr.ai's
-  copy only. In the chat page they stay until the account is deleted.
+- **Deleting a child.** Withdrawing consent, and deleting a child or a family in the
+  admin dashboard, also deletes the child's chat page account with its chats, folders,
+  tags and files. If the chat page cannot be reached, the deletion is unfinished:
+  snflwr.ai tries again every hour (at home once a night), the first page of the
+  admin dashboard shows it with the reason and a **Try again** button, and the operator gets
+  one email a day while it lasts.
+- **Old chats.** The daily cleanup deletes children's chats that were last used more than
+  180 days ago from both copies. If it cannot check the chat
+  page, the job counts as failed and is reported like any other failed job.
+- An adult's own chat page account is never deleted, and its chats do not
+  expire. If the adult made a child's profile for that account, deleting the
+  profile deletes the account's chats.
+- Backups keep deleted chats until the backup itself expires (`BACKUP_RETENTION_DAYS`).
 - Deactivating a child's profile deletes nothing.
-- The data export contains snflwr.ai's copy, not the chat page's.
+- Installs started with `start_snflwr*` run no scheduled jobs. There, use **Try again**.
+
+Both need the same `WEBUI_SECRET_KEY` for snflwr.ai and the chat page. The Compose files
+and the Kubernetes manifests take care of that.
+
+### Upgrading to the version that does this
+
+- The first cleanup deletes all children's chats in the chat page that were last used
+  more than 180 days ago. This can't be undone, so make a backup first if you need them.
+  The chats of parents, teachers and administrators are not deleted.
+- Children deleted before the upgrade are not on the list. If the chat page was down at
+  the time, their account is still there: compare **Admin Panel > Users** in the chat
+  page with the children in the admin dashboard, and delete what is left.
+
+## Data export
+
+The export has the chats that snflwr.ai saved for the parent, not the chat page's copy.
+That copy also holds chats from before snflwr.ai saved them, and chats that are kept from
+parents because a child reported harm by someone at home. An export with those chats could
+put the child at risk, so every export carries the same note, whether or not anything was
+left out:
+
+> This file has the chats that snflwr.ai saved for you. It may not be complete. snflwr.ai
+> may leave out a chat when showing it could put a child at risk. This note is in every
+> export and does not mean that it happened here.

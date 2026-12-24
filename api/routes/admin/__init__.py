@@ -24,7 +24,16 @@ This package preserves the original public contract of the former
 
 from fastapi import APIRouter
 
-from . import accounts, activity, auth, families, misc, profiles, updates
+from . import (
+    accounts,
+    activity,
+    auth,
+    chat_deletions,
+    families,
+    misc,
+    profiles,
+    updates,
+)
 
 # Re-export the names that tests patch and that other modules may import,
 # so the public contract of the old single-file module is preserved.
@@ -81,6 +90,7 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 router.include_router(auth.router)
 router.include_router(accounts.router)
 router.include_router(profiles.router)
+router.include_router(chat_deletions.router)
 router.include_router(activity.router)
 router.include_router(families.router)
 router.include_router(updates.router)

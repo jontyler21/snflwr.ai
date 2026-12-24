@@ -156,7 +156,8 @@ chat. That lowers the risk to the child. It does not remove it:
   it, so that reply can't say whether the family is told. Until it is known, the parent sees
   nothing of the report or of what the child writes next in that chat. Earlier messages of
   the chat can still be read in those seconds. A school with several servers and Redis
-  shares this between them. While Redis is down, only the workers of one server do.
+  shares this between them. While Redis is down or too slow
+  to answer, only the workers of one server do.
 - When the risk is suicide, the parent is alerted at once. Unless it is known by then that
   the message is not about home, the alert leaves out the child's words. If the report turns
   out to be about somebody else, the words are added on the dashboard, and the email, which

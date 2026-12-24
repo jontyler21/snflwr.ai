@@ -36,6 +36,14 @@ from utils.try_again import try_again
 
 logger = get_logger(__name__)
 
+# In every data export, the same for every family. Saying it only where a chat was left
+# out would tell the parent that there is one.
+EXPORT_NOTE = (
+    "This file has the chats that snflwr.ai saved for you. It may not be complete. "
+    "snflwr.ai may leave out a chat when showing it could put a child at risk. This "
+    "note is in every export and does not mean that it happened here."
+)
+
 
 @dataclass(frozen=True)
 class ChatTurn:

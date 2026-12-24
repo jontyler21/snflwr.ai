@@ -15,10 +15,13 @@ import smtplib
 from kombu.exceptions import OperationalError as BrokerOperationalError
 
 from utils.celery_config import celery_app
+from utils import once
 from utils.logger import get_logger, mask_email
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 import core.profile_manager.field_crypto as field_crypto
+from core import chat_page_copy
+from core.chat_recorder import EXPORT_NOTE
 from core.email_service import email_service
 from core.email_crypto import get_email_crypto
 from safety.alert_guidance import title_for
@@ -396,9 +399,9 @@ def send_daily_safety_digests(self) -> int:
 # MAINTENANCE TASKS
 # ============================================================================
 
-def _utc_cutoff(days: int) -> str:
+def _utc_cutoff(days: int, hours: int = 0) -> str:
     """
-    ISO-8601 UTC timestamp ``days`` ago.
+    ISO-8601 UTC timestamp ``days`` and ``hours`` ago.
 
     Timestamps are stored as ISO-8601 UTC text on both databases, so comparing
     against a value in the same format, passed as a parameter, is correct on
@@ -407,7 +410,7 @@ def _utc_cutoff(days: int) -> str:
     if days < 0:
         # A negative period would put the cutoff in the future and delete everything.
         raise ValueError(f"Retention period must not be negative: {days}")
-    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    return (datetime.now(timezone.utc) - timedelta(days=days, hours=hours)).isoformat()
 
 
 def _purge(task, description: str, query: str, params: tuple) -> int:
@@ -558,6 +561,68 @@ def cleanup_analytics(self) -> int:
     )
 
 
+# Each account takes a few requests to the chat page, and the first run looks at every
+# child. Like the backup, both limits stay under the broker's visibility timeout.
+@celery_app.task(
+    name='tasks.background_tasks.cleanup_chat_page',
+    bind=True,
+    max_retries=2,
+    soft_time_limit=3000,
+    time_limit=3300,
+)
+def cleanup_chat_page(self) -> int:
+    """
+    Delete old chats from the chat page's own copy (default 180 days)
+    Runs daily via Celery Beat
+
+    Returns:
+        Number of chats deleted
+    """
+    try:
+        count = chat_page_copy.delete_expired(
+            db_manager, safety_config.CONVERSATION_RETENTION_DAYS
+        )
+    except Exception as e:
+        logger.exception(f"Error cleaning up old chats in the chat page: {e}")
+        raise self.retry(exc=e, countdown=300)
+
+    logger.info(f"Deleted {count} old chats from the chat page")
+    return count
+
+
+@celery_app.task(
+    name='tasks.background_tasks.finish_chat_page_deletions',
+    soft_time_limit=3000,
+    time_limit=3300,
+)
+def finish_chat_page_deletions() -> int:
+    """
+    Delete the chat page accounts of deleted children that are still there
+    Runs hourly via Celery Beat (daily on the home deploy)
+
+    Returns:
+        Number of accounts still not deleted. That is not a failed run, which would
+        alert every hour: the operator is emailed once a day.
+    """
+    unfinished = chat_page_copy.finish_deletions(db_manager)
+    hour_ago = _utc_cutoff(days=0, hours=1)
+    late = [row for row in unfinished if row['requested_at'] < hour_ago]
+    if late and once.claim('chat-page-deletions-unfinished', 86400 - 3600):
+        sent, _ = email_service.send_operator_alert(
+            subject="Deleted children's chats are still in the chat page",
+            description=(
+                "snflwr.ai deleted children's data, but the chat page (Open WebUI) still "
+                f"has the chats of {len(late)}. The oldest of these deletions was asked "
+                f"for at {late[0]['requested_at'][:16].replace('T', ' ')} UTC. The "
+                f"reason: {late[0]['last_error']} snflwr.ai keeps trying. The admin page "
+                "shows when this is finished, and can try again at once."
+            ),
+        )
+        if not sent:
+            once.release('chat-page-deletions-unfinished')
+    return len(unfinished)
+
+
 @celery_app.task(
     name='tasks.background_tasks.vacuum_database',
     bind=True,
@@ -706,6 +771,7 @@ def export_user_data(self, user_id: str, export_format: str = 'json') -> str:
 
         # Get all messages for each profile
         all_data: Dict[str, Any] = {
+            'note': EXPORT_NOTE,
             'user': dict(user[0]) if user else None,
             'profiles': []
         }
@@ -814,6 +880,16 @@ def delete_user_data(self, user_id: str, grace_period_days: int = 30) -> bool:
         logger.info(f"User {user_id} still in grace period (ends {grace_end})")
         return False
 
+    chat_page_copy.request_deletion(
+        db_manager,
+        [
+            row['owui_user_id']
+            for row in db_manager.execute_read(
+                "SELECT owui_user_id FROM child_profiles WHERE parent_id = ?", (user_id,)
+            )
+        ],
+    )
+
     # Grace period passed - permanently delete, children before parents. Rows in
     # the remaining per-child tables go with their profile (ON DELETE CASCADE).
     ph = db_manager.adapter.get_placeholder()
@@ -857,6 +933,8 @@ __all__ = [
     'cleanup_audit_logs',
     'cleanup_ended_sessions',
     'cleanup_analytics',
+    'cleanup_chat_page',
+    'finish_chat_page_deletions',
     'vacuum_database',
     'backup_database',
     'generate_ai_batch',

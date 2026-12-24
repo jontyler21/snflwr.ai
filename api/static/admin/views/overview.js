@@ -2,6 +2,7 @@
 
 import { apiJson } from '../core/api.js';
 import { clear, el, loadingEl } from '../core/dom.js';
+import { toast } from '../components/toast.js';
 
 function statCard({ accent, icon, value, label, onClick }) {
   const card = el(
@@ -30,6 +31,57 @@ function quickLink({ bg, icon, title, sub, onClick }) {
   ]);
   btn.addEventListener('click', onClick);
   return btn;
+}
+
+// Shown only while the chat page still has chats of children who were deleted.
+function chatDeletionsBanner() {
+  const banner = el('div', {});
+
+  function show(state, unfinished) {
+    clear(banner);
+    if (!unfinished) return;
+    const text =
+      (unfinished === 1
+        ? 'The chats of 1 deleted child are still in the chat page. '
+        : `The chats of ${unfinished} deleted children are still in the chat page. `) +
+      'snflwr.ai keeps trying to delete them.' +
+      (state.reason ? ' Last problem: ' + state.reason : '');
+    row(text, 'Try again', async () => {
+      const after = await apiJson('POST', '/api/admin/chat-deletions/retry');
+      if (!after.unfinished) toast('The chats are deleted', 'success');
+      else toast('Not finished yet', 'error');
+      show(after, after.unfinished);
+    });
+  }
+
+  function row(text, label, action) {
+    clear(banner);
+    const btn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: label });
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        await action();
+      } catch (err) {
+        toast(err.message || 'Could not try again', 'error');
+      }
+      btn.disabled = false;
+    });
+    banner.appendChild(
+      el('div', { class: 'msg msg-warning msg-row', role: 'alert' }, [el('span', { text }), btn])
+    );
+  }
+
+  async function load() {
+    try {
+      const state = await apiJson('GET', '/api/admin/chat-deletions');
+      show(state, state.unfinished);
+    } catch (err) {
+      row('Could not check whether the chats of deleted children are gone: ' + err.message, 'Check again', load);
+    }
+  }
+
+  load();
+  return banner;
 }
 
 export async function renderOverview(main, { navigate, onStatsLoaded }) {
@@ -61,6 +113,8 @@ export async function renderOverview(main, { navigate, onStatsLoaded }) {
       el('p', { class: 'page-desc', text: 'System health, families, and safety monitoring' }),
     ])
   );
+
+  main.appendChild(chatDeletionsBanner());
 
   main.appendChild(
     el('div', { class: 'stat-grid' }, [

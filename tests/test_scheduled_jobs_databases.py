@@ -300,6 +300,8 @@ TABLE_USED_BY = {
     "cleanup-audit-logs": "audit_log",
     "cleanup-ended-sessions": "sessions",
     "cleanup-analytics": "learning_analytics",
+    "cleanup-chat-page": "chat_page_checks",
+    "finish-chat-page-deletions": "chat_page_deletions",
 }
 
 

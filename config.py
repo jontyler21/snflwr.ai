@@ -460,6 +460,10 @@ class _SystemConfig:
         os.getenv("PARENT_REGISTRATION_ENABLED", "true").lower() == "true"
     )
 
+    # The key that Open WebUI signs its sign-ins with. With it, scheduled jobs can
+    # delete the chat page's copy of old chats (core/chat_page_copy.py).
+    WEBUI_SECRET_KEY: str = os.getenv("WEBUI_SECRET_KEY", "")
+
     # Open WebUI URL (for admin auth bridge — proxy login through Open WebUI)
     OPEN_WEBUI_URL: str = os.getenv(
         "OPEN_WEBUI_URL",
