@@ -7,7 +7,9 @@ detect, remove and respond to suicidal ideation, and (3) its protocols to
 prohibit companion-chatbot responses about suicidal ideation or actions. The
 report may contain no user identifiers or personal information (§22603(b)).
 
-This prints (1). (2) and (3) are the published crisis-protocol page.
+This prints (1). For (2) and (3), start from the published crisis protocol:
+website/content/crisis-protocol.json, shown at https://snflwr.ai/crisis-protocol/ and
+in the app at /dashboard/crisis-protocol.
 
     python3 scripts/crisis_referral_report.py            # preceding year
     python3 scripts/crisis_referral_report.py --year 2027
@@ -41,7 +43,10 @@ def main(argv=None) -> int:
     print(
         f"Crisis service provider referral notifications issued in {args.year}: {total}"
     )
-    for kind in sorted(crisis_referral_counter.REFERRAL_INCIDENT_TYPES):
+    kinds = crisis_referral_counter.REFERRAL_INCIDENT_TYPES | {
+        crisis_referral_counter.SUPPORT_REPLY
+    }
+    for kind in sorted(kinds | set(counts)):
         print(f"  {kind}: {counts.get(kind, 0)}")
     if args.year < 2026:
         print(

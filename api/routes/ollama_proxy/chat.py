@@ -482,6 +482,12 @@ async def _prepare_student_turn(
         body["messages"] = messages
         dirty = True
 
+    # Only after the ledger, which knows each reply as the child received it.
+    if len(messages) > 1:
+        messages = break_reminder.without_notices(messages)
+        body["messages"] = messages
+        dirty = True
+
     # Enforce per-grade conversation-turn cap.
     max_turns = safety_config.max_conversation_turns_for_age(age)
     max_messages = max_turns * 2
@@ -641,10 +647,13 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
         for m in ctx.messages[:-1]
         if isinstance(m, dict) and m.get("content")
     ]
-    with ctx.tracer.stage("topic_gate"):
-        topic_msg = await topic_gate.off_topic_block_reason(
-            ctx.user_question, age=ctx.age, history=topic_history
-        )
+    topic_msg = None
+    # "Are you a real person?" is off topic, and has to be answered all the same.
+    if not break_reminder.asks_if_human(ctx.user_question):
+        with ctx.tracer.stage("topic_gate"):
+            topic_msg = await topic_gate.off_topic_block_reason(
+                ctx.user_question, age=ctx.age, history=topic_history
+            )
     if topic_msg is not None:
         # "He keeps messaging me" is off topic too.
         reply = await ctx.support.before_first_words()
@@ -718,6 +727,14 @@ def _trace_screen(ctx: _StudentTurn, meta: Any) -> None:
         }
 
 
+def _leading_notice(ctx: _StudentTurn) -> str:
+    """What has to stand above this reply about the tutor being an AI, if anything."""
+    notice = break_reminder.notice_for(ctx.profile_id, ctx.user_question)
+    if notice == break_reminder.REMINDER_TEXT:
+        ctx.tracer.data["break_reminder"] = True
+    return f"{notice}\n\n" if notice else ""
+
+
 def _too_slow_message(exc: Exception) -> str:
     """What to tell a child whose answer did not come in time."""
     if isinstance(exc, transport.TutorNotReady):
@@ -759,7 +776,7 @@ def _build_holdback_stream_response(
         return blocks._ollama_block_stream_bytes(ctx.model, text)
 
     async def _holdback_stream():
-        reminder_prefix = ""
+        notice = ""
         collected: List[bytes] = []
         delivered = ""  # what the student has been sent, after the phrase screen
         consumed = 0  # how much of the tutor's text that accounts for
@@ -789,11 +806,9 @@ def _build_holdback_stream_response(
                     yield _whole_reply(_fallback_for(res))
                     return
                 collected = blocks._strip_age_scaffolding_from_ndjson_chunks(collected)
-                # Hourly break and not-a-human reminder, leading the reply.
-                if break_reminder.due(ctx.profile_id):
-                    reminder_prefix = break_reminder.REMINDER_TEXT + "\n\n"
-                    yield blocks._ollama_content_chunk_bytes(ctx.model, reminder_prefix)
-                    ctx.tracer.data["break_reminder"] = True
+                notice = _leading_notice(ctx)
+                if notice:
+                    yield blocks._ollama_content_chunk_bytes(ctx.model, notice)
                 yield blocks._ollama_content_chunk_bytes(ctx.model, head)
                 delivered = head
                 consumed = ready
@@ -814,10 +829,10 @@ def _build_holdback_stream_response(
                 yield _whole_reply(supportive or _fallback_for(res))
                 return
 
-            if not checkpoint_done and break_reminder.due(ctx.profile_id):
-                reminder_prefix = break_reminder.REMINDER_TEXT + "\n\n"
-                yield blocks._ollama_content_chunk_bytes(ctx.model, reminder_prefix)
-                ctx.tracer.data["break_reminder"] = True
+            if not checkpoint_done:
+                notice = _leading_notice(ctx)
+                if notice:
+                    yield blocks._ollama_content_chunk_bytes(ctx.model, notice)
 
             screened, screen_meta = _sycophancy_check_mod.screen_text(full)
             _trace_screen(ctx, screen_meta)
@@ -851,7 +866,7 @@ def _build_holdback_stream_response(
                 history_ledger.record_turn(
                     ctx.profile_id,
                     ctx.messages[-1],
-                    reminder_prefix + delivered,
+                    notice + delivered,
                 )
         except httpx.ConnectError:
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
@@ -1193,19 +1208,17 @@ async def _finalize_buffered_response(
             bool(ctx.tracer.data.get("pedagogy", {}).get("action")),
         )
 
-    # Hourly break and not-a-human reminder. A supportive reply has returned already,
-    # so the reminder never dilutes it.
+    # A supportive reply has returned already, so the notice never dilutes it.
     if (
         ctx.messages
         and isinstance(upstream_json, dict)
         and isinstance(upstream_json.get("message"), dict)
-        and break_reminder.due(ctx.profile_id)
+        and (notice := _leading_notice(ctx))
     ):
-        upstream_json["message"]["content"] = break_reminder.with_reminder(
+        upstream_json["message"]["content"] = notice + (
             upstream_json["message"].get("content") or ""
         )
         content_modified = True
-        ctx.tracer.data["break_reminder"] = True
 
     ctx.tracer.data["blocked"] = False
     ctx.tracer.data["safety"] = {"blocked_layer": None}

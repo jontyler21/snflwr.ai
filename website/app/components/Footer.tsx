@@ -8,6 +8,7 @@ const navLinks: { heading: string; links: { label: string; href: string; externa
       { label: 'Features', href: '/#features' },
       { label: 'How It Works', href: '/#how-it-works' },
       { label: 'Safety & Privacy', href: '/#safety' },
+      { label: 'Crisis Protocol', href: '/crisis-protocol/' },
       { label: 'Overview & FAQ', href: '/ai-summary/' },
     ],
   },

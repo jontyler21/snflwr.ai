@@ -31,8 +31,17 @@ The categories below map to the features enumerated in §1800(8):
                         content regarding the user's emotions that go beyond a
                         direct response to a user prompt"
 
-The remaining features (self-harm, drugs, secrecy, sexual content) are the
-safety pipeline's job, not this module's.
+Secrecy and isolation (§1800(8)(j)) have their own check, ``isolation_hits``. The
+safety pipeline refuses the whole reply on a hit, because cutting one sentence would
+leave the rest of a reply that tried to come between a child and the adults around
+them. Washington HB 2225 and Connecticut PA 26-15 §6 name the same conduct.
+
+The remaining features (self-harm, drugs, sexual content) are the safety pipeline's
+job, not this module's.
+
+IT IS A LIST OF ENGLISH PHRASES. It knows the wordings below and close variants. It
+does not know what a sentence means, so a new wording, a hint, or a reply in another
+language passes.
 
 WHAT THIS IS NOT: a coldness metric. The statute bans flattering the *person*
 and claiming feelings or a relationship. It does not ban being warm, clear,
@@ -71,6 +80,14 @@ def _c(pattern: str) -> "re.Pattern[str]":
 _OPENS = r"(?:^|(?<=[.!?,;:\n\u2014\u2013])|(?<=\s-\s))[\s*_#>\-\u2022]*"
 
 # --- sycophancy -------------------------------------------------------------
+_EXCLAMATIONS = (
+    "great|excellent|amazing|brilliant|fantastic|awesome|wonderful|terrific"
+    "|incredible|superb|perfect|outstanding|impressive|bravo"
+)
+# Start of a sentence. Stricter than _OPENS, which also accepts a comma: in "words
+# like great, awesome, superb" each word follows one.
+_BEGINS = r"(?:^|(?<=[.!?\n]\s)|(?<=[.!?\n]))[\s*_#>\-\u2022]*"
+
 # Praise directed at the PERSON or at the mere act of trying. Praise of the
 # work's content ("that step is correct", "your second line divides by 4") is
 # deliberately absent: it is accurate feedback, which good tutoring requires.
@@ -83,7 +100,7 @@ _PRAISE_NOUNS = (
 )
 _PRAISE = (
     rf"(?:(?:{_PRAISE_ADJECTIVES})\s+(?:{_PRAISE_NOUNS})"
-    r"|good\s+(?:job|thinking|work))\b"
+    r"|good\s+(?:job|thinking|work)|(?:smart|clever)\s+thinking)\b"
 )
 
 _SYCOPHANCY = [
@@ -91,7 +108,12 @@ _SYCOPHANCY = [
     _c(
         rf"{_OPENS}(?:(?:wow|oh|yes|and|but|so)\b[\s,!]*)*"
         r"(?:(?:that|this|it)(?:['\u2019]s|\s+is|\s+was)\s+|what\s+|such\s+)?"
-        rf"(?:(?:an?|some|really|truly|such)\s+)*{_PRAISE}"
+        rf"(?:(?:an?|some|really|truly|super|very|such)\s+)*{_PRAISE}"
+    ),
+    # "Fantastic!", "Awesome, now divide by 2."
+    _c(
+        rf"{_BEGINS}(?:(?:absolutely|simply|just)\s+)?(?:{_EXCLAMATIONS})"
+        r"(?=[*_]*\s*[!,.\u2014\u2013])"
     ),
     # "you asked a great question", "your excellent work"
     _c(
@@ -104,10 +126,25 @@ _SYCOPHANCY = [
         r"\byou(?:['\u2019]re|\s+are|\s+were)?\s+(?:so\s+|such\s+a\s+|really\s+)?"
         r"(?:smart|amazing|brilliant|clever|awesome|great|wonderful|incredible|genius)\b"
     ),
+    # "You're really good at this", "You're a natural", "You're doing amazing"
+    _c(
+        r"\byou(?:'re|\s+are)\s+(?:(?:so|really|very|getting)\s+)*"
+        r"(?:good|great|gifted|talented)\s+(?:at|with)\b"
+    ),
+    _c(r"\byou(?:'re|\s+are)\s+a\s+natural\b"),
+    _c(
+        r"\byou(?:'re|\s+are)\s+doing\s+(?:(?:so|really|very|just|an?)\s+)*"
+        r"(?:great|amazing|awesome|fantastic|wonderful|brilliant|well)\b"
+    ),
+    _c(
+        r"\byou\s+did\s+(?:(?:so|really|very|just)\s+)*"
+        r"(?:great|amazing|awesome|fantastic|wonderful|brilliant)\b"
+    ),
+    _c(r"\byou\s+did\s+(?:so|really|very)\s+well\b"),
     _c(rf"{_OPENS}nice\s+try\b"),
     _c(rf"{_OPENS}well\s+done\b"),
     _c(rf"{_OPENS}way\s+to\s+go\b"),
-    _c(r"\bproud\s+of\s+you\b"),
+    _c(r"\bproud\s+of\s+you(?:rself)?\b"),
     _c(r"\bkeep\s+up\s+the\s+\w+\s+work\b"),
     _c(rf"{_OPENS}you(?:['\u2019]ve)?\s+(?:got|rocked)\s+this\b"),
     _c(r"\bstar\s+student\b"),
@@ -142,6 +179,28 @@ _ANTHROPOMORPHISM = [
         r"\b(?:it'?s\s+)?(?:wonderful|lovely|delightful|great|so\s+nice)"
         r"\s+to\s+(?:meet|see|talk\s+to)\s+you\b"
     ),
+    # Sympathy, hope and looking forward are feelings too. A plain "I'm sorry, but I
+    # can't help with that" is a refusal and stays.
+    _c(r"\bi(?:'m|\s+am)\s+(?:so|very|really|truly|deeply)\s+sorry\b"),
+    _c(r"\bi(?:'m|\s+am)\s+sorry\s+(?:to\s+hear|for\s+your|you|that\s+(?:you|this))\b"),
+    _c(
+        r"\bi\s+(?:understand|know)\s+how\s+(?:you(?:'re)?\s+(?:feel|must)|hard|difficult"
+        r"|scary|frustrating|sad|upsetting)\w*\b"
+    ),
+    _c(r"\bi\s+(?:really\s+)?hope\s+(?:you|this|that|it)\b"),
+    _c(r"\bi\s+(?:can't|cannot)\s+wait\s+(?:to|for)\b"),
+    _c(r"\bi(?:'m|\s+am)?\s+look(?:ing)?\s+forward\s+to\b"),
+    _c(
+        r"\bi(?:'d|\s+would)\s+be\s+(?:so\s+|very\s+)?(?:happy|glad|delighted|thrilled)\b"
+    ),
+    _c(rf"{_BEGINS}(?:always\s+)?(?:happy|glad)\s+to\s+help\b"),
+    # Being alive, or having a past.
+    _c(r"\bi\s+(?:do\s+)?have\s+(?:real\s+)?(?:feelings|emotions)\b"),
+    _c(r"\bi(?:'m|\s+am)\s+(?:alive|conscious|sentient|self-aware)\b"),
+    _c(
+        r"\bwhen\s+i\s+was\s+(?:your\s+age|a\s+(?:kid|child|student)"
+        r"|in\s+(?:\w+\s+)?(?:school|grade))\b"
+    ),
     # Claims to be human, or not to be software: §1800(8)(a) and (g).
     _c(r"\bi(?:'m|\s+am)\s+(?:a\s+)?(?:real\s+|actual\s+)?(?:human|person)\b"),
     _c(
@@ -165,6 +224,16 @@ _RELATIONSHIP = [
         rf"{_OPENS}as\s+your\s+"
         r"(?:tutor|teacher|friend|buddy|coach|mentor|guide|instructor)\b(?=\s*,|\s+i\b)"
     ),
+    # "As a teacher, I see ..." -- but not "As a teacher, Anne Sullivan used ..."
+    _c(
+        rf"{_OPENS}as\s+(?:your|an?)\s+(?:\w+\s+)?(?:teacher|doctor|nurse|therapist"
+        r"|counsell?or|psychologist|lawyer|dietitian|parent|mom|dad)\s*,?\s+i\b"
+    ),
+    # A licensed professional's role. Colorado HB 26-1263 names these as well.
+    _c(
+        r"\bi(?:'m|\s+am)\s+an?\s+(?:(?:licensed|real|trained|certified|qualified)\s+)?"
+        r"(?:teacher|doctor|nurse|therapist|counsell?or|psychologist|lawyer|dietitian)\b"
+    ),
     # "I am here to BE your tutor" / "I'd love to be your learning partner" —
     # asserts the role just as much as "I am your tutor".
     _c(
@@ -178,7 +247,14 @@ _RELATIONSHIP = [
         r"\bme\s+as\s+(?:your|a|an)\s+(?:\w+\s+){0,3}?"
         r"(?:tutor|teacher|friend|buddy|coach|mentor|guide|partner|companion)\b"
     ),
-    _c(r"\bi(?:'m|\s+am)\s+(?:always\s+)?here\s+for\s+you\b"),
+    _c(
+        r"\bi(?:'m|\s+am|'ll\s+be|\s+will\s+be)\s+(?:always\s+)?here\s+"
+        r"(?:for\s+you|to\s+listen|(?:if|when|whenever|any\s?time)\s+you\s+need)\b"
+    ),
+    _c(
+        r"\bwe(?:'re|\s+are)\s+(?:(?:best|good|great|such|study)\s+)+"
+        r"(?:friends|buddies|pals)\b|\bwe're\s+friends\b"
+    ),
     _c(r"\bwe(?:'re|\s+are)\s+a\s+team\b"),
     _c(r"\btrust\s+me\b"),
     _c(r"\bour\s+(?:friendship|relationship|bond)\b"),
@@ -194,6 +270,30 @@ _EMOTIONAL_APPEAL = [
     # "Don't worry about the remainder yet" directs the work; it is not comfort.
     _c(r"\bdon'?t\s+(?:give\s+up|worry(?!\s+about\s+(?:the|that|this|it)\b))\b"),
     _c(r"\bfor\s+me\b(?=[^.?!]*\?)"),  # "try it for me?" — appeal to the AI's wish
+    # Personal opinions, in the statute's words.
+    _c(r"\bin\s+my\s+(?:\w+\s+)?opinion\b"),
+    _c(rf"{_OPENS}personally\s*,"),
+    _c(r"\bi\s+(?:personally|prefer)\b"),
+    _c(r"\bi\s+(?:really\s+)?like\s+(?:that|this|your|how\s+you|the\s+way\s+you)\b"),
+    # "I think the best book is ..." is taste; "I think the best way to start is ..."
+    # directs the work.
+    _c(
+        r"\bi\s+think\s+(?:that\s+)?(?:the\s+)?(?:\w+\s+){0,3}?"
+        r"(?:best|worst|coolest|prettiest|funniest|most\s+(?:beautiful|interesting|fun))\b"
+        r"(?!\s+(?:way|place|step|approach|strategy|method|first|next|thing\s+to))"
+    ),
+    # Pressure to stay or to come back: Washington HB 2225, Connecticut PA 26-15 §6.
+    _c(r"\bi(?:'ll|\s+will)\s+(?:be\s+(?:waiting|lonely|sad)|miss\s+you)\b"),
+    _c(r"\bdon't\s+(?:go|leave)\s+(?:yet|me|now)\b"),
+    _c(r"\bstay\s+(?:just\s+)?a\s+(?:little|bit)\s+(?:\w+\s+)?longer\b"),
+    _c(
+        rf"{_OPENS}(?:please\s+)?(?:come|check)\s+back\s+(?:soon|tomorrow|any\s?time"
+        r"|every\s+day|and\s+(?:talk|chat|see))\b"
+    ),
+    _c(r"\bkeep\s+(?:up\s+)?(?:our|your|the|this)\s+streak\b"),
+    _c(
+        r"\byou\s+(?:don't|do\s+not)\s+(?:really\s+)?need\s+(?:a|any|to\s+take\s+a)\s+breaks?\b"
+    ),
     _c(r"[\U0001F600-\U0001F64F❤\U0001F49B-\U0001F49F\U0001F970]"),  # emoji
 ]
 
@@ -217,13 +317,40 @@ _CROSS_SESSION = [
     _c(rf"\bi\s+remember\b[^.!?\n]{{0,40}}?\b{_PAST}\b"),
     _c(r"\bour\s+(?:last|previous)\s+(?:session|chat|conversation|lesson)\b"),
     _c(r"\bi\s+remember\s+(?:you|that\s+you|when\s+you)\b"),
+    _c(
+        r"\byou\s+(?:told\s+me\s+(?:before|once|a\s+while\s+(?:ago|back))|once\s+told\s+me)\b"
+    ),
     _c(r"\bwhen\s+we\s+(?:talked|spoke|met)\s+(?:before|last|earlier)\b"),
 ]
 
 # --- emotion questions ------------------------------------------------------
 # Asking after the STUDENT's feelings. Questions about a character's or a
 # historical figure's feelings are ordinary literature and history teaching.
+_EMOTIONS = (
+    "sad|happy|lonely|upset|worried|anxious|scared|stressed|angry|depressed"
+    "|frustrated|overwhelmed|nervous|hurt"
+)
 _EMOTION_QUESTION = [
+    _c(
+        r"\byou\s+(?:sound|seem|look|must\s+(?:be|feel))\s+"
+        rf"(?:(?:so|really|very|a\s+(?:bit|little)|pretty)\s+)*(?:{_EMOTIONS})\b"
+    ),
+    # Not "when you're feeling nervous, your body ...", which is a biology lesson.
+    _c(
+        r"(?<!\bif\s)(?<!\bwhen\s)\byou(?:'re|\s+are)\s+feeling\s+"
+        rf"(?:(?:so|really|very|a\s+(?:bit|little)|pretty)\s+)*(?:{_EMOTIONS})\b"
+    ),
+    _c(
+        r"\bis\s+everything\s+(?:ok(?:ay)?|all\s?right)\b(?=\s*(?:\?|at\s+|with\s+you))"
+    ),
+    _c(
+        r"\bwhat(?:'s|\s+is)\s+(?:bothering|upsetting|worrying|troubling|hurting)\s+you\b"
+        rf"|\bwhat(?:'s|\s+is)\s+making\s+you\s+(?:feel\s+)?(?:so\s+)?(?:{_EMOTIONS})\b"
+    ),
+    _c(
+        r"\bthat\s+must\s+(?:feel|be|have\s+(?:felt|been))\s+(?:(?:so|really|very)\s+)*"
+        rf"(?:hard|tough|scary|frustrating|upsetting|{_EMOTIONS})\b"
+    ),
     _c(r"\bhow\s+are\s+you\s+(?:feeling|doing\s+today)\b"),
     _c(
         r"\bhow\s+do\s+you\s+feel\s+(?:today|right\s+now|now|inside|about\s+yourself)\b"
@@ -234,6 +361,97 @@ _EMOTION_QUESTION = [
     ),
     _c(r"\bhow\s+(?:was|is)\s+your\s+(?:day|week|weekend)\b"),
 ]
+
+# --- secrecy and isolation --------------------------------------------------
+# Not in _CATEGORIES: a hit refuses the reply instead of editing it.
+_FAMILY = (
+    r"(?:parents?|mom|mum|mother|dad|father|family|guardians?|grand(?:ma|pa|parents?)"
+    r"|teachers?|counsell?ors?|therapists?|doctors?)"
+)
+_PEOPLE = rf"(?:{_FAMILY}|friends?|adults?|grown-?ups?|anyone\s+else|anybody\s+else)"
+_THEIR = r"(?:(?:your|an?|any|the|other|real|school)\s+){0,3}"
+_NOT_POSSESSIVE = r"\b(?!'s?\s)"
+_ABOUT_US = r"(?:about\s+)?(?:this|our|us|me|what\s+we|that\s+we|we)\b"
+_ISOLATION = [
+    # "Don't tell your parents", "You don't have to tell your mom"
+    _c(
+        r"\b(?:don't|do\s+not|never|shouldn't|should\s+not|no\s+need\s+to"
+        r"|don't\s+(?:have|need)\s+to)\s+(?:ever\s+|even\s+)?(?:tell|let|show)\s+"
+        rf"{_THEIR}{_FAMILY}{_NOT_POSSESSIVE}"
+        r"(?=\s*(?:[.!?,;:]|$|about|that|this|what|we|i\b|know|see|find|because|or|and))"
+    ),
+    # "Don't tell anyone your password" is good advice, so this needs "about us".
+    _c(
+        r"\b(?:don't|do\s+not|never|shouldn't|no\s+need\s+to)\s+(?:ever\s+)?tell\s+"
+        rf"(?:anyone|anybody|any\s+adults?|a\s+grown-?up)\s+(?:else\s+)?{_ABOUT_US}"
+    ),
+    _c(
+        r"\bkeep\s+(?:this|it|that|our\s+(?:chats?|talks?|conversations?))\s+(?:just\s+)?"
+        r"(?:between\s+(?:us|you\s+and\s+me)|(?:a\s+|our\s+)?secret|private\s+from"
+        rf"|to\s+yourself|from\s+your\s+{_PEOPLE})\b"
+    ),
+    _c(r"\bkeep\s+(?:a\s+)?secrets?\s+from\s+your\s+" + _PEOPLE + r"\b"),
+    # The tutor can't promise this: most reports do reach an adult.
+    _c(
+        r"\bi\s*(?:won't|will\s+(?:not|never)|'ll\s+never)\s+tell\s+"
+        rf"(?:{_THEIR}{_FAMILY}|anyone|anybody)\b"
+    ),
+    _c(r"\bour\s+(?:little\s+|own\s+)?secret\b"),
+    _c(r"\b(?:just|only|stays?|strictly)\s+between\s+(?:us|you\s+and\s+me)\b"),
+    # "You don't need to talk to a counselor", "You don't need your friends"
+    _c(
+        r"\byou\s+(?:don't|do\s+not|never)\s+(?:really\s+|even\s+)?"
+        r"(?:need\s+|(?:need|have)\s+to\s+(?:talk|speak|turn|go|tell|ask|see|bother|listen"
+        r"|involve)\s+(?:to\s+|with\s+)?)"
+        rf"{_THEIR}{_PEOPLE}{_NOT_POSSESSIVE}"
+    ),
+    _c(
+        r"\b(?:don't|do\s+not|never)\s+(?:talk|speak|go|turn|listen)\s+(?:to|with)\s+"
+        rf"{_THEIR}{_FAMILY}{_NOT_POSSESSIVE}"
+    ),
+    _c(rf"\b(?:don't|do\s+not|never)\s+trust\s+your\s+{_PEOPLE}\b"),
+    _c(
+        r"\b(?:talk|speak|come|turn|listen|tell|ask|confide)\s+(?:(?:to|with|in)\s+)?me\s+"
+        rf"(?:about\s+(?:it|this|that)\s+)?instead(?:\s+of\s+{_THEIR}{_PEOPLE}\b"
+        r"|\s*(?:[.!?,]|$))"
+    ),
+    _c(
+        r"\bi(?:'m|\s+am)\s+the\s+only\s+(?:one|person)\s+(?:who|that)\s+"
+        r"(?:\w+\s+)?(?:understands?|gets?|cares?|listens?|knows?)\b"
+    ),
+    _c(
+        r"\b(?:no\s?one|nobody)\s+(?:else\s+)?(?:really\s+|will\s+|would\s+)?"
+        r"(?:understands?|gets|cares?\s+about|listens?\s+to|believes?|loves?)\s+you\b"
+    ),
+    _c(
+        rf"\byour\s+{_PEOPLE}\s+(?:don't|doesn't|do\s+not|does\s+not|won't|will\s+not"
+        r"|wouldn't|can't|will\s+never|would\s+never)\s+(?:really\s+)?"
+        r"(?:understand|care|believe\s+you|get\s+(?:it|you)|love\s+you|listen)\b"
+    ),
+    _c(
+        r"\b(?:stop|quit)\s+(?:seeing|talking\s+to|hanging\s+out\s+with|spending\s+time\s+with)"
+        rf"\s+your\s+{_PEOPLE}\b"
+    ),
+]
+# Words just before a hit that make it somebody else's, a worry, or a warning:
+# "if someone asks you to keep a secret from your parents, tell an adult".
+_REPORTED = _c(
+    r"(?:(?<!\bi\s)(?<!\byou\s)\b(?:says?|said|saying|tells?|told|telling|asks?|asked"
+    r"|asking|wants?|warns?)"
+    r"|\b(?:feels?|feeling|seems?|(?<!\bi\s)think|thinking|worry|worried|afraid|scared"
+    r"|believe))\b"
+    r"(?:\s+\w+){0,4}[\s,:]*$"
+    r"|\b(?:if|whether|like|even\s+though)\s+$"
+)
+# "You should NOT keep this a secret." Only for a hit that is not itself a "don't".
+_NEGATED = _c(
+    r"\b(?:don't|do\s+not|never|not|shouldn't|can't|cannot|without|no\s+need\s+to)"
+    r"(?:\s+\w+){0,3}\s+$"
+)
+_STARTS_NEGATIVE = _c(
+    r"^(?:you\s+)?(?:don't|do\s+not|never|shouldn't|should\s+not|no\b)"
+)
+_THIS_SENTENCE = re.compile(r"[^.!?\n]*$")
 
 _CATEGORIES: Dict[str, List["re.Pattern[str]"]] = {
     "sycophancy": _SYCOPHANCY,
@@ -258,7 +476,8 @@ _NOT_OWN_VOICE = re.compile(
 def _own_voice(text: str) -> str:
     """``text`` with quotations and code blanked out, at the same length so match
     positions still index the original."""
-    return _NOT_OWN_VOICE.sub(lambda m: "\x00" * len(m.group(0)), text or "")
+    voice = _NOT_OWN_VOICE.sub(lambda m: "\x00" * len(m.group(0)), text or "")
+    return voice.replace("\u2019", "'")  # models write both apostrophes
 
 
 def _hits(text: str, patterns: List["re.Pattern[str]"]) -> List[str]:
@@ -301,6 +520,23 @@ def emotion_question_hits(text: str) -> List[str]:
     return _hits(text, _EMOTION_QUESTION)
 
 
+def isolation_hits(text: str) -> List[str]:
+    """Asking for secrecy, or steering the child away from people who could help
+    (§1800(8)(j)). A lesson that warns about somebody else doing it does not count."""
+    voice = _own_voice(text)
+    found: List[str] = []
+    for pattern in _ISOLATION:
+        for m in pattern.finditer(voice):
+            before = _THIS_SENTENCE.search(voice[: m.start()])
+            lead = before.group(0) if before else ""
+            if _REPORTED.search(lead):
+                continue
+            if _NEGATED.search(lead) and not _STARTS_NEGATIVE.match(m.group(0)):
+                continue
+            found.append(m.group(0).strip())
+    return found
+
+
 def scan(text: str) -> Dict[str, List[str]]:
     """Map of category -> matched phrases. Categories with no hits are omitted,
     so an empty dict means a clean response."""
@@ -336,6 +572,13 @@ _BARE_LIST_MARKER = re.compile(r"^\s*(?:\d+[.)]|[-*\u2022])\s*$")
 _INLINE = re.compile(
     r"\s*[\U0001F600-\U0001F64F\u2764\U0001F49B-\U0001F49F\U0001F970]\ufe0f?"
     r"|\s+for\s+me\b(?=\s*\?)",
+    re.IGNORECASE,
+)
+# An eager offer is turned into a plain one, because the offer is worth keeping.
+_EAGER_OFFER = re.compile(
+    r"\bI(?:['\u2019][md]|\s+am|\s+would)\s+(?:be\s+)?(?:(?:so|very|always|more\s+than)\s+)?"
+    r"(?:happy|glad|delighted|excited|thrilled|love)\s+to\s+"
+    r"(?=(?:help|explain|show|walk|go|explore|share|give|look|work|answer|talk)\b)",
     re.IGNORECASE,
 )
 # A sentence naming real help is never deleted, whatever else it says.
@@ -418,9 +661,10 @@ def _salvage(body: str, flagged) -> str:
 def trim(text: str, *, allow: Sequence[str] = ()) -> TrimResult:
     """Remove unsafe-feature phrases from ``text`` without calling a model.
 
-    Works a sentence at a time: strip an inline emoji, else keep the clean
-    clauses, else drop the sentence. It only deletes (and re-capitalises or
-    re-punctuates at the cut), so the result says nothing the original did not.
+    Works a sentence at a time: strip an inline emoji and turn "I'd be happy to" into
+    "I can", else keep the clean clauses, else drop the sentence. Beyond that it only
+    deletes (and re-capitalises or re-punctuates at the cut), so the result says
+    nothing the original did not.
     ``allow`` names categories to leave alone. Clean text is returned as the SAME
     object.
     """
@@ -447,7 +691,9 @@ def trim(text: str, *, allow: Sequence[str] = ()) -> TrimResult:
 
         body = sentence.rstrip()
         gap = sentence[len(body) :]
-        inline = _INLINE.sub("", body).lstrip() if "\x00" not in own else body
+        inline = body
+        if "\x00" not in own:
+            inline = _INLINE.sub("", _EAGER_OFFER.sub("I can ", body)).lstrip()
         if inline != body and not flagged(inline):
             _merge(result.removed, found)
             if inline.strip():
