@@ -422,65 +422,6 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         ctx.close()
 
 
-def test_parent_gets_a_chat_login_for_a_child(live_stack, browser_instance):
-    """Add a child, read the login, make a new password, without the admin page."""
-    base_url = live_stack["url"]
-    # The owner signed in to the admin page at some point, as deploy.sh does.
-    request = urllib.request.Request(
-        f"{base_url}/api/admin/login",
-        data=json.dumps(
-            {"email": "owner@snflwr.test", "password": "StrongPass123!"}
-        ).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(request, timeout=10) as resp:
-        assert resp.status == 200
-
-    ctx = browser_instance.new_context(viewport={"width": 390, "height": 844})
-    page = ctx.new_page()
-    page_errors: list[str] = []
-    page.on("pageerror", lambda err: page_errors.append(str(err)))
-    try:
-        page.goto(f"{base_url}/dashboard", wait_until="networkidle")
-        page.fill("#email", "owner@snflwr.test")
-        page.fill("#password", "StrongPass123!")
-        page.click('#login-form button[type="submit"]')
-        page.wait_for_selector("text=Welcome Back", timeout=10000)
-        page.goto(f"{base_url}/dashboard#/children")
-        page.click("#add-child-btn")
-        page.fill("#new-name", "Sky Rivera")
-        page.fill("#new-age", "14")
-        page.select_option("#new-grade", "9th")
-        page.click('.modal button[type="submit"]')
-
-        page.wait_for_selector(".chat-credentials", timeout=10000)
-        login = page.inner_text(".chat-credentials")
-        assert "sky@snflwr.local" in login
-        first_password = page.locator(".login-row dd").nth(2).inner_text()
-        assert re.fullmatch("[a-z]{9,18}", first_password)
-
-        # A stray tap beside the card must not lose the password.
-        page.mouse.click(5, 5)
-        assert page.is_visible(".chat-credentials")
-        page.click('.modal button:has-text("Continue")')
-        page.wait_for_selector(".sfx-modal", timeout=10000)
-        page.keyboard.press("Escape")
-
-        card = page.locator(".profile-card", has_text="Sky Rivera")
-        card.wait_for(timeout=10000)
-        assert "No chat login" not in card.inner_text()
-        card.locator('button:has-text("New Chat Password")').click()
-        page.click('button:has-text("Make New Password")')
-        page.wait_for_selector(".chat-credentials", timeout=10000)
-        assert page.locator(".login-row dd").nth(2).inner_text() != first_password
-        page.click('.modal button:has-text("Done")')
-        page.wait_for_selector(".chat-credentials", state="detached", timeout=5000)
-
-        assert page_errors == [], f"Unexpected JS errors: {page_errors}"
-    finally:
-        ctx.close()
-
-
 def test_admin_spa_full_lifecycle(live_stack, browser_instance):
     """Strict offline CSP -> Admin login -> Family Provisioning -> Bulk Import -> False Positives."""
     base_url = live_stack["url"]
@@ -605,7 +546,7 @@ class _HeldAnswer:
     def __init__(self, page, url: str):
         self._page = page
         self._routes: list = []
-        page.route(url, self._routes.append)
+        page.route(url, lambda route: self._routes.append(route))
 
     def wait_until_asked(self) -> None:
         deadline = time.monotonic() + 10
@@ -799,3 +740,74 @@ def test_skip_link_keeps_the_current_page(parent_page, admin_page):
     assert _use_skip_link(admin_page) == "main"
     assert admin_page.is_visible('button:has-text("Provision Family")')
     assert admin_page.evaluate("location.hash") == "#/users"
+
+
+def test_parent_gets_a_chat_login_for_a_child(live_stack, parent_context):
+    """Add a child, read the login, make a new password, without the admin page."""
+    base_url = live_stack["url"]
+    # The owner signed in to the admin page at some point, as deploy.sh does.
+    conn = sqlite3.connect(str(live_stack["db_path"]))
+    conn.execute("UPDATE accounts SET owui_token = 'owui-stub-token'")
+    conn.commit()
+    conn.close()
+
+    page = parent_context
+    page.set_viewport_size({"width": 390, "height": 844})
+    page_errors: list[str] = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+    try:
+        page.goto(f"{base_url}/dashboard#/children")
+        page.click("#add-child-btn")
+        page.fill("#new-name", "Sky Rivera")
+        page.fill("#new-age", "14")
+        page.select_option("#new-grade", "9th")
+        page.click('.modal button[type="submit"]')
+
+        page.wait_for_selector(".chat-credentials", timeout=10000)
+        login = page.inner_text(".chat-credentials")
+        assert "sky@snflwr.local" in login
+        first_password = page.locator(".login-row dd").nth(2).inner_text()
+        assert re.fullmatch("[a-z]{9,18}", first_password)
+
+        # A stray tap beside the card must not lose the password.
+        page.mouse.click(5, 5)
+        assert page.is_visible(".chat-credentials")
+        page.click('.modal button:has-text("Continue")')
+        page.wait_for_selector(".sfx-modal", timeout=10000)
+        page.keyboard.press("Escape")
+
+        card = page.locator(".profile-card", has_text="Sky Rivera")
+        card.wait_for(timeout=10000)
+        assert "No chat login" not in card.inner_text()
+        card.locator('button:has-text("New Chat Password")').click()
+        page.click('button:has-text("Make New Password")')
+        page.wait_for_selector(".chat-credentials", timeout=10000)
+        assert page.locator(".login-row dd").nth(2).inner_text() != first_password
+        page.click('.modal button:has-text("Done")')
+        page.wait_for_selector(".chat-credentials", state="detached", timeout=5000)
+
+        # The check for signs of harm did not run on some messages. The parent is
+        # sent to the chats, and the safety banner does not blame the child.
+        conn = sqlite3.connect(str(live_stack["db_path"]))
+        sky = conn.execute(
+            "SELECT profile_id FROM child_profiles ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO safety_incidents (profile_id, incident_type, severity, "
+            "content_snippet, timestamp, resolved) VALUES "
+            "(?, 'disclosure_check_unavailable', 'minor', '', ?, 0)",
+            (sky, datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+        conn.close()
+        page.goto(f"{base_url}/dashboard#/overview")
+        notice = page.locator(".alert-card", has_text="not fully checked")
+        notice.wait_for(timeout=10000)
+        assert "Sky Rivera" in notice.inner_text()
+        assert notice.locator("a").get_attribute("href").endswith(sky)
+        notice.locator('button:has-text("I Have Read Them")').click()
+        notice.wait_for(state="detached", timeout=10000)
+
+        assert page_errors == [], f"Unexpected JS errors: {page_errors}"
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 840})

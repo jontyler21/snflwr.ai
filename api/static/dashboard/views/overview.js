@@ -3,13 +3,14 @@
 
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
-import { deriveSafetyState } from '../core/safety.js';
+import { deriveSafetyState, unresolvedUnchecked } from '../core/safety.js';
 import { el } from '../core/dom.js';
 import { renderBanner } from '../components/banner.js';
 import { statCard } from '../components/card.js';
 import { skeleton } from '../components/skeleton.js';
 import { emptyState } from '../components/emptyState.js';
 import { showSafetySetup } from '../components/safetySetup.js';
+import { uncheckedNotice } from '../components/uncheckedNotice.js';
 import { emailAlertsNotice, emailAlertsOff } from '../components/emailAlertsNotice.js';
 
 function timeAgo(iso) {
@@ -105,6 +106,13 @@ export async function render(container) {
     const safetyState = deriveSafetyState(allAlerts, allIncidents);
     container.appendChild(renderBanner(safetyState));
   }
+
+  profiles.forEach((profile) => {
+    const incidents = unresolvedUnchecked(allIncidents).filter((i) => i.profile_id === profile.profile_id);
+    if (incidents.length > 0) {
+      container.appendChild(uncheckedNotice({ profile, incidents, onReviewed: () => render(container) }));
+    }
+  });
 
   if (emailAlertsOff(account)) container.appendChild(emailAlertsNotice());
 

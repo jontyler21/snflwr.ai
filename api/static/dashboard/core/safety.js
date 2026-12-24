@@ -29,6 +29,14 @@ function parseMetadata(meta) {
   return null;
 }
 
+// Recorded when the check for signs of harm could not run on a message.
+const UNCHECKED = 'disclosure_check_unavailable';
+
+/** Incidents saying that messages went unchecked, until the parent reviewed them. */
+export function unresolvedUnchecked(incidents = []) {
+  return incidents.filter((inc) => inc.incident_type === UNCHECKED && isUnresolved(inc));
+}
+
 export function deriveSafetyState(alerts = [], incidents = []) {
   const unresolvedAlerts = alerts.filter(isUnresolved);
   const coveredIncidentIds = new Set(
@@ -48,6 +56,7 @@ export function deriveSafetyState(alerts = [], incidents = []) {
   );
   const unresolvedIncidents = incidents.filter((inc) => {
     if (!isUnresolved(inc)) return false;
+    if (inc.incident_type === UNCHECKED) return false; // about us, not the child
     if (inc && inc.incident_id != null && coveredIncidentIds.has(String(inc.incident_id))) {
       return false;
     }
