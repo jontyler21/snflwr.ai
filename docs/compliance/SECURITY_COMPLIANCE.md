@@ -185,10 +185,9 @@ PASSWORD_REQUIRE_SPECIAL_CHARS = False
 
 ### Parental Controls
 
-**Parents have full access to:**
-- ✅ Complete conversation history
-- ✅ All safety incidents
-- ✅ Session and usage analytics
+**In the dashboard a parent has:**
+- ✅ Saved chats and safety alerts, except some reports of harm (see [Safety Limitations](../safety/SAFETY_LIMITATIONS.md), section 6)
+- ✅ Session and usage figures
 - ✅ Data export functionality
 - ✅ Data deletion rights
 
@@ -196,33 +195,27 @@ PASSWORD_REQUIRE_SPECIAL_CHARS = False
 
 ## 5. Privacy & Compliance
 
-### COPPA Compliance Measures
+### What supports COPPA
 
-✅ **Age Verification Required**
-✅ **Parental Consent Required**
-✅ **Data Minimization** (automated retention)
-✅ **No Third-Party Data Sharing**
-✅ **Parent Access Rights**
-✅ **Data Deletion Rights** (30-day grace period)
-✅ **Privacy by Design**
+- A child under 13 can't use the tutor until a parent consents by email. No consent is
+  asked for a student of 13 or over. See
+  [Parental Consent](COPPA_CONSENT_MECHANISM.md).
+- Old data is deleted on a schedule (section 2).
+- A parent can export and delete a child's data, and withdraw consent.
 
-### FERPA Compliance
+### What supports FERPA
 
-✅ **Student Data Protection**
-✅ **Educational Records Security**
-✅ **Parent/Guardian Access Rights**
-✅ **Consent for Data Disclosure**
-✅ **Secure Storage Requirements**
+- A parent's account opens only that parent's children. See
+  [Who Can See a Child's Data](PARENT_DASHBOARD_SECURITY.md).
+- The API records who opens, exports or changes a student's records.
 
-### Data Collection Restrictions
+### Where data goes
 
-**Configuration:** `config.py:220-225`
+The AI models run on your own server. Data leaves it only through services that the
+operator turns on:
 
-```python
-COLLECT_USAGE_ANALYTICS = True      # Aggregated only, no PII
-COLLECT_ERROR_REPORTS = True        # For debugging, no PII
-SHARE_DATA_WITH_THIRD_PARTIES = False  # NEVER
-```
+- **Email**: consent requests and alerts carry the child's name through your mail provider.
+- **Web search, off-site backup, error reporting and remote inference**: each is optional.
 
 ---
 
