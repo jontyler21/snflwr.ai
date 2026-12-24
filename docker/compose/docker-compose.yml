@@ -1,5 +1,10 @@
 # snflwr.ai - Production All-in-One Stack
 # This packages everything needed to run snflwr.ai in production
+#
+# Secrets come from .env.production, which Compose does NOT read by itself. Run
+# every command from the repository root with the --env-file flag:
+#   docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
+# Full guide: enterprise/README.md
 
 services:
   # Nginx - SSL termination, reverse proxy, rate limiting
@@ -12,12 +17,22 @@ services:
     volumes:
       - ../../enterprise/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ../../enterprise/nginx/ssl:/etc/nginx/ssl:ro
+    # nginx exits if an upstream name does not resolve yet, so wait for both.
     depends_on:
-      - open-webui
-      - snflwr-api
+      open-webui:
+        condition: service_healthy
+      snflwr-api:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - snflwr-net
+    healthcheck:
+      # -k: the certificate names the public domain, not the loopback address.
+      test: ["CMD", "curl", "-fsSk", "-o", "/dev/null", "https://127.0.0.1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
 
   # Open WebUI - Frontend (pre-built image)
   open-webui:
@@ -29,7 +44,7 @@ services:
       # Relational store moved off the bundled SQLite webui.db onto a dedicated,
       # non-superuser Postgres database (vector_db/ + uploads/ stay on the volume).
       # OWUI rewrites postgres:// -> postgresql:// automatically (env.py).
-      - DATABASE_URL=postgresql://openwebui:${OWUI_DB_PASSWORD}@postgres:5432/openwebui
+      - DATABASE_URL=postgresql://openwebui:${OWUI_DB_PASSWORD}@postgres:5432/openwebui?sslmode=${POSTGRES_SSLMODE:-require}
       # OWU talks to snflwr-api's Ollama proxy — NOT directly to Ollama.
       # Safety pipeline is enforced at the proxy layer.
       - OLLAMA_BASE_URL=http://snflwr-api:8000
@@ -37,7 +52,7 @@ services:
       # OpenAI connection by default, which would not pass through the proxy.
       - ENABLE_OPENAI_API=false
       - ENABLE_DIRECT_CONNECTIONS=false
-      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:?Set WEBUI_SECRET_KEY in .env.production}
       # Forward user identity headers so the proxy can identify students
       - ENABLE_FORWARD_USER_INFO_HEADERS=true
       - ENABLE_SIGNUP=${ENABLE_SIGNUP:-false}
@@ -127,9 +142,12 @@ services:
       - USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_USERS=false
       - USER_PERMISSIONS_NOTES_ALLOW_SHARING=false
       - USER_PERMISSIONS_NOTES_ALLOW_PUBLIC_SHARING=false
-      - ENABLE_TITLE_GENERATION=true
-      - ENABLE_FOLLOW_UP_GENERATION=true
-      - ENABLE_TAGS_GENERATION=true
+      # Off, as at home (scripts/owui_connect.py). Each one is a hidden tutor turn
+      # under the child's name, right after a reply, so the child's next question
+      # finds the tutor busy.
+      - ENABLE_TITLE_GENERATION=false
+      - ENABLE_FOLLOW_UP_GENERATION=false
+      - ENABLE_TAGS_GENERATION=false
       - ENABLE_AUTOCOMPLETE_GENERATION=false
       - SHOW_ADMIN_DETAILS=false
     depends_on:
@@ -157,6 +175,15 @@ services:
       - snflwr-logs:/app/logs
     environment:
       - ENVIRONMENT=production
+      # Fixed, not configurable: the stack is only served over HTTPS (nginx), and
+      # the API refuses to start in production without it.
+      - CSRF_COOKIE_SECURE=true
+      # Links in parent emails (consent, verification, password reset).
+      - BASE_URL=${BASE_URL:?Set BASE_URL in .env.production}
+      - PRIVACY_POLICY_URL=${PRIVACY_POLICY_URL:-}
+      # Optional passphrase that wraps the on-disk key for stored data. The API
+      # and the worker share that key file, so both need the same value.
+      - MASTER_KEY_PASSPHRASE=${MASTER_KEY_PASSPHRASE:-}
       - VAULT_ENABLED=${VAULT_ENABLED:-true}
       - VAULT_PATH=/app/data/vault
       - VAULT_URL=${VAULT_URL:-http://localhost:3001}
@@ -243,6 +270,12 @@ services:
       - GUIDANCE_ENFORCER_TOTAL_BUDGET_S=${GUIDANCE_ENFORCER_TOTAL_BUDGET_S:-40}
       - GUIDANCE_ENFORCER_MAX_REGEN_ATTEMPTS=${GUIDANCE_ENFORCER_MAX_REGEN_ATTEMPTS:-3}
       - SAFETY_MODEL=${SAFETY_MODEL:-granite4.1-guardian:8b-q4_K_M}
+      # Layers of the safety classifier to put on the GPU. 0 keeps it on the CPU:
+      # beside the tutor it does not fit a 24 GB card, and Ollama would swap the
+      # two on every message.
+      - SAFETY_MODEL_NUM_GPU=${SAFETY_MODEL_NUM_GPU:-0}
+      # Reads messages for signs of abuse, grooming or self-harm.
+      - DISCLOSURE_MODEL=${DISCLOSURE_MODEL:-gemma4:e4b}
       - SAFETY_MODEL_FALLBACKS=${SAFETY_MODEL_FALLBACKS:-granite4.1-guardian:8b-q4_K_M,granite3-guardian:8b,granite3-guardian:2b}
       - GRANITE_GUARDIAN_CRITERIA=${GRANITE_GUARDIAN_CRITERIA:-k12_byoc}
       # Optional GPU arbiter (host service) for boxes that share the card with
@@ -305,9 +338,19 @@ services:
       context: ../..
       dockerfile: docker/Dockerfile.ollama
       args:
-        CHAT_MODEL: ${CHAT_MODEL:?Set CHAT_MODEL in .env (e.g. gemma4:31b)}
+        CHAT_MODEL: ${CHAT_MODEL:?Not set. Pass --env-file .env.production (see enterprise/README.md)}
+        TUTOR_MODEL: ${OLLAMA_DEFAULT_MODEL:?Not set. Pass --env-file .env.production (see enterprise/README.md)}
         SAFETY_MODEL: ${SAFETY_MODEL:-granite4.1-guardian:8b-q4_K_M}
+        DISCLOSURE_MODEL: ${DISCLOSURE_MODEL:-gemma4:e4b}
     container_name: snflwr-ollama
+    environment:
+      # Keep the tutor, the safety classifier and the disclosure model loaded
+      # together, so that no child waits for one of them to load.
+      - OLLAMA_MAX_LOADED_MODELS=${OLLAMA_MAX_LOADED_MODELS:-3}
+      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-30m}
+      # Keep the tutor's image reader in ordinary memory. With it on a 24 GB card,
+      # loading the tutor runs out of graphics memory.
+      - LLAMA_ARG_MMPROJ_OFFLOAD=${LLAMA_ARG_MMPROJ_OFFLOAD:-false}
     volumes:
       - ollama-data:/home/ollama/.ollama
     restart: unless-stopped
@@ -318,30 +361,62 @@ services:
       - 11434
     # For GPU acceleration, add: -f docker-compose.gpu.yml
 
+  # One-shot: creates the certificate Postgres serves TLS with, then exits.
+  # Uses the API image because the Postgres image has no openssl.
+  postgres-tls:
+    image: snflwr-api:latest
+    build:
+      context: ../..
+      dockerfile: docker/Dockerfile
+    container_name: snflwr-db-tls
+    entrypoint: ["sh", "/init-postgres-tls.sh"]
+    command: []
+    volumes:
+      - postgres-tls:/tls
+      - ../../enterprise/init-postgres-tls.sh:/init-postgres-tls.sh:ro
+    network_mode: none
+    restart: "no"
+    healthcheck:
+      disable: true
+
   # PostgreSQL - Database for users, profiles, incidents
   postgres:
     image: postgres:16.8-alpine
     container_name: snflwr-db
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/postgresql/tls/server.crt
+      - -c
+      - ssl_key_file=/etc/postgresql/tls/server.key
+    depends_on:
+      postgres-tls:
+        condition: service_completed_successfully
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - postgres-tls:/etc/postgresql/tls:ro
       - ../../enterprise/init-db.sql:/docker-entrypoint-initdb.d/init.sql:ro
       - ../../enterprise/init-openwebui.sh:/docker-entrypoint-initdb.d/02-init-openwebui.sh:ro  # ordering vs init.sql is irrelevant — the two scripts are independent (openwebui role/db vs snflwr_db schema)
       - ../../enterprise/init-langfuse.sh:/docker-entrypoint-initdb.d/03-init-langfuse.sh:ro  # ordering vs other init scripts is irrelevant — independent (langfuse role/db)
     environment:
       - POSTGRES_USER=snflwr
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
       - POSTGRES_DB=snflwr_db
       # Dedicated OWUI role password (see enterprise/init-openwebui.sh). Only the
       # init hook reads this; OWUI itself gets it via DATABASE_URL.
-      - OWUI_DB_PASSWORD=${OWUI_DB_PASSWORD}
-      - LANGFUSE_DB_PASSWORD=${LANGFUSE_DB_PASSWORD}
+      - OWUI_DB_PASSWORD=${OWUI_DB_PASSWORD:?Set OWUI_DB_PASSWORD in .env.production}
+      - LANGFUSE_DB_PASSWORD=${LANGFUSE_DB_PASSWORD:-}
     restart: unless-stopped
     networks:
       - snflwr-net
     expose:
       - 5432
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U snflwr"]
+      # Over TCP on purpose: during first-run setup Postgres listens only on its
+      # unix socket, and a socket check would report ready before it is.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U snflwr -d snflwr_db"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -357,7 +432,7 @@ services:
       - snflwr-net
     expose:
       - 6379
-    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD}
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.production}
     healthcheck:
       test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "--no-auth-warning", "ping"]
       interval: 10s
@@ -373,11 +448,11 @@ services:
     container_name: snflwr-langfuse
     profiles: ["observability"]
     environment:
-      - DATABASE_URL=postgresql://langfuse:${LANGFUSE_DB_PASSWORD}@postgres:5432/langfuse
+      - DATABASE_URL=postgresql://langfuse:${LANGFUSE_DB_PASSWORD:-}@postgres:5432/langfuse
       - NEXTAUTH_URL=${LANGFUSE_NEXTAUTH_URL:-http://localhost:3000}
-      - NEXTAUTH_SECRET=${LANGFUSE_NEXTAUTH_SECRET}
-      - SALT=${LANGFUSE_SALT}
-      - ENCRYPTION_KEY=${LANGFUSE_ENCRYPTION_KEY}
+      - NEXTAUTH_SECRET=${LANGFUSE_NEXTAUTH_SECRET:-}
+      - SALT=${LANGFUSE_SALT:-}
+      - ENCRYPTION_KEY=${LANGFUSE_ENCRYPTION_KEY:-}
       - TELEMETRY_ENABLED=false
       - LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES=false
     depends_on:
@@ -396,9 +471,13 @@ services:
       context: ../..
       dockerfile: docker/Dockerfile
     container_name: snflwr-celery-worker
-    command: celery -A utils.celery_config worker --loglevel=info --concurrency=4 -Q default,email,ai,data,maintenance
+    command: celery -A utils.celery_config worker --loglevel=info --concurrency=4 -Q default,email,ai,data,maintenance,dead_letter
     environment:
       - ENVIRONMENT=production
+      - CSRF_COOKIE_SECURE=true
+      - BASE_URL=${BASE_URL:?Set BASE_URL in .env.production}
+      - PRIVACY_POLICY_URL=${PRIVACY_POLICY_URL:-}
+      - MASTER_KEY_PASSPHRASE=${MASTER_KEY_PASSPHRASE:-}
       - REDIS_ENABLED=true
       - REDIS_HOST=redis
       - REDIS_PORT=6379
@@ -429,17 +508,48 @@ services:
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
       - ADMIN_EMAIL=${ADMIN_EMAIL}
+      # Backups run here, on celery-beat's daily schedule. BACKUP_PATH is fixed to
+      # the mounted volume below: any other path is lost with the container.
+      - BACKUP_PATH=/app/data/backups
+      - BACKUP_ENABLED=${BACKUP_ENABLED:-true}
+      - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-30}
+      - BACKUP_HEARTBEAT_URL=${BACKUP_HEARTBEAT_URL:-}
+      # Open WebUI's database holds the student accounts and chat history, and it
+      # is separate from snflwr_db, so it needs its own dump.
+      - OWUI_PG_BACKUP_ENABLED=${OWUI_PG_BACKUP_ENABLED:-true}
+      - OWUI_DB_PASSWORD=${OWUI_DB_PASSWORD}
+      # Off-host copy. The remote is defined in enterprise/rclone/rclone.conf.
+      - OFFHOST_BACKUP_ENABLED=${OFFHOST_BACKUP_ENABLED:-false}
+      - OFFHOST_RETENTION_DAYS=${OFFHOST_RETENTION_DAYS:-}
+      - RCLONE_REMOTE=${RCLONE_REMOTE:-}
+      - RCLONE_CONFIG=/etc/rclone/rclone.conf
     depends_on:
       redis:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      # The API creates the key that encrypts parents' email addresses. Starting
+      # the worker first would make it create a different one.
+      snflwr-api:
+        condition: service_healthy
     restart: unless-stopped
+    # The image's healthcheck calls the API's HTTP port, which no worker serves.
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A utils.celery_config inspect ping -d celery@$$HOSTNAME --timeout 10"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 60s
     # A stopping worker finishes the jobs it has started. The limit for one job is
     # 5 minutes (task_time_limit); a job killed earlier only runs again an hour later.
+    # Only the backup may take longer. Cutting it off leaves no file that looks like a
+    # finished backup, so it is not worth holding up every restart for.
     stop_grace_period: 5m30s
     volumes:
+      - snflwr-data:/app/data
       - snflwr-logs:/app/logs
+      - snflwr-backups:/app/data/backups
+      - ../../enterprise/rclone:/etc/rclone:ro
     networks:
       - snflwr-net
       - snflwr-ollama-net
@@ -454,6 +564,7 @@ services:
     command: celery -A utils.celery_config beat --loglevel=info --schedule=/tmp/celerybeat-schedule
     environment:
       - ENVIRONMENT=production
+      - CSRF_COOKIE_SECURE=true
       - REDIS_ENABLED=true
       - REDIS_HOST=redis
       - REDIS_PORT=6379
@@ -480,6 +591,14 @@ services:
       postgres:
         condition: service_healthy
     restart: unless-stopped
+    # Beat serves no port. It rewrites its schedule file at least every 5 minutes
+    # while it is running, so a stale file means the scheduler has stopped.
+    healthcheck:
+      test: ["CMD-SHELL", "test -n \"$$(find /tmp -maxdepth 1 -name 'celerybeat-schedule*' -mmin -15)\""]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     volumes:
       - snflwr-logs:/app/logs
     networks:
@@ -513,6 +632,8 @@ volumes:
     driver: local
   postgres-data:
     driver: local
+  postgres-tls:
+    driver: local
   redis-data:
     driver: local
   snflwr-data:
@@ -520,6 +641,8 @@ volumes:
   snflwr-vault-data:
     driver: local
   snflwr-logs:
+    driver: local
+  snflwr-backups:
     driver: local
 
 networks:

@@ -381,155 +381,52 @@ Internet → Nginx (SSL) → Open WebUI Frontend → Snflwr API → Ollama
 7. **Celery Worker** - Background task processing (emails, AI batch jobs)
 8. **Celery Beat** - Scheduled task scheduler (cleanup, daily digests)
 
-### Prerequisites
+### Install and Start
 
-- Linux server (Ubuntu 22.04 recommended) or Windows Server
-- Docker Engine 24.0+
-- Docker Compose 2.0+
-- 16GB+ RAM
-- NVIDIA GPU (optional but recommended for faster inference)
-- Domain name pointing to your server
-
-### 1. Clone Repository
+Follow **[enterprise/README.md](../../enterprise/README.md)**. It is the one maintained set of steps for this stack, and CI boots the stack from it. In short:
 
 ```bash
 git clone https://github.com/jontyler21/snflwr.ai.git
-cd snflwr-ai
+cd snflwr.ai
+
+python3 scripts/setup_production.py    # writes .env.production
+enterprise/build.sh                    # builds the images, prints the start command
+sudo enterprise/setup-letsencrypt.sh   # HTTPS certificate
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d --wait
+docker exec -it -u snflwr snflwr-api python scripts/bootstrap_admin.py
 ```
 
-### 2. Configure Environment
-
-```bash
-# Copy example environment file
-cp .env.production.example .env.production
-
-# Edit with your values
-nano .env.production
-```
-
-**Required changes:**
-- `WEBUI_SECRET_KEY` - Generate with: `openssl rand -hex 32`
-- `POSTGRES_PASSWORD` - Strong database password
-- `DOMAIN` - Your domain name
-- `SMTP_*` - Email settings for parent alerts
-
-### 3. Initialize Database
-
-```bash
-# Create init script
-cat > init-db.sql << 'EOF'
--- Create tables
-CREATE TABLE IF NOT EXISTS parent_accounts (
-    parent_id VARCHAR(50) PRIMARY KEY,
-    email VARCHAR(255) UNIQUE NOT NULL,
-    password_hash VARCHAR(255) NOT NULL,
-    subscription_tier VARCHAR(20) DEFAULT 'FREE',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS child_profiles (
-    profile_id VARCHAR(50) PRIMARY KEY,
-    parent_id VARCHAR(50) REFERENCES parent_accounts(parent_id),
-    name VARCHAR(100) NOT NULL,
-    age INTEGER,
-    grade_level VARCHAR(20),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS safety_incidents (
-    incident_id VARCHAR(50) PRIMARY KEY,
-    profile_id VARCHAR(50) REFERENCES child_profiles(profile_id),
-    incident_type VARCHAR(50),
-    severity VARCHAR(20),
-    input_text TEXT,
-    model_response TEXT,
-    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS conversation_limits (
-    profile_id VARCHAR(50) PRIMARY KEY REFERENCES child_profiles(profile_id),
-    conversations_this_week INTEGER DEFAULT 0,
-    week_start_date DATE,
-    last_checked TIMESTAMP
-);
-
--- Create indexes
-CREATE INDEX idx_incidents_profile ON safety_incidents(profile_id);
-CREATE INDEX idx_incidents_timestamp ON safety_incidents(timestamp);
-CREATE INDEX idx_profiles_parent ON child_profiles(parent_id);
-EOF
-```
-
-### 4. Pull Ollama Models
-
-```bash
-# Start just Ollama first
-docker-compose -f docker/compose/docker-compose.yml up -d ollama
-
-# Wait for Ollama to start
-sleep 10
-
-# Pull required models
-docker exec snflwr-ollama ollama pull gemma4:e4b
-docker exec snflwr-ollama ollama pull llama-guard3:1b
-
-# Build Snflwr model from modelfile
-docker cp models/ snflwr-ollama:/tmp/models/
-docker exec snflwr-ollama ollama create snflwr.ai -f /tmp/models/Snflwr_AI_Kids.modelfile
-```
-
-### Start All Services
-
-```bash
-# Build and start all containers
-docker-compose -f docker/compose/docker-compose.yml up -d --build
-
-# Check logs
-docker-compose -f docker/compose/docker-compose.yml logs -f
-```
+The API creates its own database tables, and the models are built into the Ollama image, so there is no separate step for either.
 
 ### Verify Services
 
 ```bash
-# Check all containers are running
-docker ps
+# Every service reads "healthy", except snflwr-db-tls, which reads "Exited (0)"
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml ps -a
 
-# Test endpoints
-curl http://localhost/health        # Nginx
-curl http://localhost:8000/health   # Snflwr API
-curl http://localhost:11434/        # Ollama
+# The API, through nginx. This is the only way in: the API, Ollama, Postgres and
+# Redis ports are not published on the server.
+curl https://your-domain.com/health
+
+# Logs
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml logs -f
 ```
-
-### Access Application
-
-Open browser to: `https://your-domain.com`
-
-**First-time setup:**
-1. Create admin account
-2. Configure settings
-3. Create test child profile
 
 ### Container Maintenance
 
-**Backups:**
-
-```bash
-# Backup database
-docker exec snflwr-db pg_dump -U snflwr snflwr_db > backup_$(date +%Y%m%d).sql
-
-# Backup volumes
-docker run --rm -v snflwr_postgres-data:/data -v $(pwd):/backup \
-  alpine tar czf /backup/postgres-backup.tar.gz -C /data .
-```
+**Backups:** both databases are backed up daily by `celery-worker`. Two steps are
+yours: set up the off-host copy, and save the encryption key, without which a
+restored backup cannot be read. Both are in
+[DR_RUNBOOK.md](../guides/DR_RUNBOOK.md), with the restore steps.
 
 **Updates:**
 
 ```bash
 # Pull latest images
-docker-compose -f docker/compose/docker-compose.yml pull
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml pull
 
 # Restart services
-docker-compose -f docker/compose/docker-compose.yml up -d --force-recreate
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d --force-recreate
 
 # Clean old images
 docker image prune -a
@@ -578,7 +475,7 @@ openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
 
 ```bash
 # Renew Let's Encrypt (run monthly)
-sudo certbot renew --deploy-hook "docker-compose -f docker/compose/docker-compose.yml restart nginx"
+sudo certbot renew --deploy-hook "docker compose --env-file .env.production -f docker/compose/docker-compose.yml restart nginx"
 ```
 
 ---
@@ -609,7 +506,7 @@ These tasks run automatically when Celery Beat is running:
 docker ps | grep celery
 
 # View Celery logs
-docker-compose -f docker/compose/docker-compose.yml logs -f celery-worker celery-beat
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml logs -f celery-worker celery-beat
 
 # Test task execution
 docker exec snflwr-celery-worker celery -A utils.celery_config inspect active
@@ -620,7 +517,7 @@ docker exec snflwr-celery-worker celery -A utils.celery_config inspect active
 For Celery task monitoring UI, use the separate Celery compose file:
 
 ```bash
-docker compose -f docker/compose/docker-compose.yml up -d flower
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d flower
 # Access at http://localhost:5555
 ```
 
@@ -668,8 +565,8 @@ REDIS_PASSWORD=your-secure-redis-password
 2. **Start with Sentinel compose file:**
 ```bash
 # Start production stack with Sentinel
-docker-compose -f docker/compose/docker-compose.yml \
-               -f docker-compose.redis-sentinel.yml up -d
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml \
+               -f docker/compose/docker-compose.redis-sentinel.yml up -d
 ```
 
 ### Verify Sentinel Status
@@ -986,7 +883,7 @@ sudo swapon /swapfile
 
 ```bash
 # Check PostgreSQL logs
-docker-compose logs postgres
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml logs postgres
 
 # Verify DATABASE_URL in .env.production
 # Ensure password matches
@@ -999,7 +896,7 @@ docker-compose logs postgres
 docker exec snflwr-frontend ls /app/backend/open_webui/middleware
 
 # Restart container
-docker-compose restart open-webui
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml restart open-webui
 ```
 
 ### Open WebUI won't start

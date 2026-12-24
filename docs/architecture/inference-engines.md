@@ -176,7 +176,7 @@ again in a moment" busy message.
 ## Running vLLM
 
 ```bash
-docker compose -f docker/compose/docker-compose.yml \
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml \
                -f docker/compose/docker-compose.vllm.yml up -d
 ```
 

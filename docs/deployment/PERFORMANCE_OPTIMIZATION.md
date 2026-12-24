@@ -282,7 +282,7 @@ LOCK_STORAGE = "redis://redis:6379/3"
 **Start Celery Workers:**
 ```bash
 # Start all services (Celery workers are included in the main compose file)
-docker compose -f docker/compose/docker-compose.yml up -d
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 
 # Or manually:
 celery -A utils.celery_config worker --loglevel=info --concurrency=4
