@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up this device for snflwr.ai</title>
+<style>
+:root { color-scheme: light dark; --bg: #fdfcf8; --fg: #23241f; --muted: #5d5f55; --line: #dcdacd; --card: #ffffff; --accent: #8a5a00; --on-accent: #ffffff; }
+@media (prefers-color-scheme: dark) { :root { --bg: #1b1c18; --fg: #f1f0e8; --muted: #b7b6a8; --line: #3b3c34; --card: #24251f; --accent: #f3c04b; --on-accent: #23241f; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 38rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 .5rem; }
+h2 { font-size: 1.15rem; margin: 2rem 0 .5rem; }
+p { margin: .5rem 0; }
+.muted { color: var(--muted); }
+.button { display: inline-block; margin: .5rem .5rem .25rem 0; padding: .7rem 1.1rem; border-radius: .6rem; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
+.button.plain { background: none; color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); }
+.button:focus-visible, summary:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
+details { background: var(--card); border: 1px solid var(--line); border-radius: .6rem; margin: .5rem 0; padding: 0 1rem; }
+summary { cursor: pointer; padding: .8rem 0; font-weight: 600; }
+ol { margin: 0 0 1rem; padding-left: 1.3rem; }
+li { margin: .35rem 0; }
+code { font: .85rem/1.6 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+<h1>Set up this device for snflwr.ai</h1>
+<p>Do this once on each phone, tablet or laptop. It lets the device recognize the snflwr.ai computer in your home and keeps chats and passwords private on your Wi-Fi.</p>
+
+<h2>1. Install the home certificate</h2>
+<p><a class="button" href="/snflwr-home.crt">Download certificate</a></p>
+
+<details>
+<summary>iPhone or iPad</summary>
+<ol>
+<li>Open this page in Safari, tap Download certificate, then Allow.</li>
+<li>Open Settings and tap Profile Downloaded near the top. Tap Install.</li>
+<li>Go to Settings, General, About, Certificate Trust Settings, and turn on snflwr.ai Home.</li>
+</ol>
+</details>
+<details>
+<summary>Android phone or tablet</summary>
+<ol>
+<li>Tap Download certificate.</li>
+<li>Open Settings and search for "CA certificate". Choose Install anyway, then pick snflwr-home.crt from Downloads.</li>
+</ol>
+</details>
+<details>
+<summary>Chromebook</summary>
+<ol>
+<li>Click Download certificate.</li>
+<li>In Chrome, open Settings, Privacy and security, Security, Manage certificates.</li>
+<li>Import snflwr-home.crt as a trusted authority for identifying websites.</li>
+</ol>
+<p class="muted">A Chromebook managed by a school may not allow this.</p>
+</details>
+<details>
+<summary>Windows</summary>
+<ol>
+<li>Click Download certificate, then open the file and choose Install Certificate.</li>
+<li>Choose Current User, then Place all certificates in the following store.</li>
+<li>Browse to Trusted Root Certification Authorities and finish.</li>
+</ol>
+</details>
+<details>
+<summary>Mac</summary>
+<ol>
+<li>Click Download certificate, then open the file to add it to Keychain Access.</li>
+<li>Double-click snflwr.ai Home, open Trust, and choose Always Trust.</li>
+</ol>
+</details>
+<details>
+<summary>Firefox on any computer</summary>
+<ol>
+<li>Open Settings, Privacy &amp; Security, Certificates, View Certificates, Authorities.</li>
+<li>Import snflwr-home.crt and tick Trust this CA to identify websites.</li>
+</ol>
+</details>
+
+<h2>2. Open snflwr.ai</h2>
+<p>
+<a class="button" href="https://{{.Host | html}}:{{env "GATEWAY_CHAT_PORT"}}/">Open chat</a>
+<a class="button plain" href="https://{{.Host | html}}:{{env "GATEWAY_DASHBOARD_PORT"}}/dashboard">Parent dashboard</a>
+</p>
+<p>Bookmark the page or add it to the home screen. If the browser still shows a warning, close it completely and open it again.</p>
+
+<h2>Is this certificate safe?</h2>
+<p>It was made on your own snflwr.ai computer and works only for addresses inside a home network. It cannot vouch for banks, schools or any other website.</p>
+<p>To check that you have the right one, compare this fingerprint with the one shown when snflwr.ai was started:</p>
+<p><code>{{httpInclude "/fingerprint.txt" | html}}</code></p>
+</main>
+</body>
+</html>

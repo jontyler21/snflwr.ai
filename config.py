@@ -439,6 +439,13 @@ class _SystemConfig:
     # Turn off where strangers can reach the address before the owner does.
     WEB_SETUP_ENABLED: bool = os.getenv("WEB_SETUP_ENABLED", "true").lower() == "true"
 
+    # Whether anyone who can open the dashboard may create a parent account. The
+    # home stack turns this off: there the family's admin adds parents, and an
+    # open form would let a child register as one.
+    PARENT_REGISTRATION_ENABLED: bool = (
+        os.getenv("PARENT_REGISTRATION_ENABLED", "true").lower() == "true"
+    )
+
     # Open WebUI URL (for admin auth bridge — proxy login through Open WebUI)
     OPEN_WEBUI_URL: str = os.getenv(
         "OPEN_WEBUI_URL",

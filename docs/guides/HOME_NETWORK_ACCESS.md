@@ -1,0 +1,111 @@
+---
+---
+
+# Using snflwr.ai from other devices at home
+
+For homes that installed snflwr.ai with `./deploy.sh`.
+
+## Addresses
+
+`./deploy.sh` prints the exact addresses when it finishes. With `192.168.1.50`
+as the address of the computer that runs snflwr.ai, they are:
+
+| From | Chat | Parent dashboard | Add children |
+|------|------|------------------|--------------|
+| That computer | `http://localhost:3000` | `http://localhost:39150/dashboard` | `http://localhost:39150/admin` |
+| Any other device | `https://192.168.1.50:3443` | `https://192.168.1.50:3444` | `https://192.168.1.50:3444/admin` |
+
+Traffic to other devices is encrypted, so nobody else on the Wi-Fi can read a
+chat or a password.
+
+## Set up each device once
+
+Open `http://192.168.1.50:3080` on the phone, tablet or laptop and follow the
+steps shown for it. They install a certificate that was made on your own
+computer. Until it is installed, the browser shows a warning.
+
+- The certificate can only vouch for home network addresses. It cannot be used
+  to imitate a bank, a school or any other website.
+- To be sure you have the right one, compare the fingerprint on the page with
+  the one `./deploy.sh` prints.
+- It lasts ten years. It stays the same when you update snflwr.ai or when the
+  computer's address changes.
+
+A device managed by a school or an employer may not let you install a
+certificate. We have not tested managed devices. See
+[Devices that cannot install the certificate](#devices-that-cannot-install-the-certificate).
+
+## The owner account
+
+The first account made in chat owns the install, so `./deploy.sh` asks you to
+create it before it lets any other device connect. Use the same email and
+password at the "Add children" address. The owner adds parents and children
+there; nobody can sign up on their own.
+
+If `./deploy.sh` ran without a terminal, other devices stay blocked until you run
+it again and create the account.
+
+## Email alerts
+
+Without email, nobody is told when a child writes something that needs attention,
+and children under 13 cannot chat, because a parent confirms consent by email.
+To set it up:
+
+```bash
+./deploy.sh --setup-email
+```
+
+It has presets for Gmail, iCloud and Yahoo and also takes any other mail server.
+It sends you a test email and saves the settings only if that works. The mail
+provider needs an app password, not your normal one. Personal Outlook and Hotmail
+accounts no longer accept password sign-in, so they cannot be used.
+
+## Keep a copy of your keys
+
+Copy `.env.home` to somewhere other than the computer that runs snflwr.ai, such
+as a USB stick you keep safe. It holds `DB_ENCRYPTION_KEY` and
+`MASTER_KEY_PASSPHRASE`. Restoring a backup on another computer needs both, and
+backups contain neither. Anyone who has the file and a backup can read
+everything, so do not store the two together.
+
+## If something changes
+
+**The computer's address changed.** Run `./deploy.sh` again. It finds the new
+address and updates the links in emails. The certificate stays valid. Reserving
+the address in your router's settings stops this from happening again.
+
+**The wrong address was found**, for example with a VPN, several network cards or
+Windows Subsystem for Linux. Set the right one in `.env.home` and run
+`./deploy.sh` again:
+
+```bash
+HOME_HOST=192.168.1.50
+```
+
+**A port is in use.** Set `GATEWAY_CHAT_PORT`, `GATEWAY_DASHBOARD_PORT`,
+`GATEWAY_SETUP_PORT` or `API_HOST_PORT` in `.env.home`.
+
+## Devices that cannot install the certificate
+
+You can turn the unencrypted chat address back on for every device:
+
+```bash
+# in .env.home
+WEBUI_BIND=0.0.0.0
+```
+
+Run `./deploy.sh` again, then open `http://192.168.1.50:3000` on the device.
+Anyone on your network can then read chats and passwords from devices that use
+that address. The dashboard stays encrypted.
+
+## Upgrading from an earlier version
+
+Installs from before HTTPS keep `http://<address>:3000` working, so no device is
+cut off. HTTPS is added next to it. Once each device is set up, add
+`WEBUI_BIND=127.0.0.1` to `.env.home` and run `./deploy.sh` again to turn the
+unencrypted address off. If nobody had created the owner account yet,
+`./deploy.sh` turns it off for you.
+
+Open WebUI's own OpenAI connection and its "direct connections" are switched off
+by every `./deploy.sh` run. Chats through them would skip the safety checks and
+never appear in the parent dashboard. A key saved there is kept but not used.

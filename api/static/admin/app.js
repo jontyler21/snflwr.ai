@@ -178,6 +178,12 @@ function mountShell() {
   ]);
 
   mainEl = el('main', { class: 'main', id: 'main', tabindex: '-1' });
+  // The page address is the router's, so following the link natively would load
+  // Overview. Move focus instead.
+  skipLink.addEventListener('click', (e) => {
+    e.preventDefault();
+    mainEl.focus();
+  });
   app.appendChild(skipLink);
   app.appendChild(el('div', { class: 'layout' }, [sidebar, mainEl]));
   shellMounted = true;
@@ -193,8 +199,13 @@ function renderCurrentView() {
   const viewId = currentViewFromHash();
   updateActiveNav(viewId);
 
+  // Each visit gets its own pane. A view that is still loading when the admin
+  // moves on finishes into its own detached pane, not over the page now shown.
+  const pane = el('div');
+  mainEl.replaceChildren(pane);
+
   const viewFn = VIEWS[viewId] || renderOverview;
-  viewFn(mainEl, {
+  viewFn(pane, {
     navigate,
     onStatsLoaded: (stats) => {
       if (stats && stats.pending_alerts != null) setAlertBadge(stats.pending_alerts);
