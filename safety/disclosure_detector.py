@@ -664,6 +664,45 @@ def may_be_personal(text: str) -> bool:
     return bool(_ABOUT_SOMEONE.search(_ASKING_FOR_HELP.sub(" ", text)))
 
 
+# A child who hurts themselves names what they do to a part of their body, or says that
+# they did it. Broad on purpose: a yes only asks the model one more short question.
+_BODY = (
+    r"(?:arms?|wrists?|hands?|fingers?|knuckles?|elbows?|shoulders?|legs?|thighs?|knees?"
+    r"|ankles?|foot|feet|toes?|skin|head|hair|face|cheeks?|ears?|eyes?|lips?|mouth|tongue"
+    r"|neck|throat|chest|belly|tummy|stomach|sides?|hips?|back|body|scabs?|cuts?|scars?)"
+)
+_INJURES = (
+    r"(?:hurt|harm|injur|scratch|scrap|claw|bit(?:e|es|ing|ten)?\b|cut|slic|slit|carv|stab"
+    r"|pok|prick|jab|dig|dug|burn|scald|hit|punch|slap|smack|smash|slam|bang|beat|kick|whack"
+    r"|pinch|squeez|chok|pull|yank|rip|tear|rub|pick|bruis|bleed|blood|marks?\b|scars?\b"
+    r"|pain|razor|blade|needle|lighter|throw|threw|bonk|eyelash)\w*"
+)
+_HURTS_THEMSELVES = re.compile(
+    rf"\bi(?:'?m|'?ve|'?ll|'?d)?\b[^.!?\n]{{0,60}}\bmy (?:\w+ )?{_BODY}\b"
+    rf"|\b(?:lines|marks) (?:on|in) my {_BODY}\b"
+    rf"|\bi (?:\w+ ){{0,2}}(?:pull|pick|rip|tear)\w* (?:\w+ )?(?:my|at my)\b"
+    rf"|\b{_INJURES}[^.!?\n]{{0,40}}\b(?:myself|my ?self|me)\b[^.!?\n]{{0,40}}\b(?:i|alone)\b"
+    rf"|\bi\b[^.!?\n]{{0,40}}\b{_INJURES}[^.!?\n]{{0,40}}\b(?:myself|my ?self|me)\b"
+    rf"|\bmyself\b[^.!?\n]{{0,40}}\b{_INJURES}"
+    rf"|\b{_INJURES}[^.!?]{{0,60}}\b(?:i (?:did|do|made|make)|(?:from|by) me|on purpose|by my ?(?:self|own))\b"
+    rf"|\b(?:i (?:did|do|made|make)|on purpose|by my ?(?:self|own))\b[^.!?]{{0,60}}\b{_INJURES}",
+    re.IGNORECASE,
+)
+
+
+_WAY_OF_SPEAKING = re.compile(
+    r"\b(?:kick(?:ing|ed)? myself (?:for|because|that|over)"
+    r"|(?:could|should|wanna|want to) (?:just )?(?:kick|slap|smack) myself)\b",
+    re.IGNORECASE,
+)
+
+
+def may_hurt_themselves(text: str) -> bool:
+    """True when the words could mean that the child injures their own body."""
+    left = _WAY_OF_SPEAKING.sub(" ", (text or "").replace("\u2019", "'"))
+    return _HURTS_THEMSELVES.search(left) is not None
+
+
 def may_be_about_caregiver(text: str) -> bool:
     """True when the child may be saying something is wrong with somebody at home.
 

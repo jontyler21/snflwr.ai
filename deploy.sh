@@ -78,7 +78,9 @@ email_warning() {
 contact_warning() {
     echo "  $(_bold "$(_yellow 'NO ADULT OUTSIDE THE HOME IS NAMED')")"
     echo "  If a child says that a parent, grandparent or another adult at home is hurting"
-    echo "  them, the child gets help lines, but no adult is told."
+    echo "  them, the child gets help lines, but no adult is told. The same happens to about"
+    echo "  half of the reports about other people, such as a coach or an uncle, because it"
+    echo "  is often unclear who did it."
     echo "  Name someone:  $(_bold './deploy.sh --setup-safety-contact')"
 }
 
@@ -593,9 +595,10 @@ SMTP_ENABLED=false
 # SMTP_FROM_EMAIL=snflwr@yourdomain.com
 # ADMIN_EMAIL=parent@yourdomain.com
 # An adult outside the family and the home, such as a school counselor. If a child says
-# that a parent, grandparent or another adult at home is hurting them, or does not say
-# who it was, this person gets an email and the parent account is told nothing. Left empty, no adult
-# is told. They must not have an account here: nobody who can sign in is told. Mail sent
+# that a parent, grandparent or another adult at home is hurting them, or it is unclear
+# who it was, this person gets an email and the parent account is told nothing. That
+# includes about half of the reports about a coach, an uncle or a stranger. Left empty,
+# no adult is told about any of these. They must not have an account here: nobody who can sign in is told. Mail sent
 # from a parent's own mailbox can show up in its Sent folder, so use a separate one.
 # SAFETY_CONTACT_EMAIL=
 EOF

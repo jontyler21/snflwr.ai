@@ -326,7 +326,8 @@ def warn_if_nobody_is_told() -> None:
     elif not configured:
         logger.warning(
             "SAFETY_CONTACT_EMAIL is not set. If a child says that a parent or another "
-            "adult at home is hurting them, the child gets help lines but no adult is told."
+            "adult at home is hurting them, or it is unclear who does, the child gets help "
+            "lines but no adult is told."
         )
     elif not system_config.SMTP_ENABLED:
         logger.warning(

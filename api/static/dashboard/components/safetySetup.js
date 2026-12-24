@@ -26,7 +26,8 @@ const ALERT_TRIGGERS = [
 export const HELD_BACK_TEXT =
   'Not every report reaches you. If a child writes that a parent, grandparent or another adult at ' +
   'home may be hurting them, or it is unclear who did, snflwr.ai leaves it out of this account, because ' +
-  'telling could put a child at risk. The child sees help lines. This is the same for every family.';
+  'telling could put a child at risk. That includes about half of the reports about other people, ' +
+  'such as a coach or an uncle. The child sees help lines. This is the same for every family.';
 
 export function maskEmail(email) {
   const [user, domain] = String(email || '').split('@');

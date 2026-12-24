@@ -676,17 +676,29 @@ def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
         "      hurting them, the parent account is not told, because that could put the"
     )
     print(
-        "      child at risk. Name one adult outside the family who should be told, such as a"
+        "      child at risk. The same happens to about half of the reports about other"
     )
-    print("      school counselor or a doctor. They must not have an account here. Ask")
-    print("      them first.")
+    print(
+        "      people, such as a coach or an uncle, because it is often unclear who did it."
+    )
+    print()
+    print(
+        "      Name one adult outside the family who is told in all these cases, such as"
+    )
+    print(
+        "      a school counselor or a doctor. If you name nobody, no adult is told about"
+    )
+    print("      them. They must not have an account here. Ask them first.")
     print("      The email never repeats what the child wrote.")
     print()
     skip = "keep the one that is set" if named else "skip"
     address = _ask_twice(f"Their email address (leave empty to {skip})", problem)
     if not address:
         if not named:
-            warn("Nobody is named, so no adult will hear about such a report.")
+            warn(
+                "Nobody is named, so no adult will hear about such a report, not even"
+                " about many reports of harm by a coach or a stranger."
+            )
         return EXIT_OK
     env.update({"SAFETY_CONTACT_EMAIL": address})
     info("Saved. They get an email only when a child may need help.")
