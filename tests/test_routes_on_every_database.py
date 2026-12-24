@@ -600,6 +600,7 @@ FAMILY_ROUTES = {
     "PATCH /api/profiles/{profile_id}": ({"name": "Mia"},),
     "DELETE /api/profiles/{profile_id}": _NO_BODY,
     "POST /api/profiles/{profile_id}/reactivate": _NO_BODY,
+    "POST /api/profiles/{profile_id}/chat-login": _NO_BODY,
     "GET /api/profiles/{profile_id}/stats": _NO_BODY,
     "GET /api/profiles/{profile_id}/export": _NO_BODY,
     "GET /api/safety/alerts/{parent_id}": _NO_BODY,
