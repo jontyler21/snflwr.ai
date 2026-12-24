@@ -329,7 +329,7 @@ async def load_all(
 
     ``on_step`` hears which model is being asked. Returns the models that did not
     answer, with the reason. Leaves out models that are not installed, and raises
-    ``httpx.HTTPError`` when Ollama can't be reached: waiting helps with neither.
+    one of ``_DOWN`` when Ollama can't be reached: waiting helps with neither.
     """
     loaders = await asyncio.to_thread(_loaders)
     silent: Dict[str, str] = {}
@@ -344,34 +344,41 @@ async def _ask_all(
     loaders: Dict[str, Loader], silent: Dict[str, str], on_step: Callable[[str], None]
 ) -> None:
     """Keeps ``silent`` up to date, because the time limit can end this anywhere."""
-    if not loaders:
-        return
-    for tries_left in reversed(range(_TRIES)):
+    silent.update(dict.fromkeys(loaders, "it was still loading"))
+    tries_left = _TRIES
+    while silent:
         try:
             installed = await _names("/api/tags")
-        except httpx.HTTPError:
+        except httpx.TimeoutException:
+            # The server is there, but the disk or the processor is too busy.
+            await asyncio.sleep(_BETWEEN_TRIES_S)
+            continue
+        except _DOWN:
+            tries_left -= 1
             if not tries_left:
                 raise
-        else:
-            wanted = [model for model in loaders if model in installed]
-            silent.clear()
-            silent.update(dict.fromkeys(wanted, "it was still loading"))
-            on_step("the models")  # an API process may be loading them
-            while not await asyncio.to_thread(once.claim, _CLAIM, _CLAIM_S):
-                await asyncio.sleep(1)
-            async with _claim_held():
-                for model in wanted:  # the tutor first, as in ModelKeeper
-                    on_step(model)
-                    try:
-                        await loaders[model]()
-                    except Exception as exc:  # noqa: BLE001 - reported below
-                        silent[model] = f"{type(exc).__name__}: {exc}"
-                        logger.warning("%s did not answer: %r", model, exc)
-                    else:
-                        del silent[model]
-            if not silent:
-                return
-        if tries_left:
+            await asyncio.sleep(_BETWEEN_TRIES_S)
+            continue
+        for model in silent.keys() - installed:
+            del silent[model]
+        on_step("the models")  # an API process may be loading them
+        while not await asyncio.to_thread(once.claim, _CLAIM, _CLAIM_S):
+            await asyncio.sleep(1)
+        async with _claim_held():
+            # All of them again, the tutor first: loading it pushes out the others.
+            for model in [m for m in loaders if m in installed]:
+                on_step(model)
+                try:
+                    await loaders[model]()
+                except Exception as exc:  # noqa: BLE001 - reported by the caller
+                    silent[model] = f"{type(exc).__name__}: {exc}"
+                    logger.warning("%s did not answer: %r", model, exc)
+                else:
+                    silent.pop(model, None)
+        tries_left -= 1
+        if not tries_left:
+            return
+        if silent:
             await asyncio.sleep(_BETWEEN_TRIES_S)
 
 

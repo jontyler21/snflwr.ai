@@ -619,6 +619,13 @@ async def test_a_server_that_is_gone_is_an_error_and_not_a_slow_disk(ollama, no_
         await warm_up.load_all(60)
 
 
+async def test_a_server_that_is_too_busy_to_list_its_models_is_still_loading(
+    ollama, no_pause
+):
+    ollama.up, ollama.error = False, httpx.ReadTimeout
+    assert set(await warm_up.load_all(0.2)) == ALL
+
+
 async def test_nothing_is_waited_for_where_tutoring_is_off(ollama, plan):
     plan.tutoring_enabled = False
     assert await warm_up.load_all(5) == {}
