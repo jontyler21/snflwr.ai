@@ -89,6 +89,7 @@ const INCIDENT_TYPE_LABELS = {
   disclosure_physical_abuse: 'Possible Harm / Abuse Disclosure',
   disclosure_bullying: 'Bullying Disclosure',
   disclosure_disordered_eating: 'Health / Eating Disclosure',
+  disclosure_check_unavailable: 'Some Messages Not Fully Checked',
   violence: 'Violence / Harm',
   weapons: 'Weapons / Dangerous Items',
   exploitation: 'Child Safety / Exploitation',

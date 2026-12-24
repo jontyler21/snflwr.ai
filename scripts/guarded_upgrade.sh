@@ -354,10 +354,16 @@ model_build() {  # model_build BASE_TAG — rebuild the SERVED wrapper on BASE_T
     # rebuild path that skips it undoes the deploy it is meant to guard.
     local layers
     layers="$(cd "$REPO_DIR" 2>/dev/null && python3 -c "
-from resource_detection import recommend_num_gpu
-print(recommend_num_gpu('${base}'))
+from resource_detection import _detect_vram_gb_safe, recommend_num_gpu
+print(recommend_num_gpu('${base}', vram_gb=_detect_vram_gb_safe()))
 " 2>/dev/null)"
     [[ -n "$layers" ]] && printf '\nPARAMETER num_gpu %s\n' "$layers" >> "$tmp"
+    # The window deploy.sh chose for this card, or the API and the rebuilt model
+    # would each ask for their own and Ollama would reload between them.
+    local num_ctx
+    num_ctx="$(get_env_var INFERENCE_NUM_CTX "")"
+    [[ "$num_ctx" =~ ^[0-9]+$ ]] \
+        && sed -i "s|^PARAMETER num_ctx .*|PARAMETER num_ctx ${num_ctx}|" "$tmp"
     docker cp "$tmp" snflwr-ollama:/tmp/snflwr-wrapper.modelfile >/dev/null 2>&1
     rm -f "$tmp"
     docker exec snflwr-ollama ollama create "$served" -f /tmp/snflwr-wrapper.modelfile >/dev/null 2>&1

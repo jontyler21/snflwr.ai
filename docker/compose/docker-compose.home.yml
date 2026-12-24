@@ -25,6 +25,17 @@ services:
     container_name: snflwr-ollama
     volumes:
       - ollama-data:/root/.ollama
+    environment:
+      # Keep the tutor's image reader off the graphics card. Students cannot
+      # send images, it needs 1.1 GB, and on a 24 GB card it never fits: every
+      # load of the tutor ran out of memory once before Ollama tried without it.
+      - LLAMA_ARG_MMPROJ_OFFLOAD=${LLAMA_ARG_MMPROJ_OFFLOAD:-false}
+      # Room for the tutor on the card and the two safety models on the
+      # processor. With fewer, each message would unload one to load another.
+      - OLLAMA_MAX_LOADED_MODELS=${OLLAMA_MAX_LOADED_MODELS:-3}
+      # Ollama's own default of 5 minutes makes a child who paused wait for
+      # every model to load again.
+      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-30m}
     restart: unless-stopped
     networks:
       # backend only — OWUI (frontend-net) cannot reach Ollama directly; all
@@ -95,17 +106,17 @@ services:
       # makes scripts/latency_bar.py report UNMEASURED instead of timing the
       # no-profile refusal -- which it once scored as a passing 0.0s turn.
       - SNFLWR_CANARY_OWUI_USER_ID=${SNFLWR_CANARY_OWUI_USER_ID:-}
-      # Content-safety classifier. CPU-pinned by default: same weights as the
-      # GPU build (identical blob digest, only num_gpu differs) and measured at
-      # 1.9s vs 1.8s, but immune to being evicted by the tutor or another GPU
-      # workload -- after which the GPU build cold-loads for 2m27s on a path that
-      # decides whether a child's message is about self-harm.
+      # Content-safety classifier. It runs on the processor: same weights and
+      # verdicts, and the tutor cannot push it out of a card that holds only one
+      # big model. SAFETY_MODEL_NUM_GPU=-1 lets Ollama use a card with room for
+      # both (30 GB or more).
       # Names must match `ollama list` EXACTLY: _find_model does `in names`.
-      # Default is the public US-origin IBM Granite Guardian 4.1 8B (Apache 2.0)
-      # tag so fresh deployments pull cleanly; CPU-pinned boxes can override with
-      # SAFETY_MODEL=granite4.1-guardian-cpu:latest in .env.home.
+      - SAFETY_MODEL_NUM_GPU=${SAFETY_MODEL_NUM_GPU:-0}
       - SAFETY_MODEL=${SAFETY_MODEL:-granite4.1-guardian:8b-q4_K_M}
       - SAFETY_MODEL_FALLBACKS=${SAFETY_MODEL_FALLBACKS:-granite4.1-guardian:8b-q4_K_M,granite3-guardian:8b,granite3-guardian:2b}
+      # Notices a child telling us about abuse, grooming or self-harm. deploy.sh
+      # downloads it; turns it misses are reported, see safety/disclosure_health.py.
+      - DISCLOSURE_MODEL=${DISCLOSURE_MODEL:-gemma4:e4b}
       - GRANITE_GUARDIAN_CRITERIA=${GRANITE_GUARDIAN_CRITERIA:-k12_byoc}
       - GUIDANCE_GATE_TIMEOUT_S=${GUIDANCE_GATE_TIMEOUT_S:-6}
       - GUIDANCE_ENFORCER_CONFIRM_MODEL=${GUIDANCE_ENFORCER_CONFIRM_MODEL:-}

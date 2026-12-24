@@ -401,9 +401,37 @@ fi
 # space for a classifier that is CPU-pinned), so every deploy rebuilt an
 # UNCERTIFIED `snflwr.ai` while the serving plan served a certified
 # `snflwr.ai-31b` that had been built by hand. Ask the registry (2026-09-20).
+#
+# It also has to fit in the card memory that is FREE. Measured 2026-12-23 on a
+# 24 GB card that drives a desktop: the tutor left 42 MiB, ran out of memory on
+# its first load, and worked only because Ollama tried again.
+CERT_ARGS=(--vram-gb "$DETECTED_VRAM_GB" --format tsv)
+_cur_num_ctx=""
+if [[ -f "$ENV_FILE" ]]; then
+    _cur_num_ctx=$(sed -n 's/^INFERENCE_NUM_CTX=\([0-9][0-9]*\)$/\1/p' "$ENV_FILE" | head -1)
+fi
+if [[ -f "$ENV_FILE" ]] && grep -q "^SNFLWR_GPU_ARBITER_URL=." "$ENV_FILE"; then
+    # The arbiter empties the card when the tutor asks for it, so what is free
+    # now says nothing about what the tutor will get.
+    info "A GPU arbiter shares this card; not checking free graphics memory."
+else
+    CERT_ARGS+=(--check-free --current-num-ctx "${_cur_num_ctx:-0}")
+    # Models an earlier install left loaded are ours to replace. Unload them, or
+    # an update would count its own tutor as another program using the card.
+    if docker exec snflwr-ollama ollama ps >/dev/null 2>&1; then
+        for _attempt in 1 2 3 4 5 6 7 8 9 10; do
+            _loaded=$(docker exec snflwr-ollama ollama ps 2>/dev/null | awk 'NR>1 {print $1}') || _loaded=""
+            [[ -z "$_loaded" ]] && break
+            while IFS= read -r _model; do
+                docker exec snflwr-ollama ollama stop "$_model" </dev/null >/dev/null 2>&1 || true
+            done <<< "$_loaded"
+            sleep 2
+        done
+    fi
+fi
 CERT_OUT=""
 CERT_RC=0
-CERT_OUT=$(cd "$SCRIPT_DIR" && python3 scripts/certified_tutor.py               --vram-gb "$DETECTED_VRAM_GB" --format tsv 2>/dev/null) || CERT_RC=$?
+CERT_OUT=$(cd "$SCRIPT_DIR" && python3 scripts/certified_tutor.py "${CERT_ARGS[@]}" 2>/dev/null) || CERT_RC=$?
 CERT_MODEL=""
 CERT_BASE=""
 CERT_CTX=""
@@ -411,7 +439,7 @@ if [[ "$CERT_RC" -eq 0 && -n "$CERT_OUT" ]]; then
     CERT_MODEL=$(printf '%s' "$CERT_OUT" | cut -f1)
     CERT_BASE=$(printf '%s' "$CERT_OUT" | cut -f2)
     CERT_CTX=$(printf '%s' "$CERT_OUT" | cut -f3)
-    info "Certified tutor for this hardware: ${CERT_MODEL} (built from ${CERT_BASE})"
+    info "Certified tutor for this hardware: ${CERT_MODEL} (built from ${CERT_BASE}, ${CERT_CTX}-token window)"
     # The certified base wins over the ladder for the TUTOR build. An explicit
     # --model override still wins over both, because an operator naming a model
     # is making a deliberate choice and is warned about it above.
@@ -422,6 +450,12 @@ elif [[ "$CERT_RC" -eq 3 ]]; then
     warn "$CERT_OUT"
     warn "Installing anyway: the dashboard, parent accounts and safety pipeline all work."
     warn "Tutoring stays OFF until this box has a card that fits a certified backbone."
+elif [[ "$CERT_RC" -eq 4 ]]; then
+    # Unlike a card that is too small, this is fixed by closing something. Going
+    # on would switch tutoring off for good or freeze the desktop on first use.
+    error "$CERT_OUT"
+    error "Nothing has been changed."
+    exit 1
 else
     # Without an answer there is no tutor name to build or to write into
     # $ENV_FILE, so carrying on would finish an install that can never tutor and
@@ -463,6 +497,10 @@ OLLAMA_DEFAULT_MODEL=${CERT_MODEL}
 # Base model — the weights the tutor wrapper is built on top of, from the same
 # registry. Override the whole choice with: ./deploy.sh --model <tag>
 BASE_MODEL=${RESOLVED_MODEL}
+
+# The tutor's context window in tokens, chosen from the graphics memory that was
+# free at install time. deploy.sh keeps this value while it is certified and fits.
+INFERENCE_NUM_CTX=${CERT_CTX}
 
 # Web UI port (open http://localhost:${RESOLVED_PORT} when ready)
 WEBUI_PORT=${RESOLVED_PORT}
@@ -545,6 +583,16 @@ else
         else
             info "Adding OLLAMA_DEFAULT_MODEL=${CERT_MODEL} to $ENV_FILE (the certified tutor)"
             echo "OLLAMA_DEFAULT_MODEL=${CERT_MODEL}" >> "$ENV_FILE"
+        fi
+        # The API sends this window and the wrapper is built with it, so both
+        # have to come from the same measurement.
+        if [[ "$_cur_num_ctx" != "$CERT_CTX" ]]; then
+            info "Setting INFERENCE_NUM_CTX: ${_cur_num_ctx:-<unset>} -> ${CERT_CTX}"
+            if grep -q "^INFERENCE_NUM_CTX=" "$ENV_FILE"; then
+                sed -i "s|^INFERENCE_NUM_CTX=.*|INFERENCE_NUM_CTX=${CERT_CTX}|" "$ENV_FILE"
+            else
+                echo "INFERENCE_NUM_CTX=${CERT_CTX}" >> "$ENV_FILE"
+            fi
         fi
         # The tutor wrapper is built from the certified base; a stale BASE_MODEL
         # pin from the ladder era is what made the two disagree.
@@ -904,11 +952,43 @@ else
             if docker exec snflwr-ollama ollama pull "$SAFETY_MODEL"; then
                 info "Safety model '$SAFETY_MODEL' ready — semantic classifier enabled."
             else
-                warn "Safety model pull failed — semantic classifier will stay disabled."
-                warn "Deterministic safety stages still protect; re-run to retry the pull."
+                # Without it every child's message is refused, so there is no
+                # working install to finish.
+                error "The safety model '$SAFETY_MODEL' could not be downloaded."
+                error "Children cannot chat without it. Check your internet connection"
+                error "and disk space, then re-run ./deploy.sh"
+                exit 1
             fi
             ;;
     esac
+fi
+
+# Pull the DISCLOSURE model: it notices a child telling us about abuse, grooming
+# or self-harm in words the pattern list misses (it caught 18 of the 19 it was
+# shown, the patterns 9 of 23). Nothing fetched it until 2026-12-23. The API then
+# gets a 404 on every turn, and a missed disclosure looks like an ordinary chat.
+# It is not optional, so a failed download stops the install.
+DISCLOSURE_MODEL="${DISCLOSURE_MODEL:-gemma4:e4b}"
+if docker exec snflwr-ollama ollama list 2>/dev/null \
+        | awk 'NR>1 {print $1}' | grep -Fxq "$DISCLOSURE_MODEL"; then
+    info "Disclosure model '$DISCLOSURE_MODEL' already downloaded."
+else
+    info "Downloading '$DISCLOSURE_MODEL' (notices when a child is telling us about harm)..."
+    if ! docker exec snflwr-ollama ollama pull "$DISCLOSURE_MODEL"; then
+        error "The disclosure model '$DISCLOSURE_MODEL' could not be downloaded."
+        error "Without it, a child telling the tutor about abuse or grooming can go"
+        error "unnoticed. Check your internet connection and disk space, then re-run"
+        error "./deploy.sh"
+        exit 1
+    fi
+    info "Disclosure model '$DISCLOSURE_MODEL' ready."
+fi
+
+# Both safety models run on the processor, next to the tutor on the card.
+# Measured 2026-12-23 with Ollama 0.30.9: 7.8 GB and 6.5 GB of memory.
+if [[ "${TOTAL_RAM_GB:-0}" -gt 0 && "$TOTAL_RAM_GB" -lt 20 ]]; then
+    warn "This computer has ${TOTAL_RAM_GB} GB of memory. The two safety models need"
+    warn "about 14 GB of it, so replies may be slow or refused. 24 GB or more is better."
 fi
 
 # Pull the homework-GATE model. Nothing used to fetch this, so a fresh box with
@@ -955,11 +1035,10 @@ sed "s|^FROM .*|FROM ${BASE_MODEL}|" "$MODELFILE_SRC" > "$TMP_MODELFILE"
 # (n_keep = 4), so the safety instructions are silently truncated off the
 # front and the turn is served anyway.
 #
-# COMPUTED, never hardcoded -- same rule as num_gpu below. A certified
-# backbone uses its VALIDATED CEILING (what a validation run showed the box
-# can serve, and what the API serves), not the sealed `num_ctx` (what a
-# grading run measured). Those differ today: 24576 vs 16384, and baking the
-# sealed value would ship a Modelfile that disagrees with its own deployment.
+# COMPUTED, never hardcoded -- same rule as num_gpu below. A certified backbone
+# gets the window the API will send, which is INFERENCE_NUM_CTX from $ENV_FILE
+# (exported above). Any other value makes Ollama reload the whole model when the
+# two kinds of caller alternate, and can overfill the card.
 TUTOR_NUM_CTX=$(cd "$SCRIPT_DIR" 2>/dev/null; python3 -c "
 from core.serving_plan import baked_num_ctx_for
 from resource_detection import recommend_num_ctx

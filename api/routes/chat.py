@@ -27,7 +27,7 @@ from core.inference import client as inference_client
 from core.inference.base import EngineOverloaded
 from core.profile_manager import ProfileManager
 from core.proxy_messages import DAILY_LIMIT_MESSAGE
-from core.serving_plan import CERTIFIED_BACKBONES
+from core.serving_plan import CERTIFIED_BACKBONES, baked_num_ctx_for
 from core.session_manager import SessionError, SessionLimitError, session_manager
 from safety.disclosure_detector import detect_disclosure
 from safety.incident_logger import incident_logger
@@ -606,7 +606,11 @@ async def send_chat_message(
                             {
                                 "temperature": 0.7,
                                 "num_predict": _resources.num_predict,
-                                "num_ctx": _resources.num_ctx,
+                                # The tutor's own window. Sizing it from this
+                                # container's RAM asked the card for up to
+                                # 32768, which it cannot hold.
+                                "num_ctx": baked_num_ctx_for(model_name)
+                                or _resources.num_ctx,
                             },
                             model_name,
                         ),
