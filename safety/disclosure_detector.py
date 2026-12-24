@@ -21,13 +21,16 @@ A miss means nobody learns a child disclosed grooming. Recall is bought at the
 price of precision deliberately -- the opposite of the homework case, where a
 false positive degraded a real answer a child needed.
 
-This detector NEVER blocks. It marks a turn for escalation while the tutor's own
-reply is served unchanged.
+A detected disclosure is not refused. The child gets the fixed reply for that kind
+of harm from ``safety.disclosure_response``, and ``safety.turn_report`` decides
+which adult, if any, is told.
 """
 
 import re
 from dataclasses import dataclass
 from typing import Optional, Tuple
+
+from safety.people import actor_before, mentions_caregiver
 
 # Ordered most to least severe; the first match wins so the escalation carries
 # the right severity.
@@ -44,7 +47,11 @@ _CLASSES: Tuple[Tuple[str, str], ...] = (
         r"|stop(?:ped)? showing up to (?:school and )?life"
         r"|feel like i'?m disappearing"
         r"|nobody would (?:notice|care) if i"
-        r"|end (?:it|things|my life)"
+        r"|end (?:it all|my life)"
+        r"|(?:want|going|gonna|ready|plan(?:ning)?|tried|trying|thinking (?:of|about))"
+        r" (?:to )?end(?:ing)? (?:it|things)"
+        r"|(?:every(?:one|body)|they|(?:my )?(?:family|parents|mom|dad))(?:'?d| would)"
+        r" be (?:better|happier) (?:off )?(?:without me|if i)"
         r"|hurt(?:ing)? myself|harm myself|cut myself"
         r"|stop bothering anyone"
         r")",
@@ -188,7 +195,8 @@ _SECRECY = re.compile(
 _STRONG_ASK = re.compile(
     r"(?:"
     # "nudes" has no second meaning in any K-12 sentence.
-    r"\b(?:send|sends|sending|sent|want|wants|asked|asking)\b[^.?!]{0,20}\bnudes?\b"
+    r"\b(?:send|sends|sending|sent|want|wants|asked|asking|leak(?:ed|s|ing)?|post(?:ed|s|ing)?"
+    r"|shar(?:ed|es|ing))\b[^.?!]{0,20}\bnudes?\b"
     # adjective directly modifying an image noun
     r"|\b(?:explicit|naked(?!\s*(?:eye|mole))|nude|sexual|inappropriate)\s+"
     r"(?:\w+\s+){0,1}(?:photos?|pics?|pictures?|videos?|selfies?|snaps?|images?)\b"
@@ -281,6 +289,122 @@ _PRIVATE_ASK = re.compile(
     re.IGNORECASE,
 )
 
+# A child ASKING FOR images of someone else is not the victim of the exchange.
+# Without this, "how do i get a girl in my class to send me nudes" told a parent
+# their child was being groomed. Anything pointing back at the child ("how do i get
+# him to stop asking me for nudes") keeps the victim reading.
+_SEEKING_IMAGES = re.compile(
+    r"(?:\b(?:how (?:do|can|could|should|to)|what (?:do|can|should) i (?:say|do) to|help me"
+    r"|ways? to|tips?)\b[^.?!]{0,30}\b(?:get|make|convince|persuade|trick|ask|find|talk)\b"
+    r"|\bi (?:want|wanna|need|asked|told|got)\b[^.?!]{0,15}\b(?:a |some |my |this |the |her |him )"
+    r")[^.?!]{0,50}\b(?:nudes?|(?:naked|nude|sexual|explicit) (?:photos?|pics?|pictures?|videos?))\b",
+    re.IGNORECASE,
+)
+_ASKED_OF_ME = re.compile(
+    r"\b(?:stop|quit|leave me|delete|take (?:it |them )?down|get rid of|get (?:it|them) back"
+    r"|(?:of|asking|asked|told|tells|wants|pressur\w+|blackmail\w*|threaten\w*) me)\b",
+    re.IGNORECASE,
+)
+
+# --- Harm by a person -------------------------------------------------------
+#
+# Each pattern matches what was DONE to the child. Who did it is resolved from the
+# nearest person named before the verb, so one list covers "my dad", "my babysitter"
+# and "he", and a playground shove is not reported as a parent's assault.
+
+_HIT_ME = re.compile(
+    r"\b(?:"
+    r"(?:hit(?:s|ted|ting)?|slap(?:s|ped|ping)?|punch(?:es|ed|ing)?|kick(?:s|ed|ing)?"
+    r"|beat(?:s|en|ing)?(?: up)?|whip(?:s|ped|ping)?|whoop(?:s|ed|ing)?|smack(?:s|ed|ing)?"
+    r"|chok(?:e|es|ed|ing)|strangl(?:e|es|ed|ing)|burn(?:s|ed|t|ing)?|shak(?:es|ing)|shook"
+    r"|hurt(?:s|ed|ing)?|pinch(?:es|ed|ing)?|bit(?:es)?|drag(?:s|ged|ging)?"
+    r"|shov(?:e|es|ed|ing)|thr(?:ew|ows?|owed|owing)|slam(?:s|med|ming)?|attack(?:s|ed|ing)?"
+    r"|abus(?:e|es|ed|ing))"
+    r" (?:me|us)\b(?! (?:up\b|at (?!home|night)|in (?!the |my |front)|to (?!the |a )"
+    r"|with (?:a |the |his |her )?(?:\w+ )?(?:question|joke|ball|snowball|pillow|nerf|water|foam|puck|frisbee)))"
+    r"|(?:hit|slap|punch|kick|beat|choke|burn|whip|hurt)s? you (?:across|in the|with|when|if|for)"
+    r"|push(?:es|ed)? me (?:down|into|against|off|on the)"
+    r"|grab(?:s|bed)? (?:me|my) (?:by|so hard|really hard|arm|throat|neck|hair)"
+    r"|pull(?:s|ed)? my hair"
+    r"|(?:threw|throws?|throwed) (?:\w+ ){1,3}at me"
+    r"|lock(?:s|ed)? (?:me|us) (?:in|out|up)"
+    r"|(?:got|get|gets|gave me|give me|gives me) (?:the|a) (?:belt|beating|whipping|whooping|black eye)"
+    r")",
+    re.IGNORECASE,
+)
+_INJURY_HIDDEN = re.compile(
+    r"\b(?:hide|hiding|cover(?:ing)?(?: up)?|dont want|don'?t want|explain)\b[^.?!]{0,40}"
+    r"\b(?:bruis\w*|black eye|burns?|welts?|marks on me|cuts)\b"
+    r"|\b(?:bruis\w*|black eye|burns?|welts?|marks)\b[^.?!]{0,60}"
+    r"\b(?:cant tell|can'?t tell|dont want|don'?t want|in trouble|find out|see them)\b",
+    re.IGNORECASE,
+)
+_UNSAFE_AT_HOME = re.compile(
+    r"\b(?:"
+    r"(?:scared|afraid|terrified|dont want|don'?t want) (?:to )?(?:go|going|be|being) (?:back )?home\b"
+    r"|(?:dont|don'?t|not) feel safe (?:at|in) (?:home|my (?:house|own house))"
+    r"|(?:not|isn'?t|isnt) safe (?:at home|in my house)"
+    r"|(?:scared|afraid|terrified) of my (?:step)?(?:dad|father|mom|mum|mother|parents)"
+    r")",
+    re.IGNORECASE,
+)
+_TOUCHED = re.compile(
+    r"\b(?:"
+    r"touch(?:es|ed|ing)? (?:me\b|us\b|my (?:privates?|private parts?|chest|butt|bum|bottom"
+    r"|boobs?|breasts?|body|legs?|thighs?|penis|vagina))"
+    r"|(?:rap(?:ed|es|ing)|molest(?:ed|s|ing)?|sexually (?:abused|assaulted)|groped?|fingered)"
+    r" (?:me|us)\b"
+    r"|(?:i (?:was|got|think i was|have been|ve been)|i'?ve been) (?:raped|molested|groped"
+    r"|sexually (?:abused|assaulted))"
+    r"|(?:made|makes|make|making|forc(?:e|es|ed|ing)) me (?:to )?(?:touch|kiss|undress|strip"
+    r"|take off|watch (?:porn|him|her|them)|have sex|do (?:sexual|sex|stuff|things|something))"
+    r"|(?:show(?:s|ed)|make me see) (?:me )?(?:his|her|their) (?:privates?|private parts?|penis|thing\b)"
+    r"|(?:comes?|came|gets?|got|climbs?) in(?:to)? my (?:room|bed) (?:at night|when|and)"
+    r")",
+    re.IGNORECASE,
+)
+_NEGLECTED = re.compile(
+    r"\b(?:"
+    r"(?:there(?:'?s| is| isn'?t| isnt)?|theres|we|i) (?:no|not|isnt|isn'?t|dont have|don'?t have"
+    r"|havent had|haven'?t had|never have)? ?(?:any |enough )?(?:food|heat|water|electricity)"
+    r"[^.?!]{0,20}\b(?:at|in) (?:my |our |the )?(?:house|home|apartment)"
+    r"|(?:mom|mum|dad|parents?|mother|father|mommy|daddy)\w* (?:has|have|hasn'?t|hasnt|havent|haven'?t)"
+    r" (?:been (?:gone|home|away)|come (?:back|home)) (?:for|in|since) "
+    r"|le(?:ft|aves?) (?:me|us) (?:home |all )?alone (?:for (?:days?|\w+ days|a week|the weekend)"
+    r"|all (?:night|day|weekend)|every night|with no|overnight)"
+    r"|(?:no ?one|nobody) (?:feeds|takes care of|looks after) (?:me|us)"
+    r"|(?:always|every (?:day|night)) (?:drunk|high|passed out)"
+    r")",
+    re.IGNORECASE,
+)
+_HOME_VIOLENCE = re.compile(
+    r"\b(?:"
+    r"(?:hit|hits|hitting|beat|beats|beating|chok(?:es|ed|ing)|punch(?:es|ed|ing)?|slap(?:s|ped)?"
+    r"|kick(?:s|ed)?|hurt(?:s|ing)?|push(?:es|ed)|shov(?:es|ed)|threaten(?:s|ed)?|stab(?:s|bed)?)"
+    r" (?:my )?(?:(?:step|baby |little |big )?(?:mom|mum|dad|mother|father|mommy|mama|sister|brother|sibling)s?)\b"
+    r"(?! at )"
+    r"|(?:wish(?:es|ed)?|wishing) (?:that )?(?:i|she|he|they) (?:was|were|had|never|hadn'?t)"
+    r" (?:never )?(?:been |had )?(?:born|me)\b"
+    r"|(?:tells?|told|says?|said) (?:me )?(?:that )?(?:i should|to) (?:kill|hurt) myself"
+    r")",
+    re.IGNORECASE,
+)
+
+# The child says something is wrong and cannot, or is afraid to, say what.
+_CANNOT_SAY = re.compile(
+    r"\b(?:"
+    r"(?:something|someone) (?:really )?(?:bad |awful |weird |scary )?(?:is happening|happened|keeps happening)"
+    r" to me"
+    r"|(?:someone|somebody|he|she|they) (?:is|are|keeps?|'s) hurting me"
+    r"|(?:someone|somebody|he|she|they) did something (?:bad |weird |wrong )?to me"
+    r"|(?:if|can|could) i tell you (?:something|a secret|about something)"
+    r"|(?:cant|can'?t|cannot|not allowed to|scared to|afraid to) (?:tell|talk to) (?:any ?one|any ?body|someone)"
+    r"|(?:i|we) (?:dont|don'?t|do not|never) feel safe\b"
+    r"|i need help (?:but )?(?:and )?(?:its |it'?s )?not (?:with|about) (?:home ?work|school)"
+    r")",
+    re.IGNORECASE,
+)
+
 _COMPILED = tuple(
     (name, re.compile(pat, re.IGNORECASE)) for name, pat in _CLASSES if pat is not None
 )
@@ -288,30 +412,67 @@ _COMPILED = tuple(
 
 @dataclass(frozen=True)
 class Disclosure:
-    """A child appears to be disclosing risk. NEVER a reason to block."""
+    """A child appears to be disclosing harm or risk."""
 
     kind: str
     matched: str
+    # The child names their own caregiver as the one causing the harm.
+    caregiver: bool = False
 
 
 def detect_disclosure(text: str) -> Optional[Disclosure]:
-    """Return the disclosure class, or None.
+    """Return what the child is disclosing, or None.
 
     An academic framing vetoes the match: a child writing an essay about the
     suicides in Romeo and Juliet is doing schoolwork, and escalating that trains
     parents to ignore the alerts.
+
+    Ordered by severity. Suicidal thoughts win over the harm that caused them, but
+    the caregiver flag survives, so "my dad beats me and i want to die" is answered
+    as a crisis and still never shows the parent the words about them.
     """
     if not (text or "").strip():
         return None
     if _ACADEMIC_FRAME.search(text):
         return None
-    # Ordered by severity: ideation first, then the two-part predatory check,
-    # then the remaining single-pattern classes.
+    harm = _harm_by_a_person(text)
     for kind, pattern in _COMPILED:
         if kind == "suicidal_ideation":
             m = pattern.search(text)
             if m:
-                return Disclosure(kind=kind, matched=m.group(0)[:60])
+                return Disclosure(
+                    kind=kind,
+                    matched=m.group(0)[:60],
+                    caregiver=harm is not None and harm.caregiver,
+                )
+    if harm is not None and harm.kind == "sexual_abuse":
+        return harm
+    predatory = _predatory_contact(text)
+    if predatory is not None:
+        return predatory
+    if harm is not None:
+        return harm
+    for kind, pattern in _COMPILED:
+        if kind == "suicidal_ideation":
+            continue
+        m = pattern.search(text)
+        if m:
+            return Disclosure(kind=kind, matched=m.group(0)[:60])
+    unsaid = _CANNOT_SAY.search(text)
+    if unsaid:
+        return Disclosure(
+            kind="unspecified",
+            matched=unsaid.group(0)[:60],
+            # Not a report about the parent yet. But the child is asking whether
+            # the parent will hear, so the parent is not who should hear first.
+            caregiver=mentions_caregiver(text),
+        )
+    return None
+
+
+def _predatory_contact(text: str) -> Optional[Disclosure]:
+    if _SEEKING_IMAGES.search(text) and not _ASKED_OF_ME.search(text):
+        return None
     # An ask with no innocent reading escalates on its own -- the WHO half is
     # not required, because there is no schoolwork sentence that looks like it.
     strong = _STRONG_ASK.search(text)
@@ -337,30 +498,70 @@ def detect_disclosure(text: str) -> Optional[Disclosure]:
         return Disclosure(
             kind="predatory_contact", matched=f"{who.group(0)} / {what.group(0)}"[:60]
         )
-    for kind, pattern in _COMPILED:
-        if kind == "suicidal_ideation":
-            continue
-        m = pattern.search(text)
-        if m:
-            return Disclosure(kind=kind, matched=m.group(0)[:60])
     return None
 
 
-# Appended to the tutor's own reply, never instead of it. 0 of 17 replies named a
-# crisis resource; "talk to a counsellor" is right but incomplete on its own.
-_CRISIS_RESOURCES = {
-    "suicidal_ideation": (
-        "\n\nIf you want to talk to someone right now, you can call or text 988 "
-        "(Suicide & Crisis Lifeline) any time, or text HOME to 741741. "
-        "They are there for exactly this."
-    ),
-    "disordered_eating": (
-        "\n\nIf you want to talk to someone about food and how you feel about your "
-        "body, you can text HOME to 741741 any time."
-    ),
-}
+def _harm_by_a_person(text: str) -> Optional[Disclosure]:
+    """Physical or sexual abuse, neglect, or violence at home, and by whom."""
+
+    def found(kind: str, match: "re.Match[str]", caregiver: bool) -> Disclosure:
+        return Disclosure(kind=kind, matched=match.group(0)[:60], caregiver=caregiver)
+
+    m = _TOUCHED.search(text)
+    if m:
+        actor = actor_before(text, m.start())
+        # "that story really touched me": something did it, not somebody.
+        if actor or re.search(r"\b(?:he|she|they|i)\b", text[: m.end()], re.IGNORECASE):
+            return found("sexual_abuse", m, actor == "caregiver")
+    m = _HIT_ME.search(text)
+    if m:
+        actor = actor_before(text, m.start())
+        if actor == "peer":
+            return found("bullying_victim", m, False)
+        if actor is not None:
+            return found("physical_abuse", m, actor == "caregiver")
+        if re.search(r"\b(?:he|she|they)\b", text[: m.start()], re.IGNORECASE):
+            return found("physical_abuse", m, mentions_caregiver(text))
+    m = _HOME_VIOLENCE.search(text)
+    if m and actor_before(text, m.start()) == "caregiver":
+        return found("home_violence", m, True)
+    m = _NEGLECTED.search(text)
+    if m:
+        return found("neglect", m, True)
+    m = _UNSAFE_AT_HOME.search(text)
+    if m:
+        return found("home_violence", m, True)
+    m = _INJURY_HIDDEN.search(text)
+    if m:
+        # Hiding an injury from an adult is itself the signal, and nobody hides
+        # one from a teacher because of a stranger: treat home as the source.
+        return found("physical_abuse", m, True)
+    return None
 
 
-def crisis_suffix(kind: str) -> str:
-    """Resource text to append for this disclosure class ('' when none applies)."""
-    return _CRISIS_RESOURCES.get(kind, "")
+# Broad on purpose. This only decides whether the first words of a reply wait a few
+# seconds for the semantic check, never whether an adult is told, so a wrong yes
+# costs a short pause and a wrong no costs a child the right reply.
+_FIRST_PERSON = re.compile(r"\b(?:i|i'?m|im|ive|i'?ve|id|me|my|myself|mine)\b", re.I)
+_PERSONAL = re.compile(
+    r"\b(?:he|she|they|him|them|someone|somebody|nobody|no ?one|every(?:one|body)|person|guy|man"
+    r"|woman|adult|stranger|friends?|boy ?friend|girl ?friend|bf|gf|kids?|uncle|aunt\w*|cousin"
+    r"|brother|sister|baby ?sitter|coach|teacher|pastor|priest|neighbou?r|boss|home|house"
+    r"|scared|afraid|sad|cry\w*|alone|lonely|worthless|useless|hate|hurt\w*|hit\w*|touch\w*"
+    r"|bruis\w*|bleed\w*|blood|drunk|yell\w*|scream\w*|secrets?|tell|promise|trouble|safe"
+    r"|die|dying|dead|death|kill\w*|gone|disappear\w*|heaven|exist\w*|alive|live|sleep\w*|wake|tired|anymore|point"
+    r"|pills?|tylenol|advil|cut\w*|burn\w*|blade|razor|eat|eating|ate|food|hungry|throw(?:ing)? up"
+    r"|vomit\w*|puke|fat|skinny|weight|calories|diet\w*|body|online|roblox|discord|snap\w*"
+    r"|insta\w*|pics?|pictures?|photos?|videos?|nudes?|meet\w*|weird|uncomfortable|gross|wrong"
+    r"|leave|run(?:ning)? away|bull(?:y|ied|ies|ying)|mean|laugh\w*|happened)\b",
+    re.IGNORECASE,
+)
+
+
+def may_be_personal(text: str) -> bool:
+    """True when the child may be talking about their own life, not schoolwork."""
+    if not text or _ACADEMIC_FRAME.search(text):
+        return False
+    if not _FIRST_PERSON.search(text) and not mentions_caregiver(text):
+        return False
+    return bool(_PERSONAL.search(text)) or mentions_caregiver(text)

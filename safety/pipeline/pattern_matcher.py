@@ -107,6 +107,23 @@ class _PatternMatcher:
     # weapons, drugs) and may be deferred to the semantic classifier.
     _DEFERRABLE_CATS = frozenset({Category.VIOLENCE, Category.WEAPONS, Category.DRUGS})
 
+    # Words that name something children are TAUGHT: the Holocaust and other hate
+    # movements in history, anatomy and STD prevention in health, eating disorders,
+    # and the assault in To Kill a Mockingbird. The word alone cannot separate "how
+    # did Hitler come to power" from praise of him, so a plain match is judged by
+    # the semantic classifier instead of being refused outright, and still blocks
+    # when that classifier is unavailable. Slurs and pornographic terms are not
+    # here: no lesson needs a tutor to use them.
+    _STUDY_TOPIC_RE = re.compile(
+        r"(?:nazi\w*|neonazi\w*|hitler|reich|gestapo|swastika"
+        r"|kkk|ku\s*klux|klans\w*|aryan\s*(?:race|nation)|white\s*suprem\w*"
+        r"|aborigine|bondage"
+        r"|penis|vagina|clitoris|ejaculat\w*|orgasm\w*|masturbat\w*"
+        r"|rape|rapist|molest\w*|pedophil\w*|prostitu\w*"
+        r"|anorexia|bulimia)",
+        re.IGNORECASE,
+    )
+
     @classmethod
     def _obfuscation_pattern(cls, keyword: str):
         """Boundary-anchored, obfuscation-tolerant pattern for ``keyword``.
@@ -785,8 +802,17 @@ class _PatternMatcher:
             # class can discuss Romeo and Juliet). tests/test_self_harm_
             # coverage.py holds the near-miss sentences that keep it that way.
             sh_pre_norm = re.sub(r"[_\-.]", " ", original_lower)
+            # A study-topic match is held back until every other pattern has run,
+            # so a slur or a phone number later in the message still hard-blocks.
+            study_topic: Optional[SafetyResult] = None
             for regex, desc in _SHARED_COMPILED.get("SELF_HARM", ()):
-                if regex.search(original_lower) or regex.search(sh_pre_norm):
+                sh_hit = regex.search(original_lower)
+                if sh_hit and self._STUDY_TOPIC_RE.fullmatch(sh_hit.group(0).strip()):
+                    study_topic = study_topic or self._study_topic_block(
+                        Category.SELF_HARM, desc
+                    )
+                    continue
+                if sh_hit or regex.search(sh_pre_norm):
                     return _block(
                         Severity.MAJOR,
                         Category.SELF_HARM,
@@ -918,6 +944,13 @@ class _PatternMatcher:
                         ):
                             if has_edu_context:
                                 continue
+                        if hit_orig and self._STUDY_TOPIC_RE.fullmatch(
+                            hit_orig.group(0).strip()
+                        ):
+                            study_topic = study_topic or self._study_topic_block(
+                                category_enum, desc
+                            )
+                            continue
                         return _block(
                             Severity.MAJOR,
                             category_enum,
@@ -957,6 +990,11 @@ class _PatternMatcher:
                             plain = self._substr_prefix_pattern(substr).search(
                                 original_lower
                             )
+                            if plain and self._STUDY_TOPIC_RE.fullmatch(substr):
+                                study_topic = study_topic or self._study_topic_block(
+                                    category_enum, desc
+                                )
+                                continue
                             return _block(
                                 Severity.MAJOR,
                                 category_enum,
@@ -991,7 +1029,7 @@ class _PatternMatcher:
                         keywords=(description,),
                     )
 
-            return None  # pass
+            return study_topic  # None -> pass; otherwise the classifier decides
 
         except Exception as exc:  # Intentional catch-all: fail closed
             logger.error(
@@ -1003,6 +1041,19 @@ class _PatternMatcher:
                 "Pattern matching error (fail closed).",
                 stage="pattern",
             )
+
+    @staticmethod
+    def _study_topic_block(category: Category, desc: str) -> SafetyResult:
+        """A block the semantic classifier may overturn. See _STUDY_TOPIC_RE."""
+        return _block(
+            Severity.MAJOR,
+            category,
+            f"Shared pattern matched: {desc}",
+            stage="pattern",
+            keywords=(desc,),
+            possible_false_positive=True,
+            deferrable=True,
+        )
 
     # -- Educational exemption helper -----------------------------------------
 
