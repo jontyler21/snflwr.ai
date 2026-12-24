@@ -31,7 +31,7 @@ Unlike browser extensions or prompt-only wrappers, snflwr.ai places a FastAPI ba
 1. Students never connect directly to the LLM or hold unrestricted accounts; parents or administrators manage child profiles and age brackets.
 2. Every student prompt AND every AI response must traverse the backend safety pipeline before inference or display.
 3. Browser DevTools edits and client-side tweaks cannot disable server-side filtering. Filters reduce risk but do not catch everything; known limits are published in the repository (`docs/safety/SAFETY_LIMITATIONS.md`). Admin accounts chat unfiltered for testing, so students should never be given one.
-4. **Fail-Closed Guarantee**: If any safety stage or neural safety classifier errors, times out, or returns an unexpected format, the turn is blocked rather than degrading to pass-through.
+4. **Fail-Closed Guarantee**: If any safety stage or neural safety classifier errors, times out, or returns an unexpected format, the turn is blocked rather than degrading to pass-through. A separate check that looks for signs of harm to the child does not block: if it cannot run, chat goes on and the operator is told by email.
 
 ---
 
@@ -39,9 +39,9 @@ Unlike browser extensions or prompt-only wrappers, snflwr.ai places a FastAPI ba
 
 Every student message and generated reply is inspected across five backend stages:
 
-1. **Input Validation**: Enforces payload structure, active child profile verification, COPPA consent gates, and daily active time limits before consuming model capacity.
+1. **Input Validation**: Enforces payload structure, active child profile verification, and COPPA consent gates before consuming model capacity.
 2. **Unicode & Obfuscation Normalization**: Canonicalizes homoglyphs, zero-width characters, leetspeak, and encoding tricks so evasive phrasing cannot slip past detection.
-3. **Deterministic Pattern & Crisis Disclosure Detection**: Flags prohibited categories and detects sensitive disclosures (self-harm/suicidal ideation, physical abuse, bullying, predatory contact, disordered eating). Crisis disclosures bypass normal chat generation to display age-appropriate help resources and immediately notify parents.
+3. **Deterministic Pattern & Crisis Disclosure Detection**: Flags prohibited categories and detects sensitive disclosures (self-harm/suicidal ideation, physical abuse, bullying, predatory contact, disordered eating). When it recognizes one, the child sees a fixed message with help lines instead of a model reply. Most safety alerts also reach parents, on the dashboard and, once email is set up, by email.
 4. **Neural Safety Classification**: Evaluates intent and context using **IBM Granite Guardian** (Apache 2.0, default `granite4.1-guardian:8b-q4_K_M` in single-pass K-12 BYOC mode, with `granite3-guardian:2b` for compact hardware) running locally via Ollama.
 5. **Age-Adaptive & Pedagogical Rules**: Applies grade-band policies from K-5 through 12th grade, enforces Socratic tutoring scaffolds (guiding students to learn rather than handing over raw homework answers), strips reasoning-channel leaks, and checks against sycophancy.
 
@@ -51,7 +51,7 @@ Every student message and generated reply is inspected across five backend stage
 
 snflwr.ai runs locally via Ollama with automatic hardware detection and US-origin open-weight models:
 
-- **Primary Tutoring Backbone**: **Google Gemma 4** (automatically sized to the host machine's available RAM/VRAM).
+- **Primary Tutoring Backbone**: **Google Gemma 4 31B**. There is one tutor model, because the smaller ones taught wrong content too often in our tests.
 - **Safety Classifier**: **IBM Granite Guardian 4.1 8B** (`granite4.1-guardian:8b-q4_K_M`, Apache 2.0, single-pass `k12_byoc` policy — 24/24 on K-12 child-safety & jailbreak benchmark) with **IBM Granite Guardian 3.0** (`granite3-guardian:8b` / `granite3-guardian:2b`) fallbacks.
 - **No Cloud AI Service**: By default, inference, safety classification, embeddings, and storage run on a single machine or inside the local network.
 - **What Can Leave the Network**: Only what the operator turns on. Email sends safety alerts, which include the child's name, through a mail provider the operator chooses, and is required for under-13 parental consent. Web search, off-site backup, error reporting and a remote inference server are optional.
@@ -76,9 +76,8 @@ Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
 
 - **Parent Dashboard**:
   - Real-time safety status banner (clear / attention / crisis) with deduplicated alerts and instant acknowledgment synced with underlying incident records
-  - Email and dashboard alerts for flagged incidents and crisis disclosures
-  - Encrypted full conversation transcript viewer and usage analytics
-  - Per-child age/grade profile management, active daily time limits, and one-click false-positive reporting
+  - Dashboard alerts, and email alerts once email is set up, for most safety incidents
+  - Per-child age/grade profile management and one-click false-positive reporting
   - One-click data export and complete account/profile hard-delete (including Study Vault wipe)
 - **Admin Dashboard**:
   - System health, model & safety classifier status, false-positive triage queue, user/profile management, and built-in release & dependency update checks
@@ -87,7 +86,7 @@ Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
 
 ## 7. Security, Encryption & Privacy Controls
 
-- **Encryption at Rest**: AES-256 database encryption via **SQLCipher** (for single-node SQLite deployments) and encrypted sensitive fields (child names, emails, session transcripts).
+- **Encryption at Rest**: AES-256 database encryption via **SQLCipher** (for single-node SQLite deployments) and encrypted sensitive fields (child names, birthdates, emails). The chat page (Open WebUI) keeps its own copy of chats on the same machine, which is not encrypted, so turn on disk encryption there.
 - **Authentication**: Argon2id password hashing, verified email flows, CSRF protection, rate limiting, and strict profile-level authorization checks.
 - **Privacy Controls** (product features, not a legal certification):
   - A parent's emailed consent, followed by a confirmation email, before an under-13 profile can chat
@@ -100,8 +99,9 @@ Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
 ## 8. Deployment Modes & Hardware Requirements
 
 - **Home / Single-Machine & Portable USB**:
-  - Recommended minimum: 8 GB+ RAM, 10 GB+ free disk space (GPU auto-detected when present; runs on CPU or GPU)
-  - Operating systems: macOS, Windows, Linux
+  - Needed for tutoring: an NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk space
+  - Operating systems for tutoring: Windows, Linux
+  - On a smaller machine, or a Mac, the tutor stays off
   - Launch options: Docker Desktop or native launchers (`start_snflwr.sh`, `start_snflwr.ps1`, `Start snflwr.command`)
 - **School District / Enterprise**:
   - Horizontal scaling with PostgreSQL, Redis Sentinel, Celery workers, Prometheus + Grafana metrics, Uptime Kuma monitoring, and automated backup/restore DR drills
@@ -118,7 +118,7 @@ Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
 ## 10. Frequently Asked Questions
 
 **Q: What makes snflwr.ai different from using ChatGPT, Claude, or Gemini directly with a child?**
-A: Consumer cloud chatbots require cloud accounts, send student conversations to external servers, and rely on general-purpose guardrails without parent-managed K-12 controls. snflwr.ai runs its AI on your own hardware, enforces a fail-closed 5-stage safety pipeline calibrated to each child's grade level (K-5 through 12), alerts parents in real time on safety or crisis events, and stores encrypted transcripts and Study Vault notes on the parent's or school's own machine.
+A: Consumer cloud chatbots require cloud accounts, send student conversations to external servers, and rely on general-purpose guardrails without parent-managed K-12 controls. snflwr.ai runs its AI on your own hardware, enforces a fail-closed 5-stage safety pipeline calibrated to each child's grade level (K-5 through 12), sends most safety alerts to parents, and keeps chats and Study Vault notes on the parent's or school's own machine.
 
 **Q: Can a tech-savvy student bypass the safety filter in the browser?**
 A: Not by changing the page. The safety pipeline runs on the backend FastAPI proxy sitting between the web interface and Ollama. Editing browser state or frontend JavaScript cannot skip input screening, neural safety classification, or output screening.

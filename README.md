@@ -69,10 +69,10 @@ If any stage errors, content is **blocked**.
 
 **Parent &amp; Admin Dashboards**
 
-Real-time safety alerts, encrypted
-conversation transcripts, daily time
-limits, false-positive review, and
-built-in release updates.
+Safety alerts, child profiles, consent,
+data export and deletion,
+false-positive review, and built-in
+release updates.
 
 </td>
 </tr>
@@ -111,12 +111,12 @@ calibrated to each grade band.
 <tr>
 <td align="center">
 
-**Encrypted Everything**
+**Encrypted Family Data**
 
 Home database AES-256 (SQLCipher),
 automatic HTTPS (Caddy), Argon2id
-password hashing. Names, birthdates,
-emails and chats are encrypted.
+password hashing. Names, birthdates
+and emails are encrypted.
 
 </td>
 <td align="center">
@@ -219,7 +219,10 @@ All AI inference runs locally via [Ollama](https://ollama.com). The safety pipel
 
 ## Quick Start
 
-**Prerequisites:** 8 GB RAM recommended (4 GB minimum) &middot; 10 GB free disk &middot; Docker Desktop
+**Prerequisites:** Linux or Windows &middot; an NVIDIA graphics card with 24 GB of memory &middot; 24 GB RAM &middot; 60 GB free disk &middot; Docker
+
+On a smaller machine, or a Mac, the tutor stays off: only one model has passed the
+tutoring tests, and it needs that card. See [AI Models](#ai-models).
 
 ```bash
 # Linux / macOS
@@ -280,7 +283,6 @@ Or use `START_SNFLWR.bat` instead.
 ./deploy.sh --stop                   # stop all services
 ./deploy.sh --update                 # pull latest updates
 ./deploy.sh --logs                   # tail logs
-./deploy.sh --model gemma4:12b      # use a smaller model
 ```
 
 The first run asks you to create the owner account before any other device can
@@ -367,7 +369,7 @@ without weakening output checking.
 
 | Layer | Implementation |
 |-------|---------------|
-| **Encryption at rest** | Home (SQLite): AES-256 via SQLCipher. Home and school: field-level encryption of names, birthdates, emails and chats. On PostgreSQL, add disk encryption for everything else |
+| **Encryption at rest** | Home (SQLite): AES-256 via SQLCipher. Home and school: field-level encryption of names, birthdates, emails and the chats that snflwr.ai stores. Open WebUI keeps its own copy of chats in its own database, which is not encrypted: turn on disk encryption, on PostgreSQL too |
 | **Encryption in transit** | TLS 1.3 |
 | **Password hashing** | Argon2id (PBKDF2 fallback) |
 | **Authentication** | Hashed opaque session tokens + CSRF double-submit protection |

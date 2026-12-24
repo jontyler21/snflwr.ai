@@ -57,7 +57,9 @@ export default function CTA() {
             </h2>
 
             <p className="text-white/65 mb-10 leading-relaxed">
-              8 GB+ RAM recommended · 10 GB+ free disk · Docker Desktop or Native Launcher
+              The tutor needs an NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of
+              free disk. On a smaller computer it stays off, because we have not found a smaller model
+              that teaches well enough.
             </p>
 
             <div className="flex flex-col sm:flex-row gap-3 justify-center">

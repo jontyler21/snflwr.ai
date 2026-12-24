@@ -2,7 +2,7 @@ const steps = [
   {
     num: '1',
     title: 'Student opens chat, Study Vault, or sandboxed tools',
-    desc: 'Students learn inside an Open WebUI workspace backed by a private SilverBullet Study Vault, browser-only Pyodide Python sandbox, whiteboard, and offline library. No student accounts required — parents manage profiles.',
+    desc: 'Students learn inside an Open WebUI workspace backed by a private SilverBullet Study Vault, browser-only Pyodide Python sandbox, whiteboard, and offline library. A parent or teacher sets up each child’s profile and chat account.',
     extra: null,
   },
   {
@@ -25,8 +25,8 @@ const steps = [
   },
   {
     num: '4',
-    title: 'Filtered response returned & parent alerted if needed',
-    desc: 'The AI response also passes through the safety pipeline before the student sees it. Flagged events and crisis disclosures trigger real-time Parent Dashboard & email alerts with encrypted history review.',
+    title: 'Checked reply returned, and an adult alerted if needed',
+    desc: 'The AI response also passes through the safety pipeline before the student sees it. Most safety alerts reach parents on the dashboard and, once email is set up, by email.',
     extra: null,
   },
 ]
