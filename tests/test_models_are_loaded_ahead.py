@@ -8,7 +8,7 @@ Ollama that lists, loads and loses models as the real one does.
 import asyncio
 import json
 import logging
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -28,6 +28,7 @@ ALL = {TUTOR, GUARD, DISCLOSURE_MODEL}
 class FakeOllama:
     def __init__(self):
         self.up = True
+        self.error = httpx.ConnectError  # while it is down
         self.installed = set(ALL)
         self.loaded = set()
         self.loads = []  # model names, in order
@@ -51,7 +52,7 @@ class FakeOllama:
 
     def reply(self, request):
         if not self.up:
-            raise httpx.ConnectError("refused", request=request)
+            raise self.error("gone", request=request)
         path = request.url.path
         if path in ("/api/ps", "/api/tags"):
             names = self.loaded if path == "/api/ps" else self.installed
@@ -89,11 +90,19 @@ def ollama(monkeypatch, plan):
     )
     monkeypatch.delenv("SNFLWR_GPU_ARBITER_URL", raising=False)
     monkeypatch.setattr(transport.ollama_circuit, "can_execute", lambda: True)
+    # Tests must not depend on whether this computer runs a real one.
+    monkeypatch.setattr(warm_up, "_ollama_restarts", asyncio.Event().wait)
     guard = MagicMock(available=True, model=GUARD)
     guard.warm_up.side_effect = lambda: fake.load(GUARD)
     monkeypatch.setattr(safety_pipeline, "_classifier", guard)
     fake.guard = guard
     return fake
+
+
+async def _until(condition):
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.01)
 
 
 async def test_a_start_loads_everything_a_message_needs(ollama):
@@ -139,11 +148,143 @@ async def test_the_models_are_loaded_when_ollama_comes_back(ollama):
     assert set(ollama.loads) == ALL
 
 
+async def test_a_restart_has_the_tutor_loaded_first_and_at_once(ollama, monkeypatch):
+    """Before a child's message has the safety model loaded, and loaded again."""
+    back = asyncio.Event()
+    monkeypatch.setattr(warm_up, "_LOOK_EVERY_S", 60)
+    monkeypatch.setattr(warm_up, "_ollama_restarts", back.wait)
+    task = asyncio.create_task(warm_up.keep_ready())
+    await _until(lambda: ollama.loaded == ALL)
+    ollama.restart()
+    back.set()
+    await asyncio.sleep(0)
+    await _until(lambda: ollama.loaded == ALL)
+    assert ollama.loads[:3] == [TUTOR, GUARD, DISCLOSURE_MODEL]
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert len(asyncio.all_tasks()) == 1  # nothing is left watching
+
+
+@pytest.fixture
+async def server(monkeypatch):
+    """A real one, because the watching relies on what a socket does."""
+    connections = []
+
+    async def _accept(_reader, writer):
+        connections.append(writer)
+
+    async def _start(port=0):
+        return await asyncio.start_server(_accept, "127.0.0.1", port)
+
+    running = [await _start()]
+    port = running[0].sockets[0].getsockname()[1]
+    monkeypatch.setattr(
+        system_config, "OLLAMA_PROXY_TARGET", f"http://127.0.0.1:{port}"
+    )
+    monkeypatch.setattr(warm_up, "_TRY_TO_CONNECT_EVERY_S", 0.01)
+
+    async def _stop():
+        running.pop().close()
+        hang_up()
+
+    def hang_up():
+        while connections:
+            connections.pop().close()
+
+    async def _again():
+        running.append(await _start(port))
+
+    yield MagicMock(connections=connections, stop=_stop, start=_again, hang_up=hang_up)
+    if running:
+        await _stop()
+
+
+async def test_a_restart_is_noticed_when_the_connection_ends(server):
+    assert once.claim(warm_up._CLAIM, 60)
+    watch = asyncio.create_task(warm_up._ollama_restarts())
+    await _until(lambda: server.connections)
+    await server.stop()
+    # A load that was cut off must not hold up the next one for its full pause.
+    await _until(lambda: once.claim(warm_up._CLAIM, 60))
+    assert not watch.done()
+    await server.start()
+    await asyncio.wait_for(watch, 5)
+    assert not once.claim(warm_up._CLAIM, 60)  # another process may be loading
+
+
+async def test_an_idle_connection_that_a_proxy_closes_is_no_restart(server):
+    """Otherwise a tutor that gave the card back would be loaded every minute."""
+    watch = asyncio.create_task(warm_up._ollama_restarts())
+    for _ in range(3):
+        await _until(lambda: server.connections)
+        server.hang_up()
+    await _until(lambda: server.connections)
+    assert not watch.done()
+    watch.cancel()
+    await asyncio.gather(watch, return_exceptions=True)
+
+
+async def test_an_address_that_cannot_be_watched_does_not_end_the_task(
+    ollama, monkeypatch, caplog
+):
+    monkeypatch.setattr(
+        warm_up, "_ollama_restarts", AsyncMock(side_effect=httpx.InvalidURL("x"))
+    )
+    monkeypatch.setattr(warm_up, "_LOOK_EVERY_S", 0.01)
+    task = asyncio.create_task(warm_up.keep_ready())
+    await _until(lambda: "Not watching" in caplog.text)
+    await _until(lambda: ollama.loaded == ALL)
+    ollama.restart()
+    await _until(lambda: ollama.loaded == ALL)
+    assert caplog.text.count("Not watching") == 1
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_a_short_restart_while_a_safety_model_loads(ollama):
+    """Another process was loading, so this one has never seen that model.
+
+    Loading only what it has not seen would put the safety model first again.
+    """
+    ollama.loaded = {TUTOR}
+    keeper = warm_up.ModelKeeper()
+    assert once.claim(warm_up._CLAIM, warm_up._CLAIM_S)
+    await keeper.look()
+    ollama.restart()
+    once.release(warm_up._CLAIM)
+    await keeper.look()
+    assert ollama.loads == [TUTOR, GUARD, DISCLOSURE_MODEL]
+    assert ollama.loaded == ALL
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.RemoteProtocolError])
+async def test_a_stop_while_a_safety_model_loads_starts_over_with_the_tutor(
+    ollama, error
+):
+    """Asking the next model at once would have it loaded before the tutor."""
+
+    def _server_stops():
+        ollama.restart()
+        ollama.up = False
+        return False
+
+    ollama.error = error
+    load = ollama.guard.warm_up.side_effect
+    ollama.guard.warm_up.side_effect = _server_stops
+    keeper = warm_up.ModelKeeper()
+    await keeper.look()
+    ollama.guard.warm_up.side_effect = load
+    ollama.up = True
+    await keeper.look()
+    assert ollama.loads == [TUTOR, GUARD, DISCLOSURE_MODEL]
+
+
 async def test_a_restart_between_two_looks_is_noticed(ollama):
     keeper = warm_up.ModelKeeper()
     await keeper.look()
     ollama.restart()
-    await keeper.look()
+    for _ in range(warm_up._LOOKS_BEFORE_RELOADING - 1):
+        await keeper.look()
     assert ollama.loads == []  # deploy.sh unloads them too, to measure the card
     await keeper.look()
     assert set(ollama.loads) == ALL
@@ -212,7 +353,7 @@ async def test_too_little_room_does_not_load_in_circles(ollama, caplog):
     clock = store._now
     store._now = lambda: clock() + now[0]
     try:
-        for _ in range(240):  # one hour
+        for _ in range(int(3600 / warm_up._LOOK_EVERY_S)):  # one hour
             for keeper in keepers:
                 await keeper.look()
             now[0] += warm_up._LOOK_EVERY_S
@@ -310,7 +451,7 @@ async def test_a_restart_during_a_load_is_made_good_soon(ollama):
     await keeper.look()
     ollama.guard.warm_up.side_effect = load
     ollama.restart()
-    for _ in range(3):
+    for _ in range(warm_up._LOOKS_BEFORE_RELOADING):
         await keeper.look()
     assert ollama.loads == []
     clock = shared_state.process_state._now
@@ -347,11 +488,6 @@ async def test_opening_the_chat_page_loads_a_tutor_that_was_unloaded(
         return MagicMock(status_code=503)
 
     monkeypatch.setattr(transport, "_proxy_to_ollama", _tags)
-
-    async def _until(condition):
-        async with asyncio.timeout(5):
-            while not condition():
-                await asyncio.sleep(0.01)
 
     task = asyncio.create_task(warm_up.keep_ready())
     await _until(lambda: ollama.loaded == ALL)
