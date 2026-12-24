@@ -314,10 +314,18 @@ school run --rm --no-deps -e DB_ENCRYPTION_KEY -v "$PWD/home-copy:/home-copy:ro"
 unset DB_ENCRYPTION_KEY
 ```
 
-**4. Start the stack** as the guide says. In its step "Create the Administrator", use
-the email address of the owner's account at home, so that the children stay in that
-account. Then sign in to `/admin`, check the children, their saved chats and the safety
-alerts, and delete `home-copy`.
+**4. Start the stack** as the guide says. The administrator at home is an ordinary
+parent at the school and sees only their own children, because an administrator of the
+school sees every student. In the guide's step "Create the Administrator", create the
+school's own administrator, with an email address that no parent uses.
+
+**5. Give the children new chat logins.** Chat logins do not move. Sign in to `/admin`,
+open Students, select the children who came along and choose New Passwords. Check their
+saved chats and the safety alerts, then delete `home-copy`.
+
+**6. Tell the parent** to sign in at `/dashboard`. If their password from home is
+refused, they choose a new one with "Forgot password". The chat page at home checked that
+password, and it did not come along.
 
 ### Without Docker
 

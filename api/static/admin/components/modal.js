@@ -4,7 +4,9 @@ import { el, GRADES, normalizeGradeValue } from '../core/dom.js';
 
 let modalSeq = 0;
 
-export function openModal({ title, wide = false, buildBody, buildFooter }) {
+// With `dismissible: false` only the footer closes the dialog, for content that is
+// lost when it closes.
+export function openModal({ title, wide = false, dismissible = true, buildBody, buildFooter }) {
   const previouslyFocused = document.activeElement;
   const titleId = 'admin-modal-title-' + (++modalSeq);
 
@@ -24,7 +26,7 @@ export function openModal({ title, wide = false, buildBody, buildFooter }) {
   });
   const header = el('div', { class: 'modal-header' }, [
     el('h3', { id: titleId, text: title }),
-    closeBtn,
+    dismissible && closeBtn,
   ]);
   modal.appendChild(header);
 
@@ -39,7 +41,7 @@ export function openModal({ title, wide = false, buildBody, buildFooter }) {
   function onKey(e) {
     if (e.key === 'Escape') {
       e.preventDefault();
-      close();
+      if (dismissible) close();
       return;
     }
     if (e.key === 'Tab') {
@@ -74,7 +76,7 @@ export function openModal({ title, wide = false, buildBody, buildFooter }) {
   document.body.appendChild(overlay);
 
   closeBtn.addEventListener('click', close);
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  overlay.addEventListener('click', (e) => { if (dismissible && e.target === overlay) close(); });
   document.addEventListener('keydown', onKey);
 
   const firstInput = modal.querySelector('input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not(.btn-icon)');

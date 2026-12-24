@@ -6,6 +6,9 @@
 Everything is moved, or nothing is and the reason is printed. The home database is
 only ever copied: the copy is brought up to date and read, and then deleted.
 
+One thing changes on the way: whoever runs snflwr.ai at home arrives as an ordinary
+parent. An administrator of the school sees every student, so the school makes its own.
+
 Settings, from the environment as for the app:
 
 * POSTGRES_*          the school database. It must hold no data yet.
@@ -111,9 +114,14 @@ class Column(NamedTuple):
     type: str
 
     def convert(self, value: Any) -> Any:
-        """SQLite accepts any value in any column. PostgreSQL does not."""
+        """The value as it is saved at the school.
+
+        SQLite accepts any value in any column. PostgreSQL does not.
+        """
         if value is None:
             return None
+        if (self.table, self.name, value) == ("accounts", "role", "admin"):
+            return "parent"
         convert, wanted = _CONVERT[self.type]
         try:
             return convert(value)
@@ -584,6 +592,11 @@ def main(arguments: List[str]) -> int:
         print(f"{table:<28}{sent:>10}{arrived:>10}")
     print(
         "\n[OK] Everything was moved, and every row was compared.\n"
+        "The administrator at home is an ordinary parent at the school, who sees only "
+        "their own children. Create the school's administrator with "
+        "scripts/bootstrap_admin.py and another email address. If the parent dashboard "
+        "refuses the parent's password from home, they choose a new one with "
+        '"Forgot password".\n'
         "Chat logins are in Open WebUI's own database and were not moved. Keep the "
         "home database and its .encryption_key until you have checked the school "
         "version."

@@ -3,6 +3,7 @@
 import { apiJson, session } from '../core/api.js';
 import { clear, el, emptyStateEl, fmtTime, formatGrade, loadingEl, timeAgo } from '../core/dom.js';
 import { confirmDialog, mkGradeSelect, mkInput, openModal, paginationBar, showErr } from '../components/modal.js';
+import { GROUP_SIZE, inGroups, showPasswordList, whoCanGetPasswords } from '../components/passwordList.js';
 import { toast } from '../components/toast.js';
 import { formatIncidentTypeLabel } from '/dashboard/static/core/safety.js';
 
@@ -244,9 +245,9 @@ function showBulkImportModal(onImported) {
             el('label', { for: 'bulk-roster-csv', text: 'Student CSV (one per line: name, email, age, grade_level)' }),
             csvArea,
           ]),
-          mkInput('Initial Password for Imported Students', 'password', 'bulk-roster-pass', '', {
-            required: true,
-            minlength: 8,
+          el('div', {
+            class: 'hint',
+            text: 'Every student gets a chat password of their own. You see the list once, to print or download.',
           }),
           el('div', { class: 'form-group checkbox-group' }, [
             coppaCheck,
@@ -261,7 +262,6 @@ function showBulkImportModal(onImported) {
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         clear(errBox);
-        const password = document.getElementById('bulk-roster-pass').value;
         const lines = csvArea.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
         const students = [];
 
@@ -284,32 +284,22 @@ function showBulkImportModal(onImported) {
           showErr(errBox, 'Add at least one student row.');
           return;
         }
-        if (!password || password.length < 8) {
-          showErr(errBox, 'Initial password must be at least 8 characters.');
-          return;
-        }
 
         const btn = document.getElementById('bulk-import-btn');
         btn.disabled = true;
-        btn.textContent = 'Importing…';
         try {
-          const res = await apiJson('POST', '/api/admin/students/import', {
+          const result = await inGroups(
             students,
-            password,
-            accept_institutional_coppa: coppaCheck.checked,
-          });
-          const failedCount = (res.failed || []).length;
-          if (failedCount > 0) {
-            const msgs = res.failed.map((f) => `${f.email}: ${f.error}`).join('; ');
-            showErr(errBox, `Imported ${res.imported}, failed ${failedCount}: ${msgs}`);
-            btn.disabled = false;
-            btn.textContent = 'Import Students';
-            if (res.imported > 0) onImported();
-          } else {
-            close();
-            toast(`Imported ${res.imported} student(s)`, 'success');
-            onImported();
-          }
+            GROUP_SIZE,
+            (group) => apiJson('POST', '/api/admin/students/import', {
+              students: group,
+              accept_institutional_coppa: coppaCheck.checked,
+            }),
+            (done) => { btn.textContent = `Importing… ${done} of ${students.length}`; }
+          );
+          close();
+          showPasswordList(`Imported ${result.logins.length} of ${students.length} students`, result);
+          onImported();
         } catch (err) {
           showErr(errBox, err.message || 'Bulk import failed.');
           btn.disabled = false;
@@ -329,6 +319,77 @@ function showBulkImportModal(onImported) {
       });
       cancelBtn.addEventListener('click', close);
       return el('div', { class: 'modal-footer' }, [cancelBtn, importBtn]);
+    },
+  });
+}
+
+async function allProfiles() {
+  const found = new Map();
+  for (;;) {
+    const page = await apiJson('GET', `/api/admin/profiles/all?limit=200&offset=${found.size}`);
+    const before = found.size;
+    page.profiles.forEach((p) => found.set(p.profile_id, p));
+    if (found.size >= page.total || found.size === before) return [...found.values()];
+  }
+}
+
+async function showNewPasswordsModal(selectedIds, onSaved) {
+  let choices;
+  try {
+    choices = whoCanGetPasswords(await allProfiles(), selectedIds);
+  } catch (err) {
+    toast(err.message || 'The students could not be loaded', 'error');
+    return;
+  }
+  const errBox = el('div');
+  const select = el('select', { id: 'new-passwords-for' }, choices.map((c, index) =>
+    el('option', { value: String(index), text: c.label })
+  ));
+
+  openModal({
+    title: 'Make new chat passwords',
+    buildBody: () => el('div', { class: 'modal-body' }, [
+      errBox,
+      el('div', { class: 'form-group' }, [el('label', { for: 'new-passwords-for', text: 'For' }), select]),
+      el('p', {
+        class: 'confirm-message',
+        text: 'Every student gets a password of their own, and their old one stops working. They have to sign in ' +
+          'again. You see the new passwords once, to print or download.',
+      }),
+    ]),
+    buildFooter: ({ close }) => {
+      const cancelBtn = el('button', { class: 'btn btn-outline', type: 'button', text: 'Cancel' });
+      cancelBtn.addEventListener('click', close);
+      const makeBtn = el('button', { class: 'btn btn-primary', type: 'button', text: 'Make New Passwords' });
+      makeBtn.addEventListener('click', async () => {
+        clear(errBox);
+        const { students } = choices[Number(select.value)];
+        if (students.length === 0) {
+          showErr(errBox, 'There are no students yet.');
+          return;
+        }
+        makeBtn.disabled = true;
+        select.disabled = true;
+        try {
+          const result = await inGroups(
+            students,
+            GROUP_SIZE,
+            (group) => apiJson('POST', '/api/admin/students/passwords', {
+              profile_ids: group.map((s) => s.profile_id),
+            }),
+            (done) => { makeBtn.textContent = `Working… ${done} of ${students.length}`; }
+          );
+          close();
+          showPasswordList(`New passwords for ${result.logins.length} of ${students.length} students`, result);
+          onSaved();
+        } catch (err) {
+          showErr(errBox, err.message || 'The passwords could not be made.');
+          makeBtn.disabled = false;
+          select.disabled = false;
+          makeBtn.textContent = 'Make New Passwords';
+        }
+      });
+      return el('div', { class: 'modal-footer' }, [cancelBtn, makeBtn]);
     },
   });
 }
@@ -496,6 +557,9 @@ export async function renderStudents(main) {
     const addBtn = el('button', { class: 'btn btn-primary', type: 'button', text: '+ Add Student' });
     addBtn.addEventListener('click', () => showAddStudentModal(loadPage));
 
+    const passwordsBtn = el('button', { class: 'btn btn-outline', type: 'button', text: '🔑 New Passwords' });
+    passwordsBtn.addEventListener('click', () => showNewPasswordsModal(checkedIds(), loadPage));
+
     const batchDelBtn = el('button', {
       class: 'btn btn-danger',
       id: 'delete-profiles-btn',
@@ -510,7 +574,7 @@ export async function renderStudents(main) {
           el('h2', { text: 'Students' }),
           el('p', { class: 'page-desc', text: `${total} student ${total === 1 ? 'profile' : 'profiles'}` }),
         ]),
-        el('div', { class: 'header-actions' }, [importBtn, addBtn, batchDelBtn]),
+        el('div', { class: 'header-actions' }, [importBtn, passwordsBtn, addBtn, batchDelBtn]),
       ])
     );
 
@@ -524,8 +588,12 @@ export async function renderStudents(main) {
     const selectAll = el('input', { type: 'checkbox', 'aria-label': 'Select all student profiles' });
     const tbody = el('tbody');
 
+    function checkedIds() {
+      return Array.from(tbody.querySelectorAll('.row-check-prof:checked')).map((c) => c.getAttribute('data-id'));
+    }
+
     function syncBatchBtn() {
-      const checked = tbody.querySelectorAll('.row-check-prof:checked').length;
+      const checked = checkedIds().length;
       batchDelBtn.hidden = checked === 0;
       batchDelBtn.textContent = checked > 0 ? `Delete Selected (${checked})` : 'Delete Selected';
     }
@@ -659,7 +727,7 @@ export async function renderStudents(main) {
     });
 
     batchDelBtn.addEventListener('click', async () => {
-      const ids = Array.from(tbody.querySelectorAll('.row-check-prof:checked')).map((c) => c.getAttribute('data-id'));
+      const ids = checkedIds();
       if (!ids.length) return;
       const ok = await confirmDialog({
         title: `Delete ${ids.length} student profile(s)?`,
