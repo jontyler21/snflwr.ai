@@ -394,6 +394,43 @@ fi
 
 echo ""
 
+# ── Pick a free network range ────────────────────────────────────────────────
+
+# Whether 'PREFIX.0.0/16' is free: Docker accepts a network on it, and the server
+# has no route into it (a VPN or the school's own network, for example).
+network_is_free() {
+    local subnet="$1.0.0/16" routes="" probe
+    if command -v ip >/dev/null 2>&1; then
+        routes=$({ ip -4 route show root "$subnet"; ip -4 route show match "$subnet"; } |
+            grep -v '^default' || true)
+    fi
+    [ -z "$routes" ] || return 1
+    probe=$(docker network create --subnet "$subnet" "snflwr-probe-$$" 2>/dev/null) || return 1
+    docker network rm "$probe" >/dev/null
+}
+
+NETWORK_PREFIX=$(sed -n 's/^SNFLWR_NETWORK_PREFIX=//p' "$ENV_FILE" | tail -1)
+NETWORK_PREFIX=${NETWORK_PREFIX:-172.20}
+# A stack that has started before keeps the range it runs on.
+if ! docker network inspect "${COMPOSE_PROJECT_NAME:-compose}_snflwr-net" >/dev/null 2>&1; then
+    FREE_PREFIX=""
+    for candidate in "$NETWORK_PREFIX" 172.{20..31} 10.{200..209}; do
+        if network_is_free "$candidate"; then
+            FREE_PREFIX=$candidate
+            break
+        fi
+    done
+    if [ -z "$FREE_PREFIX" ]; then
+        error "Found no free network range for the stack. Set SNFLWR_NETWORK_PREFIX in"
+        error "$ENV_FILE to the first two numbers of a free /16 range, for example 10.90."
+        exit 1
+    fi
+    if [ "$FREE_PREFIX" != "$NETWORK_PREFIX" ]; then
+        warn "${NETWORK_PREFIX}.0.0/16 is already in use on this server; using ${FREE_PREFIX}.0.0/16."
+    fi
+    NETWORK_PREFIX=$FREE_PREFIX
+fi
+
 # ── Update .env.production ───────────────────────────────────────────────────
 
 # Before the long build, so that a missing setting shows up now and not at start.
@@ -402,6 +439,7 @@ set_env OLLAMA_DEFAULT_MODEL "$TUTOR_MODEL"
 set_env CHAT_MODEL "$CHAT_MODEL"
 set_env SAFETY_MODEL "$SAFETY_MODEL"
 set_env DISCLOSURE_MODEL "$DISCLOSURE_MODEL"
+set_env SNFLWR_NETWORK_PREFIX "$NETWORK_PREFIX"
 
 if ! $COMPOSE --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config --quiet; then
     error "$ENV_FILE is incomplete (see above). Add the setting, or run: python3 scripts/setup_production.py"
