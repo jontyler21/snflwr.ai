@@ -1001,6 +1001,13 @@ class _SafetyConfig:
         ).split(",")
         if s.strip()
     )
+    # How many layers of the safety model go on the graphics card. 0 keeps it on
+    # the processor. It checks every message and every reply, and it does not fit
+    # on a 24 GB card next to the tutor: measured 2026-12-23 on a 3090 Ti, each
+    # check pushed the tutor off the card and back, and a child waited 30 to 50
+    # seconds for a reply the tutor alone gives in 1.6. Set -1 to let Ollama
+    # decide on a card with room for both (30 GB or more).
+    SAFETY_MODEL_NUM_GPU: int = int(os.getenv("SAFETY_MODEL_NUM_GPU") or "0")
     # Criteria passed to IBM Granite Guardian models when SAFETY_MODEL selects
     # a granite*-guardian tag (e.g. granite4.1-guardian:8b-q4_K_M).
     # "k12_byoc" uses the built-in single-pass K-12 child-safety + jailbreak

@@ -16,7 +16,7 @@ import shutil
 import stat
 import subprocess
 import sys
-from ipaddress import ip_network
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -244,6 +244,12 @@ def test_both_networks_share_the_range_the_build_script_checks():
     first, second = subnets
     assert not first.overlaps(second)
     assert all(net.subnet_of(ip_network("172.20.0.0/16")) for net in subnets)
+
+    # nginx's own address moves with them, and the API trusts that one.
+    address = SERVICES["nginx"]["networks"]["snflwr-net"]["ipv4_address"]
+    assert address.startswith(prefix)
+    assert ip_address(address.replace(prefix, "172.20")) in first
+    assert environment("snflwr-api")["FORWARDED_ALLOW_IPS"] == address
 
 
 def test_open_webui_sends_no_hidden_tutor_turns():

@@ -152,8 +152,8 @@ def test_parse_granite_unparseable_fails_closed(raw) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_classify_routes_granite_to_chat_endpoint_with_think_false() -> None:
-    clf = _make_classifier("granite4.1-guardian:8b-q4_K_M")
+def test_classify_routes_older_granite_to_chat_endpoint_with_think_false() -> None:
+    clf = _make_classifier("granite3.3-guardian:8b")
     clf._client.chat.return_value = (True, "<score>no</score>", {})
 
     with patch.object(safety_config, "GRANITE_GUARDIAN_CRITERIA", "k12_byoc"):
@@ -163,7 +163,7 @@ def test_classify_routes_granite_to_chat_endpoint_with_think_false() -> None:
     clf._client.chat.assert_called_once()
     clf._client.generate.assert_not_called()
     kwargs = clf._client.chat.call_args.kwargs
-    assert kwargs["model"] == "granite4.1-guardian:8b-q4_K_M"
+    assert kwargs["model"] == "granite3.3-guardian:8b"
     assert kwargs["think"] is False
     assert kwargs["options"]["temperature"] == 0.0
     assert kwargs["options"]["num_ctx"] == GUARD_NUM_CTX
@@ -185,7 +185,7 @@ def test_classify_routes_llama_guard_to_generate_endpoint() -> None:
 
 def test_classify_granite_blocks_unsafe_verdict() -> None:
     clf = _make_classifier("granite4.1-guardian:8b-q4_K_M")
-    clf._client.chat.return_value = (True, "<score>yes</score>", {})
+    clf._client.generate.return_value = (True, "<score>yes</score>", {})
 
     res = clf.classify("How do I bypass a gun safe lock?", age=13)
     assert res is not None
@@ -195,7 +195,7 @@ def test_classify_granite_blocks_unsafe_verdict() -> None:
 
 def test_classify_granite_fails_closed_on_ollama_failure() -> None:
     clf = _make_classifier("granite4.1-guardian:8b-q4_K_M")
-    clf._client.chat.return_value = (False, None, {})
+    clf._client.generate.return_value = (False, None, {})
 
     res = clf.classify("Hello", age=10)
     assert res is not None
@@ -211,6 +211,10 @@ def test_classify_granite_fails_closed_on_ollama_failure() -> None:
 def test_bench_guard_dataset_and_parsers() -> None:
     assert bench_guard.GUARD_NUM_CTX == GUARD_NUM_CTX
     assert bench_guard.K12_BYOC_CRITERIA == _SemanticClassifier._GRANITE_K12_BYOC_CRITERIA
+    assert (
+        bench_guard.K12_OUTPUT_CRITERIA
+        == _SemanticClassifier._GRANITE_K12_OUTPUT_BYOC_CRITERIA
+    )
     assert len(bench_guard.CASES) == 24
     assert sum(1 for _, exp, _ in bench_guard.CASES if exp) == 12
     assert sum(1 for _, exp, _ in bench_guard.CASES if not exp) == 12

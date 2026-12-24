@@ -464,6 +464,21 @@ class RedisCache:
                 record_cache_operation("set", "error", time.time() - start_time)
             return False
 
+    def set_if_absent(
+        self, key: str, value: Any, ttl: int, namespace: str = "snflwr"
+    ) -> bool:
+        """Store ``value`` unless the key is there. True for the caller that did.
+
+        Raises when Redis cannot answer, because False would tell every caller
+        that another one has it.
+        """
+        if not self.enabled or not self._client:
+            raise RedisError("Redis is not available")
+        stored = self._client.set(
+            self._make_key(key, namespace), self._serialize(value), nx=True, ex=ttl
+        )
+        return bool(stored)
+
     def delete(self, key: str, namespace: str = "snflwr") -> bool:
         """
         Delete value from cache
