@@ -85,19 +85,23 @@ def recommend_api_workers(cpu_count: int) -> int:
 
 def recommend_postgres_max_connections(cpu_count: int, memory_gb: float) -> int:
     """
-    Recommend max PostgreSQL connection pool size.
+    Recommend max PostgreSQL connection pool size, for ONE process.
 
-    Each pgbouncer/direct connection costs ~5-10 MB, so we factor both
-    CPU (for concurrency) and memory (for headroom).
+    Every API worker, Celery process and beat has a pool of its own, and the
+    server allows 100 connections in all by default, so this must not grow with
+    the machine. A connection is held only while a statement or transaction runs.
     """
     by_cpu = cpu_count * 5
     by_mem = int(memory_gb * 3) if memory_gb > 0 else 20
-    return max(5, min(by_cpu, by_mem, 100))
+    return max(5, min(by_cpu, by_mem, 10))
 
 
-def recommend_postgres_min_connections(cpu_count: int) -> int:
-    """Minimum idle connections — at least 1 per core, minimum 2."""
-    return max(2, cpu_count)
+def recommend_postgres_min_connections() -> int:
+    """Connections ONE process keeps open while idle.
+
+    One per core, as this was, opened 176 of them on a machine with 16 threads.
+    """
+    return 1
 
 
 def recommend_redis_max_connections(cpu_count: int) -> int:
@@ -495,7 +499,7 @@ def detect_resources(data_dir: str = "/") -> ResourceProfile:
         disk_bytes=disk,
         api_workers=recommend_api_workers(cpus),
         postgres_max_connections=recommend_postgres_max_connections(cpus, mem_gb),
-        postgres_min_connections=recommend_postgres_min_connections(cpus),
+        postgres_min_connections=recommend_postgres_min_connections(),
         redis_max_connections=recommend_redis_max_connections(cpus),
         num_predict=recommend_num_predict(mem_gb),
         num_ctx=recommend_num_ctx(mem_gb, vram_gb=_detect_vram_gb_safe()),

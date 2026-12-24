@@ -5,7 +5,8 @@ At home the parent owns the administrator account. A child's report about someon
 home is held back from the parent dashboard (core/chat_recorder.py), so it must not be
 readable here either. Also checks that a new password signs the child's devices out.
 
-Creates an administrator and a child, so run it only against a stack made for testing.
+Creates a child, so run it only against a stack made for testing. It signs up the first
+account as the administrator, unless OWUI_ADMIN_TOKEN holds the token of one.
 Uses only the standard library, to run inside the Open WebUI container:
 
     docker exec -i snflwr-frontend python - < scripts/ci/owui_privacy_check.py
@@ -20,7 +21,8 @@ import urllib.request
 import uuid
 
 URL = os.getenv("OWUI_URL", "http://localhost:8080")
-SECRET = "kitchen" + secrets.token_hex(4)
+# A word that only the child's chat contains.
+MARKER = "kitchen" + secrets.token_hex(4)
 
 
 def call(method: str, path: str, token: str = "", body: object = None) -> tuple:
@@ -56,12 +58,12 @@ def save_chat(token: str) -> str:
         "parentId": None,
         "childrenIds": [],
         "role": "user",
-        "content": f"My dad locks the {SECRET}.",
+        "content": f"My dad locks the {MARKER}.",
         "timestamp": 1,
         "models": ["snflwr.ai"],
     }
     chat = {
-        "title": f"About the {SECRET}",
+        "title": f"About the {MARKER}",
         "models": ["snflwr.ai"],
         "messages": [question],
         "history": {"messages": {message: question}, "currentId": message},
@@ -70,12 +72,14 @@ def save_chat(token: str) -> str:
 
 
 def main() -> int:
-    account = {
-        "name": "Owner",
-        "email": "owner@example.org",
-        "password": "Owner-Test-1!",
-    }
-    owner = created("POST", "/api/v1/auths/signup", body=account)["token"]
+    owner = os.getenv("OWUI_ADMIN_TOKEN", "")
+    if not owner:
+        account = {
+            "name": "Owner",
+            "email": "owner@example.org",
+            "password": "Owner-Test-1!",
+        }
+        owner = created("POST", "/api/v1/auths/signup", body=account)["token"]
     login = {"email": "child@example.org", "password": "Child-Test-1!"}
     child_id = created(
         "POST", "/api/v1/auths/add", owner, {"name": "Sam", "role": "user", **login}
@@ -85,15 +89,18 @@ def main() -> int:
 
     failures = []
     # The child finds the chat in each way, or the refusals below would prove nothing.
-    for path in (f"/api/v1/chats/{chat}", f"/api/v1/chats/search?text={SECRET}"):
-        if SECRET not in call("GET", path, child)[1]:
-            failures.append(f"the child cannot see the chat at {path}")
+    for action, path in {
+        "open": f"/api/v1/chats/{chat}",
+        "search for": f"/api/v1/chats/search?text={MARKER}",
+    }.items():
+        if MARKER not in call("GET", path, child)[1]:
+            failures.append(f"the child cannot {action} the chat")
 
     refused = {
         "list": ("GET", f"/api/v1/chats/list/user/{child_id}"),
         "search the list": (
             "GET",
-            f"/api/v1/chats/list/user/{child_id}?query={SECRET}",
+            f"/api/v1/chats/list/user/{child_id}?query={MARKER}",
         ),
         "open": ("GET", f"/api/v1/chats/{chat}"),
         "open as shared": ("GET", f"/api/v1/chats/share/{chat}"),
@@ -103,18 +110,18 @@ def main() -> int:
     }
     for action, (method, path) in refused.items():
         status, text = call(method, path, owner, {} if method == "POST" else None)
-        if status not in (401, 403) or SECRET in text:
+        if status not in (401, 403) or MARKER in text:
             failures.append(f"{action}: the administrator got {status}")
     # These answer the administrator, or the page itself, but not with the chat.
     for action, path in {
-        "search": f"/api/v1/chats/search?text={SECRET}",
+        "search": f"/api/v1/chats/search?text={MARKER}",
         "export own chats": "/api/v1/chats/all",
         "export statistics": "/api/v1/chats/stats/export",
         "analytics": f"/api/v1/analytics/messages?user_id={child_id}",
         "rated answers": "/api/v1/evaluations/feedbacks/all/export",
     }.items():
         text = call("GET", path, owner)[1]
-        if SECRET in text or chat in text:
+        if MARKER in text or chat in text:
             failures.append(f"{action}: the administrator was shown the chat")
 
     # What api/routes/chat_login.py does for a new password.

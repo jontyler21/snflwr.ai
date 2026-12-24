@@ -38,6 +38,11 @@ same way the rate limiter shares its windows. The local semaphore is kept in
 front of it because it already gives fair queueing and the re-entrancy above;
 the shared table is what makes `slots=N` true for the machine.
 
+WHERE THE API RUNS ON SEVERAL MACHINES, or in several Kubernetes pods, that file
+is not shared either, and each copy would hand out the same GPU again.
+``INFERENCE_SLOT_BACKEND=redis`` keeps the reservations in Redis instead, so the
+promise covers every copy.
+
 FAIL-OPEN, DELIBERATELY. If the shared table cannot be opened or written, this
 degrades to the per-process behaviour it had before rather than refusing to
 tutor: an over-admitted turn is slow, a refused one is a child told to go away.
@@ -51,8 +56,9 @@ import logging
 import os
 import sqlite3
 import time
+import uuid
 from contextlib import asynccontextmanager
-from typing import Optional
+from typing import Any, Callable, Optional, Protocol
 
 from core.inference.base import EngineOverloaded
 
@@ -92,6 +98,32 @@ def _slot_db_path() -> Optional[str]:
         return None
 
 
+# How long a Redis reservation lives without being renewed. Short, unlike
+# _SLOT_TTL_S: a pod that dies cannot be seen from another pod the way a dead PID
+# can, so its lease has to run out before the GPU is free again. Live turns renew
+# at a third of this, so a long turn never loses its slot.
+_REDIS_LEASE_S = 60.0
+
+# A row id in SQLite, a random token in Redis. Callers only hand it back.
+SlotId = Any
+
+
+class _SlotStore(Protocol):
+    """Reservations shared beyond this process. Every method fails open."""
+
+    # Seconds between renewals while a turn runs, or None if none are needed.
+    renew_every_s: Optional[float]
+
+    @property
+    def enabled(self) -> bool: ...
+
+    def reserve(self, max_concurrent: int) -> Optional[SlotId]: ...
+
+    def renew(self, slot_id: SlotId) -> None: ...
+
+    def release(self, slot_id: Optional[SlotId]) -> None: ...
+
+
 class _SharedSlots:
     """Box-wide slot reservations in SQLite. Every method fails open."""
 
@@ -103,6 +135,8 @@ class _SharedSlots:
     # became up to 8. Caught on CI 2026-09-24 as two OVERLAPPING admitted holds
     # after exactly that warning. So: retry with backoff at init, and if it
     # still fails, keep retrying lazily instead of giving up.
+    renew_every_s: Optional[float] = None  # rows are reaped by PID and by TTL
+
     _INIT_ATTEMPTS = 8
     _RETRY_EVERY_S = 5.0
 
@@ -253,6 +287,9 @@ class _SharedSlots:
             )
             return -1  # sentinel: admitted without a row, release is a no-op
 
+    def renew(self, row_id: int) -> None:
+        """Nothing to do: a row outlives the longest legitimate turn."""
+
     def release(self, row_id: Optional[int]) -> None:
         if not self._ready or row_id is None or row_id < 0:
             return
@@ -264,6 +301,88 @@ class _SharedSlots:
                 con.close()
         except Exception as exc:  # noqa: BLE001 - a lost row is reaped by TTL
             logger.warning("inference admission: release failed (%s)", exc)
+
+
+class _RedisSlots:
+    """Reservations shared by every API copy that uses the same Redis.
+
+    One sorted set holds a member per turn in progress, scored by when its lease
+    runs out. Redis's own clock is used throughout, so pods with skewed clocks
+    cannot reap each other's turns.
+    """
+
+    _KEY = "snflwr:inference:slots"
+
+    # Atomic, for the reason _SharedSlots uses BEGIN IMMEDIATE: two pods must not
+    # both read "none in progress" and both add theirs.
+    _NOW_MS = (
+        "local t = redis.call('TIME') "
+        "local now = t[1] * 1000 + math.floor(t[2] / 1000) "
+    )
+    _RESERVE = (
+        _NOW_MS + "redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now) "
+        "if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[1]) then return 0 end "
+        "redis.call('ZADD', KEYS[1], now + ARGV[3], ARGV[2]) "
+        "redis.call('PEXPIRE', KEYS[1], ARGV[3]) "
+        "return 1"
+    )
+    # XX: a renewal that arrives after the release must not take the slot back.
+    _RENEW = (
+        _NOW_MS + "redis.call('ZADD', KEYS[1], 'XX', now + ARGV[2], ARGV[1]) "
+        "redis.call('PEXPIRE', KEYS[1], ARGV[2])"
+    )
+
+    def __init__(self, get_client: Callable, lease_s: float = _REDIS_LEASE_S):
+        # Looked up on every use: the cache replaces its client when it reconnects.
+        self._get_client = get_client
+        self._lease_ms = int(lease_s * 1000)
+        self.renew_every_s: Optional[float] = lease_s / 3
+
+    @property
+    def enabled(self) -> bool:
+        return self._get_client() is not None
+
+    def reserve(self, max_concurrent: int) -> Optional[str]:
+        """Take a slot if one is free. Returns its id, or None."""
+        slot_id = uuid.uuid4().hex
+        try:
+            admitted = self._get_client().eval(
+                self._RESERVE, 1, self._KEY, max_concurrent, slot_id, self._lease_ms
+            )
+        except Exception as exc:  # noqa: BLE001 - see FAIL-OPEN above
+            logger.warning(
+                "inference admission: Redis reserve failed (%s); admitting", exc
+            )
+            return slot_id  # held nowhere, so renew and release do nothing
+        return slot_id if admitted else None
+
+    def renew(self, slot_id: str) -> None:
+        try:
+            self._get_client().eval(self._RENEW, 1, self._KEY, slot_id, self._lease_ms)
+        except Exception as exc:  # noqa: BLE001 - the next renewal may succeed
+            logger.warning("inference admission: Redis renew failed (%s)", exc)
+
+    def release(self, slot_id: Optional[str]) -> None:
+        if slot_id is None:
+            return
+        try:
+            self._get_client().zrem(self._KEY, slot_id)
+        except Exception as exc:  # noqa: BLE001 - the lease runs out by itself
+            logger.warning("inference admission: Redis release failed (%s)", exc)
+
+
+def _shared_slots() -> _SlotStore:
+    """The reservation store named by INFERENCE_SLOT_BACKEND (default: sqlite)."""
+    backend = (os.getenv("INFERENCE_SLOT_BACKEND") or "sqlite").strip().lower()
+    if backend == "sqlite":
+        return _SharedSlots(_slot_db_path())
+    if backend == "redis":
+        from utils.cache import cache  # noqa: PLC0415 - connects on import
+
+        return _RedisSlots(cache.get_client)
+    raise ValueError(
+        f"INFERENCE_SLOT_BACKEND must be 'sqlite' or 'redis', not {backend!r}"
+    )
 
 
 class Admission:
@@ -279,7 +398,9 @@ class Admission:
         )
         # Box-wide half of the promise. Only meaningful when a limit exists at
         # all: with max_concurrent <= 0 the engine schedules itself (vLLM).
-        self._shared = _SharedSlots(_slot_db_path()) if self._max_concurrent else None
+        self._shared: Optional[_SlotStore] = (
+            _shared_slots() if self._max_concurrent else None
+        )
         self._waiting = 0
         self._in_flight = 0
         # One ERROR per process when the box-wide gate is missing, not one
@@ -307,6 +428,11 @@ class Admission:
                 else 0.0
             ),
         }
+
+    async def _keep_renewing(self, slot_id: SlotId) -> None:
+        while True:
+            await asyncio.sleep(self._shared.renew_every_s)
+            await asyncio.to_thread(self._shared.renew, slot_id)
 
     @asynccontextmanager
     async def slot(self):
@@ -384,7 +510,8 @@ class Admission:
                     "inference admission: NO box-wide slot table; capacity is "
                     "enforced PER PROCESS only. max_concurrent=%d now means %d "
                     "per worker, not %d on the box. Check INFERENCE_SLOT_DB and "
-                    "that the data directory is writable.",
+                    "that the data directory is writable, or that Redis is "
+                    "reachable when INFERENCE_SLOT_BACKEND=redis.",
                     self._max_concurrent,
                     self._max_concurrent,
                     self._max_concurrent,
@@ -416,9 +543,16 @@ class Admission:
         self._admitted += 1
         self._in_flight += 1
         token = _DEPTH.set(_DEPTH.get() + 1)
+        renewal = (
+            asyncio.create_task(self._keep_renewing(row_id))
+            if row_id is not None and self._shared.renew_every_s
+            else None
+        )
         try:
             yield
         finally:
+            if renewal is not None:
+                renewal.cancel()
             try:
                 _DEPTH.reset(token)
             except ValueError:

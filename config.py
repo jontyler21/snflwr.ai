@@ -2,7 +2,7 @@ import os
 import secrets
 import warnings
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -49,6 +49,15 @@ INSECURE_JWT_DEFAULTS = {
     "test-secret",
     "",
 }
+
+# Every value the shipped templates tell the operator to replace contains this.
+_PLACEHOLDER_MARKER = "change-this"
+
+
+def _is_placeholder(value: Optional[str]) -> bool:
+    """True for a template value that was never replaced, so is public."""
+    return _PLACEHOLDER_MARKER in (value or "").lower()
+
 
 # Minimum JWT secret length for security
 MIN_JWT_SECRET_LENGTH = 32
@@ -437,6 +446,10 @@ class _SystemConfig:
     # a warning) while this is unset, because the policy is not yet published.
     PRIVACY_POLICY_URL: str = os.getenv("PRIVACY_POLICY_URL", "")
 
+    # Whether the first visitor may create the administrator in the web wizard.
+    # Turn off where strangers can reach the address before the owner does.
+    WEB_SETUP_ENABLED: bool = os.getenv("WEB_SETUP_ENABLED", "true").lower() == "true"
+
     # Whether anyone who can open the dashboard may create a parent account. The
     # home stack turns this off: there the family's admin adds parents, and an
     # open form would let a child register as one.
@@ -667,7 +680,7 @@ class _SystemConfig:
             RuntimeError: If critical security issues are found in production
         """
         errors = []
-        warnings_list = []
+        warnings_list: List[str] = []
 
         is_prod = self.is_production()
         is_prod_like = self.is_production_like()
@@ -686,6 +699,29 @@ class _SystemConfig:
                 f"JWT_SECRET_KEY is too short ({len(self.JWT_SECRET_KEY)} chars). "
                 f"Minimum length: {MIN_JWT_SECRET_LENGTH} characters."
             )
+
+        # =================================================================
+        # CRITICAL: Template placeholders left in place
+        # =================================================================
+        # DB_ENCRYPTION_KEY is deliberately not listed: replacing it on a running
+        # install makes the SQLite database unreadable, so blocking startup would
+        # push the operator into losing their data.
+        secrets_in_use = {
+            "JWT_SECRET_KEY": self.JWT_SECRET_KEY,
+            "REDIS_PASSWORD": self.REDIS_PASSWORD if self.REDIS_ENABLED else "",
+            "SMTP_PASSWORD": self.SMTP_PASSWORD if self.SMTP_ENABLED else "",
+            "POSTGRES_PASSWORD": (
+                self.POSTGRES_PASSWORD if self.DB_TYPE == "postgresql" else ""
+            ),
+        }
+        placeholders = [k for k, v in secrets_in_use.items() if _is_placeholder(v)]
+        if placeholders:
+            msg = (
+                f"These secrets still hold the public template value: "
+                f"{', '.join(placeholders)}. Replace each with a random value: "
+                "python -c 'import secrets; print(secrets.token_hex(32))'"
+            )
+            (errors if is_prod else warnings_list).append(msg)
 
         # =================================================================
         # CRITICAL: Database Encryption for FERPA Compliance
@@ -833,11 +869,11 @@ class _SystemConfig:
         # CRITICAL: Internal API Key (server-to-server auth)
         # =================================================================
         internal_key = os.getenv("INTERNAL_API_KEY", "snflwr-internal-dev-key")
-        _KNOWN_INSECURE_KEYS = {
-            "snflwr-internal-dev-key",
-            "CHANGE-THIS-generate-with-secrets-token-hex-32",
-        }
-        if internal_key in _KNOWN_INSECURE_KEYS or len(internal_key) < 32:
+        if (
+            internal_key == "snflwr-internal-dev-key"
+            or _is_placeholder(internal_key)
+            or len(internal_key) < 32
+        ):
             if is_prod or is_prod_like:
                 errors.append(
                     "INTERNAL_API_KEY is insecure (default, placeholder, or too short). "
@@ -903,11 +939,11 @@ class ProductionConfigValidator:
 
         # Internal API Key
         internal_key = os.getenv("INTERNAL_API_KEY", "snflwr-internal-dev-key")
-        _KNOWN_INSECURE_KEYS = {
-            "snflwr-internal-dev-key",
-            "CHANGE-THIS-generate-with-secrets-token-hex-32",
-        }
-        if internal_key in _KNOWN_INSECURE_KEYS or len(internal_key) < 32:
+        if (
+            internal_key == "snflwr-internal-dev-key"
+            or _is_placeholder(internal_key)
+            or len(internal_key) < 32
+        ):
             if is_prod or is_prod_like:
                 errors.append(
                     "INTERNAL_API_KEY is insecure (default, placeholder, or too short). "
@@ -1025,9 +1061,7 @@ class _SafetyConfig:
     # 1.000 F1) and automatically falls back to built-in "harm" on Granite 3.0.
     # May also be set to a built-in name ("harm", "jailbreak", "violence") or a
     # custom policy string.
-    GRANITE_GUARDIAN_CRITERIA: str = os.getenv(
-        "GRANITE_GUARDIAN_CRITERIA", "k12_byoc"
-    )
+    GRANITE_GUARDIAN_CRITERIA: str = os.getenv("GRANITE_GUARDIAN_CRITERIA", "k12_byoc")
 
     # Data retention (COPPA compliance)
     SAFETY_LOG_RETENTION_DAYS = 90
@@ -1237,13 +1271,17 @@ def _parse_created_at(raw: Optional[str]) -> Optional[datetime]:
     if not raw:
         return None
     try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        created_at = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         warnings.warn(
             "INTERNAL_API_KEY_CREATED_AT is not valid ISO-8601; ignoring "
             "(key-rotation age warnings disabled)."
         )
         return None
+    # A value without a zone, such as a plain date, is UTC like the rest.
+    if created_at.tzinfo is None:
+        return created_at.replace(tzinfo=timezone.utc)
+    return created_at
 
 
 INTERNAL_API_KEY_CREATED_AT: Optional[datetime] = _parse_created_at(

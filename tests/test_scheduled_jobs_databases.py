@@ -6,17 +6,10 @@ each statement was rejected (and several jobs then reported success with 0 rows)
 the digest called an EmailService method that did not exist; and delete_user_data
 used a row method sqlite3.Row does not have.
 
-Each test here runs on a throwaway database:
-  * sqlite     plain SQLite
-  * sqlcipher  encrypted SQLite, what the home deploy runs
-  * postgres   PostgreSQL, what the school deploy runs. Needs POSTGRES_HOST (set in
-               CI); creates its own database and drops it, touching no other.
+Each test here runs on every database in conftest.py's ``each_database``.
 """
 
-import os
-import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -29,7 +22,6 @@ from core.email_crypto import get_email_crypto
 from core.email_service import email_service
 from core.profile_manager import field_crypto
 from safety.alert_guidance import title_for
-from storage.database import DatabaseManager
 from utils.celery_config import celery_app
 
 BACKUP = "backup-database"  # covered by tests/test_dr_restore_*.py
@@ -50,70 +42,11 @@ def _ago(**delta) -> str:
 
 
 @pytest.fixture
-def postgres_database(monkeypatch):
-    """A new, empty PostgreSQL database, dropped afterwards."""
-    if not os.getenv("POSTGRES_HOST"):
-        pytest.skip("POSTGRES_HOST not set - postgres-tier test")
-    psycopg2 = pytest.importorskip("psycopg2")
-
-    server = {
-        "host": os.getenv("POSTGRES_HOST"),
-        "port": int(os.getenv("POSTGRES_PORT", "5432")),
-        "user": os.getenv("POSTGRES_USER", "snflwr"),
-        "password": os.getenv("POSTGRES_PASSWORD", ""),
-    }
-    admin = psycopg2.connect(
-        dbname=os.getenv("POSTGRES_DATABASE", os.getenv("POSTGRES_DB", "snflwr_test")),
-        **server,
-    )
-    admin.autocommit = True
-    name = f"scheduled_jobs_{uuid.uuid4().hex}"
-    with admin.cursor() as cur:
-        cur.execute(f"CREATE DATABASE {name}")
-
-    monkeypatch.setattr(system_config, "POSTGRES_HOST", server["host"])
-    monkeypatch.setattr(system_config, "POSTGRES_PORT", server["port"])
-    monkeypatch.setattr(system_config, "POSTGRES_USER", server["user"])
-    monkeypatch.setattr(system_config, "POSTGRES_PASSWORD", server["password"])
-    monkeypatch.setattr(system_config, "POSTGRES_DB", name)
-    monkeypatch.setattr(
-        system_config, "POSTGRES_SSLMODE", os.getenv("POSTGRES_SSLMODE", "prefer")
-    )
-    try:
-        yield name
-    finally:
-        with admin.cursor() as cur:
-            cur.execute(f"DROP DATABASE {name} WITH (FORCE)")
-        admin.close()
-
-
-@pytest.fixture(params=["sqlite", "sqlcipher", "postgres"])
-def db(request, tmp_path, monkeypatch):
+def db(each_database, monkeypatch):
     """A migrated, throwaway database that the jobs are pointed at."""
-    from database.migrations import runner
-
-    if request.param == "postgres":
-        path = Path(request.getfixturevalue("postgres_database"))
-        manager = DatabaseManager(db_path=path, db_type="postgresql")
-    else:
-        if request.param == "sqlcipher":
-            pytest.importorskip("sqlcipher3")
-            monkeypatch.setattr(system_config, "DB_ENCRYPTION_ENABLED", True)
-            monkeypatch.setattr(system_config, "DB_ENCRYPTION_KEY", "ab" * 32)
-        path = tmp_path / "jobs.db"
-        manager = DatabaseManager(db_path=path, db_type="sqlite")
-
-    runner.upgrade("head", manager=manager)
-    monkeypatch.setattr(jobs, "db_manager", manager)
-    monkeypatch.setattr(email_service, "db", manager)
-    try:
-        yield manager
-    finally:
-        if manager.db_type == "postgresql":
-            manager.adapter.shutdown_pool()
-        else:
-            manager.adapter.close()
-        DatabaseManager._instances.pop(f"{manager.db_type}:{path}", None)
+    monkeypatch.setattr(jobs, "db_manager", each_database)
+    monkeypatch.setattr(email_service, "db", each_database)
+    return each_database
 
 
 @pytest.fixture

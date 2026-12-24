@@ -33,7 +33,6 @@ from safety.disclosure_semantic import DISCLOSURE_MODEL
 from safety.incident_logger import incident_logger
 from safety.pipeline import Category, SafetyResult, Severity
 from storage.conversation_store import conversation_store
-from tests.test_scheduled_jobs_databases import db, postgres_database  # noqa: F401
 
 SAFE = SafetyResult(
     is_safe=True, severity=Severity.NONE, category=Category.VALID, reason=""
@@ -264,8 +263,8 @@ def noon(monkeypatch):
 
 
 @pytest.fixture
-def chat(db, noon):  # noqa: F811
-    return Chat(db)
+def chat(each_database, noon):
+    return Chat(each_database)
 
 
 # ---------------------------------------------------------------------------
@@ -378,8 +377,8 @@ def test_a_blocked_reply_is_never_saved_but_its_replacement_is(chat):
     ]
 
 
-def test_nothing_is_saved_before_a_parent_consents(db, noon):  # noqa: F811
-    chat = Chat(db, age=9, consent=False)
+def test_nothing_is_saved_before_a_parent_consents(each_database, noon):
+    chat = Chat(each_database, age=9, consent=False)
     chat.send("How do plants eat?")
     chat.tutor.assert_not_awaited()
     assert chat.db.execute_query("SELECT * FROM sessions") == []
@@ -589,8 +588,8 @@ def test_nothing_is_saved_until_the_queued_check_is_done(chat, withheld):
     assert _messages(chat) == (0 if withheld else 2)
 
 
-def test_a_withheld_chat_is_never_cut_off_by_the_limit(db, noon):  # noqa: F811
-    chat = Chat(db, limit=1)
+def test_a_withheld_chat_is_never_cut_off_by_the_limit(each_database, noon):
+    chat = Chat(each_database, limit=1)
     chat.send("one", chat_id="homework")
     chat.rewind(5)
     with chat.patches():
@@ -682,8 +681,8 @@ def test_a_save_that_fails_once_is_tried_again(chat):
 
 
 @pytest.mark.parametrize("stream", [False, True])
-def test_the_daily_limit_stops_the_child_kindly(db, noon, stream):  # noqa: F811
-    chat = Chat(db, limit=30)
+def test_the_daily_limit_stops_the_child_kindly(each_database, noon, stream):
+    chat = Chat(each_database, limit=30)
     chat.send("one", stream=stream)
     assert chat.tutor.await_count == 1
     chat.rewind(20)
@@ -705,8 +704,8 @@ def test_the_daily_limit_stops_the_child_kindly(db, noon, stream):  # noqa: F811
     assert session.duration_minutes == before
 
 
-def test_a_break_does_not_use_up_the_limit(db, noon):  # noqa: F811
-    chat = Chat(db, limit=30)
+def test_a_break_does_not_use_up_the_limit(each_database, noon):
+    chat = Chat(each_database, limit=30)
     chat.send("morning question")
     chat.rewind(300)
     assert "Plants" in chat.send("evening question", chat_id="chat-2")
@@ -716,24 +715,24 @@ def test_a_break_does_not_use_up_the_limit(db, noon):  # noqa: F811
     assert second.ended_at is None
 
 
-def test_no_limit_means_no_limit(db, noon):  # noqa: F811
-    chat = Chat(db, limit=0)
+def test_no_limit_means_no_limit(each_database, noon):
+    chat = Chat(each_database, limit=0)
     for minute in range(3):
         chat.send(f"question {minute}")
         chat.rewind(25)
     assert chat.tutor.await_count == 3
 
 
-def test_safety_checks_run_even_after_the_limit(db, noon):  # noqa: F811
-    chat = Chat(db, limit=1)
+def test_safety_checks_run_even_after_the_limit(each_database, noon):
+    chat = Chat(each_database, limit=1)
     chat.send("one")
     chat.rewind(5)
     chat.check_input.return_value = _blocked("Please talk to an adult you trust.")
     assert chat.send("one", "bad") == "Please talk to an adult you trust."
 
 
-def test_a_child_who_discloses_harm_is_answered_after_the_limit(db, noon):  # noqa: F811
-    chat = Chat(db, limit=1)
+def test_a_child_who_discloses_harm_is_answered_after_the_limit(each_database, noon):
+    chat = Chat(each_database, limit=1)
     chat.send("one")
     chat.rewind(5)
     answer = chat.send("one", "a man online asked me to send nudes")
@@ -802,8 +801,8 @@ def test_native_route_does_not_send_page_requests_to_the_tutor(chat):
     assert len(chat.sessions()) == 1
 
 
-def test_native_route_applies_the_limit_after_the_safety_checks(db, noon):  # noqa: F811
-    chat = Chat(db, limit=1)
+def test_native_route_applies_the_limit_after_the_safety_checks(each_database, noon):
+    chat = Chat(each_database, limit=1)
     chat.send("one")
     chat.rewind(5)
     answer, tutor = _send_native(chat, "two")
@@ -859,3 +858,28 @@ def test_a_failed_save_does_not_cost_the_native_route_its_answer(chat, caplog):
         assert "Plants" in _send_native(chat, "How do plants eat?")[0]
     assert store.call_count == 2  # tried once more
     assert "could not be saved" in caplog.text
+
+
+def test_a_turn_is_never_saved_into_another_childs_session(chat):
+    """The native route takes a session id from its caller."""
+    chat.send("How do plants eat?")
+    (theirs,) = chat.sessions()
+    other = chat.profiles.create_profile(
+        parent_id=chat.parent_id, name="Ana", age=14, grade="8th"
+    ).profile_id
+    turn = ChatTurn(
+        profile_id=other,
+        chat_key="ana",
+        turn_key="1",
+        question="Hello",
+        reply="Hi",
+        session_id=theirs.session_id,
+    )
+    with chat.patches():
+        assert chat_recorder.save_turn(turn)
+    rows = chat.db.execute_query(
+        "SELECT s.profile_id AS child, COUNT(*) AS saved FROM messages m "
+        "JOIN conversations c ON c.conversation_id = m.conversation_id "
+        "JOIN sessions s ON s.session_id = c.session_id GROUP BY s.profile_id"
+    )
+    assert {r["child"]: r["saved"] for r in rows} == {chat.child: 2, other: 2}

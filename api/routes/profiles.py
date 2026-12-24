@@ -271,10 +271,10 @@ def create_profile(
                 """,
                 (
                     field_crypto.encrypt_birthdate(birthdate_to_store),
-                    1 if has_consent else 0,
+                    has_consent,
                     datetime.now(timezone.utc).isoformat() if has_consent else None,
                     "db_verified" if has_consent else None,
-                    1 if age_verification_result.is_compliant else 0,
+                    age_verification_result.is_compliant,
                     datetime.now(timezone.utc).isoformat(),
                     profile.profile_id,
                 ),

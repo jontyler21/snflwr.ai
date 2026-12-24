@@ -194,7 +194,7 @@ step "Settings arrive unchanged"
     || fail "the SMTP password was altered on its way to the API"
 
 step "The chat page keeps a child's chats from its administrator"
-docker exec -i snflwr-frontend python - < scripts/ci/owui_privacy_check.py \
+docker exec -i -e OWUI_ADMIN_TOKEN="$chat_token" snflwr-frontend python - < scripts/ci/owui_privacy_check.py \
     || fail "a child's chat is not private, or old sign-ins stay valid"
 
 echo; echo "PASS: the school stack starts from its documented steps and every service is healthy."

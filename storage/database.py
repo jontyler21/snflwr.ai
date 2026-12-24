@@ -125,7 +125,11 @@ class DatabaseManager:
         """Get thread-local adapter"""
         if not hasattr(self._local, "adapter") or self._local.adapter is None:
             self._local.adapter = self.adapter
-            self._local.adapter.connect()
+            # PostgreSQL borrows a pooled connection for each operation instead. A
+            # thread that connects here would hold one for good, and FastAPI has more
+            # threads than the pool has connections.
+            if self.db_type != "postgresql":
+                self._local.adapter.connect()
         return self._local.adapter
 
     @contextmanager
@@ -152,6 +156,10 @@ class DatabaseManager:
         if self._local.in_transaction:
             raise RuntimeError("Transaction already in progress")
 
+        if self.db_type == "postgresql":
+            # Hold one connection until the end, so that reads belong to it as well
+            self._get_adapter().connect()
+
         # Just mark that we're in a transaction - SQLite will auto-begin on first DML
         self._local.in_transaction = True
 
@@ -163,7 +171,7 @@ class DatabaseManager:
         adapter = self._get_adapter()
         conn = adapter.connect()
         conn.commit()
-        self._local.in_transaction = False
+        self._end_transaction(adapter)
 
     def rollback_transaction(self):
         """Rollback the current transaction"""
@@ -173,7 +181,12 @@ class DatabaseManager:
         adapter = self._get_adapter()
         conn = adapter.connect()
         conn.rollback()
+        self._end_transaction(adapter)
+
+    def _end_transaction(self, adapter: DatabaseAdapter) -> None:
         self._local.in_transaction = False
+        if self.db_type == "postgresql":
+            adapter.close()  # back to the pool
 
     def _initialize_database(self):
         """Create/upgrade the schema by running migrations to head.
@@ -553,7 +566,11 @@ class DatabaseManager:
             raise
 
     def close(self):
-        """Close database connections"""
+        """Close database connections. The next operation opens them again.
+
+        The manager stays the shared one. The app also uses it after the start-up
+        migration closed it, and a second one would bring a second connection pool.
+        """
         # Close any thread-local adapter if present
         try:
             if hasattr(self._local, "adapter") and self._local.adapter:
@@ -602,14 +619,6 @@ class DatabaseManager:
         except (
             Exception
         ):  # Intentional catch-all: gc/time imports must not crash teardown
-            pass
-        # Remove instance from registry to allow tests to cleanup files
-        try:
-            key = str(self.db_path) if hasattr(self, "db_path") else "default"
-            with self.__class__._global_lock:
-                if key in self.__class__._instances:
-                    del self.__class__._instances[key]
-        except Exception:  # Intentional catch-all: registry cleanup must not crash
             pass
 
 

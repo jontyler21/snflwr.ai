@@ -38,7 +38,7 @@ Your codebase is **currently secure** with comprehensive `.gitignore` protection
 
 **Verified Safe:**
 - ✅ No actual secrets in version control (git ls-files checked)
-- ✅ `enterprise/k8s/secrets.yaml` contains only placeholders ("CHANGE-THIS" markers)
+- ✅ `enterprise/k8s/secrets.yaml.example` contains only placeholders ("CHANGE-THIS" markers)
 - ✅ Documentation shows examples only (no real keys)
 - ✅ Encryption keys stored outside project directory (platform-specific locations)
 
@@ -394,29 +394,15 @@ secrets:
 **Setup:**
 
 ```bash
-# DO NOT edit enterprise/k8s/secrets.yaml directly - it's a template!
-# Instead, create secrets from .env file:
-
-# 1. Create .env.production with actual secrets
-cat > .env.production << 'EOF'
-DB_ENCRYPTION_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
-JWT_SECRET_KEY=$(python -c "import secrets; print(secrets.token_hex(32))")
-POSTGRES_PASSWORD=$(python -c "import secrets; print(secrets.token_urlsafe(24))")
-SMTP_PASSWORD=<your-sendgrid-api-key>
-EOF
-
-# 2. Create Kubernetes secret from file
-kubectl create secret generic snflwr-secrets \
-  --from-env-file=.env.production \
-  --namespace=snflwr-ai
-
-# 3. Verify (will show base64 encoded values)
-kubectl get secret snflwr-secrets -o yaml -n snflwr-ai
-
-# 4. DELETE .env.production after secret created!
-shred -u .env.production  # Linux
-srm .env.production       # macOS
+kubectl apply -f enterprise/k8s/namespace.yaml
+python3 scripts/k8s_create_secrets.py \
+  --admin-email YOU@SCHOOL.ORG --smtp-username USER --smtp-from TUTOR@SCHOOL.ORG
 ```
+
+The script generates the values and sends them straight to the cluster, so no file
+with secrets is left behind. It never replaces a secret that exists. Save the master
+key outside the cluster, as it tells you to. `enterprise/k8s/secrets.yaml.example`
+lists every Secret, for use with a secret manager.
 
 **Using External Secrets (Recommended for Production):**
 

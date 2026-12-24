@@ -122,6 +122,23 @@ logger = get_logger(__name__)
 _WRAPPED_KEY_MAGIC = b"snflwr-wrapped-v1:"
 _WRAPPED_KEY_KDF_ITERATIONS = 600_000  # OWASP 2024+ guidance for PBKDF2-SHA256
 
+# Externally managed master key ------------------------------------------------
+# By default the key lives in the data directory and is created on first start.
+# That is only safe while every process shares that directory. Where they do not
+# (one Kubernetes pod per API copy), each process would create a DIFFERENT key
+# and none could read what the others encrypted.
+#
+# MASTER_KEY_FILE names a key file that something else provides, such as a
+# mounted Kubernetes Secret, in either format above (raw or passphrase-wrapped).
+# It is only ever read. A missing or invalid file stops the process, because
+# creating a replacement would make existing data unreadable.
+MASTER_KEY_FILE_ENV = "MASTER_KEY_FILE"
+
+# Permission bits that must be off. Orchestrators give a non-root process access
+# to a mounted secret through its group, so a provided file may be group-readable.
+_LOCAL_KEY_FORBIDDEN_MODE = 0o077
+_PROVIDED_KEY_FORBIDDEN_MODE = 0o037
+
 
 def _derive_kek_from_passphrase(passphrase: str, salt: bytes) -> bytes:
     """Derive a Fernet-shaped key-encryption-key from operator passphrase."""
@@ -147,22 +164,35 @@ class EncryptionManager:
 
         Args:
             key_dir: Optional directory to store the encryption key. If not
-                provided, falls back to `system_config.APP_DATA_DIR`.
+                provided, uses the file named by MASTER_KEY_FILE when that is
+                set, and otherwise `system_config.APP_DATA_DIR`.
         """
         self.backend = default_backend()
         self._master_key: Optional[bytes] = None
         self._fernet: Optional[Fernet] = None
 
         # Allow tests to pass a temporary directory for keys
-        if key_dir is None:
-            key_dir = system_config.APP_DATA_DIR
-        self._key_file = Path(key_dir) / ".encryption_key"
+        provided_file = (
+            os.getenv(MASTER_KEY_FILE_ENV, "").strip() if key_dir is None else ""
+        )
+        self._key_is_provided = bool(provided_file)
+        if self._key_is_provided:
+            self._key_file = Path(provided_file)
+        else:
+            if key_dir is None:
+                key_dir = system_config.APP_DATA_DIR
+            self._key_file = Path(key_dir) / ".encryption_key"
 
         # Optional passphrase wraps the master key on disk (audit C3).
         self._passphrase: Optional[str] = os.getenv("MASTER_KEY_PASSPHRASE") or None
 
         # Initialize or load encryption key
         self._initialize_encryption()
+
+    @property
+    def key_file(self) -> Path:
+        """Where the master key is stored, for backup and recovery tooling."""
+        return self._key_file
 
     def _initialize_encryption(self):
         """Initialize encryption system with master key"""
@@ -180,10 +210,15 @@ class EncryptionManager:
                 # Load existing key
                 self._load_master_key()
                 logger.info("Encryption master key loaded")
+            elif self._key_is_provided:
+                raise RuntimeError(
+                    f"{MASTER_KEY_FILE_ENV} is set to {self._key_file}, but no file "
+                    "can be reached there. Provide the key that this installation's "
+                    "data was encrypted with. A new key is not created, because it "
+                    "could not read existing data."
+                )
             else:
-                # Generate new key
                 self._generate_master_key()
-                logger.info("New encryption master key generated")
 
             # Create Fernet instance. Stored key is standard base64; Fernet
             # expects urlsafe base64. Convert if necessary.
@@ -204,19 +239,33 @@ class EncryptionManager:
             raise
 
     def _generate_master_key(self):
-        """Generate a new master encryption key"""
+        """Create the master key, or adopt one that another process just created."""
         # Generate 32 random bytes and store as standard Base64 (tests expect
         # characters like '+' and '/')
         raw = secrets.token_bytes(32)
         key_std_b64 = base64.b64encode(raw)
         self._master_key = key_std_b64
 
-        # Save key securely
-        self._save_master_key()
+        if self._save_master_key():
+            logger.info("New encryption master key generated")
+        else:
+            # The API and the background workers start together on a new
+            # installation. All of them must use the key that is on disk.
+            self._load_master_key()
+            logger.info("Encryption master key created by another process loaded")
 
-    def _save_master_key(self):
-        """Save master key to secure file"""
+    def _save_master_key(self) -> bool:
+        """Store the master key, unless a key file already exists.
 
+        Returns False, leaving the existing file untouched, if there is one:
+        replacing it would make everything encrypted with it unreadable.
+        """
+
+        # Written in full under another name first, so that no process can read
+        # an incomplete key.
+        temp_file = self._key_file.with_name(
+            f"{self._key_file.name}.{secrets.token_hex(8)}.tmp"
+        )
         try:
             # Ensure parent directory exists
             self._key_file.parent.mkdir(parents=True, exist_ok=True)
@@ -233,41 +282,80 @@ class EncryptionManager:
                 )
             else:
                 payload = self._master_key
+
+            try:
+                self._write_private_file(temp_file, payload)
+                created = self._publish_key_file(temp_file, payload)
+            finally:
+                temp_file.unlink(missing_ok=True)
+
+        except OSError as e:
+            logger.error(f"Failed to save master key: {e}")
+            raise
+
+        if created:
+            if not self._passphrase:
                 logger.warning(
                     "Master key written unwrapped (no MASTER_KEY_PASSPHRASE). "
                     "Filesystem access to %s recovers all child data. "
                     "Set MASTER_KEY_PASSPHRASE before production use.",
                     self._key_file,
                 )
+            logger.info("Master key saved securely")
+        return created
 
-            # Write payload with restricted permissions
-            with open(self._key_file, "wb") as f:
+    def _publish_key_file(self, temp_file: Path, payload: bytes) -> bool:
+        """Give the finished file its real name. False if that name is taken."""
+        try:
+            # Unlike a rename, a hard link never replaces an existing file.
+            os.link(temp_file, self._key_file)
+            return True
+        except FileExistsError:
+            return False
+        except OSError as e:
+            # Some filesystems (exFAT, some network and container mounts) have no
+            # hard links. Exclusive creation still guarantees a single key; a
+            # process that reads the file before it is complete stops with an
+            # error instead of using it.
+            logger.debug(f"Hard links are not available for the key file: {e}")
+        try:
+            self._write_private_file(self._key_file, payload)
+            return True
+        except FileExistsError:
+            return False
+
+    @staticmethod
+    def _write_private_file(path: Path, payload: bytes) -> None:
+        """Create a file that only its owner can read. Never overwrites one."""
+        with open(
+            path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)
+        ) as f:
+            try:
                 f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
 
-            # Set restrictive permissions (owner read/write only)
-            os.chmod(self._key_file, 0o600)
+                # Set restrictive permissions (owner read/write only)
+                os.chmod(path, 0o600)
 
-            # Verify permissions were actually applied (can silently fail in containers)
-            actual_mode = os.stat(self._key_file).st_mode & 0o777
-            if actual_mode != 0o600:
-                # Fail closed: refuse to leave a world/group-readable key on disk
-                if actual_mode & 0o077:  # group or other can read
-                    os.unlink(self._key_file)
+                # Verify permissions were actually applied (can silently fail in containers)
+                actual_mode = os.stat(path).st_mode & 0o777
+                if actual_mode & _LOCAL_KEY_FORBIDDEN_MODE:
+                    # Fail closed: refuse to leave a world/group-readable key on disk
                     raise RuntimeError(
                         f"CRITICAL: Key file permissions are {oct(actual_mode)} (group/other readable). "
                         f"File removed. Fix filesystem permissions or mount volume with proper mode."
                     )
-                logger.warning(
-                    "Key file permissions are %s, expected 0o600. "
-                    "Verify file is not accessible to other users.",
-                    oct(actual_mode),
-                )
-            else:
-                logger.info("Master key saved securely")
-
-        except OSError as e:
-            logger.error(f"Failed to save master key: {e}")
-            raise
+                if actual_mode != 0o600:
+                    logger.warning(
+                        "Key file permissions are %s, expected 0o600. "
+                        "Verify file is not accessible to other users.",
+                        oct(actual_mode),
+                    )
+            except BaseException:
+                f.close()  # Windows cannot remove an open file
+                path.unlink(missing_ok=True)
+                raise
 
     def _load_master_key(self):
         """Load master key from file"""
@@ -275,16 +363,24 @@ class EncryptionManager:
         try:
             with open(self._key_file, "rb") as f:
                 payload = f.read()
+            if self._key_is_provided:
+                # Tools that write secret files commonly add a trailing newline.
+                payload = payload.strip()
 
             # Check file permissions (mirror _save_master_key security check)
+            forbidden_mode, suggested_mode = (
+                (_PROVIDED_KEY_FORBIDDEN_MODE, "440")
+                if self._key_is_provided
+                else (_LOCAL_KEY_FORBIDDEN_MODE, "600")
+            )
             actual_mode = os.stat(self._key_file).st_mode & 0o777
-            if actual_mode & 0o077:  # group or other can read/write/execute
+            if actual_mode & forbidden_mode:
                 self._master_key = None
                 raise RuntimeError(
                     f"CRITICAL: Key file {self._key_file} has overly permissive permissions "
                     f"({oct(actual_mode)}, group/other accessible). "
                     f"Refusing to use potentially compromised key. "
-                    f"Fix with: chmod 600 {self._key_file}"
+                    f"Fix with: chmod {suggested_mode} {self._key_file}"
                 )
 
             if payload.startswith(_WRAPPED_KEY_MAGIC):
@@ -314,10 +410,24 @@ class EncryptionManager:
             # Validate key format
             if len(self._master_key) != 44:  # Base64-encoded 32-byte key
                 raise ValueError("Invalid master key format")
+            if self._key_is_provided and not self._is_fernet_key(self._master_key):
+                self._master_key = None
+                raise ValueError("Invalid master key format")
 
         except (OSError, ValueError) as e:
             logger.error(f"Failed to load master key: {e}")
             raise
+
+    @staticmethod
+    def _is_fernet_key(key: bytes) -> bool:
+        """True for 32 bytes in either base64 alphabet, standard or URL-safe."""
+        try:
+            raw = base64.b64decode(
+                key.replace(b"-", b"+").replace(b"_", b"/"), validate=True
+            )
+        except ValueError:  # includes binascii.Error
+            return False
+        return len(raw) == 32
 
     def _get_master_key(self) -> str:
         """Return the master key as a base64-encoded string."""

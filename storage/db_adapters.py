@@ -6,6 +6,7 @@ Provides unified interface for SQLite and PostgreSQL databases
 import os
 import sqlite3
 import threading
+import weakref
 from abc import ABC, abstractmethod
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
@@ -280,6 +281,19 @@ class SQLiteAdapter(DatabaseAdapter):
         return "?"
 
 
+_forkable_adapters: "weakref.WeakSet[PostgreSQLAdapter]" = weakref.WeakSet()
+
+
+def _after_fork_in_child() -> None:
+    for adapter in list(_forkable_adapters):
+        adapter._forget_inherited_connections()
+
+
+# Celery forks its workers after it has imported, and so connected, the app.
+if hasattr(os, "register_at_fork"):  # not on Windows, which cannot fork
+    os.register_at_fork(after_in_child=_after_fork_in_child)
+
+
 class PostgreSQLAdapter(DatabaseAdapter):
     """PostgreSQL database adapter with real per-operation connection pooling."""
 
@@ -305,15 +319,31 @@ class PostgreSQLAdapter(DatabaseAdapter):
         self.password = password
         self.min_connections = min_connections
         self.max_connections = max_connections
-        self.pool = None
-        self._pool_lock = threading.Lock()
-        self._pool_sem = threading.BoundedSemaphore(max(1, int(max_connections)))
         self._pool_timeout = float(os.getenv("POSTGRES_POOL_TIMEOUT", "30"))
-        self._local = threading.local()
+        self._reset_pool_state()
+        _forkable_adapters.add(self)
 
         logger.info(
             "Initializing PostgreSQL adapter: ***@%s:%s/%s", host, port, database
         )
+
+    def _reset_pool_state(self) -> None:
+        """Start with no pool; the first operation opens one."""
+        self.pool = None
+        self._pool_lock = threading.Lock()
+        self._pool_sem = threading.BoundedSemaphore(max(1, int(self.max_connections)))
+        self._local = threading.local()
+
+    def _forget_inherited_connections(self) -> None:
+        """Give a forked child process a pool of its own.
+
+        The child inherits the parent's open sockets. Two processes on one
+        connection read each other's results and share one transaction.
+        """
+        # Kept referenced and never closed: closing them here would send the
+        # parent's server sessions a goodbye.
+        self._inherited = (self.pool, self._local)
+        self._reset_pool_state()
 
     @property
     def connection(self):
@@ -362,18 +392,40 @@ class PostgreSQLAdapter(DatabaseAdapter):
                 f"Timed out after {self._pool_timeout}s waiting for PostgreSQL connection"
             )
         try:
-            return self.pool.getconn()
+            return self._live_connection()
         except Exception:
             self._pool_sem.release()
             raise
 
+    def _live_connection(self):
+        """Take a connection from the pool, dropping any that the server has ended.
+
+        A restart or a failover ends every connection, and the client only finds
+        out by using one. Without this check each of them fails a request.
+        """
+        for _ in range(self.max_connections):
+            conn = self.pool.getconn()
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT 1")
+                return conn
+            except psycopg2.Error:
+                self._discard_or_return(conn, close=True)
+        return self.pool.getconn()
+
+    def _discard_or_return(self, conn, close: bool = False) -> None:
+        """Hand a connection back. The pool drops it if it is closed, but has to be
+        told: otherwise the connection keeps its place until none are left."""
+        try:
+            if self.pool is not None:
+                self.pool.putconn(conn, close=close)
+        except psycopg2.Error:
+            pass
+
     def _return_to_pool(self, conn) -> None:
         """Return a checked-out connection to the pool and release its semaphore slot."""
         try:
-            if self.pool is not None and not getattr(conn, "closed", False):
-                self.pool.putconn(conn)
-        except psycopg2.Error:
-            pass
+            self._discard_or_return(conn)
         finally:
             self._pool_sem.release()
 
@@ -382,6 +434,9 @@ class PostgreSQLAdapter(DatabaseAdapter):
         self._ensure_pool()
 
         if self.connection is None or self.connection.closed:
+            if self.connection is not None:
+                self._discard_or_return(self.connection)
+                self.connection = None
             if getattr(self._local, "holds_permit", False):
                 self._local.holds_permit = False
                 self._pool_sem.release()
@@ -412,10 +467,7 @@ class PostgreSQLAdapter(DatabaseAdapter):
         holds_permit = getattr(self._local, "holds_permit", False)
         if conn is not None:
             try:
-                if self.pool is not None and not getattr(conn, "closed", False):
-                    self.pool.putconn(conn)
-            except psycopg2.Error:
-                pass
+                self._discard_or_return(conn)
             finally:
                 self.connection = None
                 if holds_permit:

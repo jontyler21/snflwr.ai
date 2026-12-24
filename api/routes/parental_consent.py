@@ -171,7 +171,7 @@ async def request_parental_consent(
                 token_hash,
                 datetime.now(timezone.utc).isoformat(),
                 expires_at,
-                1,
+                True,
             ),
         )
 

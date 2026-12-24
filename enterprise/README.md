@@ -243,13 +243,14 @@ Monitoring configs are in `enterprise/monitoring/`:
 
 ### Kubernetes
 
-For large-scale deployments, see [enterprise/k8s/README.md](k8s/README.md).
+For a cluster of several servers, follow [enterprise/k8s/README.md](k8s/README.md). It keeps the service up when one server fails, and needs more hardware and more upkeep than the single-server stack above.
 
 ---
 
 ## Scaling
 
 - **Horizontal API scaling:** Adjust `replicas` in compose or use the Kubernetes HPA
+- **More API processes:** Set `API_WORKERS` in `.env.production` (4 by default). Each one opens up to 8 database connections, and the stack's PostgreSQL has room for 16 processes.
 - **Database:** PostgreSQL with connection pooling (PgBouncer recommended for 100+ users)
 - **AI inference:** Use the Ollama cluster compose for multi-GPU setups
 
