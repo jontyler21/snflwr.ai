@@ -43,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **The tutor judges a student's own calculation more reliably.** A calculator checks the arithmetic and the rounding that a student writes out, and tells the tutor. The tutor can still be wrong: when it and a student disagree about a result, check it with a calculator, an answer key or a teacher (`docs/safety/SAFETY_LIMITATIONS.md`).
-- **A child who reports harm gets a supportive, reviewed reply** with help lines, instead of being sent back to schoolwork.
+- **A child who reports harm gets a supportive reply** with help lines, in fixed words that no model writes, instead of being sent back to schoolwork.
 - **An adult outside the home can be told** — when a child reports harm by a parent or another adult at home, or doesn't say who it was, the person in `SAFETY_CONTACT_EMAIL` gets an email that never repeats the child's words.
 - **Parents can make a child's chat login**, or a new password, from the dashboard. A new password signs the child out on every device.
 - **Each imported student gets a first password of their own**, shown once, with slips to print.

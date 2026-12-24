@@ -90,7 +90,7 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
 ## Crisis handling & escalation
 
 - A child who tells us about abuse, grooming, neglect, violence at home, bullying,
-  an eating problem or suicidal thoughts gets a **fixed, reviewed reply** with the
+  an eating problem or suicidal thoughts gets a **fixed reply** with the
   right US help line, in place of the tutor's (`safety/disclosure_response.py`). No
   model writes or edits these. A message that is refused for an unknown reason gets
   the supportive reply, not "let's focus on your schoolwork".
