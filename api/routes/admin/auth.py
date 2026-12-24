@@ -37,7 +37,22 @@ def _start_owner_session(owui_data: dict, email: str) -> dict:
 
     existing = db.execute_query(
         "SELECT parent_id FROM accounts WHERE parent_id = ?", (owui_user_id,)
+    ) or db.execute_query(
+        # The same adult, from before the chat page knew them. A second account
+        # would hide the students they added with the first.
+        "SELECT parent_id FROM accounts "
+        "WHERE email_hash = ? AND role = 'admin' ORDER BY created_at LIMIT 1",
+        (email_hash,),
     )
+    account_id = existing[0]["parent_id"] if existing else owui_user_id
+    if _pkg().auth_manager.is_childs_chat_account(owui_user_id, account_id):
+        logger.error(
+            f"Refused a student who is an administrator of the chat page: {owui_user_id}"
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="This is a student's account, so it cannot open the admin page.",
+        )
 
     if existing:
         db.execute_write(
@@ -48,7 +63,7 @@ def _start_owner_session(owui_data: dict, email: str) -> dict:
                 encrypted_email,
                 owui_name,
                 datetime.now(timezone.utc).isoformat(),
-                owui_user_id,
+                account_id,
             ),
         )
     else:
@@ -61,7 +76,7 @@ def _start_owner_session(owui_data: dict, email: str) -> dict:
             "email_notifications_enabled, name) "
             "VALUES (?, ?, ?, ?, ?, 'OPENWEBUI_AUTH', 'admin', ?, TRUE, TRUE, ?)",
             (
-                owui_user_id,
+                account_id,
                 username,
                 device_id,
                 email_hash,
@@ -70,7 +85,7 @@ def _start_owner_session(owui_data: dict, email: str) -> dict:
                 owui_name,
             ),
         )
-        logger.info(f"Created new Snflwr admin from Open WebUI: {owui_user_id}")
+        logger.info(f"Created new Snflwr admin from Open WebUI: {account_id}")
 
     # Create Snflwr session token for this admin
     session_token = secrets.token_hex(32)
@@ -86,8 +101,8 @@ def _start_owner_session(owui_data: dict, email: str) -> dict:
             "VALUES (?, ?, ?, 'session', ?, ?, ?, TRUE)",
             (
                 token_id,
-                owui_user_id,
-                owui_user_id,
+                account_id,
+                account_id,
                 hashed_token,
                 datetime.now(timezone.utc).isoformat(),
                 expires_at,
@@ -102,13 +117,13 @@ def _start_owner_session(owui_data: dict, email: str) -> dict:
     try:
         db.execute_write(
             "UPDATE accounts SET owui_token = ? WHERE parent_id = ?",
-            (owui_token_value, owui_user_id),
+            (owui_token_value, account_id),
         )
     except Exception as e:
         logger.warning(f"Failed to persist owui_token in DB: {e}")
 
     session_data = {
-        "parent_id": owui_user_id,
+        "parent_id": account_id,
         "session_token": session_token,
         "expires_at": expires_at,
         "owui_token": owui_token_value,

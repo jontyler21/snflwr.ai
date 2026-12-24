@@ -1,11 +1,12 @@
 #!/usr/bin/env python
 """
 Admin Account Bootstrap Script
-Creates the first admin account for snflwr.ai
+Creates the first admin account for snflwr.ai, on the chat page (Open WebUI) and
+on the admin page, with one email and password.
 
-This script should be run ONCE during initial deployment to create
-the first admin account. Subsequent admins can be created through
-the admin panel.
+Run it during initial deployment, before anyone opens the chat page: the first
+account made there becomes its administrator. Running it again with the same email
+and password is safe, and finishes an install where only the admin page had one.
 
 Usage:
     python scripts/bootstrap_admin.py
@@ -16,7 +17,7 @@ Features:
 - Argon2 password hashing (enterprise-grade)
 - Email encryption (Fernet + SHA256)
 - Password strength validation
-- Duplicate detection
+- Creates nothing unless the chat page confirms the administrator
 - Comprehensive verification
 """
 
@@ -32,10 +33,12 @@ from datetime import datetime, timezone
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import system_config
+from core.authentication import auth_manager
+from core.chat_admin import ChatAdminError, ensure_chat_administrator
 from core.email_crypto import get_email_crypto
 from storage.database import db_manager
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError
+from argon2.exceptions import InvalidHashError, VerifyMismatchError
 
 
 def print_header(text):
@@ -193,7 +196,10 @@ def _hash_password(password: str) -> str:
 
 
 def create_admin_account(
-    email: str, password_hash: str, name: str = "System Administrator"
+    email: str,
+    password_hash: str,
+    name: str = "System Administrator",
+    user_id: str | None = None,
 ) -> tuple[bool, str, int]:
     """
     Create admin account in database
@@ -202,6 +208,7 @@ def create_admin_account(
         email: Admin email address
         password_hash: Pre-hashed password (Argon2)
         name: Admin display name
+        user_id: Their id on the chat page, so that both sign-ins find one account
 
     Returns:
         tuple: (success, user_id or None, error_code)
@@ -211,8 +218,7 @@ def create_admin_account(
         # Initialize components
         email_crypto = get_email_crypto()
 
-        # Generate user ID
-        user_id = f"admin_{secrets.token_hex(8)}"
+        user_id = user_id or f"admin_{secrets.token_hex(8)}"
 
         # Hash and encrypt email
         email_hash, encrypted_email = email_crypto.prepare_email_for_storage(email)
@@ -281,7 +287,7 @@ def _verify_password_against_hash(password: str, stored_hash: str) -> bool:
     try:
         PasswordHasher().verify(stored_hash, password)
         return True
-    except VerifyMismatchError:
+    except (VerifyMismatchError, InvalidHashError):
         return False
 
 
@@ -294,6 +300,51 @@ def _lookup_admin_by_email(email: str) -> dict | None:
         (email_hash,),
     )
     return dict(result[0]) if result else None
+
+
+# Stands in for a hash on accounts that sign in through the chat page.
+_CHAT_SIGN_IN = "OPENWEBUI_AUTH"
+
+
+def set_up_admin(email: str, password: str, name: str) -> tuple[str | None, str]:
+    """Make this adult the administrator of the chat page and of the admin page.
+
+    Returns:
+        tuple: (user_id or None, what went wrong)
+    """
+    existing = _lookup_admin_by_email(email)
+    if existing and existing["role"] != "admin":
+        return None, "This email belongs to a parent's account. Use another one."
+    if (
+        existing
+        and existing["password_hash"] != _CHAT_SIGN_IN
+        and not _verify_password_against_hash(password, existing["password_hash"])
+    ):
+        return None, "This admin exists already, with another password. Use that one."
+
+    # The chat page first. If it fails, nothing has been created, and an admin
+    # page without it could not add students anyway.
+    try:
+        chat_id = ensure_chat_administrator(
+            system_config.OPEN_WEBUI_INTERNAL_URL, name, email, password
+        )
+    except ChatAdminError as exc:
+        return None, str(exc)
+
+    user_id = existing["parent_id"] if existing else chat_id
+    if auth_manager.is_childs_chat_account(chat_id, user_id):
+        return None, "This is a student's account. Use an adult's email and password."
+    if existing or db_manager.execute_query(
+        "SELECT parent_id FROM accounts WHERE parent_id = ?", (chat_id,)
+    ):
+        return user_id, ""
+
+    success, _, code = create_admin_account(
+        email, _hash_password(password), name, chat_id
+    )
+    if not success:
+        return None, _CREATE_ERRORS.get(code, "Failed to create admin account")
+    return user_id, ""
 
 
 def verify_admin_login(email: str, password: str) -> bool:
@@ -319,7 +370,9 @@ def verify_admin_login(email: str, password: str) -> bool:
             return _report_verify_result(2, None)
 
         # Verify password matches using Argon2 (isolated to contain taint)
-        if not _verify_password_against_hash(password, stored_hash):
+        if stored_hash != _CHAT_SIGN_IN and not _verify_password_against_hash(
+            password, stored_hash
+        ):
             return _report_verify_result(3, None)
 
         return _report_verify_result(0, parent_id, role=role)
@@ -358,17 +411,17 @@ def interactive_mode():
     admins_exist, admin_count = check_existing_admins()
 
     if admins_exist:
-        print_warning(f"Warning: {admin_count} admin account(s) already exist")
-        response = (
-            input("\nDo you want to create another admin? (yes/no): ").strip().lower()
-        )
+        print_warning(f"{admin_count} admin account(s) already exist")
+        print("\nIf the chat page has no administrator yet, continue with the same")
+        print("email and password. That finishes the setup and keeps your students.")
+        response = input("\nContinue? (yes/no): ").strip().lower()
 
         if response not in ["yes", "y"]:
             print("\nBootstrap cancelled.")
             return False
 
-    print("\nThis script will create the first/additional admin account.")
-    print("The admin can then create other users through the admin panel.\n")
+    print("\nThis creates one administrator for the chat page and the admin page.")
+    print("They can then add students on the admin page.\n")
 
     # Get admin name
     print("Admin Name:")
@@ -387,14 +440,6 @@ def interactive_mode():
 
         if not validate_email(email):
             print_error("Invalid email format")
-            continue
-
-        # Check if email exists
-        email_crypto = get_email_crypto()
-        email_hash, _ = email_crypto.prepare_email_for_storage(email)
-
-        if check_email_exists(email_hash):
-            print_error("An account with this email already exists")
             continue
 
         break
@@ -440,14 +485,13 @@ def interactive_mode():
     print("\n" + "=" * 70)
     print("Creating admin account...")
 
-    pw_hash = _hash_password(password)
-    success, user_id, err_code = create_admin_account(email, pw_hash, name)
+    user_id, problem = set_up_admin(email, password, name)
 
-    if not success:
-        print_error(_CREATE_ERRORS.get(err_code, "Failed to create admin account"))
+    if not user_id:
+        print_error(problem)
         return False
 
-    print_success(f"Admin account created: {user_id}")
+    print_success(f"Admin account ready: {user_id}")
 
     # Verify login
     print("\nVerifying admin login...")
@@ -459,12 +503,11 @@ def interactive_mode():
         print_warning("Try logging in manually to verify")
 
     # Success message
-    print_header("Admin Account Created Successfully")
-    print(f"Admin account is ready!\n")
+    print_header("Admin Account Ready")
     print(f"User ID: {user_id}")
     print(f"Email:   (the email address entered above)")
     print(f"Name:    {name}")
-    print(f"\nYou can now login to the admin panel with these credentials.")
+    print(f"\nSign in to the chat page and the admin panel with these credentials.")
     print(f"Admin panel: http://localhost:39150/admin (or your production URL)")
 
     return True
@@ -508,16 +551,13 @@ def main():
             return 1
 
         # Create account
-        pw_hash = _hash_password(args.password)
-        success, user_id, err_code = create_admin_account(
-            args.email, pw_hash, args.name
-        )
+        user_id, problem = set_up_admin(args.email, args.password, args.name)
 
-        if not success:
-            print_error(_CREATE_ERRORS.get(err_code, "Failed to create admin account"))
+        if not user_id:
+            print_error(problem)
             return 1
 
-        print_success(f"Admin account created: {user_id}")
+        print_success(f"Admin account ready: {user_id}")
         print(f"Email: (as provided via --email)")
         print(f"Name: {args.name}")
 

@@ -10,12 +10,13 @@
 #   3. MODELS: Ollama has the tutor and both safety models that the API uses, and
 #      the safety model answers the API.
 #   4. DATABASE TLS: each application's connection to Postgres is encrypted.
-#   5. CHAT PAGE: it lists the tutor, with nothing run by hand.
-#   6. REPLACED API: nginx finds the new container.
-#   7. HTTPS: the API and the web app answer through nginx, and the CSRF cookie
+#   5. HTTPS: the API and the web app answer through nginx, and the CSRF cookie
 #      is marked Secure.
-#   8. SETUP STEPS: an admin account can be created, and the
-#      configuration checker passes.
+#   6. SETUP STEPS: one step makes an adult the administrator of the chat page and
+#      of the admin page. An imported student is an administrator of neither.
+#   7. CHAT PAGE: it lists the tutor, with nothing run by hand.
+#   8. REPLACED API: nginx finds the new container. The configuration checker
+#      passes.
 #   9. SIGN-IN: the API believes nginx about visitors' addresses, and one address
 #      can sign in to more accounts than the per-account limit of 5 a minute.
 #  10. SETTINGS: a password with shell characters reaches the API unchanged.
@@ -129,14 +130,49 @@ cookie=$(curl -fsSk -D - -o /dev/null -X POST https://localhost/api/system/setup
     | grep -i '^set-cookie: *csrf_token=') || fail "first-run setup set no CSRF cookie"
 grep -qi '; *secure' <<<"$cookie" || fail "the CSRF cookie is not marked Secure"
 
-step "The chat page is connected to the safety API"
-# The first account on the chat page is its admin. Its model list comes from the
-# API, which refuses a caller without the key.
-chat_token=$(curl -fsSk -X POST https://localhost/api/v1/auths/signup \
+step "The first administrator is the adult from the guide"
+admin_count() {
+    docker exec snflwr-db psql -U snflwr -d snflwr_db -Atc "SELECT count(*) FROM accounts WHERE role = 'admin'"
+}
+admins_before=$(admin_count)
+docker exec -u snflwr snflwr-api python scripts/bootstrap_admin.py \
+    --non-interactive --email admin@example.org --password "Smoke-Test-1!" \
+    || fail "the admin account could not be created"
+[ "$(admin_count)" -eq $((admins_before + 1)) ] \
+    || fail "the admin account is not in the database"
+
+step "An imported student is an ordinary user"
+json_field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+# sign_in PATH EMAIL PASSWORD [curl options]
+sign_in() {
+    curl -sk -X POST "https://localhost$1" -H 'Content-Type: application/json' \
+        -d "{\"email\":\"$2\",\"password\":\"$3\"}" "${@:4}"
+}
+cookies=$(mktemp)
+session=$(sign_in /api/admin/login admin@example.org "Smoke-Test-1!" -f -c "$cookies") \
+    || fail "the administrator cannot sign in to the admin page"
+result=$(curl -fsSk -b "$cookies" -X POST https://localhost/api/admin/students/import \
+    -H "Authorization: Bearer $(json_field token <<<"$session")" \
+    -H "X-CSRF-Token: $(json_field csrf_token <<<"$session")" \
     -H 'Content-Type: application/json' \
-    -d '{"name":"Admin","email":"admin@example.org","password":"Smoke-Test-1!"}' \
-    | python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])') \
-    || fail "the first account on the chat page could not be created"
+    -d '{"password":"Roster-Pass-1!","accept_institutional_coppa":true,"students":[
+         {"name":"First Student","email":"first@example.org","age":9,"grade_level":"4th"},
+         {"name":"Second Student","email":"second@example.org","age":14,"grade_level":"9th"}]}') \
+    || fail "the roster was not imported"
+rm -f "$cookies"
+[ "$(json_field imported <<<"$result")" = 2 ] || fail "the roster was not imported: $result"
+for student in first second; do
+    role=$(sign_in /api/v1/auths/signin "$student@example.org" "Roster-Pass-1!" -f | json_field role) \
+        || fail "the $student student cannot sign in to the chat page"
+    [ "$role" = user ] || fail "the $student student has the role $role on the chat page"
+    status=$(sign_in /api/admin/login "$student@example.org" "Roster-Pass-1!" -o /dev/null -w '%{http_code}')
+    [ "$status" = 403 ] || fail "the $student student got $status from the admin page, not 403"
+done
+
+step "The chat page is connected to the safety API"
+# Its model list comes from the API, which refuses a caller without the key.
+chat_token=$(sign_in /api/v1/auths/signin admin@example.org "Smoke-Test-1!" -f | json_field token) \
+    || fail "the administrator cannot sign in to the chat page"
 chat_models() {
     curl -fsSk https://localhost/api/models -H "Authorization: Bearer $chat_token" \
         | python3 -c 'import json, sys; print(*(m["id"] for m in json.load(sys.stdin)["data"]))'
@@ -165,16 +201,7 @@ done
 docker stop snflwr-smoke-placeholder >/dev/null
 [ "$status" = 200 ] || fail "nginx answers $status after the API was replaced"
 
-step "Setup steps from the guide"
-admin_count() {
-    docker exec snflwr-db psql -U snflwr -d snflwr_db -Atc "SELECT count(*) FROM accounts WHERE role = 'admin'"
-}
-admins_before=$(admin_count)
-docker exec -u snflwr snflwr-api python scripts/bootstrap_admin.py \
-    --non-interactive --email admin@example.org --password "Smoke-Test-1!" >/dev/null \
-    || fail "the admin account could not be created"
-[ "$(admin_count)" -eq $((admins_before + 1)) ] \
-    || fail "the admin account is not in the database"
+step "Configuration checker"
 docker exec -u snflwr snflwr-api python scripts/validate_env.py --env production \
     || fail "the configuration checker reports a problem"
 

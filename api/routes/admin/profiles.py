@@ -21,7 +21,9 @@ from ._common import (
     CreateProfileRequest,
     UpdateProfileAdminRequest,
     _pkg,
+    _require_chat_administrator,
     _to_dict,
+    _token_to_delete_children,
     logger,
 )
 
@@ -49,7 +51,7 @@ async def create_profile(
         # Create Open WebUI account for the student (so they can log in)
         owui_user_id = None
         if request.email and request.password:
-            owui_token = _pkg()._get_owui_token(session)
+            owui_token = _require_chat_administrator(session)
             owui_user_id, error = _pkg()._owui_create_user(
                 open_webui_url,
                 owui_token,
@@ -167,6 +169,7 @@ async def bulk_import_students(
     """Bulk provision students from a school roster.
 
     Creates an Open WebUI account and a linked snflwr profile for each student.
+    Answers 409, and adds nobody, until an adult is the chat page's administrator.
     Fail-forward: one student failing does not abort the rest.
 
     For students under 13, ``accept_institutional_coppa`` must be True — the
@@ -178,7 +181,7 @@ async def bulk_import_students(
 
     created = []
     failed = []
-    owui_token = _pkg()._get_owui_token(session)
+    owui_token = _require_chat_administrator(session)
 
     for s in request.students:
         # COPPA gate: under-13 requires institutional consent flag
@@ -442,6 +445,7 @@ async def delete_profile(
         )
         if not existing:
             raise HTTPException(status_code=404, detail="Profile not found")
+        owui_token = _token_to_delete_children(db, session, [profile_id])
         owui_user_id = (
             existing[0]["owui_user_id"] if existing[0]["owui_user_id"] else None
         )
@@ -462,7 +466,6 @@ async def delete_profile(
         # Best-effort: remove the corresponding Open WebUI account too.
         if owui_user_id:
             open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
-            owui_token = _pkg()._get_owui_token(session)
             _pkg()._owui_delete_user(open_webui_url, owui_token, owui_user_id)
         _pkg().audit_log("delete", "profile", profile_id, session)
         return {"success": True, "deleted": profile_id}
@@ -489,6 +492,7 @@ async def batch_delete_profiles(
         raise HTTPException(status_code=400, detail="No IDs provided")
     try:
         db = _pkg().DatabaseManager()
+        owui_token = _token_to_delete_children(db, session, ids)
         placeholders = ",".join("?" * len(ids))
         # Collect OWU user IDs before deleting.
         rows = db.execute_query(
@@ -514,11 +518,12 @@ async def batch_delete_profiles(
         # Best-effort: remove corresponding Open WebUI accounts.
         if owui_ids:
             open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
-            owui_token = _pkg()._get_owui_token(session)
             for oid in owui_ids:
                 _pkg()._owui_delete_user(open_webui_url, owui_token, oid)
         _pkg().audit_log("delete", "profiles_batch", f"count={len(ids)}", session)
         return {"success": True, "deleted": len(ids)}
+    except HTTPException:
+        raise
     except DB_ERRORS as e:
         logger.error(f"Database error batch-deleting profiles: {e}")
         raise HTTPException(status_code=503, detail="Service temporarily unavailable")

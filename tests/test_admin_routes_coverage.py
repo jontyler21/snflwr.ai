@@ -178,7 +178,7 @@ class TestOwuiHelpers:
         from api.routes.admin import _owui_create_user
         mock_resp = MagicMock()
         mock_resp.status_code = 200
-        mock_resp.json.return_value = {"id": "new-user-id"}
+        mock_resp.json.return_value = {"id": "new-user-id", "role": "user"}
         with patch("requests.post", return_value=mock_resp):
             uid, err = _owui_create_user("http://owui", "jwt", "Name", "e@e.com", "pass")
         assert uid == "new-user-id"
@@ -235,14 +235,13 @@ class TestOwuiHelpers:
         assert "timed out" in err.lower()
 
     def test_owui_create_user_no_token(self):
-        """Without token, uses signup endpoint."""
+        """Signing up instead would make the first child the administrator."""
         from api.routes.admin import _owui_create_user
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"id": "signup-id"}
-        with patch("requests.post", return_value=mock_resp):
+        with patch("requests.post") as mock_post:
             uid, err = _owui_create_user("http://owui", "", "Name", "e@e.com", "pass")
-        assert uid == "signup-id"
+        assert uid is None
+        assert "administrator" in err
+        mock_post.assert_not_called()
 
 
 class TestToDictHelper:
@@ -289,6 +288,7 @@ class TestAdminLoginRoute:
             mock_db = MockDB.return_value
             mock_db.execute_query.return_value = []
             mock_db.execute_write.return_value = None
+            mock_am.is_childs_chat_account.return_value = False
             mock_crypto.return_value.prepare_email_for_storage.return_value = ("hash", "enc")
 
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
@@ -1547,7 +1547,7 @@ class TestBulkImportStudents:
         """Under-13 students without institutional COPPA consent are skipped."""
         with patch("api.middleware.auth.auth_manager") as mock_am, \
              patch("api.routes.admin.DatabaseManager") as MockDB, \
-             patch("api.routes.admin._get_owui_token", return_value=""), \
+             patch("api.routes.admin._owui_admin_token", return_value="jwt"), \
              patch("api.routes.admin._owui_create_user", return_value=("uid1", None)), \
              patch("api.routes.admin.audit_log"), \
              _bypass_csrf():
@@ -1576,7 +1576,7 @@ class TestBulkImportStudents:
         """Successful bulk import creates profiles."""
         with patch("api.middleware.auth.auth_manager") as mock_am, \
              patch("api.routes.admin.DatabaseManager") as MockDB, \
-             patch("api.routes.admin._get_owui_token", return_value="jwt"), \
+             patch("api.routes.admin._owui_admin_token", return_value="jwt"), \
              patch("api.routes.admin._owui_create_user", return_value=("owui-uid", None)), \
              patch("api.routes.admin.AgeVerificationManager"), \
              patch("api.routes.admin.audit_log"), \
@@ -1603,7 +1603,7 @@ class TestBulkImportStudents:
         """A student's address must never reach a log line in clear text."""
         with patch("api.middleware.auth.auth_manager") as mock_am, \
              patch("api.routes.admin.DatabaseManager") as MockDB, \
-             patch("api.routes.admin._get_owui_token", return_value="jwt"), \
+             patch("api.routes.admin._owui_admin_token", return_value="jwt"), \
              patch("api.routes.admin._owui_create_user", return_value=("owui-uid", None)), \
              patch("api.routes.admin.AgeVerificationManager"), \
              patch("api.routes.admin.audit_log"), \
@@ -1637,7 +1637,7 @@ class TestBulkImportStudents:
         """OWUI creation error -> student goes to failed list."""
         with patch("api.middleware.auth.auth_manager") as mock_am, \
              patch("api.routes.admin.DatabaseManager") as MockDB, \
-             patch("api.routes.admin._get_owui_token", return_value="jwt"), \
+             patch("api.routes.admin._owui_admin_token", return_value="jwt"), \
              patch("api.routes.admin._owui_create_user", return_value=(None, "OWUI down")), \
              patch("api.routes.admin.AgeVerificationManager"), \
              patch("api.routes.admin.audit_log"), \
@@ -1666,7 +1666,7 @@ class TestBulkImportStudents:
         """Under-13 with COPPA consent flag creates student and logs consent."""
         with patch("api.middleware.auth.auth_manager") as mock_am, \
              patch("api.routes.admin.DatabaseManager") as MockDB, \
-             patch("api.routes.admin._get_owui_token", return_value="jwt"), \
+             patch("api.routes.admin._owui_admin_token", return_value="jwt"), \
              patch("api.routes.admin._owui_create_user", return_value=("owui-uid", None)), \
              patch("api.routes.admin.AgeVerificationManager") as MockAVM, \
              patch("api.routes.admin.audit_log"), \

@@ -58,6 +58,15 @@ def hash_session_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+# A child's chat login must open neither /admin nor the parent dashboard, whatever
+# role Open WebUI gives it. An adult may have a profile of their own: that one is
+# theirs, so it does not count.
+NOT_A_CHILDS_ACCOUNT = (
+    "NOT EXISTS (SELECT 1 FROM child_profiles WHERE owui_user_id = {account} "
+    "AND child_profiles.parent_id <> {account})"
+)
+
+
 class AuthenticationError(Exception):
     pass
 
@@ -192,12 +201,27 @@ class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _Password
             self._dummy_hash = self.ph.hash("snflwr-timing-equalizer-not-a-password")
         return self._dummy_hash
 
+    def is_childs_chat_account(self, chat_user_id: str, account_id: str) -> bool:
+        """Whether this Open WebUI account is a child's chat login.
+
+        ``account_id`` is the snflwr.ai account that would sign in with it.
+        """
+        return bool(
+            self.db.execute_query(
+                "SELECT 1 FROM child_profiles "
+                "WHERE owui_user_id = ? AND parent_id NOT IN (?, ?)",
+                (chat_user_id, chat_user_id, account_id),
+            )
+        )
+
     def authenticate_parent(
         self, username: str, password: str
     ) -> Tuple[bool, Optional[Any]]:
         identifier = (username or "").strip()
+        adult = NOT_A_CHILDS_ACCOUNT.format(account="accounts.parent_id")
         rows = self.db.execute_query(
-            "SELECT parent_id, password_hash, failed_login_attempts, account_locked_until, is_active FROM accounts WHERE username = ?",
+            "SELECT parent_id, password_hash, failed_login_attempts, account_locked_until, is_active "
+            f"FROM accounts WHERE username = ? AND {adult}",
             (identifier,),
         )
         if not rows and "@" in identifier:
@@ -205,7 +229,8 @@ class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _Password
             # sign in with their email address; resolve via deterministic hash.
             email_hash = get_email_crypto().hash_email(identifier.lower())
             rows = self.db.execute_query(
-                "SELECT parent_id, password_hash, failed_login_attempts, account_locked_until, is_active FROM accounts WHERE email_hash = ?",
+                "SELECT parent_id, password_hash, failed_login_attempts, account_locked_until, is_active "
+                f"FROM accounts WHERE email_hash = ? AND {adult}",
                 (email_hash,),
             )
         if not rows:
@@ -414,7 +439,9 @@ class AuthenticationManager(SessionCacheMixin, EmailVerificationMixin, _Password
             # This ensures immediate effect when tokens are invalidated or expired
             hashed_token = hash_session_token(session_token)
             rows = self.db.execute_query(
-                "SELECT parent_id, expires_at FROM auth_tokens WHERE session_token = ? AND is_valid = TRUE",
+                "SELECT parent_id, expires_at FROM auth_tokens "
+                "WHERE session_token = ? AND is_valid = TRUE AND "
+                + NOT_A_CHILDS_ACCOUNT.format(account="auth_tokens.parent_id"),
                 (hashed_token,),
             )
 
