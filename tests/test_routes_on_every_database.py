@@ -532,3 +532,33 @@ def test_parent_reads_and_closes_alerts(db, parent):
         f"/api/safety/incidents/{incident}/resolve",
         {"resolution_notes": "talked about it"},
     )
+
+
+def test_a_wrongly_blocked_message_is_reported_and_reviewed(db, admin, parent):
+    child = _add_child(parent, datetime.now().year - 10)
+    report = {
+        "profile_id": child,
+        "message_text": "Tell me about the Battle of Gettysburg",
+        "block_reason": "violence",
+        "triggered_keywords": ["battle"],
+        "educator_note": "History homework",
+    }
+    number = parent("POST", "/api/safety/false-positive", report)["id"]
+
+    (stored,) = db.execute_query("SELECT * FROM safety_false_positives")
+    assert "Gettysburg" not in str(dict(stored))
+    assert "homework" not in str(dict(stored))
+    assert "battle" not in str(dict(stored))
+
+    (listed,) = admin("GET", "/api/admin/false-positives")["false_positives"]
+    assert listed["id"] == number
+    assert listed["message_text"] == report["message_text"]
+    assert listed["triggered_keywords"] == '["battle"]'
+    assert listed["educator_note"] == report["educator_note"]
+
+    admin(
+        "PATCH",
+        f"/api/admin/false-positives/{number}",
+        {"reviewed_by": ADMIN_EMAIL},
+    )
+    assert admin("GET", "/api/admin/false-positives")["count"] == 0

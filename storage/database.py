@@ -23,6 +23,10 @@ from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
 
+# How every value from EncryptionManager.encrypt_string begins: a Fernet token starts
+# with "gAAAAA", and that is base64-encoded once more.
+_ENCRYPTED_PREFIX = "Z0FBQUFB"
+
 
 def _redact_sensitive_sql(query: str) -> str:
     """Redact encryption keys and passwords from SQL before logging."""
@@ -421,8 +425,17 @@ class DatabaseManager:
         triggered_keywords: str,  # JSON string e.g. '["bomb"]'
         educator_note: Optional[str] = None,
     ) -> int:
-        """Insert a false positive report. Returns the new row id."""
+        """Insert a false positive report. Returns the new row id.
+
+        What the child and the adult wrote is encrypted, as it is for safety
+        incidents: PostgreSQL does not encrypt the database itself.
+        """
         from datetime import datetime, timezone
+
+        # Imported here because it loads or creates the encryption key.
+        from storage.encryption import encryption_manager
+
+        encrypt = encryption_manager.encrypt_string
 
         self.execute_write(
             """
@@ -432,10 +445,10 @@ class DatabaseManager:
             """,
             (
                 profile_id,
-                message_text,
+                encrypt(message_text),
                 block_reason,
-                triggered_keywords,
-                educator_note,
+                encrypt(triggered_keywords),
+                encrypt(educator_note) if educator_note else None,
                 datetime.now(timezone.utc).isoformat(),
             ),
         )
@@ -455,7 +468,27 @@ class DatabaseManager:
             rows = self.execute_query(
                 "SELECT * FROM safety_false_positives WHERE reviewed_at IS NULL ORDER BY created_at DESC"
             )
-        return [dict(row) for row in rows]
+
+        from storage.encryption import encryption_manager
+
+        reports = [dict(row) for row in rows]
+        for report in reports:
+            for field in ("message_text", "triggered_keywords", "educator_note"):
+                report[field] = self._readable(report[field], encryption_manager)
+        return reports
+
+    @staticmethod
+    def _readable(stored: Optional[str], encryption_manager) -> Optional[str]:
+        """Decrypt a stored value. Reports from before encryption are plain text."""
+        if not stored:
+            return stored
+        text = encryption_manager.decrypt_string(stored)
+        if text is not None:
+            return text
+        if stored.startswith(_ENCRYPTED_PREFIX):
+            logger.error("A false positive report could not be decrypted")
+            return "[Could not be decrypted]"
+        return stored
 
     def mark_false_positive_reviewed(self, fp_id: int, reviewed_by: str) -> None:
         """Mark a false positive report as reviewed."""
