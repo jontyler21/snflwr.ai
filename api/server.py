@@ -133,6 +133,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 
 # Import routers after app creation to avoid circular imports
 from api.routes import (
+    account_deletion,
     admin,
     admin_dashboard,
     analytics,
@@ -162,6 +163,7 @@ app.include_router(chat_login.router, prefix="/api/profiles", tags=["profiles"])
 app.include_router(chat_login.admin_router, prefix="/api/admin", tags=["admin"])
 app.include_router(safety.router, prefix="/api/safety", tags=["safety"])
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
+app.include_router(account_deletion.router, prefix="/api/auth", tags=["auth"])
 app.include_router(analytics.router, prefix="/api/analytics", tags=["analytics"])
 app.include_router(metrics.router, prefix="/api", tags=["monitoring"])
 app.include_router(websocket.router, prefix="/api/ws", tags=["websocket"])

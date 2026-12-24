@@ -29,10 +29,6 @@ Production deployment guides and operational documentation.
 - [Monitoring Guide](./deployment/MONITORING_GUIDE.md)
 - [Incident Response Runbook](./deployment/INCIDENT_RESPONSE_RUNBOOK.md)
 
-### [Development](./development/)
-Developer guides and technical debt tracking.
-- [Technical Debt](./development/TECHNICAL_DEBT.md)
-
 ### [Guides](./guides/)
 Setup and configuration guides.
 - [Quick Start](./guides/QUICKSTART.md)
@@ -44,7 +40,6 @@ Setup and configuration guides.
 
 ### Status
 - **[Current Status (canonical)](./CURRENT_STATUS.md)** — the single source of truth for launch-readiness
-- [Code review of March and June 2026](./PRODUCTION_READINESS_LOCAL_DEPLOYMENT.md): an old report, not the current state
 
 ### [Safety](./safety/)
 Content safety and filtering documentation.

@@ -9,6 +9,7 @@ import { closeModals } from './components/modal.js';
 import { renderDisclosureFooter } from './components/disclosures.js';
 import { el } from './core/dom.js';
 
+import { render as renderAccountDeleted } from './views/accountDeleted.js';
 import { render as renderLogin } from './views/login.js';
 import { render as renderOverview } from './views/overview.js';
 import { render as renderSafety } from './views/safety.js';
@@ -33,7 +34,14 @@ let currentNavWrapper = null;
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
 function logout() {
-  apiRequest('POST', '/api/auth/logout').catch(() => {});
+  // Also called when the server has refused the session. Asking again without one would
+  // be refused too, and end up here for ever.
+  if (isAuthenticated()) apiRequest('POST', '/api/auth/logout').catch(() => {});
+  leaveDashboard();
+  showLogin();
+}
+
+function leaveDashboard() {
   clearSession();
   closeModals({ all: true });
   navMounted = false;
@@ -43,7 +51,6 @@ function logout() {
   if (location.hash) {
     history.replaceState(null, '', location.pathname + location.search);
   }
-  showLogin();
 }
 
 function showLogin() {
@@ -171,6 +178,13 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('sf:logout', (e) => {
     e.stopPropagation();
     logout();
+  });
+
+  // Fired by components/deleteAccount.js. The session went with the account.
+  document.addEventListener('sf:account-deleted', (e) => {
+    leaveDashboard();
+    const appEl = document.getElementById('app');
+    if (appEl) renderAccountDeleted(appEl, e.detail.lines, showLogin);
   });
 
   // Fired by views/login.js after setSession() — guarantees transition even if

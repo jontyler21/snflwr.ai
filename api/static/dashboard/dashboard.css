@@ -1440,6 +1440,46 @@ tr:hover td {
   align-self: flex-start;
 }
 
+/* --- Deleting the account --- */
+.delete-account {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.delete-account h4 {
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  margin-top: var(--space-2);
+}
+.delete-account-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.delete-account-child .btn {
+  flex-shrink: 0;
+}
+.delete-account-list {
+  padding-left: var(--space-5);
+  list-style: disc;
+}
+.delete-account-list li + li {
+  margin-top: var(--space-2);
+}
+.account-deleted {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.account-deleted h1 {
+  font-size: var(--text-xl);
+}
+.account-deleted h1:focus {
+  outline: none;
+}
+
 /* --- Toast notifications --- */
 .toast {
   position: fixed;

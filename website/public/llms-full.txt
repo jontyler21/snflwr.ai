@@ -131,4 +131,4 @@ A: Not for tutoring. Once models and assets are downloaded, these work offline: 
 A: Yes. Code execution uses a pinned, browser-only Pyodide WebAssembly (WASM) sandbox so student Python code never touches the host operating system, local files, or network.
 
 **Q: How does snflwr.ai handle COPPA and FERPA data deletion requests?**
-A: Parents and administrators can export or permanently hard-delete a child profile or parent account in one action. Hard-delete cascades across encrypted database records, Open WebUI user data, and the child's SilverBullet Study Vault directory.
+A: Parents and administrators can export or permanently hard-delete a child profile or a parent account in one action. An administrator's own account, which at home belongs to the parent who installed snflwr.ai, cannot be deleted in the app. Hard-delete cascades across encrypted database records, Open WebUI user data, and the child's SilverBullet Study Vault directory.

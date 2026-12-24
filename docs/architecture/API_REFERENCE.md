@@ -186,6 +186,41 @@ Request password reset email.
 
 ---
 
+### Delete Your Own Account
+
+Delete the signed-in parent's account with everything about its children. This can't be
+undone. [How Long Data Is Kept](../guides/DATA_RETENTION.md) says what goes and what is left.
+
+**Endpoint:** `POST /api/auth/delete-account`
+
+**Auth Required:** Yes (Parent)
+
+**Request Body:**
+```json
+{
+  "password": "CurrentPassword123"
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "status": "success",
+  "chat_account_removed": true,
+  "notes_removed": true,
+  "email_sent": true
+}
+```
+
+`chat_account_removed` or `notes_removed` is `false` when the chat page or the notes folder
+could not be reached. snflwr.ai keeps trying, and the operator is told.
+
+**Nothing is deleted** with these answers: `400` (wrong password), `409` (the account belongs
+to an administrator, a child is an administrator of the chat page, or something changed at
+the same moment), `429` (more than 10 attempts in an hour), `503` (database unavailable).
+
+---
+
 ## Child Profiles
 
 ### Create Child Profile

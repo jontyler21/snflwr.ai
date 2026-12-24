@@ -59,8 +59,8 @@ export function consentDeadline(upcoming, profileId) {
   return item ? dayText(item.delete_on) : '';
 }
 
-/** What a parent is told after "Delete All Data", by the server's answer. */
-export function deletedText(name, answer) {
+/** What is still to be deleted, by the server's answer to a deletion. */
+export function notDeletedYet(answer) {
   const left = [];
   if (answer && answer.chat_account_removed === false) {
     left.push('The chat page still has a copy of the chats, which will be deleted as soon as it can be reached.');
@@ -68,6 +68,12 @@ export function deletedText(name, answer) {
   if (answer && answer.notes_removed === false) {
     left.push('The study notes could not be deleted yet. This is tried again every night.');
   }
+  return left;
+}
+
+/** What a parent is told after "Delete All Data", by the server's answer. */
+export function deletedText(name, answer) {
+  const left = notDeletedYet(answer);
   if (left.length === 0) return name + "'s data was permanently deleted.";
   return name + "'s profile was deleted. " + left.join(' ');
 }

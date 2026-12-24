@@ -112,6 +112,10 @@ class SessionCacheMixin:
             with self._session_lock:
                 self._fallback_sessions.pop(session_token, None)
 
+    def forget_sessions(self, user_id: str) -> None:
+        """Drop what is cached about the sign-ins of an account that was deleted."""
+        self._delete_user_sessions_from_cache(user_id)
+
     def _delete_user_sessions_from_cache(self, user_id: str):
         """Remove all sessions for a user from cache.
 

@@ -89,11 +89,13 @@ Kept](../guides/DATA_RETENTION.md) lists every period with its setting, the warn
 parents get first, what is left after a deletion, and when the job runs on each kind of
 install.
 
-**Delete All Data** in the parent dashboard deletes a child's data at once. Only a backup
-could bring it back.
+**Delete All Data** in the parent dashboard deletes a child's data at once.
+**Settings > Delete Account** deletes the parent's account with all its children, after
+asking for the password again. Only a backup could bring either back.
 
 Code: `tasks/background_tasks.py` (the jobs), `core/retention.py` (periods that need a
-warning), `core/child_deletion.py` (deleting a child at once).
+warning), `core/child_deletion.py` (deleting a child at once),
+`api/routes/account_deletion.py` (a parent deletes the account).
 
 ---
 

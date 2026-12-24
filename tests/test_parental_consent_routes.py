@@ -547,7 +547,7 @@ class TestRevokeConsent:
         with patch(
             "core.age_verification.delete_children",
             return_value=Deletion(["prof1"], [], notes_removed),
-        ), patch("api.routes.parental_consent.email_service") as mail:
+        ), patch("api.routes.deletion_follow_up.email_service") as mail:
             result = await revoke_parental_consent(revocation, parent_session)
 
         assert result["status"] == "success"
