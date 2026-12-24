@@ -14,10 +14,14 @@ metadata:
 spec:
   # Per visitor address. A whole school often shares one, so this only stops a
   # flood. The app itself limits sign-in attempts per account.
+  #
+  # Opening the chat page takes 8 requests besides its program files, signing in 19
+  # and a question 8, so 300 students can open the page in the same moment.
+  # Open WebUI answers between 150 and 400 a second.
   rateLimit:
     average: 100
     period: 1s
-    burst: 400
+    burst: 4000
 ---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
@@ -82,3 +86,32 @@ spec:
             name: open-webui-service
             port:
               number: 8080
+---
+# The chat page's program files. They come from an nginx beside Open WebUI, and one
+# visit asks for 165 of them, so they are not limited.
+# The certificate belongs to open-webui-ingress above.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: open-webui-program-files-ingress
+  namespace: snflwr-ai
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: snflwr-ai-security-headers@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+  - hosts:
+    - chat.snflwr.ai             # EDIT
+    secretName: snflwr-owui-tls-cert
+  rules:
+  - host: chat.snflwr.ai         # EDIT
+    http:
+      paths:
+      - path: /_app/immutable
+        pathType: Prefix
+        backend:
+          service:
+            name: open-webui-service
+            port:
+              number: 8081

@@ -16,3 +16,10 @@ ports:
           to: websecure
           scheme: https
           permanent: true
+additionalArguments:
+# A few hundred students opening the chat page together is some 50,000 requests. By
+# default this controller opened a new connection to the service for most of them, ran
+# out of local ports and answered 502. So a browser may have 20 requests in progress
+# (it keeps the rest waiting), and connections to the services are used again.
+- "--entryPoints.websecure.http2.maxConcurrentStreams=20"
+- "--serversTransport.maxIdleConnsPerHost=5000"
