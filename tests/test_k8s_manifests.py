@@ -528,3 +528,17 @@ def test_the_install_job_sees_every_setting_that_names_a_model():
     env = job["spec"]["template"]["spec"]["initContainers"][0]["env"]
     assert "DISCLOSURE_MODEL" in named
     assert named <= {entry["name"] for entry in env}
+
+
+def test_ollama_starts_without_its_faulty_amx_library():
+    """With it, every model on the CPU crashes on recent Intel Xeon machines, so the
+    safety classifier never answers and all tutoring is refused."""
+    ollama = next(
+        doc
+        for doc in yaml.safe_load_all((K8S / "ollama-deployment.yaml").read_text())
+        if doc["kind"] == "Deployment"
+    )
+    container = ollama["spec"]["template"]["spec"]["containers"][0]
+    script = container.get("command", [""])[-1]
+    assert "rm -f /usr/lib/ollama/libggml-cpu-sapphirerapids.so" in script
+    assert script.endswith("exec ollama serve")

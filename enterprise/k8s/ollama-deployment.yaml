@@ -32,6 +32,13 @@ spec:
       containers:
       - name: ollama
         image: ollama/ollama:0.30.9  # pinned (matches deploy.sh); never :latest — non-reproducible deploys
+        # On recent Intel Xeon machines this library crashes every model that runs on
+        # the CPU, which the safety classifier does. Without it, Ollama uses the next
+        # best one. https://github.com/ollama/ollama/issues/17249
+        command:
+        - /bin/sh
+        - -c
+        - rm -f /usr/lib/ollama/libggml-cpu-sapphirerapids.so && exec ollama serve
         # runAsNonRoot / drop-ALL-caps / readOnlyRootFilesystem are intentionally
         # omitted: the Ollama GPU container needs NVIDIA device access and writes
         # model blobs to its data dir. seccompProfile + no-privilege-escalation are
