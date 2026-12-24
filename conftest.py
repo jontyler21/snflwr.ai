@@ -140,6 +140,10 @@ def each_database(request, tmp_path, monkeypatch):
     from config import system_config
     from storage.database import DatabaseManager
 
+    # Closing a PostgreSQL manager drops the app's own one from this register.
+    monkeypatch.setattr(
+        DatabaseManager, "_instances", dict(DatabaseManager._instances)
+    )
     if request.param == "postgres":
         path = Path(request.getfixturevalue("postgres_database"))
         manager = DatabaseManager(db_path=path, db_type="postgresql")
@@ -159,4 +163,3 @@ def each_database(request, tmp_path, monkeypatch):
             manager.adapter.shutdown_pool()
         else:
             manager.adapter.close()
-        DatabaseManager._instances.pop(f"{manager.db_type}:{path}", None)
