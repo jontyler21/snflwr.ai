@@ -1,5 +1,8 @@
-import sys
 import os
+import sys
+import uuid
+from pathlib import Path
+
 import pytest
 
 # ---------------------------------------------------------------------------
@@ -64,3 +67,82 @@ requires_pydantic = pytest.mark.skipif(
 requires_schedule = pytest.mark.skipif(
     not has_schedule, reason="schedule package not installed"
 )
+
+
+# ---------------------------------------------------------------------------
+# Real databases
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def postgres_database(monkeypatch):
+    """The name of a new, empty PostgreSQL database, dropped afterwards.
+
+    Needs POSTGRES_HOST (set in CI). Touches no other database on that server.
+    """
+    if not os.getenv("POSTGRES_HOST"):
+        pytest.skip("POSTGRES_HOST not set - postgres-tier test")
+    psycopg2 = pytest.importorskip("psycopg2")
+
+    from config import system_config
+
+    server = {
+        "host": os.getenv("POSTGRES_HOST"),
+        "port": int(os.getenv("POSTGRES_PORT", "5432")),
+        "user": os.getenv("POSTGRES_USER", "snflwr"),
+        "password": os.getenv("POSTGRES_PASSWORD", ""),
+    }
+    admin = psycopg2.connect(
+        dbname=os.getenv("POSTGRES_DATABASE", os.getenv("POSTGRES_DB", "snflwr_test")),
+        **server,
+    )
+    admin.autocommit = True
+    name = f"snflwr_test_{uuid.uuid4().hex}"
+    with admin.cursor() as cur:
+        cur.execute(f"CREATE DATABASE {name}")
+
+    monkeypatch.setattr(system_config, "POSTGRES_HOST", server["host"])
+    monkeypatch.setattr(system_config, "POSTGRES_PORT", server["port"])
+    monkeypatch.setattr(system_config, "POSTGRES_USER", server["user"])
+    monkeypatch.setattr(system_config, "POSTGRES_PASSWORD", server["password"])
+    monkeypatch.setattr(system_config, "POSTGRES_DB", name)
+    monkeypatch.setattr(
+        system_config, "POSTGRES_SSLMODE", os.getenv("POSTGRES_SSLMODE", "prefer")
+    )
+    try:
+        yield name
+    finally:
+        with admin.cursor() as cur:
+            cur.execute(f"DROP DATABASE {name} WITH (FORCE)")
+        admin.close()
+
+
+@pytest.fixture(params=["sqlite", "sqlcipher", "postgres"])
+def each_database(request, tmp_path, monkeypatch):
+    """A migrated, throwaway database of each kind that is deployed.
+
+    * sqlite     plain SQLite
+    * sqlcipher  encrypted SQLite, what the home version runs
+    * postgres   PostgreSQL, what the school version runs
+    """
+    from config import system_config
+    from storage.database import DatabaseManager
+
+    if request.param == "postgres":
+        path = Path(request.getfixturevalue("postgres_database"))
+        manager = DatabaseManager(db_path=path, db_type="postgresql")
+    else:
+        if request.param == "sqlcipher":
+            pytest.importorskip("sqlcipher3")
+            monkeypatch.setattr(system_config, "DB_ENCRYPTION_ENABLED", True)
+            monkeypatch.setattr(system_config, "DB_ENCRYPTION_KEY", "ab" * 32)
+        path = tmp_path / "test.db"
+        manager = DatabaseManager(db_path=path, db_type="sqlite")
+
+    manager.initialize_database()
+    try:
+        yield manager
+    finally:
+        if manager.db_type == "postgresql":
+            manager.adapter.shutdown_pool()
+        else:
+            manager.adapter.close()
+        DatabaseManager._instances.pop(f"{manager.db_type}:{path}", None)
