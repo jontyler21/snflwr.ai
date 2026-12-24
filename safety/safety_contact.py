@@ -12,11 +12,6 @@ home a refused email leaves no trace: startup, the dashboard and ``deploy.sh --s
 warn about the address itself, whether or not a child ever reported anything. In a
 school the operator is told.
 
-A school's contact also hears of every risk of suicide that is not about home. Otherwise
-only the account that the student belongs to would hear of it: for a student from the class
-list that is the administrator, who may be nobody trained for it. At home that account is
-the parent's, and nobody else is told.
-
 The email says that the child may need help and what to do. It never repeats the
 child's words, because it can be forwarded, and because on a home server it is sent
 through the family's own mail account.
@@ -26,7 +21,7 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import Enum
 from functools import partial
 from typing import Iterator, Optional, Set, Tuple
@@ -145,23 +140,7 @@ class SafetyContact:
         """
         if not profile_id:
             return False
-        return self._tell(_Notice(profile_id, suicide_risk, parent_alerted))
-
-    def notify_of_suicide_risk(self, profile_id: Optional[str]) -> bool:
-        """Tell a school's contact about a risk of suicide that is not about home.
-
-        At home this does nothing: the parent has the alert, with the child's words.
-        Never raises, and is tried again like ``notify``.
-        """
-        if not profile_id or not system_config.is_school():
-            return False
-        return self._tell(
-            _Notice(
-                profile_id, suicide_risk=True, parent_alerted=True, may_be_home=False
-            )
-        )
-
-    def _tell(self, notice: "_Notice") -> bool:
+        notice = _Notice(profile_id, suicide_risk, parent_alerted)
         outcome = self._send(notice)
         if outcome is _Outcome.FAILED:
             outcome = self._send(notice)  # a dropped connection is open again now
@@ -187,8 +166,6 @@ class SafetyContact:
             claimed = once.claim(notice.key, REPEAT_AFTER_S)
             if not claimed:
                 return _Outcome.NOT_NEEDED
-            for key in notice.covers:
-                once.claim(key, REPEAT_AFTER_S)
             from utils.email_alerts import email_alert_system
 
             queued = email_alert_system.send_safety_contact_alert(
@@ -196,7 +173,6 @@ class SafetyContact:
                 _child_name(notice.profile_id),
                 suicide_risk=notice.suicide_risk,
                 parent_alerted=notice.parent_alerted,
-                may_be_home=notice.may_be_home,
                 child_details=_child_details(notice.profile_id),
                 staff_account=alerts_go_to_staff(db_manager, notice.profile_id),
                 on_failure=partial(self._not_delivered, notice, tried),
@@ -207,11 +183,11 @@ class SafetyContact:
             return _Outcome.FAILED
         finally:
             if claimed and not queued:
-                notice.release()
+                once.release(notice.key)
 
     def _not_delivered(self, notice: "_Notice", tried: int) -> None:
         """The mail server did not take the email. Runs in the email thread."""
-        notice.release()
+        once.release(notice.key)
         self._tell_school(_Outcome.FAILED, tried)
         self._try_later(notice, tried)
 
@@ -270,28 +246,12 @@ class _Notice:
     profile_id: str
     suicide_risk: bool
     parent_alerted: bool
-    may_be_home: bool = True
 
     @property
     def key(self) -> str:
-        # A risk of suicide is news, also in the hour after another report. That it may be
-        # about home is news again: the contact was told to call the family.
-        kind = "harm"
-        if self.suicide_risk:
-            kind = "crisis" if self.may_be_home else "suicide"
+        # A risk of suicide is news, also in the hour after another report.
+        kind = "crisis" if self.suicide_risk else "harm"
         return f"safety-contact:{kind}:{self.profile_id}"
-
-    @property
-    def covers(self) -> Tuple[str, ...]:
-        """What needs no email of its own in the hour after this one."""
-        if self.suicide_risk and self.may_be_home:
-            # It would say to call the family, right after an email that says not to.
-            return (replace(self, may_be_home=False).key,)
-        return ()
-
-    def release(self) -> None:
-        for key in (self.key, *self.covers):
-            once.release(key)
 
 
 class _Outcome(Enum):

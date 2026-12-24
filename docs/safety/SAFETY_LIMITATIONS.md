@@ -201,11 +201,6 @@ chat. That lowers the risk to the child. It does not remove it:
   administrator's account, and no parent is told. The alert about a risk of suicide is worded
   for school staff and sends them to the school counselor. The other alerts still have the
   words for a parent.
-- A school's safety contact is told of every risk of suicide, not only when it may be about
-  home. When the student also reports harm, that email can be up to a minute later than the
-  administrator's alert, because it waits until it is known who did it: its advice to call
-  the family would be wrong if it was somebody at home. In a home, only the parent is told
-  of a risk of suicide that has nothing to do with somebody at home.
 - The verdict on who is meant can come after the 60 seconds that an alert waits for it. If
   it then names somebody at home, the alert and the chat are removed, but a parent may have
   read the email, and the log keeps the line that an incident was stored. The safety contact is told so.

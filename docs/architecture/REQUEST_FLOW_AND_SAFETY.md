@@ -132,8 +132,7 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
   question gets `NOT_OPEN_MESSAGE` in place of the tutor, after the same safety checks,
   so a child who reports harm still gets the reply with help lines. A risk of suicide is still reported to the parent, without the child's
   words. In a school, a student from the class list belongs to the administrator's account,
-  and that alert is worded for school staff (`safety/school_staff.py`). A school's safety
-  contact is also told of every other risk of suicide (`notify_of_suicide_risk`). See `docs/safety/SAFETY_LIMITATIONS.md` for what this can't prevent.
+  and that alert is worded for school staff (`safety/school_staff.py`). See `docs/safety/SAFETY_LIMITATIONS.md` for what this can't prevent.
 - **Chat titles:** Open WebUI asks for a title with a prompt that only this proxy answers
   (`api/routes/ollama_proxy/chat_title.py`). No model is asked. A message that may be
   personal gives "New chat", so a report never shows in the chat list or browser tab.
