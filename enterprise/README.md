@@ -233,6 +233,26 @@ docker exec -u snflwr snflwr-api python scripts/validate_env.py --env production
 
 It passes with one warning about `API_HOST=0.0.0.0`. That is expected: the address is inside the Docker network, and only nginx is published.
 
+### 7. Add the Students
+
+Sign in to `/admin`, open **Students** and choose **Bulk Import**. Paste one line per student:
+
+```
+name,email,age,grade_level
+Alex Chen,alex@school.edu,12,7th
+```
+
+Every student gets a chat password of their own, made of three everyday words. The list appears once, when the import is done:
+
+- **Print Slips** prints one slip per student, to cut apart and hand out. Nobody needs to see a classmate's password.
+- **Download List** saves a file with all passwords. Keep it where students can't open it, and delete it when the slips are handed out.
+
+snflwr.ai does not store the passwords, so the list can't be opened again. If a slip or the list is lost, make new passwords.
+
+**New Passwords** on the same page gives new passwords to the students you select, to a grade, or to everybody. The old passwords stop working and the students are signed out on every device.
+
+> **If you imported a roster before this version,** all its students have the same first password, and each of them can sign in as a classmate and read their chats. Use **New Passwords** for **All students** once, and hand out the new slips.
+
 ---
 
 ## Optional Add-ons

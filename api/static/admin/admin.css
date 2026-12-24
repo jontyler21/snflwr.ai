@@ -1370,3 +1370,19 @@ tbody tr:last-child td { border-bottom: none; }
         max-width: 100%;
     }
 }
+
+/* --- Chat passwords, printed as slips to cut apart --- */
+.print-slips { display: none; }
+
+@media print {
+    body.printing-slips > * { display: none; }
+    body.printing-slips > .print-slips { display: block; }
+    .print-slip {
+        break-inside: avoid;
+        padding: 0.5cm 0;
+        border-bottom: 1px dashed #000;
+        color: #000;
+        font-size: 12pt;
+        line-height: 1.5;
+    }
+}

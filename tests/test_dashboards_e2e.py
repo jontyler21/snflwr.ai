@@ -434,6 +434,30 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         ctx.close()
 
 
+def _password_list(page):
+    """Students and passwords, as the administrator sees them."""
+    page.wait_for_selector("#password-list", timeout=20000)
+    rows = page.query_selector_all("#password-list tbody tr")
+    cells = [[td.inner_text() for td in row.query_selector_all("td")] for row in rows]
+    return {name: password for name, _, _, password in cells}
+
+
+def _check_printed_slips(page, passwords):
+    """The paper shows one slip per student and nothing else of the page."""
+    page.evaluate("window.print = () => {}")
+    page.click('button:has-text("Print Slips")')
+    page.emulate_media(media="print")
+    slips = page.locator(".print-slip")
+    assert slips.count() == len(passwords)
+    for index, (name, password) in enumerate(passwords.items()):
+        text = slips.nth(index).inner_text()
+        assert name in text and password in text
+    assert not page.is_visible(".modal") and not page.is_visible("#app")
+    page.emulate_media(media="screen")
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    assert slips.count() == 0
+
+
 def test_admin_spa_full_lifecycle(live_stack, browser_instance):
     """Strict offline CSP -> Admin login -> Family Provisioning -> Bulk Import -> False Positives."""
     base_url = live_stack["url"]
@@ -487,12 +511,37 @@ def test_admin_spa_full_lifecycle(live_stack, browser_instance):
         page.wait_for_selector("#bulk-roster-csv", timeout=10000)
         page.fill(
             "#bulk-roster-csv",
-            "name,email,age,grade_level\nCasey Lin,casey@school.edu,14,9th",
+            "name,email,age,grade_level\nCasey Lin,casey@school.edu,14,9th\n"
+            "Robin Ode,robin@school.edu,15,9th",
         )
-        page.fill("#bulk-roster-pass", "RosterPass1!")
         page.click("#bulk-import-btn")
-        page.wait_for_selector("#bulk-import-form", state="detached", timeout=10000)
+        imported = _password_list(page)
+        assert set(imported) == {"Casey Lin", "Robin Ode"}
+        assert imported["Casey Lin"] != imported["Robin Ode"]
+
+        # The list is the only copy: nothing but Done closes it.
+        page.keyboard.press("Escape")
+        page.mouse.click(5, 5)
+        assert _password_list(page) == imported
+        with page.expect_download() as download:
+            page.click('button:has-text("Download List")')
+        saved = Path(download.value.path()).read_text(encoding="utf-8-sig")
+        assert all(password in saved for password in imported.values())
+        _check_printed_slips(page, imported)
+        page.click('.modal button:has-text("Done")')
+        page.wait_for_selector("#password-list", state="detached", timeout=5000)
+
+        # A roster from before gets new passwords, a grade at a time or all at once.
         page.wait_for_selector("text=Casey Lin", timeout=10000)
+        page.click('.header-actions button:has-text("New Passwords")')
+        # Other tests here add children to the same install, some in this grade.
+        ninth = page.locator('#new-passwords-for option:has-text("Grade 9th")')
+        page.select_option("#new-passwords-for", ninth.get_attribute("value"))
+        page.click('button:has-text("Make New Passwords")')
+        renewed = _password_list(page)
+        assert set(renewed) >= set(imported)
+        assert not set(renewed.values()) & set(imported.values())
+        page.click('.modal button:has-text("Done")')
 
         # 5. False Positives review queue -> Mark Reviewed
         _seed_false_positive(db_path)
