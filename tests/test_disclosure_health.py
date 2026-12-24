@@ -24,7 +24,7 @@ from safety.disclosure_health import (
 )
 from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_semantic import DISCLOSURE_MODEL
-from utils import once
+from utils import shared_state
 
 
 class Clock:
@@ -41,10 +41,9 @@ def clock():
 
 
 @pytest.fixture
-def health(clock, monkeypatch):
-    monkeypatch.setattr(once, "_clock", clock)
-    h = DisclosureCheckHealth(recorder=MagicMock(), alerter=MagicMock(), clock=clock)
-    return h
+def health(clock):
+    shared_state.process_state._now = clock  # each test has its own: conftest.py
+    return DisclosureCheckHealth(recorder=MagicMock(), alerter=MagicMock())
 
 
 def _missing_model_reply():
@@ -58,11 +57,10 @@ def _missing_model_reply():
 def test_an_unchecked_turn_records_an_incident_and_alerts_once(health):
     health.turn_not_checked("p1", "HTTP 404")
     health.turn_not_checked("p1", "HTTP 404")
-    health._recorder.assert_called_once_with("p1", 1, "HTTP 404")
+    health._recorder.assert_called_once_with("p1", "HTTP 404")
     assert health._alerter.call_count == 1
     assert "HTTP 404" in health._alerter.call_args.args[1]
     assert health.status()["state"] == UNAVAILABLE
-    assert health.status()["messages_not_checked"] == 2
 
 
 def test_every_affected_child_gets_a_row(health):
@@ -71,12 +69,21 @@ def test_every_affected_child_gets_a_row(health):
     assert [c.args[0] for c in health._recorder.call_args_list] == ["p1", "p2"]
 
 
-def test_the_next_row_counts_the_turns_missed_in_between(health, clock):
+def test_a_child_gets_another_row_after_an_hour(health, clock):
     for _ in range(4):
         health.turn_not_checked("p1", "x")
+    assert health._recorder.call_count == 1
     clock.now += INCIDENT_EVERY_S
     health.turn_not_checked("p1", "x")
-    assert [c.args[1] for c in health._recorder.call_args_list] == [1, 4]
+    assert health._recorder.call_count == 2
+
+
+def test_a_row_that_could_not_be_stored_is_tried_again(health):
+    health._recorder.side_effect = [RuntimeError("db"), None]
+    health.turn_not_checked("p1", "x")
+    health.turn_not_checked("p1", "x")
+    health.turn_not_checked("p1", "x")
+    assert health._recorder.call_count == 2
 
 
 def test_a_long_outage_is_repeated_and_its_end_is_reported(health, clock):
@@ -120,11 +127,10 @@ def test_finding_the_model_does_not_end_an_outage_with_another_cause(health):
     assert health.status()["state"] == AVAILABLE
 
 
-def test_a_broken_database_or_mail_server_never_reaches_the_turn(clock):
+def test_a_broken_database_or_mail_server_never_reaches_the_turn():
     h = DisclosureCheckHealth(
         recorder=MagicMock(side_effect=RuntimeError("db")),
         alerter=MagicMock(side_effect=RuntimeError("smtp")),
-        clock=clock,
     )
     h.turn_not_checked("p1", "x")
     h.turn_checked()
@@ -135,12 +141,12 @@ def test_the_incident_row_is_accepted_and_holds_none_of_the_childs_words(monkeyp
 
     log = MagicMock(return_value=(True, 1))
     monkeypatch.setattr(incident_logger, "log_incident", log)
-    disclosure_health._default_recorder("p1", 3, "HTTP 404")
+    disclosure_health._default_recorder("p1", "HTTP 404")
     row = log.call_args.kwargs
     assert row["incident_type"] == "disclosure_check_unavailable"
     assert row["severity"] == "minor"
     assert row["send_alert"] is False
-    assert "3 messages were not fully checked" in row["content_snippet"]
+    assert "Some messages were not fully checked" in row["content_snippet"]
     assert row["metadata"]["reason"] == "HTTP 404"
 
 
@@ -229,6 +235,7 @@ async def test_the_probe_reports_a_model_that_was_never_installed(health, monkey
 async def test_the_probe_finds_an_installed_model(health, monkeypatch):
     _ollama_with(monkeypatch, DISCLOSURE_MODEL)
     await probe_model_once(health)
+    await health.drain()
     assert health.status()["state"] == AVAILABLE
 
 
@@ -271,3 +278,16 @@ async def test_turns_left_behind_at_shutdown_reach_the_parent_without_an_outage(
     assert told == {"being-checked", "waiting"}
     health._alerter.assert_not_called()
     assert health.status()["state"] != UNAVAILABLE
+
+
+async def test_draining_reports_that_already_finished_returns(health):
+    """A busy loop here would freeze the whole process at shutdown."""
+
+    async def _finished():
+        return None
+
+    task = asyncio.ensure_future(_finished())
+    await task
+    health._tasks.add(task)
+    await health.drain()
+    assert not health._tasks

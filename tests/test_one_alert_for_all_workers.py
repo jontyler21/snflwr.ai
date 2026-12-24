@@ -9,18 +9,21 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from safety.disclosure_health import DisclosureCheckHealth
+from safety.disclosure_health import AVAILABLE, UNAVAILABLE, DisclosureCheckHealth
 from safety.pipeline.classifier import _SemanticClassifier
-from utils import once
+from utils import once, shared_state
 from utils.cache import RedisCache
 from utils.shared_state import SharedState
+
+# conftest.py replaces it during a test.
+_REAL_WIDEST_STORE = shared_state.widest_store
 
 
 @pytest.fixture
 def shared(tmp_path, monkeypatch):
     """The file that eight workers on one server share."""
     store = SharedState(str(tmp_path / "s.db"), secret=b"x")
-    monkeypatch.setattr(once, "_shared_store", lambda: store)
+    monkeypatch.setattr(shared_state, "widest_store", lambda: store)
     return store
 
 
@@ -112,6 +115,18 @@ def test_a_missing_disclosure_model_sends_one_email_from_all_workers(healths):
     ]
 
 
+def test_every_worker_reports_the_same_state(healths):
+    """/health said "available" in 10 of 12 requests with the model removed."""
+    workers, _record, _alert = healths
+    for w in workers:
+        w.model_present()
+    workers[3].turn_not_checked("p1", "HTTP 404")
+    assert {w.status()["state"] for w in workers} == {UNAVAILABLE}
+    assert len({w.status()["since"] for w in workers}) == 1
+    workers[5].turn_checked()
+    assert {w.status()["state"] for w in workers} == {AVAILABLE}
+
+
 def test_a_child_gets_one_row_an_hour_from_all_workers(healths):
     workers, record, _alert = healths
     for w in workers:
@@ -161,7 +176,7 @@ def test_a_claim_expires_and_can_be_given_back(shared):
 def test_a_broken_store_repeats_a_warning_rather_than_losing_it(monkeypatch):
     store = MagicMock()
     store.set_if_absent.side_effect = OSError("disk full")
-    monkeypatch.setattr(once, "_shared_store", lambda: store)
+    monkeypatch.setattr(shared_state, "widest_store", lambda: store)
     assert once.claim("k", 60)
     assert not once.claim("k", 60)  # still once in this process
 
@@ -174,3 +189,22 @@ def test_redis_sets_the_key_and_its_expiry_in_one_step():
     assert cache.set_if_absent("k", "1", 60) is True
     assert cache.set_if_absent("k", "1", 60) is False
     assert cache._client.set.call_args.kwargs == {"nx": True, "ex": 60}
+
+
+def test_without_redis_or_a_file_the_process_keeps_its_own_record(monkeypatch):
+    from utils import cache
+
+    monkeypatch.setattr(cache.cache, "enabled", False)
+    monkeypatch.setattr(shared_state, "get_shared_state", lambda: None)
+    assert _REAL_WIDEST_STORE() is shared_state.process_state
+
+
+def test_redis_is_used_only_while_it_works(shared, monkeypatch):
+    from utils import cache
+
+    monkeypatch.setattr(shared_state, "get_shared_state", lambda: shared)
+    working = MagicMock(enabled=True, is_degraded=False)
+    monkeypatch.setattr(cache, "cache", working)
+    assert _REAL_WIDEST_STORE() is working
+    working.is_degraded = True
+    assert _REAL_WIDEST_STORE() is shared
