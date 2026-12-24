@@ -867,3 +867,100 @@ def test_parent_gets_a_chat_login_for_a_child(live_stack, parent_context):
         assert page_errors == [], f"Unexpected JS errors: {page_errors}"
     finally:
         page.set_viewport_size({"width": 1280, "height": 840})
+
+
+@pytest.fixture
+def phone(live_stack, browser_instance, parent_page):
+    """The signed-in parent on a phone, with one child's chats and one report."""
+    stored = json.dumps(parent_page.evaluate("({...sessionStorage})"))
+    ctx = browser_instance.new_context(
+        viewport={"width": 390, "height": 844},
+        is_mobile=True,
+        has_touch=True,
+        storage_state=parent_page.context.storage_state(),
+    )
+    page = ctx.new_page()
+    page.add_init_script(f"Object.assign(sessionStorage, {stored})")
+    page.set_default_timeout(10000)
+    _answer(page, "**/api/profiles/parent/**", {"profiles": _CHILDREN})
+    alert = {"severity": "major", "alert_type": "bullying", "message": "x"}
+    _answer(page, "**/api/safety/alerts/**", {"alerts": [{"alert_id": 1, **alert}]})
+    incident = {"incident_id": 1, "severity": "major", "incident_type": "bullying"}
+    _answer(page, "**/api/safety/incidents/**", {"incidents": [incident]})
+    _answer(page, "**/api/analytics/usage/**", {"total_sessions": 14})
+    sessions = [
+        {"session_id": f"s{day}", "started_at": f"2026-12-{day:02}T15:00:00Z"}
+        for day in range(1, 15)
+    ]
+    _answer(page, "**/api/analytics/activity/**", {"sessions": sessions})
+    _answer(page, "**/api/analytics/messages/**", {"messages": []})
+    page.goto(f"{live_stack['url']}/dashboard")
+    yield page
+    ctx.close()
+
+
+# What a thumb can't use on the open page: controls that are off the screen, that are
+# smaller than 44 pixels, or that make an iPhone zoom in when they are tapped.
+_UNUSABLE = """(width) => {
+  const wide = document.documentElement.scrollWidth - width;
+  const found = wide > 0 ? [`the page is ${wide}px too wide`] : [];
+  for (const node of document.querySelectorAll('button, a.btn, input, select, textarea')) {
+    const box = node.getBoundingClientRect();
+    if (!box.width) continue;
+    const name = node.id || node.textContent;
+    if (box.left < 0 || box.right > width) found.push(`${name}: off the screen`);
+    if (box.height < 44 || box.width < 44) found.push(`${name}: too small`);
+    if (node.matches('input, select, textarea') && parseFloat(getComputedStyle(node).fontSize) < 16)
+      found.push(`${name}: an iPhone zooms in`);
+  }
+  return found;
+}"""
+
+
+@pytest.mark.parametrize("width", [320, 390, 768])
+def test_every_control_can_be_used_on_a_phone_or_tablet(phone, width):
+    phone.set_viewport_size({"width": width, "height": 844})
+    ready = {
+        "overview": ".profile-quick-links",
+        "safety": ".alert-card",
+        "safety?profileId=child-a&profileName=Ann": ".table-actions",
+        "activity": 'button:text-is("View")',
+        "children": "#add-child-btn",
+        "vault": "#vault-search-q",
+        "settings": "#settings-logout-btn",
+    }
+    for view, control in ready.items():
+        phone.evaluate("(view) => { location.hash = '#/' + view; }", view)
+        phone.wait_for_selector(control)
+        assert phone.evaluate(_UNUSABLE, width) == [], view
+
+    signed_out = phone.context.new_page()
+    signed_out.set_viewport_size({"width": width, "height": 844})
+    signed_out.goto(phone.url.split("#")[0])
+    signed_out.wait_for_selector("#login-form")
+    assert signed_out.evaluate(_UNUSABLE, width) == []
+    signed_out.tap("#show-register")
+    signed_out.wait_for_selector("#register-form")
+    assert signed_out.evaluate(_UNUSABLE, width) == []
+
+
+def test_the_alert_count_leaves_the_phone_menu_in_place(phone):
+    safety = phone.locator('.nav-bottom [data-view="safety"]')
+    expect(safety.locator("[data-safety-badge]")).to_be_visible()
+    icons = phone.locator(".nav-bottom .nav-icon")
+    tops = {round(icons.nth(i).bounding_box()["y"]) for i in range(icons.count())}
+    assert max(tops) - min(tops) <= 2
+    badge = safety.locator("[data-safety-badge]").bounding_box()
+    assert badge["y"] + badge["height"] <= 844
+
+
+def test_the_dates_under_the_chart_do_not_overlap(phone):
+    phone.evaluate("location.hash = '#/activity'")
+    phone.wait_for_selector(".chart-container svg")
+    boxes = phone.eval_on_selector_all(
+        ".chart-container svg text",
+        "nodes => nodes.filter(n => n.textContent.includes('/'))"
+        ".map(n => n.getBoundingClientRect()).map(b => [b.left, b.right])",
+    )
+    assert len(boxes) > 2
+    assert all(a[1] < b[0] for a, b in zip(boxes, boxes[1:]))

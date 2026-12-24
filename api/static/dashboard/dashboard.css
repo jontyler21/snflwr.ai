@@ -50,8 +50,6 @@ body {
   color: var(--text-primary);
   background: var(--bg-page);
   min-height: 100vh;
-  /* Reserve bottom padding on mobile for nav bar */
-  padding-bottom: var(--nav-bottom-height);
 }
 
 img, svg {
@@ -77,6 +75,8 @@ a:hover {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+  /* Room for the menu at the bottom of a phone */
+  padding-bottom: var(--nav-bottom-height);
 }
 
 /* ================================================================
@@ -87,13 +87,9 @@ a:hover {
 }
 
 @media (min-width: 768px) {
-  body {
-    /* Remove mobile bottom nav padding */
-    padding-bottom: 0;
-  }
-
   .layout {
     flex-direction: row;
+    padding-bottom: 0;
   }
 
   .sidebar {
@@ -242,10 +238,11 @@ a:hover {
 }
 
 .nav-bottom .nav-item {
+  position: relative;
   flex: 1;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-2) var(--space-1);
+  padding: var(--space-2) 0;
   justify-content: center;
   align-items: center;
   font-size: var(--text-xs);
@@ -264,7 +261,15 @@ a:hover {
   width: auto;
 }
 
+/* On the corner of the icon, so that it does not push the icon out of line. */
+.nav-bottom .nav-badge {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + var(--space-1));
+}
+
 .nav-bottom .nav-text {
+  white-space: nowrap;
   font-size: 10px;
   line-height: 1;
 }
@@ -709,8 +714,6 @@ a:hover {
   /* Prevent chart from overflowing on narrow screens */
   overflow: hidden;
   position: relative;
-  /* Min height so chart library can render */
-  min-height: 220px;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -719,10 +722,16 @@ a:hover {
   margin-bottom: var(--space-4);
 }
 
-@media (min-width: 768px) {
-  .chart-container {
-    min-height: 280px;
-  }
+.chart-container svg {
+  /* Its text grows with it. */
+  max-height: 260px;
+  margin: 0 auto;
+}
+
+.chart-title {
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  margin-bottom: var(--space-2);
 }
 
 /* ================================================================
@@ -792,7 +801,8 @@ a:hover {
   padding: var(--space-3) var(--space-3);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  font-size: var(--text-base);
+  /* An iPhone zooms the page in when a smaller field is tapped, and stays there. */
+  font-size: max(1rem, 16px);
   font-family: inherit;
   color: var(--text-primary);
   background: var(--bg-card);
@@ -883,11 +893,11 @@ a:hover {
   font-family: inherit;
   cursor: pointer;
   text-decoration: none;
-  white-space: nowrap;
+  max-width: 100%;
   transition: background 0.15s, border-color 0.15s, opacity 0.15s;
   /* Meets 44px tap target */
   min-height: 44px;
-  line-height: 1;
+  line-height: 1.2;
 }
 
 .btn:disabled {
@@ -1215,6 +1225,8 @@ a:hover {
   -webkit-overflow-scrolling: touch;
   /* Prevent table from causing full-page overflow on mobile */
   max-width: 100%;
+  position: relative;
+  container-type: inline-size;
 }
 
 table {
@@ -1251,6 +1263,46 @@ tr:hover td {
   background: var(--bg-page);
 }
 
+/* Too narrow for the columns: each row becomes a card (components/dataTable.js), so
+   that the buttons in the last column are not hidden off the screen. */
+@container (max-width: 640px) {
+  .table-wrap table,
+  .table-wrap tbody,
+  .table-wrap tr {
+    display: block;
+    white-space: normal;
+  }
+  .table-wrap thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .table-wrap tr {
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .table-wrap td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-1) 0;
+    border-bottom: none;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .table-wrap td::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    color: var(--text-secondary);
+  }
+  .table-wrap .table-actions {
+    justify-content: flex-end;
+  }
+}
+
 /* ================================================================
    Child Profile Selector
    ================================================================ */
@@ -1273,7 +1325,7 @@ tr:hover td {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  font-size: var(--text-sm);
+  font-size: max(1rem, 16px);
   font-family: inherit;
   background: var(--bg-card);
   color: var(--text-primary);
@@ -1852,3 +1904,12 @@ tr:hover td {
   user-select: all;
 }
 .modal-body .hint { font-size: 0.8125rem; line-height: 1.5; color: var(--text-secondary); }
+
+/* Fingers need more room than a mouse. */
+@media (pointer: coarse) {
+  .btn-sm,
+  .btn-link {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
