@@ -20,7 +20,7 @@ from utils.logger import get_logger, mask_email
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 import core.profile_manager.field_crypto as field_crypto
-from core import chat_page_copy, child_deletion, retention
+from core import chat_page_copy, child_age, child_deletion, retention
 from core.chat_recorder import EXPORT_NOTE
 from core.email_service import email_service
 from core.email_crypto import get_email_crypto
@@ -590,6 +590,29 @@ def cleanup_profiles_without_consent(self) -> int:
     )
 
 
+@celery_app.task(
+    name='tasks.background_tasks.raise_childrens_ages',
+    bind=True,
+    max_retries=2
+)
+def raise_childrens_ages(self) -> int:
+    """
+    Raise the age in a child's profile a year after it was entered
+    Runs daily via Celery Beat
+
+    Returns:
+        Number of profiles whose age went up
+    """
+    try:
+        count = child_age.raise_ages(db_manager, datetime.now(timezone.utc).date())
+    except Exception as e:
+        logger.exception(f"Error raising children's ages: {e}")
+        raise self.retry(exc=e, countdown=300)
+
+    logger.info(f"Raised the age in {count} profile(s)")
+    return count
+
+
 @celery_app.task(name='tasks.background_tasks.send_deletion_notices')
 def send_deletion_notices() -> int:
     """
@@ -1015,6 +1038,7 @@ __all__ = [
     'cleanup_errors',
     'cleanup_study_notes',
     'cleanup_profiles_without_consent',
+    'raise_childrens_ages',
     'send_deletion_notices',
     'cleanup_audit_logs',
     'cleanup_ended_sessions',

@@ -147,6 +147,7 @@ async function showAddStudentModal(onCreated) {
             mkInput('Age (5–18)', 'number', 'add-st-age', '', { min: '5', max: '18', required: true }),
             mkGradeSelect('Grade', 'add-st-grade', ''),
           ]),
+          el('div', { class: 'hint', text: 'The age goes up by itself a year after it was entered, or on the birthday if a date of birth was imported.' }),
           limitGroup,
           el('div', { class: 'modal-section-label', text: 'Chat Account Login (Open WebUI)' }),
           el('div', {
@@ -464,6 +465,7 @@ function showEditStudentModal(profile, onSaved) {
             mkInput('Age (5–18)', 'number', 'edit-st-age', String(profile.age || ''), { min: '5', max: '18', required: true }),
             mkGradeSelect('Grade', 'edit-st-grade', profile.grade_level || ''),
           ]),
+          el('div', { class: 'hint', text: 'The age goes up by itself a year after it was entered, or on the birthday if a date of birth was imported.' }),
           limitGroup,
           el('div', { class: 'form-group checkbox-group' }, [
             activeCheck,

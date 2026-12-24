@@ -485,6 +485,7 @@ These tasks run automatically when Celery Beat is running:
 | `cleanup_old_incidents` | Daily | Delete old safety records with their alerts |
 | `cleanup_study_notes`, `cleanup_errors`, `cleanup_false_positives` | Daily | Delete old study notes, errors and reports |
 | `cleanup_profiles_without_consent` | Daily | Delete under-13 profiles whose parent did not consent |
+| `raise_childrens_ages` | Daily | Raise the age in a profile a year after it was entered |
 | `send_deletion_notices` | Daily | Warn parents 30 days before something is deleted |
 | `send_daily_safety_digests` | Daily | Email digest to parents |
 

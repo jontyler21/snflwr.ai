@@ -105,6 +105,7 @@ celery_app.conf.update(
         "tasks.background_tasks.cleanup_profiles_without_consent": {
             "queue": "maintenance"
         },
+        "tasks.background_tasks.raise_childrens_ages": {"queue": "maintenance"},
         "tasks.background_tasks.send_deletion_notices": {"queue": "email"},
         "tasks.background_tasks.cleanup_audit_logs": {"queue": "maintenance"},
         "tasks.background_tasks.cleanup_ended_sessions": {"queue": "maintenance"},
@@ -172,6 +173,11 @@ celery_app.conf.update(
         },
         "cleanup-profiles-without-consent": {
             "task": "tasks.background_tasks.cleanup_profiles_without_consent",
+            "schedule": timedelta(days=1),  # Daily
+            "options": {"queue": "maintenance"},
+        },
+        "raise-childrens-ages": {
+            "task": "tasks.background_tasks.raise_childrens_ages",
             "schedule": timedelta(days=1),  # Daily
             "options": {"queue": "maintenance"},
         },

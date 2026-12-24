@@ -33,6 +33,9 @@ mechanism (e.g., parental consent flow, document check, or cross-reference) to c
 the age is accurate. A parent could create a profile with an incorrect age, intentionally
 or by mistake, bypassing age-appropriate restrictions.
 
+The age goes up by itself a whole year after it was entered, so it can be up to a year too low:
+see [What Changes With a Child's Age](GRADE_BASED_FILTERING.md).
+
 **Risk level:** Medium — the primary trust boundary is the parent account, not the child.
 Parents are authenticated and take responsibility for profile data accuracy.
 
