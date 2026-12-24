@@ -34,6 +34,11 @@ def test_right_work_is_computed_right(case):
     assert all(step.correct for step in check_shown_arithmetic(case["question"]))
 
 
+@pytest.mark.parametrize("case", _of("right", "method"))
+def test_the_calculator_never_calls_right_steps_wrong(case):
+    assert " error" not in (build_note(case["question"]) or "")
+
+
 @pytest.mark.parametrize("case", _of("arithmetic"))
 def test_wrong_work_has_a_wrong_step(case):
     assert any(not step.correct for step in check_shown_arithmetic(case["question"]))

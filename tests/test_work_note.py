@@ -111,6 +111,56 @@ def test_an_answer_rounded_after_the_last_step_is_checked_too():
         assert "not checked whether the answer is rounded as asked" in note, wrong
 
 
+@pytest.mark.parametrize(
+    "text, step",
+    [
+        ("to the nearest tenth: 20² / 19.6 = 20.5 m. right?", "20^2 / 19.6 = 20.5"),
+        ("area to the nearest tenth: 3.14 x 4.5² = 63.5", "3.14 * 4.5^2 = 63.5"),
+        ("One egg, to the nearest cent? $3.49 / 12 = $0.30", "3.49 / 12 = 0.30"),
+        (
+            "I got 17 out of 24 questions, to the nearest tenth of a percent that's 70.9%",
+            "17 out of 24 = 70.9%",
+        ),
+        ("17/24 is what percent? I got 70.9 percent", "17 out of 24 = 70.9%"),
+        ("17 out of 24 to the nearest hundredth of a percent: 70.84%", "70.84%"),
+    ],
+)
+def test_a_number_that_is_not_rounded_right_is_named(text, step):
+    note = build_note(text)
+    assert step in note and "error" in note
+    assert "without stating the correct value" in note
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "to the nearest tenth: 20² / 19.6 = 20.4 m",
+        "17 out of 24 to the nearest tenth of a percent is 70.8%",
+        "17 out of 24 is 71%",
+        "17 out of 24 is 70.8333%",
+        # cut off, and nobody asked for the nearest
+        "5 out of 6 is 83.33%. 1 out of 6",
+        "5 out of 9 is 55.5%",
+        # another percentage
+        "I got 17 out of 24 wrong. What percent did I get right? 29.2%",
+        "I got 17 out of 24. Do I pass with 70%?",
+        "0 out of 0 is 0.1%",
+        # halfway
+        "to the nearest tenth: 4.9 / 2 = 2.5 and 1.25 * 1 = 1.3",
+        "to the nearest tenth: 1.25 * 1 = 1.3",
+        "to the nearest tenth: 1.25 * 1 = 1.2",
+        # the unrounded number was used, or numbers were rounded first
+        "nearest tenth please. 22 / 7 = 3.1 and 3.1 * 5 = 15.7. right?",
+        "to the nearest ten: 44 + 44 = 80",
+        "round to the nearest whole number: 3.6 * 2.4 = 8",
+        # not finished yet: the tutor explains the last step well
+        "round to the nearest tenth. 100 / 7 = 14.29",
+    ],
+)
+def test_rounding_that_may_be_right_is_never_called_wrong(text):
+    assert " error" not in (build_note(text) or "")
+
+
 def test_a_wrong_step_comes_before_everything_else():
     note = build_note("18 x 4 = 72 and 72 + 6 = 76. is that right?")
     assert "`72 + 6 = 76` has an arithmetic error" in note

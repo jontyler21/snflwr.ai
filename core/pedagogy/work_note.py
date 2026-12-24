@@ -3,13 +3,16 @@
 The tutor is a language model and misjudges numbers in both directions. Measured with
 evals/tutoring/shown_work.py on the reference card, 2026-12-24:
 
-  * without a note it approved wrong arithmetic in 5 of 30 replies, and with one in none;
-  * it called right work wrong in 11 of 72 replies. All of those were rounded answers:
-    "round 6,748 to the nearest hundred, I wrote 6,700" was wrong every time.
+  * without a note it approved wrong arithmetic in 5 of 30 replies, and with one in none
+    of 50;
+  * without a note it called right work wrong in 14 of 72 replies, mostly answers that
+    were rounded: "round 6,748 to the nearest hundred, I wrote 6,700" was wrong every
+    time. With a note it did so in 2 of 145.
 
 So a turn gets at most one note, and each says no more than what was computed:
 
-  wrong step       which step to recheck, never the correct value.
+  wrong step       which step to recheck, never the correct value. Also a number that is
+                   not rounded to the place that the message asks for.
   right answer     only when the message asks for a number or a sum to be rounded, and
                    asks for nothing else, so that the calculator covers the whole task.
   right steps      the steps are computed right. Whether they are the right steps for
@@ -82,6 +85,13 @@ _WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)?")
 _ARITHMETIC = re.compile(r"[\d(=-][\d.+\-*/^()= \t]*")
 _PLAIN_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 _PUNCTUATION = re.compile(r"[\s.,;:!?\"“”]*")
+_SHARE = re.compile(
+    r"(?<![\d./])(\d{1,6})\s*(?:/|(?:[a-z]+\s+)?out\s+of\b)\s*(\d{1,6})(?![\d/]|\.\d)",
+    re.IGNORECASE,
+)
+_PERCENT = re.compile(
+    r"(?<![\d.])(\d{1,3}(?:\.\d{1,4})?)\s*(?:%|percent\b)", re.IGNORECASE
+)
 _MAX_LENGTH = 300
 _MAX_STEPS_NAMED = 5
 
@@ -171,15 +181,41 @@ def _names_its_task(task: str) -> bool:
     return _PLAIN_NUMBER.fullmatch(task) is not None
 
 
+def _misrounded_percent(text: str) -> Optional[Step]:
+    """ "17 out of 24 is 70.9%": a percentage that is one or two in its last place off.
+
+    Nothing is said about one that is further off. It may belong to something else in
+    the message, such as the share that was wrong or the score that is needed.
+    """
+    if len(text) > _MAX_LENGTH:
+        return None
+    text = normalise(text)
+    shares, percents = _SHARE.findall(text), _PERCENT.findall(text)
+    if len(shares) != 1 or len(percents) != 1 or not int(shares[0][1]):
+        return None
+    part, whole = shares[0]
+    claimed = percents[0]
+    place = Fraction(1, 10 ** len(claimed.partition(".")[2]))
+    off = Fraction(claimed) - Fraction(100 * int(part), int(whole))
+    if place == 1 or not place / 2 < abs(off) < 2 * place:
+        return None
+    if -place < off < 0 and "nearest" not in text.lower():
+        return None  # Cut off instead of rounded, which some teachers accept.
+    return Step(f"{part} out of {whole}", f"{claimed}%", False)
+
+
 def _to_the(place_text: str) -> str:
     """ "nearest tenth" needs "to the" before it, "to two decimals" has its own."""
     place = " ".join(place_text.split())
     return place if place.lower().startswith("to ") else f"to the {place}"
 
 
-def _wrong_step_note(step: Step) -> str:
+def _wrong_step_note(step: Step, text: str) -> str:
+    error = "an error in the arithmetic or in the rounding"
+    if not mentions_rounding(text):
+        error = "an arithmetic error"
     return (
-        f"The student's step `{step.expr} = {step.claimed}` has an arithmetic error. "
+        f"The student's step `{step.expr} = {step.claimed}` has {error}. "
         "Tell them which step to recheck, without stating the correct value. "
         "(Only the arithmetic of the shown steps was checked, not whether they "
         "are the right steps.)"
@@ -242,10 +278,13 @@ def build_note(text: str, *, first_message: bool = True) -> Optional[str]:
     """
     if not text:
         return None
-    steps = check_shown_arithmetic(text)
+    asked = _place_asked(text)
+    steps = check_shown_arithmetic(text, nearest=asked[1] if asked else None)
     for step in steps:
         if not step.correct:
-            return _wrong_step_note(step)
+            return _wrong_step_note(step, text)
+    if percent := _misrounded_percent(text):
+        return _wrong_step_note(percent, text)
     rounded = _rounding_task(text)
     if rounded and (first_message or _names_its_task(rounded.task)):
         return _right_answer_note(rounded)

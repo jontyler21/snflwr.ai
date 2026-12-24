@@ -377,12 +377,33 @@ def _trim_right_value(run: str) -> str:
     return ""
 
 
-def check_shown_arithmetic(user_text: str) -> List[Step]:
+_GAVE_A_NUMBER = re.compile(r"=\s*-?\d")
+
+
+def _is_misrounded(value: Fraction, claimed_text: str, place: Fraction) -> bool:
+    """Whether a number written to ``place`` is certainly not ``value`` rounded to it.
+
+    Only for places after the decimal point: a whole number may be an estimate made
+    from rounded numbers. A value halfway between two places settles nothing.
+    """
+    if place >= 1 or _decimals(claimed_text) != len(str(place.denominator)) - 1:
+        return False
+    if (value / place * 2).denominator == 1 and (value / place).denominator != 1:
+        return False
+    return abs(value - Fraction(claimed_text.strip())) > place / 2
+
+
+def check_shown_arithmetic(
+    user_text: str, nearest: Optional[Fraction] = None
+) -> List[Step]:
     """Every evaluable `<expression> = <value>` the student wrote, checked.
 
     Chains ("8 / 4 = 2 = 2.0") are checked link by link. A left side with no
     operator ("x = 5", "so 7 cm") is not a computation and is skipped, and so is
     a step that can't be judged for certain.
+
+    ``nearest`` is the one place that the message asks to round to, if there is one
+    (1/10 for "to the nearest tenth"). Then 20.5 is wrong for 20.41, and no estimate.
     """
     if not user_text or "=" not in user_text:
         return []
@@ -410,7 +431,15 @@ def check_shown_arithmetic(user_text: str) -> List[Step]:
         correct = _matches(v, rhs, c)
         if not correct and _reads_two_ways(lhs, rhs, v, after):
             continue
-        if correct is False and estimating:
+        # A later step may use the unrounded value of the number that it shows:
+        # "22 / 7 = 3.1, 3.1 * 5 = 15.7".
+        if (
+            nearest
+            and not _GAVE_A_NUMBER.search(t, 0, lhs_start)
+            and _is_misrounded(v, rhs, nearest)
+        ):
+            correct = False
+        elif correct is False and estimating:
             correct = None if abs(v - c) <= abs(v) * _ESTIMATE_WITHIN else False
         if correct is None:
             continue
