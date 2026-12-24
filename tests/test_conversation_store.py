@@ -379,10 +379,11 @@ class TestAddMessage:
         s.add_message("conv-1", "user", "photosynthesis biology")
         # Should have INSERT INTO message_search_index calls
         index_calls = [
-            c for c in db.execute_write.call_args_list
+            c for c in db.execute_many.call_args_list
             if "INSERT INTO message_search_index" in str(c)
         ]
-        assert len(index_calls) > 0
+        assert len(index_calls) == 1
+        assert len(index_calls[0].args[1]) == 2  # one row per word
 
     def test_search_index_failure_does_not_raise(self, store_enc):
         """Non-fatal: search index failure should not block message storage."""

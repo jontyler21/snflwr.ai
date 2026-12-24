@@ -69,6 +69,55 @@ class TestFalsePositiveDB:
         all_rows = db.get_false_positives(reviewed=True)
         assert any(r["id"] == fp_id for r in all_rows)
 
+    def _report(self, db, note="Chemistry homework"):
+        db.insert_false_positive(
+            profile_id="prof-1",
+            message_text="how to make a bomb calorimeter",
+            block_reason="reason",
+            triggered_keywords='["bomb"]',
+            educator_note=note,
+        )
+
+    def test_what_was_written_is_encrypted_at_rest(self, tmp_path):
+        """The child's message and the adult's note are not stored readably."""
+        db = self._make_db(tmp_path)
+        self._report(db)
+        (stored,) = db.execute_query("SELECT * FROM safety_false_positives")
+        assert "calorimeter" not in stored["message_text"]
+        assert "Chemistry" not in stored["educator_note"]
+        (shown,) = db.get_false_positives()
+        assert shown["message_text"] == "how to make a bomb calorimeter"
+        assert shown["educator_note"] == "Chemistry homework"
+
+    def test_a_report_without_a_note_has_none(self, tmp_path):
+        db = self._make_db(tmp_path)
+        self._report(db, note=None)
+        (shown,) = db.get_false_positives()
+        assert shown["educator_note"] is None
+
+    def test_reports_saved_before_encryption_are_still_readable(self, tmp_path):
+        db = self._make_db(tmp_path)
+        db.execute_write(
+            "INSERT INTO safety_false_positives (profile_id, message_text, block_reason,"
+            " triggered_keywords, educator_note, created_at)"
+            " VALUES ('prof-1', 'volcano', 'reason', '[]', 'geology', '2026-01-01')"
+        )
+        (shown,) = db.get_false_positives()
+        assert (shown["message_text"], shown["educator_note"]) == ("volcano", "geology")
+
+    def test_a_report_locked_with_another_key_says_so(self, tmp_path, monkeypatch):
+        """An admin sees a plain sentence, not a block of scrambled characters."""
+        from cryptography.fernet import Fernet
+
+        from storage.encryption import encryption_manager
+
+        db = self._make_db(tmp_path)
+        self._report(db)
+        monkeypatch.setattr(encryption_manager, "_fernet", Fernet(Fernet.generate_key()))
+        (shown,) = db.get_false_positives()
+        assert shown["message_text"] == "[Could not be decrypted]"
+        assert shown["educator_note"] == "[Could not be decrypted]"
+
 
 class TestFalsePositiveEndpoint:
     """Tests for POST /api/safety/false-positive."""

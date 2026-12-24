@@ -44,7 +44,13 @@ class ConversationStore(_ConversationQueryMixin):
         self._ensure_search_index_table()
 
     def _ensure_search_index_table(self):
-        """Create search index table if it doesn't exist (SQLite auto-migration)."""
+        """Create search index table if it doesn't exist (SQLite auto-migration).
+
+        PostgreSQL gets it from the migrations alone. This runs on import, before
+        them, and its column types are SQLite's.
+        """
+        if self.db.db_type == "postgresql":
+            return
         try:
             self.db.execute_write("""
                 CREATE TABLE IF NOT EXISTS message_search_index (
@@ -72,6 +78,16 @@ class ConversationStore(_ConversationQueryMixin):
 
         tokens = re.split(r"[\s\W]+", text.lower())
         return {t for t in tokens if len(t) >= 3}
+
+    @classmethod
+    def search_entries(
+        cls, encryption, message_id: str, conversation_id: str, text: str
+    ) -> List[tuple]:
+        """Rows for message_search_index: one keyed hash per distinct word."""
+        return [
+            (message_id, conversation_id, encryption.hmac_token(token))
+            for token in sorted(cls._tokenize(text))
+        ]
 
     def _maybe_decrypt(self, stored: str) -> str:
         """Decrypt message content, falling back to plaintext for unencrypted messages."""
@@ -228,15 +244,16 @@ class ConversationStore(_ConversationQueryMixin):
         # Index tokens for encrypted search (before encryption, content is still plaintext)
         if safety_config.ENCRYPT_CONVERSATIONS and self.encryption:
             try:
-                tokens = self._tokenize(content)
-                for token in tokens:
-                    token_hash = self.encryption.hmac_token(token)
-                    self.db.execute_write(
+                entries = self.search_entries(
+                    self.encryption, message_id, conversation_id, content
+                )
+                if entries:
+                    self.db.execute_many(
                         """
                         INSERT INTO message_search_index (message_id, conversation_id, token_hash)
                         VALUES (?, ?, ?)
                         """,
-                        (message_id, conversation_id, token_hash),
+                        entries,
                     )
             except Exception as e:
                 # Non-fatal: search index failure should not block message storage
