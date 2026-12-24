@@ -14,6 +14,7 @@ import re
 import threading
 from collections.abc import MutableMapping
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -271,6 +272,227 @@ def _profile_of(db, age):
 
 def _count(db, table):
     return db.execute_query(f"SELECT COUNT(*) AS n FROM {table}")[0]["n"]
+
+
+# ---------------------------------------------------------------------------
+# A new email address has to be confirmed
+# ---------------------------------------------------------------------------
+
+NEW_EMAIL = "ana.new@family.example.com"
+
+
+@pytest.fixture
+def post(monkeypatch):
+    """Every rendered email, as ``(address, subject, text)``."""
+    sent = []
+
+    def deliver(to_email, subject, html_body, text_body=None):
+        sent.append((to_email, subject, html_body))
+        return True, None
+
+    monkeypatch.setattr(email_service, "enabled", True)
+    monkeypatch.setattr(email_service, "_send_email", deliver)
+    return sent
+
+
+def _code(message):
+    (code,) = set(re.findall(r"\b[A-Z2-9]{4}-[A-Z2-9]{4}\b", message[2]))
+    return code
+
+
+def _address(caller):
+    return caller("GET", "/api/auth/account")["notification_email"]
+
+
+def _ask_for(caller, address, expect=200):
+    return caller("POST", "/api/auth/change-email", {"new_email": address}, expect)
+
+
+def _type(caller, address, code, expect=200):
+    return caller(
+        "POST",
+        "/api/auth/change-email/confirm",
+        {"new_email": address, "code": code},
+        expect,
+    )
+
+
+def test_an_address_changes_only_with_the_code_that_was_sent_there(parent, post, db):
+    post.clear()
+    _ask_for(parent, NEW_EMAIL)
+    [message] = post
+    assert message[0] == NEW_EMAIL
+    assert _address(parent) == PARENT_EMAIL
+
+    _type(parent, NEW_EMAIL, "ABCD-2345", expect=400)
+    assert _address(parent) == PARENT_EMAIL
+
+    # As people type it on a phone.
+    typed = _code(message).replace("-", " ").lower()
+    assert _type(parent, NEW_EMAIL.upper(), typed)["email"] == NEW_EMAIL
+    assert _address(parent) == NEW_EMAIL
+    [row] = db.execute_query("SELECT email_verified FROM accounts", ())
+    assert row["email_verified"]
+    # The old address hears of it, in case somebody else did this.
+    assert [m[0] for m in post] == [NEW_EMAIL, PARENT_EMAIL]
+    assert NEW_EMAIL not in post[1][2]
+
+
+def test_a_code_is_good_for_one_address_one_account_and_one_use(
+    parent, stranger, post
+):
+    post.clear()
+    _ask_for(parent, NEW_EMAIL)
+    code = _code(post[0])
+    _type(parent, "somebody@else.example.com", code, expect=400)
+    _type(stranger, NEW_EMAIL, code, expect=400)
+    _type(parent, NEW_EMAIL, code)
+    _type(parent, NEW_EMAIL, code, expect=400)
+
+
+def test_a_newer_code_replaces_the_older_one(parent, post):
+    post.clear()
+    _ask_for(parent, "typo@family.example.com")
+    _ask_for(parent, NEW_EMAIL)
+    _type(parent, "typo@family.example.com", _code(post[0]), expect=400)
+    _type(parent, NEW_EMAIL, _code(post[1]))
+
+
+def test_a_code_expires(parent, post, db):
+    post.clear()
+    _ask_for(parent, NEW_EMAIL)
+    db.execute_write(
+        "UPDATE auth_tokens SET expires_at = ? WHERE token_type = 'email_verification'",
+        ("2026-01-01T00:00:00+00:00",),
+    )
+    _type(parent, NEW_EMAIL, _code(post[0]), expect=400)
+    assert _address(parent) == PARENT_EMAIL
+
+
+def test_links_that_went_to_the_old_address_end_with_it(parent, post):
+    """They would confirm the new address, set the password, or consent for a child."""
+    child = _add_child(parent, datetime.now().year - 9)
+    post.clear()
+    visitor = Browser(parent.loop)
+    visitor.request("POST", "/api/auth/forgot-password", {"email": PARENT_EMAIL})
+    parent(
+        "POST",
+        "/api/parental-consent/request",
+        {
+            "profile_id": child,
+            "parent_email": PARENT_EMAIL,
+            "child_name": "Elena",
+            "child_age": 9,
+        },
+    )
+    reset, consent = [re.search(r"token=([\w-]+)", m[2]).group(1) for m in post]
+    _ask_for(parent, NEW_EMAIL)
+    _type(parent, NEW_EMAIL, _code(post[-1]))
+
+    new = {"new_password": "Another-1!", "verify_password": "Another-1!"}
+    reply = visitor.request("POST", "/api/auth/reset-password", {"token": reset, **new})
+    assert reply.status_code == 400
+    reply = visitor.request(
+        "POST",
+        f"/api/parental-consent/verify?profile_id={child}",
+        {
+            "token": consent,
+            "accept_terms": True,
+            "electronic_signature": "Ana Lopez",
+        },
+    )
+    assert reply.status_code == 400
+    assert coppa_consent_block_reason(child)
+
+
+def test_an_address_that_cannot_be_used_gets_no_email(
+    parent, stranger, post, monkeypatch
+):
+    monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", "nurse@school.org")
+    post.clear()
+    replies = [
+        _ask_for(parent, address, expect=400)
+        for address in (STRANGER_EMAIL, "nurse@school.org", "nonsense")
+    ]
+    # Nobody learns from the answer who the outside adult is.
+    assert len({reply["detail"] for reply in replies}) == 1
+    assert post == []
+
+
+def test_an_address_taken_since_the_email_is_refused(parent, loop, post):
+    post.clear()
+    _ask_for(parent, NEW_EMAIL)
+    code = _code(post[0])
+    _sign_up(loop, NEW_EMAIL)
+    _type(parent, NEW_EMAIL, code, expect=400)
+    assert _address(parent) == PARENT_EMAIL
+
+
+def test_without_email_an_address_cannot_be_confirmed(parent, monkeypatch):
+    monkeypatch.setattr(email_service, "enabled", False)
+    assert "email" in _ask_for(parent, NEW_EMAIL, expect=503)["detail"].lower()
+
+
+def test_a_code_that_could_not_be_sent_is_not_called_sent(parent, monkeypatch):
+    monkeypatch.setattr(email_service, "enabled", True)
+    monkeypatch.setattr(email_service, "_send_email", lambda **_: (False, "refused"))
+    _ask_for(parent, NEW_EMAIL, expect=503)
+
+
+def test_codes_can_be_neither_guessed_nor_sent_without_end(
+    parent, post, monkeypatch
+):
+    seen = []
+
+    def full(identifier, max_requests, window_seconds, limit_type, **_):
+        seen.append((identifier, limit_type))
+        return False, {"retry_after": 1200}
+
+    monkeypatch.setattr("api.routes.auth.rate_limiter.check_rate_limit", full)
+    post.clear()
+    _ask_for(parent, NEW_EMAIL, expect=429)
+    _type(parent, NEW_EMAIL, "ABCD-2345", expect=429)
+    assert post == []
+    # Counted for the account: a school shares one address on the network.
+    assert len(set(seen)) == 2 and all(parent.id in who for who, _ in seen)
+
+
+def test_an_address_set_by_an_administrator_counts_as_unconfirmed(
+    admin, parent, post, db
+):
+    def confirmed():
+        [row] = db.execute_query(
+            "SELECT email_verified FROM accounts WHERE parent_id = ?", (parent.id,)
+        )
+        return bool(row["email_verified"])
+
+    post.clear()
+    _ask_for(parent, NEW_EMAIL)
+    _type(parent, NEW_EMAIL, _code(post[0]))
+    assert confirmed()
+
+    path = f"/api/admin/accounts/{parent.id}"
+    # The form sends every field, also the ones nobody changed.
+    admin("PATCH", path, {"name": "Ana", "email": NEW_EMAIL})
+    assert confirmed()
+
+    post.clear()
+    Browser(parent.loop).request(
+        "POST", "/api/auth/forgot-password", {"email": NEW_EMAIL}
+    )
+    [old_link] = post
+    admin("PATCH", path, {"email": "ana@work.example.com"})
+    assert not confirmed()
+    reply = Browser(parent.loop).request(
+        "POST",
+        "/api/auth/reset-password",
+        {
+            "token": re.search(r"token=([\w-]+)", old_link[2]).group(1),
+            "new_password": "Another-1!",
+            "verify_password": "Another-1!",
+        },
+    )
+    assert reply.status_code == 400
 
 
 # ---------------------------------------------------------------------------
@@ -761,6 +983,28 @@ def test_new_passwords_go_on_after_a_student_who_cannot_have_one(
     assert administrator["name"] == "Student 9"
     assert "administrator" in administrator["error"]
     assert _can_sign_in(_student(9), PASSWORD)
+
+
+def test_the_chat_pages_oldest_account_is_explained(admin, chat_app, older_roster):
+    """Open WebUI lets nobody else change it. It is not a fault that passes."""
+    student = chat_app.user(_student(9))
+    chat_app.users.remove(student)
+    chat_app.users.insert(0, student)
+
+    result = _new_passwords(admin, *older_roster.values())
+    assert len(result["logins"]) == 2
+    [failed] = result["failed"]
+    assert failed["name"] == "Student 9"
+    assert "oldest account" in failed["error"]
+    assert "not answering" not in failed["error"]
+
+    path = f"/api/profiles/{older_roster[9]}/chat-login"
+    assert admin("POST", path, expect=409)["detail"] == failed["error"]
+    assert _can_sign_in(_student(9), PASSWORD)
+    # The guide that the message names has that section.
+    guide = Path("docs/guides/ADMIN_BOOTSTRAP.md").read_text(encoding="utf-8")
+    [section] = re.findall('"([^"]+)"', failed["error"])
+    assert f"### {section}\n" in guide
 
 
 def test_passwords_made_before_the_chat_page_stopped_are_shown(

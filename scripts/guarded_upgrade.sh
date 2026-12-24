@@ -36,9 +36,13 @@ ENV_FILE="$REPO_DIR/.env.home"
 COMPOSE_BASE="$REPO_DIR/docker/compose/docker-compose.home.yml"
 COMPOSE_GPU="$REPO_DIR/docker/compose/docker-compose.gpu.yml"
 SMOKE_TIMEOUT=180
-# Timestamped so a second run can never overwrite the rollback point of the first.
-DB_BACKUP="${TMPDIR:-/tmp}/snflwr-owui-webui.db.pre-upgrade.$(date +%Y%m%d-%H%M%S).bak"
 DB_IN_CONTAINER="/app/backend/data/webui.db"
+# The rollback point holds the children's chats, so it stays in the volume beside the
+# database and never reaches this computer's own folders. It is deleted when the
+# upgrade, or going back, has worked. Timestamped so a second run can never overwrite
+# the rollback point of the first.
+DB_BACKUP="${DB_IN_CONTAINER}.pre-upgrade.$(date +%Y%m%d-%H%M%S)"
+SNAPSHOT_TAKEN=no
 # The wrapper model this deployment actually SERVES, and the tag we snapshot it
 # to. Both are resolved at runtime by served_model(), never hardcoded.
 #
@@ -251,14 +255,35 @@ owui_snapshot() {
         err "migrations. Repair the database first; no changes were made."
         exit 1
     fi
-    if owui_db_tool snapshot "$DB_IN_CONTAINER" /tmp/webui.db.pre-upgrade \
-        && docker cp snflwr-frontend:/tmp/webui.db.pre-upgrade "$DB_BACKUP" >/dev/null 2>&1 \
-        && chmod 600 "$DB_BACKUP"; then
-        docker exec snflwr-frontend rm -f /tmp/webui.db.pre-upgrade
-        info "Backed up webui.db (rollback point: $DB_BACKUP)."
+    local earlier
+    earlier="$(docker exec snflwr-frontend sh -c "ls -d ${DB_IN_CONTAINER}.pre-upgrade.*" 2>/dev/null)"
+    if [[ -n "$earlier" ]]; then
+        warn "An earlier upgrade left copies of the chats in the chat page's data:"
+        sed 's/^/        /' <<< "$earlier"
+        warn "Delete each one that you no longer need: docker exec snflwr-frontend rm FILE"
+    fi
+    if owui_db_tool snapshot "$DB_IN_CONTAINER" "$DB_BACKUP"; then
+        SNAPSHOT_TAKEN=yes
+        trap owui_name_snapshot EXIT
+        info "Took a snapshot of webui.db to go back to."
     else
+        # A full disk can leave part of it.
+        docker exec snflwr-frontend rm -f "$DB_BACKUP" "$DB_BACKUP.partial" \
+            "$DB_BACKUP.partial-journal"
         err "Could not take a verified webui.db snapshot; not upgrading without a rollback point."
         exit 1
+    fi
+}
+owui_name_snapshot() {  # on every way out while the snapshot may still be needed
+    [[ "$SNAPSHOT_TAKEN" == "yes" ]] || return 0
+    warn "The chats from before the upgrade are kept in the chat page's data, as"
+    warn "    $DB_BACKUP"
+    warn "Delete that copy once the chats are fine:"
+    warn "    docker exec snflwr-frontend rm $DB_BACKUP"
+}
+owui_done() {  # the database in use is good, so the copy of the chats can go
+    if docker exec snflwr-frontend rm -f "$DB_BACKUP"; then
+        SNAPSHOT_TAKEN=no
     fi
 }
 owui_apply() { set_env_var OWU_IMAGE_TAG "$1"; compose up -d open-webui >/dev/null 2>&1; reseed_owui; }
@@ -287,18 +312,19 @@ owui_restore() {
     # pre-upgrade DB back before the old image starts. `up --no-start` replaces
     # the newer container, so nothing is writing while the file is swapped, and
     # the restore drops the newer image's -wal/-shm with it.
-    if [[ -n "$DB_BACKUP" && -f "$DB_BACKUP" ]]; then
+    DB_RESTORED=no
+    if [[ "$SNAPSHOT_TAKEN" == "yes" ]]; then
         compose up -d --no-start open-webui >/dev/null 2>&1 || true
         if CHAT_DB_ENCRYPTION_KEY="$(get_env_var CHAT_DB_ENCRYPTION_KEY "")" \
             docker run --rm --volumes-from snflwr-frontend \
                 -e CHAT_DB_ENCRYPTION_KEY \
-                -v "$DB_BACKUP:/restore/webui.db.bak:ro" \
                 -v "$SCRIPT_DIR/owui_db_snapshot.py:/restore/owui_db_snapshot.py:ro" \
                 --entrypoint python "snflwr-open-webui:$PREV_OWU" \
-                /restore/owui_db_snapshot.py restore /restore/webui.db.bak "$DB_IN_CONTAINER"; then
+                /restore/owui_db_snapshot.py restore "$DB_BACKUP" "$DB_IN_CONTAINER"; then
+            DB_RESTORED=yes
             info "Restored pre-upgrade webui.db."
         else
-            warn "Could not restore webui.db (backup kept at $DB_BACKUP)."
+            warn "Could not restore webui.db."
         fi
     fi
     owui_apply "$PREV_OWU"
@@ -491,6 +517,7 @@ step "Smoke testing ${TARGET}"
 if "${COMPONENT}_smoke"; then
     echo ""
     info "$(_g "Upgrade successful:") ${CURRENT} → ${TARGET}"
+    [[ "$COMPONENT" == "owui" ]] && owui_done
     [[ "$COMPONENT" == "model" ]] && \
         warn "Run 'python -m evals.tutoring.run_eval' for a full quality/safety gate." || \
         warn "For a major version jump, run a manual safety canary before production use."
@@ -504,6 +531,7 @@ err "Smoke test FAILED on ${TARGET} — rolling back to ${CURRENT}"
 step "Re-checking after rollback"
 if "${COMPONENT}_smoke"; then
     warn "Rolled back to ${CURRENT}; service restored."
+    [[ "$COMPONENT" == "owui" && "$DB_RESTORED" == "yes" ]] && owui_done
 else
     err "Rollback to ${CURRENT} also failed smoke — manual intervention needed (./deploy.sh --logs)."
 fi

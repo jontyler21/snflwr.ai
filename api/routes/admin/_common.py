@@ -453,6 +453,7 @@ _ACCOUNT_UPDATE_COLUMNS = frozenset(
         "name",
         "email_hash",
         "encrypted_email",
+        "email_verified",
         "is_active",
     }
 )

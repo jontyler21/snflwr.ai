@@ -170,6 +170,23 @@ class TestSetupEndpoints:
         assert response.json()["registration_open"] is is_open
 
     @pytest.mark.asyncio
+    async def test_every_visitor_of_a_school_gets_the_setup_status(self, app):
+        """The sign-in page asks at each opening, and a school shares one address."""
+        with patch("storage.database.db_manager") as mock_db, \
+             patch("api.lifecycle._setup_rate_limiter") as limiter:
+            limiter.check_rate_limit.return_value = (False, {"retry_after": 3000})
+            mock_db.execute_query.return_value = [{"count": 1}]
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                status = await client.get("/api/system/setup-status")
+                setup = await client.post("/api/system/setup", json={
+                    "email": "a@example.com",
+                    "password": "SecurePass123!",
+                    "verify_password": "SecurePass123!",
+                })
+        assert status.status_code == 200
+        assert setup.status_code == 429  # making the first account stays limited
+
+    @pytest.mark.asyncio
     async def test_setup_status_db_error(self, app):
         import sqlite3
         with patch("storage.database.db_manager") as mock_db:
@@ -480,10 +497,8 @@ class TestSetupDbErrors:
             mock_db.execute_query.side_effect = RuntimeError("weird error")
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 response = await client.get("/api/system/setup-status")
-        # May get 429 if rate limit exhausted in tests
-        assert response.status_code in (200, 429)
-        if response.status_code == 200:
-            assert response.json()["needs_setup"] is True
+        assert response.status_code == 200
+        assert response.json()["needs_setup"] is True
 
 
 class TestMetricsEndpointAuth:

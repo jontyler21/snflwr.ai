@@ -32,6 +32,8 @@ def mail(monkeypatch):
     monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", "aunt@example.com")
     monkeypatch.setattr(module, "_child_name", lambda _profile_id: "Maya")
     monkeypatch.setattr(module, "_account_addresses", lambda: iter(["dad@example.com"]))
+    # Those who have not confirmed are in tests/test_contact_confirmation.py.
+    monkeypatch.setattr(module.contact_confirmation, "waiting", lambda: False)
     return system
 
 
@@ -222,6 +224,7 @@ def test_startup_says_when_no_adult_would_be_told(monkeypatch, address, smtp, le
     monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", address)
     monkeypatch.setattr(system_config, "SMTP_ENABLED", smtp)
     monkeypatch.setattr(module, "_account_addresses", lambda: iter(["dad@example.com"]))
+    monkeypatch.setattr(module.contact_confirmation, "waiting", lambda: False)
     with patch.object(module, "logger") as logger:
         warn_if_nobody_is_told()
     assert bool(logger.warning.called) is (level == "warning")
@@ -344,6 +347,7 @@ def install(monkeypatch):
         monkeypatch.delenv("SNFLWR_ENV", raising=False)
         monkeypatch.setattr(system_config, "DB_TYPE", database)
         monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", address)
+        monkeypatch.setattr(module.contact_confirmation, "waiting", lambda: False)
 
     return _install
 

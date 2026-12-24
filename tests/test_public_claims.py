@@ -65,9 +65,36 @@ FALSE_CLAIMS = {
         r"(COPPA|FERPA|GDPR|S9051-?B)(\s+(and|&|&amp;)\s+(COPPA|FERPA))?"
         r"[-\s:*]+(\w+\s+)?complian(t\b|ce:?\**:?\s+\d)"
         r"|FULLY\s+COMPL(Y|IES|IANT)|(COPPA|FERPA)\s+ready"
-        r"|\*\*COMPLIES\*\*",
+        r"|\*\*COMPLIES\*\*"
+        r"|(COPPA|FERPA)\s+score|follows\s+these\s+compliance\s+frameworks",
         re.IGNORECASE,
     ),
+    # The privacy policy, terms and school agreement are drafts in legal/.
+    "legal documents are published": re.compile(
+        r"(privacy\s+policy|terms\s+of\s+service)\s+published"
+        r"|\[x\]\s+data\s+processing\s+agreement",
+        re.IGNORECASE,
+    ),
+    # The mail provider gets the child's name, and see "data never leaves" above.
+    "nothing is shared": re.compile(
+        r"(no|zero|without)\s+third[- ]party\s+(data\s+)?sharing"
+        r"|never\s+shared?\s+with\s+third\s+part"
+        r"|SHARE_DATA_WITH_THIRD_PARTIES\s*=\s*False",
+        re.IGNORECASE,
+    ),
+    # Consent is for children under 13, and the parent enters the child's name and
+    # birthdate before giving it (core/coppa_gate.py).
+    "consent covers all data": re.compile(
+        r"all\s+child(ren's)?\s+data\s+is\s+collected\s+with"
+        r"|consent\s+(is\s+)?required\s+before\s+(any\s+)?data\s+collection",
+        re.IGNORECASE,
+    ),
+    # A report about somebody at home is held back (SAFETY_LIMITATIONS.md, 6).
+    "parents see every chat": re.compile(
+        r"complete\s+conversation\s+history|every\s+chat\s+is\s+shown",
+        re.IGNORECASE,
+    ),
+    "perfect security": re.compile(r"100%\s+secure", re.IGNORECASE),
 }
 
 

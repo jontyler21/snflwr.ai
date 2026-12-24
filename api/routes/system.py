@@ -10,7 +10,7 @@ Registered on the app with no prefix, so the paths are unchanged:
     GET  /api/system/setup-status
     POST /api/system/setup
 
-The setup endpoints are rate limited by ``check_setup_rate_limit``. That
+Making the first account is rate limited by ``check_setup_rate_limit``. That
 function (and its ``_setup_rate_limiter``) live in ``api.lifecycle`` and are
 re-exported from ``api.server`` (still importable as
 ``api.server.check_setup_rate_limit``). Tests patch the limiter at its home
@@ -52,7 +52,7 @@ def _check_setup_rate_limit(request: Request):
     Deferring the import to call-time avoids a circular import (api.server
     imports this module) while still invoking the rate limiter that lives in
     ``api.lifecycle`` — so ``patch("api.lifecycle._setup_rate_limiter")``
-    continues to take effect against the setup endpoints.
+    continues to take effect.
     """
     from api.server import (
         check_setup_rate_limit,
@@ -97,9 +97,12 @@ async def root():
 
 
 @router.get("/api/system/setup-status")
-async def setup_status(_rate=Depends(_check_setup_rate_limit)):
+async def setup_status():
     """
     Check if the system has been set up (has at least one admin account).
+
+    Not rate limited: the sign-in page asks at each opening, a school shares one
+    address, and the answer is the same for everybody. Making the first account is.
     Used by the frontend to redirect to the setup wizard on first run.
     This endpoint requires no authentication.
     """

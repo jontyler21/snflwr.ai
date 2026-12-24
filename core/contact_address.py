@@ -40,8 +40,8 @@ def same_mailbox(address: str) -> str:
 def is_contact_address(address: Optional[str]) -> bool:
     """True for the named adult's address, which nobody may use for an account.
 
-    Neither signing up nor changing an address needs proof that it is one's own, and
-    one account with it would stop the emails about every child here.
+    Signing up needs no proof that an address is one's own, and one account with it
+    would stop the emails about every child here.
     """
     contact = contact_address()
     return (

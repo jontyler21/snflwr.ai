@@ -49,6 +49,7 @@ def mail(monkeypatch):
     monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", NURSE)
     monkeypatch.setattr(module, "_child_name", lambda _profile_id: "Maya")
     monkeypatch.setattr(module, "_account_addresses", lambda: iter(["dad@example.com"]))
+    monkeypatch.setattr(module.contact_confirmation, "waiting", lambda: False)
     return system
 
 

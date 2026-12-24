@@ -17,6 +17,8 @@
 #   ./deploy.sh --setup-email    # set up (or change) safety alert emails
 #   ./deploy.sh --setup-safety-contact
 #                                # name (or change) an adult outside the home
+#   ./deploy.sh --confirm-safety-contact
+#                                # type the code that this adult got by email
 #   ./deploy.sh --stop           # stop all services
 #   ./deploy.sh --update         # pull latest images and restart
 #   ./deploy.sh --upgrade <owui|ollama|model> [target]
@@ -91,6 +93,7 @@ contact_check() {
     case $rc in
         0) return 1 ;;  # nothing to say
         4) contact_account_warning ;;
+        6) contact_unconfirmed_warning ;;
         *) contact_unchecked_warning ;;
     esac
 }
@@ -99,6 +102,12 @@ contact_unchecked_warning() {
     echo "  It is not known whether they have an account here. If they do, no adult is"
     echo "  told about harm at home. Check again when snflwr.ai runs:"
     echo "    $(_bold './deploy.sh --status')"
+}
+contact_unconfirmed_warning() {
+    echo "  $(_bold "$(_yellow 'THE ADULT YOU NAMED HAS NOT CONFIRMED YET')")"
+    echo "  snflwr.ai emails them a code. Until you type it here, nobody knows whether"
+    echo "  they would hear about harm at home. Ask them for the code, and then run:"
+    echo "    $(_bold './deploy.sh --confirm-safety-contact')"
 }
 contact_account_warning() {
     echo "  $(_bold "$(_yellow 'THE ADULT YOU NAMED HAS AN ACCOUNT HERE')")"
@@ -178,7 +187,7 @@ GPU_MODE=""        # auto | force | none
 OPEN_BROWSER=auto  # auto | yes | no
 OLLAMA_MODEL_ARG=""
 WEBUI_PORT_ARG=""
-ACTION="start"        # start | stop | update | logs | status | upgrade
+ACTION="start"        # start | stop | update | logs | status | upgrade | confirm-contact
 SETUP_EMAIL=false     # --setup-email: ask even if email is already on
 SETUP_CONTACT=false   # --setup-safety-contact: ask even if somebody is named
 UPGRADE_COMPONENT=""  # owui | ollama | model  (for --upgrade)
@@ -193,6 +202,7 @@ while [[ $# -gt 0 ]]; do
         --port)       shift; WEBUI_PORT_ARG="$1" ;;
         --setup-email) SETUP_EMAIL=true ;;
         --setup-safety-contact) SETUP_CONTACT=true ;;
+        --confirm-safety-contact) ACTION=confirm-contact ;;
         --stop)       ACTION=stop ;;
         --update)     ACTION=update ;;
         --upgrade)
@@ -268,6 +278,11 @@ if [[ "$ACTION" == "status" ]]; then
         contact_check || true
     fi
     exit 0
+fi
+
+# --- Confirm the adult outside the home --------------------------------------
+if [[ "$ACTION" == "confirm-contact" ]]; then
+    exec python3 "$SCRIPT_DIR/scripts/home_setup.py" confirm-contact
 fi
 
 # --- Guarded component upgrade -----------------------------------------------
@@ -874,10 +889,10 @@ else
     warn "Once that is fixed, try again with:  docker restart snflwr-frontend"
 fi
 
-# Upgrades by earlier releases left unencrypted copies of it here.
-OLD_CHAT_COPIES=$(grep -lsF 'SQLite format 3' "${TMPDIR:-/tmp}"/snflwr-owui-webui.db.pre-upgrade.*.bak || true)
+# Upgrades by earlier releases left copies of it here, the oldest ones unencrypted.
+OLD_CHAT_COPIES=$(ls -d "${TMPDIR:-/tmp}"/snflwr-owui-webui.db.pre-upgrade.*.bak 2>/dev/null || true)
 if [[ -n "$OLD_CHAT_COPIES" ]]; then
-    warn "Unencrypted copies of the chats from earlier upgrades are still here:"
+    warn "Copies of the chats from earlier upgrades are still here:"
     sed 's/^/      /' <<< "$OLD_CHAT_COPIES"
     warn "Delete them once you have seen that the chats are in the chat page."
 fi

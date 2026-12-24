@@ -55,9 +55,10 @@ run `./deploy.sh` with it.
 **Backups.** The nightly backup saves both copies and the Study Vault's notes, all
 encrypted: [how, and how to restore](DR_RUNBOOK.md#restore--home).
 
-**Copies from before.** Upgrades of the chat page by earlier releases left
-unencrypted copies in `/tmp`. `./deploy.sh` lists any it finds so that you can
-delete them. When the database is converted the old file is overwritten, but an
+**Copies from before.** Upgrades of the chat page by version 1.2.0 and earlier left
+copies in `/tmp`, some of them unencrypted. `./deploy.sh` lists any it finds so that
+you can delete them. An upgrade now keeps its copy beside the database and deletes it
+when it has worked. When the database is converted the old file is overwritten, but an
 SSD can keep parts of it. Only disk encryption covers that.
 
 ### Going back to an older release

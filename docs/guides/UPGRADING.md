@@ -4,7 +4,7 @@ title: Upgrading to 1.2.0
 
 # Upgrading from 1.1.0 to 1.2.0
 
-Read this before you start.
+Already on 1.2.0? Go to [From 1.2.0](#from-120). Otherwise read this before you start.
 
 > **1. Back up first. The first cleanup after this upgrade deletes overdue data for good.**
 > Earlier versions often failed to delete expired data, so there can be a large backlog. The cleanup deletes chat messages and ended sessions older than 180 days, resolved safety incidents older than 90 days, learning analytics older than 730 days, and audit log entries older than 365 days. On the chat page, it deletes the chats of every child in the admin dashboard that were last used more than 180 days ago. The chats of parents, teachers and administrators stay there. The periods are in `SafetyConfig` in `config.py`.
@@ -41,12 +41,14 @@ You need 24 GB of RAM, a 24 GB NVIDIA graphics card, and about 7 GB of free disk
    ./deploy.sh
    ```
 
-3. Read what `./deploy.sh` prints. It says so if the chats could not be encrypted, and it lists unencrypted copies that earlier upgrades left in `/tmp`, for you to delete.
-4. Name an adult outside the home, such as a school counselor or a doctor. When a child reports harm by a parent or another adult at home, or doesn't say who it was, no parent is told. The same happens to about half of the reports about other people, such as a coach or an uncle, because it is often unclear who did it. This person gets an email instead, which never repeats what the child wrote. Send them an ordinary email first to check the address, because snflwr.ai doesn't notice a typing mistake. Without such a person, the child still gets help lines, but no adult hears of any of these reports. Email has to work first:
+3. Read what `./deploy.sh` prints. It says so if the chats could not be encrypted, and it lists copies of the chats that earlier upgrades left in `/tmp`, for you to delete.
+4. Name an adult outside the home, such as a school counselor or a doctor. When a child reports harm by a parent or another adult at home, or doesn't say who it was, no parent is told. The same happens to about half of the reports about other people, such as a coach or an uncle, because it is often unclear who did it. This person gets an email instead, which never repeats what the child wrote. snflwr.ai emails them a code first, which shows that the address is right. Without such a person, the child still gets help lines, but no adult hears of any of these reports. Email has to work first:
 
    ```bash
    ./deploy.sh --setup-email
    ./deploy.sh --setup-safety-contact
+   # Then, with the code that this person got:
+   ./deploy.sh --confirm-safety-contact
    ```
 
    The first run of the new version can't ask for this person, because it checks the address against the accounts of the version that is running.
@@ -83,7 +85,7 @@ The server needs 24 GB of RAM and 110 GB of disk. The old version keeps running 
    ```
 
 2. Add the settings that the new version needs to `.env.production`. Edit the file by hand. **Don't run the setup wizard again:** it makes new passwords and keys, and your data can't be opened with them.
-   - `SAFETY_CONTACT_EMAIL`: an adult outside the families, such as a school counselor, who is told when a child reports harm by a parent, or when it is unclear who did it. Ask them first, and send them an ordinary email to check the address, because snflwr.ai doesn't notice a typing mistake. They must not have an account here. [Name the Safety Contact](../../enterprise/README.md#name-the-safety-contact) explains it.
+   - `SAFETY_CONTACT_EMAIL`: an adult outside the families, such as a school counselor, who is told when a child reports harm by a parent, or when it is unclear who did it. Ask them first. They must not have an account here. [Name the Safety Contact](../../enterprise/README.md#name-the-safety-contact) explains it.
    - `SMTP_ENABLED=true` with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `SMTP_FROM_EMAIL`, if email isn't set up yet. **Students can't use the tutor until email works and this adult is named.**
    - `MASTER_KEY_PASSPHRASE`: locks the encryption key in backups. Create one with the command below, and save it somewhere other than this server. Until it is set, every backup run reports failure. Don't change or remove it later: earlier backups open only with the passphrase they were made with.
    - `SNFLWR_TIMEZONE`, for example `America/New_York`. Students' daily limits start again at midnight there. Without it, that is midnight UTC.
@@ -125,7 +127,7 @@ The server needs 24 GB of RAM and 110 GB of disk. The old version keeps running 
      up -d --wait
    ```
 
-8. In Open WebUI, check that Admin Panel > Settings > Connections lists no OpenAI connection.
+8. The adult in `SAFETY_CONTACT_EMAIL` now gets an email with a code. Ask them for it and type it on the Overview page of `/admin`. **Students can't use the tutor until you have.** In Open WebUI, check that Admin Panel > Settings > Connections lists no OpenAI connection.
 9. **Check that no student is an administrator of the chat page.** Before this version, the first student added became one if no adult had an account there yet.
 
    ```bash
@@ -150,6 +152,13 @@ If you set `POSTGRES_MAX_CONNECTIONS` for your own PostgreSQL server, it now app
 ## Kubernetes
 
 The manifests in `enterprise/k8s/` were rewritten. PostgreSQL now runs on CloudNativePG, and Traefik replaces the retired Ingress NGINX controller. Back up both databases and the encryption key, then follow `enterprise/k8s/README.md` as for a new cluster and restore into it. `scripts/k8s_deploy.sh` changes nothing until `SAFETY_CONTACT_EMAIL` and `SMTP_ENABLED: "true"` are set in `enterprise/k8s/configmap.yaml`.
+
+## From 1.2.0
+
+Back up as above, check out the new version, and start it as you did before. No settings have to change. Two things are new:
+
+- **The adult outside the family has to confirm the address.** They get an email with a code at the first start. It says nothing about a child. **At a school the tutor closes until you type the code** on the Overview page of `/admin`, so tell that person before you upgrade, and do it outside school hours. A home stays open and shows a reminder until you run `./deploy.sh --confirm-safety-contact`.
+- **A new email address has to be confirmed too.** An account's address changes only after the code that was sent to the new one is typed.
 
 ## Going back
 

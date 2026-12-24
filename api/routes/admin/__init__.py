@@ -32,6 +32,7 @@ from . import (
     families,
     misc,
     profiles,
+    safety_contact,
     updates,
 )
 
@@ -91,6 +92,7 @@ router.include_router(auth.router)
 router.include_router(accounts.router)
 router.include_router(profiles.router)
 router.include_router(chat_deletions.router)
+router.include_router(safety_contact.router)
 router.include_router(activity.router)
 router.include_router(families.router)
 router.include_router(updates.router)

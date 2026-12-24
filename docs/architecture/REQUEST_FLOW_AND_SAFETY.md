@@ -125,7 +125,8 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
   after it was saved (`core/chat_recorder.py`). The adult in
   `SAFETY_CONTACT_EMAIL` is told, without the child's words, at most once an hour for each
   child. If it is unset, or belongs to somebody with an account here, no adult is told. A
-  school (production on PostgreSQL) must set it and have email on: until then a student's schoolwork
+  school (production on PostgreSQL) must set it, have email on, and type the code that this
+  adult is emailed (`safety/contact_confirmation.py`): until then a student's schoolwork
   question gets `NOT_OPEN_MESSAGE` in place of the tutor, after the same safety checks,
   so a child who reports harm still gets the reply with help lines. A risk of suicide is still reported to the parent, without the child's
   words. See `docs/safety/SAFETY_LIMITATIONS.md` for what this can't prevent.

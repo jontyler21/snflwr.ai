@@ -1424,6 +1424,9 @@ tr:hover td {
   flex-direction: column;
   gap: var(--space-3);
 }
+.settings-form[hidden] {
+  display: none;
+}
 .settings-form .form-group {
   margin-bottom: 0;
 }

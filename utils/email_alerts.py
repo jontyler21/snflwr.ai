@@ -330,6 +330,50 @@ class EmailTemplate:
         return subject, body
 
     @staticmethod
+    def contact_confirmation(code: str) -> tuple:
+        """Asks the adult named at setup to confirm the address.
+
+        The same for every installation: it goes out when an address is new, and must
+        not say anything about a child here.
+        """
+        subject = "Please confirm that you are the safety contact for snflwr.ai"
+        body = f"""
+<html>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+    <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+        <p>Hello,</p>
+
+        <p>Somebody who runs snflwr.ai, a tutor for children, named you as the adult to
+        contact if a child there may be unsafe. This message checks that the address is
+        right. It goes to everybody who is named, and does not mean that a child reported
+        something.</p>
+
+        <p><strong>To confirm, give this code to the person who named you:</strong></p>
+
+        <p style="font-size: 24px; font-family: monospace; letter-spacing: 2px;">{html.escape(code)}</p>
+
+        <p><strong>What it means to be the safety contact:</strong></p>
+        <ul>
+            <li>You get an email if a child writes something that may mean that somebody at
+            home is hurting them, or that somebody is and it is unclear who.</li>
+            <li>That email names the child and says what you can do. It does not repeat
+            what the child wrote.</li>
+            <li>Often nobody else is told, so please read this mailbox regularly.</li>
+        </ul>
+
+        <p>If you did not expect this, or do not want to be the contact, tell the person who
+        named you. snflwr.ai can write to this address until they name somebody else.</p>
+
+        <p style="font-size: 12px; color: #666;">
+            This is an automated message from snflwr.ai.
+        </p>
+    </div>
+</body>
+</html>
+        """
+        return subject, body
+
+    @staticmethod
     def daily_digest(parent_name: str, summary_data: Dict) -> tuple:
         """Daily activity digest template"""
         safe_parent = html.escape(str(parent_name))
@@ -588,6 +632,37 @@ class EmailAlertSystem:
         )
         return True
 
+    def send_contact_confirmation(
+        self,
+        contact_email: str,
+        code: str,
+        *,
+        on_success: Callable[[], None],
+        on_failure: Callable[[], None],
+    ) -> bool:
+        """Send the outside adult the code that proves that the address is right.
+
+        Returns False when email is off. One of the two calls comes later, from the
+        email thread.
+        """
+        if not self.config.ENABLE_EMAIL_ALERTS:
+            return False
+        subject, body = EmailTemplate.contact_confirmation(code)
+        self.email_queue.put(
+            {
+                "to_email": contact_email,
+                "subject": subject,
+                "body": body,
+                "is_html": True,
+                "priority": "normal",
+                # As for a report: no line in the log is about this address.
+                "unlogged": True,
+                "on_success": on_success,
+                "on_failure": on_failure,
+            }
+        )
+        return True
+
     def send_daily_digest(
         self, parent_email: str, parent_name: str, summary_data: Dict
     ):
@@ -632,9 +707,9 @@ class EmailAlertSystem:
         try:
             sent = self._try_to_send(email_data)
         finally:
-            on_failure = email_data.get("on_failure")
-            if not sent and on_failure is not None:
-                on_failure()
+            then = email_data.get("on_success" if sent else "on_failure")
+            if then is not None:
+                then()
         return sent
 
     def _try_to_send(self, email_data: Dict) -> bool:

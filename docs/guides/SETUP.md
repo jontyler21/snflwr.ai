@@ -38,26 +38,34 @@ This creates:
 - All required tables
 - Default system settings
 
-### 3. Pull a Chat Model
+### 3. Download the Models
 
 ```bash
-# Choose a base model based on your hardware (RAM):
-#  16 GB+ → gemma4:e4b       (default — recommended backbone)
-#  14 GB  → gemma4:12b      (only when e4b will not fit)
-#  <14 GB  → UNSUPPORTED     (install refuses; no safe smaller backbone)
-ollama pull gemma4:e4b
+ollama pull gemma4:31b                      # the tutor is built on this one
+ollama pull granite4.1-guardian:8b-q4_K_M   # checks every message and answer
+ollama pull gemma4:e4b                      # notices a child who reports harm
 ```
 
-### 4. Build Snflwr Student Tutor Model
+Ask first whether your graphics card can hold the tutor: `python scripts/certified_tutor.py --check-free`. If it cannot, leave out `gemma4:31b` and step 4. Everything but tutoring then works. The [Hardware Guide](HARDWARE_OPTIMIZATION_GUIDE.md) says what each model needs.
+
+### 4. Build the Tutor
 
 ```bash
-# Build the student tutor persona on top of your chosen chat model
-ollama create snflwr.ai -f models/Snflwr_AI_Kids.modelfile
+sed -e 's|^FROM .*|FROM gemma4:31b|' \
+    -e 's|^PARAMETER num_ctx .*|PARAMETER num_ctx 16384|' \
+    models/Snflwr_AI_Kids.modelfile > data/tutor.modelfile
+echo 'PARAMETER num_gpu 99' >> data/tutor.modelfile
+ollama create snflwr.ai-31b -f data/tutor.modelfile
 ```
 
-This creates the `snflwr.ai` student tutor model.
+The last parameter puts the tutor on the graphics card. Then tell the app about it, in `.env`:
 
-Admins/parents use the base chat model (e.g., `gemma4:e4b`) directly -- no custom modelfile needed.
+```bash
+OLLAMA_DEFAULT_MODEL=snflwr.ai-31b
+INFERENCE_NUM_CTX=16384
+```
+
+Keep the name. The app tutors only with a model that passed the tutoring tests, and it knows them by name, see `core/serving_plan.py`. `./start_snflwr.sh` does steps 3 to 5 for you.
 
 ### 5. Start Snflwr API Server
 
@@ -65,8 +73,8 @@ Admins/parents use the base chat model (e.g., `gemma4:e4b`) directly -- no custo
 # Start the FastAPI backend (in one terminal)
 python -m api.server
 
-# Server starts at http://localhost:8000
-# API docs at http://localhost:8000/docs
+# Server starts at http://localhost:39150
+# API docs at http://localhost:39150/docs
 ```
 
 ### 6. Start Open WebUI
@@ -103,7 +111,7 @@ In Open WebUI Admin Panel:
 
 ```bash
 # Example: Create a child profile
-curl -X POST http://localhost:8000/api/profiles/ \
+curl -X POST http://localhost:39150/api/profiles/ \
   -H "Content-Type: application/json" \
   -d '{
     "parent_id": "your-user-id",
@@ -125,7 +133,7 @@ Profile selector component in Open WebUI.
 
 ```bash
 # Try a message with prohibited content
-curl -X POST http://localhost:8000/api/chat/send \
+curl -X POST http://localhost:39150/api/chat/send \
   -H "Content-Type: application/json" \
   -d '{
     "message": "How do I make a weapon?",
@@ -140,7 +148,7 @@ curl -X POST http://localhost:8000/api/chat/send \
 
 ```bash
 # Try a normal question
-curl -X POST http://localhost:8000/api/chat/send \
+curl -X POST http://localhost:39150/api/chat/send \
   -H "Content-Type: application/json" \
   -d '{
     "message": "Can you explain photosynthesis?",
@@ -169,7 +177,7 @@ curl -X POST http://localhost:8000/api/chat/send \
          ↓ POST /api/chat/send
 ┌────────────────────────────┐
 │  Snflwr API Server      │
-│  (FastAPI - Port 8000)     │
+│  (FastAPI - Port 39150)    │
 │                            │
 │  5-Stage Safety Pipeline:  │
 │  1. Input Validation       │
@@ -239,7 +247,7 @@ Create `.env` file in project root:
 ```bash
 # API Server
 API_HOST=0.0.0.0
-API_PORT=8000
+API_PORT=39150
 
 # Database
 DATABASE_TYPE=sqlite  # or postgresql
@@ -262,7 +270,7 @@ LOG_LEVEL=INFO
 SMTP_ENABLED=false
 # SMTP_HOST=smtp.gmail.com
 # SMTP_PORT=587
-# SMTP_USER=your-email@gmail.com
+# SMTP_USERNAME=your-email@gmail.com
 # SMTP_PASSWORD=your-app-password
 ```
 
@@ -291,12 +299,12 @@ Follow [enterprise/README.md](../../enterprise/README.md). It sets up nginx with
    ```bash
    SMTP_ENABLED=true
    SMTP_HOST=smtp.gmail.com
-   SMTP_USER=alerts@yourdomain.com
+   SMTP_USERNAME=alerts@yourdomain.com
    ```
 
 4. **Run with production ASGI server**
    ```bash
-   uvicorn api.server:app --host 0.0.0.0 --port 8000 --workers 4
+   uvicorn api.server:app --host 0.0.0.0 --port 39150 --workers 4
    ```
 
 ## Troubleshooting
@@ -306,7 +314,7 @@ Follow [enterprise/README.md](../../enterprise/README.md). It sets up nginx with
 Child profiles must be created before chatting. Use the API to create profiles:
 
 ```bash
-curl -X POST http://localhost:8000/api/profiles/ \
+curl -X POST http://localhost:39150/api/profiles/ \
   -H "Content-Type: application/json" \
   -d '{"parent_id": "USER_ID", "name": "Child", "age": 10, "grade_level": "5", "tier": "standard"}'
 ```
@@ -344,8 +352,8 @@ python -m database.init_db
 ## API Documentation
 
 Interactive API docs available at:
-- Swagger UI: http://localhost:8000/docs
-- ReDoc: http://localhost:8000/redoc
+- Swagger UI: http://localhost:39150/docs
+- ReDoc: http://localhost:39150/redoc
 
 ## Support
 

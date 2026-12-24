@@ -128,7 +128,7 @@ def validate_safety_contact():
                 else " - students cannot use the tutor until it is"
             )
         )
-    elif not tutor_may_open():
+    elif problem == "unset" and not tutor_may_open():
         issues.append(
             "SAFETY_CONTACT_EMAIL is not set to an email address - students cannot use "
             "the tutor until it names the adult who is told when a child reports harm "
@@ -143,6 +143,17 @@ def validate_safety_contact():
         warnings.append(
             "SAFETY_CONTACT_EMAIL belongs to somebody who has an account here, so no "
             "adult is told - name somebody who has none"
+        )
+    elif problem == "unconfirmed":
+        # Not a wrong setting, so it doesn't fail the check, but a school stays closed.
+        warnings.append(
+            "The adult in SAFETY_CONTACT_EMAIL has not confirmed the address - ask them "
+            "for the code that snflwr.ai emailed them, and type it on the admin page"
+            + (
+                ""
+                if tutor_may_open()
+                else " - students cannot use the tutor until then"
+            )
         )
 
     return issues, warnings
