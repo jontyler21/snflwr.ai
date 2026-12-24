@@ -442,7 +442,9 @@ set_env DISCLOSURE_MODEL "$DISCLOSURE_MODEL"
 set_env SNFLWR_NETWORK_PREFIX "$NETWORK_PREFIX"
 
 if ! $COMPOSE --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config --quiet; then
-    error "$ENV_FILE is incomplete (see above). Add the setting, or run: python3 scripts/setup_production.py"
+    error "$ENV_FILE is incomplete (see above). Add the setting to that file, then run this again."
+    error "If this server already holds data, don't run the setup wizard again: it makes new"
+    error "keys, and the data can't be opened with them."
     exit 1
 fi
 info "Configuration complete"

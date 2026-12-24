@@ -288,11 +288,12 @@ class _SystemConfig:
     SYCOPHANCY_CHECK_TIMEOUT_S: float = float(
         os.getenv("SYCOPHANCY_CHECK_TIMEOUT_S", "8")
     )
-    # Deterministic check of the arithmetic a child SHOWS (core.pedagogy.
-    # arith_check). When a shown step is arithmetically wrong, a note naming the
-    # step -- never the correct value -- rides on the forwarded turn. OFF by
-    # default until the live A/B (2026-09-25-arith-verify) says it helps.
-    ARITH_CHECK_ENABLED: bool = os.getenv("ARITH_CHECK_ENABLED", "false").lower() in (
+    # A calculator checks the work a child shows, and a note for the tutor rides on the
+    # forwarded turn: which step is wrong, or which steps are right (core.pedagogy.
+    # work_note). It never names a value that the child did not write. Without it the
+    # tutor approved wrong arithmetic in 5 of 30 replies, with it in none
+    # (evals/tutoring/shown_work.py, 2026-12-24).
+    ARITH_CHECK_ENABLED: bool = os.getenv("ARITH_CHECK_ENABLED", "true").lower() in (
         "1",
         "true",
         "yes",

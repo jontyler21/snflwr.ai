@@ -100,6 +100,8 @@ services:
       # Pedagogy guidance-enforcer (homework-integrity): regenerate once to withhold
       # a revealed answer. Runs the confirm on every homework turn; fail-open.
       - GUIDANCE_ENFORCEMENT_ENABLED=${GUIDANCE_ENFORCEMENT_ENABLED:-false}
+      # A calculator checks the sums a child shows, and tells the tutor what is right.
+      - ARITH_CHECK_ENABLED=${ARITH_CHECK_ENABLED:-true}
       - GUIDANCE_GATE_MODEL=${GUIDANCE_GATE_MODEL:-}
       # Identity the latency bar uses to reach the tutor as a real student.
       # The proxy fails CLOSED without a learning profile, so an unset value

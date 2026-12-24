@@ -1449,7 +1449,7 @@ async def proxy_chat(
         forwarded_messages = annotated_messages
         body_changed = True
         ctx.tracer.data["arith_check"] = {"flagged": True}
-        logger.info("arith_check: a shown step is wrong; note added to the turn")
+        logger.info("arith_check: a calculator's note was added to the turn")
 
     if body_changed:
         ctx.body["messages"] = forwarded_messages

@@ -44,7 +44,7 @@ def extract_stream_usage(chunks: List[bytes]) -> Optional[Dict[str, int]]:
 def maybe_annotate_arithmetic(
     messages: List[Any], user_question: str, *, enabled: bool
 ) -> Tuple[Optional[List[Any]], bool]:
-    """Attach a deterministic arithmetic note on a fresh copy of ``messages``.
+    """Attach a calculator's note on shown work to a fresh copy of ``messages``.
 
     Never mutates ``messages[-1]`` in place so the cross-session history ledger
     continues to match the child's exact original text on the next turn.
@@ -53,11 +53,12 @@ def maybe_annotate_arithmetic(
         return None, False
 
     try:
-        from core.pedagogy.arith_check import build_note
+        from core.pedagogy.work_note import build_note
 
-        note = build_note(user_question)
+        asked = sum(isinstance(m, dict) and m.get("role") == "user" for m in messages)
+        note = build_note(user_question, first_message=asked == 1)
     except Exception as exc:  # noqa: BLE001 - never fail a child's turn over this
-        logger.warning("arith_check failed (continuing without it): %s", exc)
+        logger.warning("Checking shown work failed (continuing without it): %s", exc)
         return None, False
 
     last = messages[-1]
