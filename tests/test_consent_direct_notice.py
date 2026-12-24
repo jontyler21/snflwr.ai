@@ -5,6 +5,7 @@ that consent is required, and link the online privacy notice. It must not make
 claims the product cannot back (the old footer said "COPPA Compliant" and
 "Offline Operation", neither of which the email can promise)."""
 
+import re
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -25,6 +26,7 @@ def svc():
         cfg.SMTP_FROM_EMAIL = "f@test"
         cfg.SMTP_FROM_NAME = "t"
         cfg.PRIVACY_POLICY_URL = "https://snflwr.example/privacy"
+        cfg.BACKUP_RETENTION_DAYS = 30
         from core.email_service import EmailService
 
         s = EmailService()
@@ -53,7 +55,44 @@ async def test_notice_states_collection_use_and_recipients(svc):
     assert "never" in html and "train or develop AI models" in html
     assert "separate consent" in html
     assert "Your consent is required" in html
-    assert "180 days" in html
+
+
+def _words(html):
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+
+
+@pytest.mark.asyncio
+async def test_notice_says_how_long_everything_is_kept(svc):
+    """The two copies of a chat count from different moments (312.4(c)(1))."""
+    text = _words(await _render(svc[0]))
+    assert "the copy in your parent dashboard 180 days after each message" in text
+    assert "the copy in the chat page 180 days after the chat was last used" in text
+    assert "90 days after they are resolved, or after 365 days" in text
+    assert "study notes 365 days after they were last changed" in text
+    assert "Backup copies are deleted after another 30 days" in text
+
+
+@pytest.mark.asyncio
+async def test_notice_says_that_the_profile_goes_without_consent(svc, monkeypatch):
+    """312.4(c)(1)(vii). It used to say only that the profile stays inactive."""
+    text = _words(await _render(svc[0]))
+    assert text.count("30 days after this email") == 2
+    assert "remain inactive" not in text
+    monkeypatch.setattr("core.email_service.safety_config.CONSENT_WAIT_DAYS", 14)
+    assert "14 days after this email" in _words(await _render(svc[0]))
+
+
+@pytest.mark.asyncio
+async def test_notice_shows_the_periods_that_are_set(svc, monkeypatch):
+    config = "core.email_service.safety_config."
+    monkeypatch.setattr(config + "SAFETY_LOG_RETENTION_DAYS", 60)
+    monkeypatch.setattr(config + "OPEN_INCIDENT_RETENTION_DAYS", 200)
+    monkeypatch.setattr(config + "STUDY_NOTE_RETENTION_DAYS", 100)
+    svc[1].BACKUP_RETENTION_DAYS = 7
+    text = _words(await _render(svc[0]))
+    assert "60 days after they are resolved, or after 200 days" in text
+    assert "study notes 100 days after" in text
+    assert "after another 7 days" in text
 
 
 @pytest.mark.asyncio
@@ -122,6 +161,7 @@ async def test_confirmation_says_what_was_agreed_and_how_to_withdraw(svc):
     assert "December 23, 2026" in html
     assert "withdraw your consent at any time" in html
     assert "Delete All Data" in html  # the button's own label
+    assert "Backup copies are deleted after another 30 days" in html
     assert 'href="https://snflwr.example/dashboard#/children"' in html
     assert "did not give this consent" in html
 

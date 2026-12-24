@@ -16,13 +16,13 @@ References:
 
 import hashlib
 import hmac
-import json
 import secrets
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Optional, Tuple
 
 import core.profile_manager.field_crypto as field_crypto
+from core.child_deletion import AuditEntry, Deletion, delete_children
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, sanitize_log_value
 
@@ -383,106 +383,40 @@ class AgeVerificationManager:
 
     def revoke_parental_consent(
         self, profile_id: str, parent_id: str, reason: Optional[str] = None
-    ) -> bool:
+    ) -> Optional[Deletion]:
         """
-        Revoke parental consent and cascade-delete the child's data.
+        Revoke parental consent and delete the child's data.
 
         Per 16 CFR § 312.6(a)(4), revocation requires deletion of the child's
-        personal information. This performs an atomic transaction:
+        personal information (core/child_deletion.py says what goes and what
+        stays). A 'parental_consent_revoked' row in audit_log records it, in the
+        same transaction as the deletion.
 
-        1. Writes a 'parental_consent_revoked' row to audit_log (audit_log has
-           no FK to child_profiles, so it survives the cascade).
-        2. DELETEs the child_profiles row. SQLite's FK CASCADE then removes
-           every row in profile_subjects, conversations, messages (via
-           conversations), safety_incidents, safety_false_positives,
-           learning_analytics, and parental_consent_log. sessions.profile_id
-           is set to NULL (the session-duration record is preserved).
+        ``reason`` is kept in that row for as long as the audit log is, so it must
+        not be something a person typed: that can name the child.
 
-        Returns True only when a profile row was actually deleted. Returns
-        False when the profile doesn't exist or when any step raises (the
-        whole transaction rolls back — no partial deletion is possible).
+        Returns what was deleted, or None when there is no such profile or when
+        any step in the database failed (then nothing was deleted).
         """
-        revocation_date = datetime.now(timezone.utc).isoformat()
-
         try:
-            details = json.dumps(
-                {
-                    "profile_id": profile_id,
-                    "parent_id": parent_id,
-                    "reason": reason or "Parental consent revoked",
-                    "revoked_at": revocation_date,
-                }
+            deletion = delete_children(
+                self.db,
+                [profile_id],
+                audit=AuditEntry(
+                    event_type="parental_consent_revoked",
+                    user_id=parent_id,
+                    user_type="parent",
+                    reason=reason or "Parental consent revoked",
+                ),
             )
-
-            # A raw cursor takes the database's own placeholder, not always "?".
-            ph = self.db.adapter.get_placeholder()
-
-            with self.db.transaction() as conn:
-                cursor = conn.cursor()
-
-                # Pre-flight: nothing to revoke if the profile is gone.
-                cursor.execute(
-                    f"SELECT 1 FROM child_profiles WHERE profile_id = {ph}",  # nosec B608
-                    (profile_id,),
-                )
-                if cursor.fetchone() is None:
-                    return False
-
-                cursor.execute(
-                    f"""
-                    INSERT INTO audit_log
-                    (timestamp, event_type, user_id, user_type, action,
-                     details, success)
-                    VALUES ({ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph})
-                    """,  # nosec B608
-                    (
-                        revocation_date,
-                        "parental_consent_revoked",
-                        parent_id,
-                        "parent",
-                        "cascade_delete",
-                        details,
-                        True,
-                    ),
-                )
-
-                cursor.execute(
-                    f"DELETE FROM child_profiles WHERE profile_id = {ph}",  # nosec B608
-                    (profile_id,),
-                )
-                if cursor.rowcount != 1:
-                    # Lost the row between pre-flight and DELETE (concurrent
-                    # request). Raising rolls the audit-log insert back.
-                    raise RuntimeError("profile vanished mid-transaction")
-
-            # COPPA 16 CFR § 312.6(a)(4): also wipe any academic Study Vault
-            # Markdown files on disk for this profile so no child notes survive
-            # consent revocation.
-            try:
-                from core.study_vault import study_vault
-
-                study_vault.wipe_profile_vault(profile_id)
-            except Exception as vault_exc:
-                logger.warning(
-                    "Study Vault wipe after consent revocation failed for profile %r: %s",
-                    sanitize_log_value(profile_id),
-                    vault_exc,
-                )
-
-            logger.warning(
-                "Parental consent revoked + data deleted for profile %r: %r",
-                sanitize_log_value(profile_id),
-                sanitize_log_value(reason),
-            )
-            return True
-
         except Exception as e:
             logger.error(
                 "Failed to revoke parental consent for profile %r: %s",
                 sanitize_log_value(profile_id),
                 e,
             )
-            return False
+            return None
+        return deletion if deletion.profile_ids else None
 
     def get_consent_status(self, profile_id: str) -> dict:
         """

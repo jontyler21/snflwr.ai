@@ -131,7 +131,9 @@ async def save_profile_note(
                 "category": validation.category,
             },
         )
-    audit_log("vault_save_note", "vault", f"{profile_id}/{saved.note_id}", auth_session)
+    # Without the note's id, which is made from its title: the audit log outlives the
+    # child's data.
+    audit_log("vault_save_note", "vault", profile_id, auth_session)
     return saved.to_dict()
 
 
@@ -145,7 +147,7 @@ async def delete_profile_note(
     deleted = study_vault.delete_note(profile_id, note_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Study note not found")
-    audit_log("vault_delete_note", "vault", f"{profile_id}/{note_id}", auth_session)
+    audit_log("vault_delete_note", "vault", profile_id, auth_session)
     return {"deleted": True, "profile_id": profile_id, "note_id": note_id}
 
 
@@ -155,7 +157,15 @@ async def wipe_profile_vault(
     auth_session: AuthSession = Depends(VerifyProfileAccess),
 ) -> Dict[str, Any]:
     """Wipe a child's entire Study Vault (COPPA right to delete)."""
-    removed = study_vault.wipe_profile_vault(profile_id)
+    try:
+        removed = study_vault.wipe_profile_vault(profile_id)
+    except OSError as e:
+        logger.error("Study Vault not wiped: %s", e)
+        raise HTTPException(
+            status_code=500,
+            detail="Some notes could not be deleted. Try again, or ask whoever runs "
+            "snflwr.ai to look at the log.",
+        )
     audit_log("vault_wipe_profile", "vault", profile_id, auth_session)
     return {"wiped": True, "profile_id": profile_id, "notes_removed": removed}
 

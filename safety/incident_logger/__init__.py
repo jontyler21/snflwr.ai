@@ -301,33 +301,6 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
             logger.error(f"Failed to resolve incident: {e}")
             return False
 
-    def cleanup_old_incidents(self, retention_days: Optional[int] = None):
-        """
-        Clean up old resolved incidents
-
-        Args:
-            retention_days: Days to retain (uses config default if not specified)
-        """
-        try:
-            retention_days = retention_days or safety_config.SAFETY_LOG_RETENTION_DAYS
-            cutoff_date = (
-                datetime.now(timezone.utc) - timedelta(days=retention_days)
-            ).isoformat()
-
-            # Delete old resolved incidents
-            self.db.execute_write(
-                """
-                DELETE FROM safety_incidents
-                WHERE resolved = TRUE AND resolved_at < ?
-                """,
-                (cutoff_date,),
-            )
-
-            logger.info(f"Cleaned up incidents older than {retention_days} days")
-
-        except DB_ERRORS as e:
-            logger.error(f"Failed to cleanup old incidents: {e}")
-
 
 # Singleton instance
 

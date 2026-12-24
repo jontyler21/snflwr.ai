@@ -331,6 +331,16 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Email alert worker could not start: {e}")
 
+    # Delete old logs, and run the nightly jobs where nothing else does
+    upkeep = None
+    try:
+        from api import maintenance
+
+        upkeep = maintenance.Maintenance()
+        upkeep.start()
+    except Exception as exc:
+        logger.error("The nightly cleanup could not be started: %s", exc)
+
     # License refresh background task (only when a license server is configured)
     try:
         if system_config.LICENSE_SERVER_URL and system_config.LICENSE_ENFORCED:
@@ -346,6 +356,8 @@ async def lifespan(app: FastAPI):
 
     yield
 
+    if upkeep is not None:
+        upkeep.stop()
     await _shut_down(app, background)
 
 

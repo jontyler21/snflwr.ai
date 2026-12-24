@@ -80,11 +80,12 @@ snflwr.ai is built to support a family or school in meeting these laws. No lawye
 - Parental alert system for safety events
 
 ### Data Retention
-- Automated data cleanup on configurable schedules
-- Conversation retention: 180 days (configurable)
-- Safety incident logs: 90 days after resolution
+- A daily job deletes data about children when its time is over ([periods and settings](docs/guides/DATA_RETENTION.md))
+- Conversations: 180 days
+- Safety records: 90 days after they are resolved. Others: 365 days, after a warning to the parent 30 days before
+- Profiles of children under 13 whose parent does not consent: 30 days
 - Audit logs: 365 days
-- Parents can export and delete child data at any time
+- Parents can export and delete child data at any time. Audit logs with identification numbers and backups expire later
 
 ### Infrastructure
 - CORS restricted to configured origins

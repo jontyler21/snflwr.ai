@@ -200,7 +200,7 @@ du -sh SnflwrAI/data
 - Heavy use (5 children, 1000 sessions): ~50 MB
 
 **Cleanup Old Data:**
-See `app/utils/data_retention.py` for automated cleanup policies.
+See [How Long Data Is Kept](../guides/DATA_RETENTION.md).
 
 ## Security Best Practices
 

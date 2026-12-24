@@ -1,5 +1,6 @@
 """
 Tests for COPPA-compliant data retention management.
+What is deleted about safety incidents is in test_deletion_periods.py.
 Verifies automated cleanup respects retention periods,
 only deletes resolved/expired records, and logs to audit trail.
 """
@@ -31,46 +32,6 @@ def retention(mock_db):
         import threading
         mgr._stop_event = threading.Event()
     return mgr
-
-
-# ---------------------------------------------------------------------------
-# cleanup_safety_incidents — only resolved incidents older than retention
-# ---------------------------------------------------------------------------
-
-
-class TestCleanupSafetyIncidents:
-    def test_deletes_resolved_old_incidents(self, retention, mock_db):
-        mock_db.execute_query.return_value = [{"count": 5}]
-        count = retention.cleanup_safety_incidents()
-        assert count == 5
-        # Must use DELETE with resolved = TRUE
-        write_calls = [c for c in mock_db.execute_write.call_args_list]
-        delete_sql = write_calls[0][0][0]
-        assert "DELETE FROM safety_incidents" in delete_sql
-        assert "resolved = TRUE" in delete_sql
-
-    def test_skips_when_no_records(self, retention, mock_db):
-        mock_db.execute_query.return_value = [{"count": 0}]
-        count = retention.cleanup_safety_incidents()
-        assert count == 0
-        # Should not call execute_write for delete (only audit)
-        assert mock_db.execute_write.call_count == 0
-
-    def test_never_deletes_unresolved(self, retention, mock_db):
-        """COPPA: unresolved incidents must be retained regardless of age"""
-        mock_db.execute_query.return_value = [{"count": 3}]
-        retention.cleanup_safety_incidents()
-        delete_sql = mock_db.execute_write.call_args_list[0][0][0]
-        assert "resolved = TRUE" in delete_sql
-
-    def test_uses_configured_retention_days(self, retention, mock_db):
-        mock_db.execute_query.return_value = [{"count": 1}]
-        with patch("utils.data_retention.safety_config") as mock_cfg:
-            mock_cfg.SAFETY_LOG_RETENTION_DAYS = 90
-            retention.cleanup_safety_incidents()
-        # The cutoff calculation uses SAFETY_LOG_RETENTION_DAYS
-        query_sql = mock_db.execute_query.call_args[0][0]
-        assert "resolved = TRUE" in query_sql
 
 
 # ---------------------------------------------------------------------------
@@ -188,7 +149,7 @@ class TestRunAllCleanupTasks:
         assert result is None
         mock_db.execute_query.assert_not_called()
 
-    def test_runs_all_seven_tasks(self, retention, mock_db):
+    def test_runs_every_task(self, retention, mock_db):
         with patch("utils.data_retention.safety_config") as mock_cfg:
             mock_cfg.DATA_CLEANUP_ENABLED = True
             mock_cfg.SAFETY_LOG_RETENTION_DAYS = 90
@@ -208,6 +169,10 @@ class TestRunAllCleanupTasks:
         assert "conversations" in tasks
         assert "analytics" in tasks
         assert "auth_tokens" in tasks
+        assert "false_positive_reports" in tasks
+        assert "errors" in tasks
+        assert "study_notes" in tasks
+        assert "profiles_without_consent" in tasks
         assert "vacuum" in tasks
 
     def test_handles_db_errors_gracefully(self, retention, mock_db):
@@ -220,6 +185,7 @@ class TestRunAllCleanupTasks:
             mock_cfg.CONVERSATION_RETENTION_DAYS = 180
             mock_cfg.ANALYTICS_RETENTION_DAYS = 730
             mock_db.execute_query.side_effect = sqlite3.OperationalError("table not found")
+            mock_db.execute_write.side_effect = sqlite3.OperationalError("table not found")
             result = retention.run_all_cleanup_tasks()
 
         # All tasks should have error status but pipeline completed

@@ -8,7 +8,7 @@ import re
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
@@ -341,98 +341,6 @@ class DatabaseManager:
             logger.error(f"Batch operation failed: {e}")
             raise
 
-    def cleanup_old_data(self, retention_days: int = 90):
-        """Remove old data according to retention policies"""
-
-        cutoff_date = (
-            datetime.now(timezone.utc) - timedelta(days=retention_days)
-        ).isoformat()
-
-        try:
-            adapter = self._get_adapter()
-            placeholder = adapter.get_placeholder()
-
-            with self.transaction() as conn:
-                cursor = conn.cursor()
-
-                # Clean up old sessions
-                cursor.execute(
-                    f"DELETE FROM sessions WHERE ended_at < {placeholder} AND ended_at IS NOT NULL",  # nosec B608
-                    (cutoff_date,),
-                )
-                sessions_deleted = cursor.rowcount
-
-                # Clean up old audit logs
-                cursor.execute(
-                    f"DELETE FROM audit_log WHERE timestamp < {placeholder}",  # nosec B608
-                    (cutoff_date,),
-                )
-                audit_deleted = cursor.rowcount
-
-                # Clean up resolved safety incidents
-                if self.db_type == "sqlite":
-                    cursor.execute(
-                        f"DELETE FROM safety_incidents WHERE resolved = TRUE AND resolved_at < {placeholder}",  # nosec B608
-                        (cutoff_date,),
-                    )
-                else:
-                    cursor.execute(
-                        f"DELETE FROM safety_incidents WHERE resolved = TRUE AND resolved_at < {placeholder}",  # nosec B608
-                        (cutoff_date,),
-                    )
-                incidents_deleted = cursor.rowcount
-
-                logger.info(
-                    f"Cleanup complete: {sessions_deleted} sessions, "
-                    f"{audit_deleted} audit logs, {incidents_deleted} incidents removed"
-                )
-
-            # VACUUM must run outside a transaction (SQLite and PostgreSQL both require this).
-            # Run it after the DELETE transaction has committed successfully.
-            # We open a separate connection in autocommit mode so VACUUM is not
-            # wrapped in the adapter's default DEFERRED transaction.
-            try:
-                if self.db_type == "sqlite":
-                    # Separate autocommit connection for VACUUM. If the DB is
-                    # encrypted, open it via SQLCipher with the key applied — a
-                    # plain sqlite3 connection can't read an encrypted file.
-                    from storage.encrypted_db_adapter import SQLCIPHER_AVAILABLE
-
-                    enc_key = getattr(self.adapter, "encryption_key", None)
-                    if SQLCIPHER_AVAILABLE and enc_key:
-                        from storage.encrypted_db_adapter import sqlcipher
-
-                        conn_vac = sqlcipher.connect(
-                            str(self.db_path), isolation_level=None
-                        )
-                        conn_vac.execute(
-                            "PRAGMA key = '%s'" % enc_key.replace("'", "''")
-                        )
-                    else:
-                        import sqlite3 as _sqlite3
-
-                        conn_vac = _sqlite3.connect(
-                            str(self.db_path), isolation_level=None
-                        )
-                    conn_vac.execute("VACUUM")
-                    conn_vac.close()
-                else:
-                    adapter = self._get_adapter()
-                    conn_vac = adapter.pool.getconn()
-                    conn_vac.autocommit = True
-                    cur = conn_vac.cursor()
-                    cur.execute("VACUUM ANALYZE")
-                    cur.close()
-                    conn_vac.autocommit = False
-                    adapter.pool.putconn(conn_vac)
-            except DB_ERRORS as ve:
-                # VACUUM failure is non-critical — data was already cleaned up
-                logger.warning(f"VACUUM after cleanup failed (non-critical): {ve}")
-
-        except DB_ERRORS as e:
-            logger.error(f"Data cleanup failed: {e}")
-            raise
-
     def insert_false_positive(
         self,
         profile_id: str,
@@ -446,7 +354,6 @@ class DatabaseManager:
         What the child and the adult wrote is encrypted, as it is for safety
         incidents: PostgreSQL does not encrypt the database itself.
         """
-        from datetime import datetime, timezone
 
         # Imported here because it loads or creates the encryption key.
         from storage.encryption import encryption_manager
@@ -508,7 +415,6 @@ class DatabaseManager:
 
     def mark_false_positive_reviewed(self, fp_id: int, reviewed_by: str) -> None:
         """Mark a false positive report as reviewed."""
-        from datetime import datetime, timezone
 
         self.execute_write(
             """

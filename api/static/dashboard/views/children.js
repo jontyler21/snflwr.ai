@@ -1,6 +1,7 @@
 // views/children.js — Child profile CRUD view
 // Endpoints:
 //   GET    /api/profiles/parent/{parentId}?include_inactive=true
+//   GET    /api/profiles/parent/{parentId}/upcoming-deletions
 //   POST   /api/profiles/
 //   PATCH  /api/profiles/{profileId}
 //   POST   /api/profiles/{profileId}/reactivate
@@ -13,6 +14,7 @@ import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
 import { el } from '../core/dom.js';
 import { showSafetySetup } from '../components/safetySetup.js';
+import { consentDeadline, deletedText } from '../components/deletionNotice.js';
 import { showChatLogin } from '../components/chatLogin.js';
 import { attachModalA11y } from '../components/modal.js';
 import { saveFile } from '../components/saveFile.js';
@@ -328,6 +330,14 @@ async function loadProfiles(container) {
   const parentId = getParentId();
   let profiles = [];
   let loadError = null;
+  // Loaded alongside. The Overview says so when it cannot be read; here the date is
+  // only left out.
+  const deletionsLoad = apiRequest(
+    'GET',
+    '/api/profiles/parent/' + encodeURIComponent(parentId) + '/upcoming-deletions'
+  )
+    .then((d) => (d && d.deletions) || [])
+    .catch(() => []);
 
   try {
     const data = await apiRequest(
@@ -338,6 +348,8 @@ async function loadProfiles(container) {
   } catch (err) {
     loadError = (err && (err.detail || err.message)) || 'Could not load child profiles.';
   }
+
+  const deletions = await deletionsLoad;
 
   skeletons.remove();
 
@@ -413,6 +425,9 @@ async function loadProfiles(container) {
       class: 'profile-last-active',
       text: 'Last active: ' + lastActive,
     });
+
+    const deadline =
+      p.age < 13 && !p.parental_consent_verified ? consentDeadline(deletions, p.profile_id) : '';
 
     const actions = el('div', { class: 'profile-actions' });
 
@@ -513,7 +528,7 @@ async function loadProfiles(container) {
         title: 'Delete all of ' + p.name + "'s data?",
         message:
           'This withdraws your consent and permanently deletes ' + p.name + "'s " +
-          'profile, conversations, safety records and learning history. It cannot ' +
+          'profile, conversations, study notes, safety records and learning history. It cannot ' +
           'be undone. Use Export Data first if you want a copy.',
         confirmText: 'Delete permanently',
         danger: true,
@@ -524,12 +539,7 @@ async function loadProfiles(container) {
           reason: 'Parent deleted data from dashboard',
         })
           .then((res) => {
-            showToast(
-              res && res.chat_account_removed === false
-                ? p.name + "'s profile was deleted. The chat page still has a copy of the chats, which will be deleted as soon as it can be reached."
-                : p.name + "'s data was permanently deleted.",
-              'success'
-            );
+            showToast(deletedText(p.name, res), 'success');
             loadProfiles(container);
           })
           .catch((err) => showToast((err && err.detail) || 'Deletion failed', 'error'));
@@ -541,6 +551,9 @@ async function loadProfiles(container) {
       profileTop,
       statsEl,
       lastActiveEl,
+      ...(deadline
+        ? [el('div', { class: 'profile-deadline', text: 'Without your consent, this profile is deleted on ' + deadline + '.' })]
+        : []),
       actions,
     ]);
     cardGrid.appendChild(profileCard);

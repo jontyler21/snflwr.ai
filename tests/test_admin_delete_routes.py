@@ -47,13 +47,17 @@ def mock_db():
 
 @pytest.mark.asyncio
 async def test_delete_account_success(admin_session, mock_db):
-    mock_db.execute_query.return_value = [{"parent_id": "pid1"}]
+    mock_db.execute_query.side_effect = lambda query, *_: (
+        [] if "FROM child_profiles" in query else [{"parent_id": "pid1"}]
+    )
     with patch("api.routes.admin.DatabaseManager", return_value=mock_db), \
          patch("api.routes.admin.audit_log"):
         result = await delete_account("pid1", admin_session)
     assert result["success"] is True
     assert result["deleted"] == "pid1"
-    mock_db.execute_write.assert_called_once()
+    mock_db.execute_write.assert_any_call(
+        "DELETE FROM accounts WHERE parent_id IN (?)", ("pid1",)
+    )
 
 
 @pytest.mark.asyncio
@@ -75,7 +79,9 @@ async def test_batch_delete_accounts_success(admin_session, mock_db):
          patch("api.routes.admin.audit_log"):
         result = await batch_delete_accounts(["pid1", "pid2"], admin_session)
     assert result["deleted"] == 2
-    mock_db.execute_write.assert_called_once()
+    mock_db.execute_write.assert_any_call(
+        "DELETE FROM accounts WHERE parent_id IN (?, ?)", ("pid1", "pid2")
+    )
 
 
 @pytest.mark.asyncio
@@ -91,7 +97,10 @@ async def test_batch_delete_accounts_empty(admin_session):
 
 @pytest.mark.asyncio
 async def test_delete_profile_success(admin_session, mock_db):
-    mock_db.execute_query.return_value = [{"profile_id": "prof1", "owui_user_id": None}]
+    mock_db.execute_query.return_value = [
+        {"profile_id": "prof1", "parent_id": "p1", "owui_user_id": None}
+    ]
+    mock_db.execute_write.return_value = 1
     with patch("api.routes.admin.DatabaseManager", return_value=mock_db), \
          patch("api.routes.admin.audit_log"):
         result = await delete_profile("prof1", admin_session)

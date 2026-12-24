@@ -1054,7 +1054,7 @@ class TestAdminAccountsErrors:
              _bypass_csrf():
             mock_am.validate_session.return_value = (True, admin_session)
             mock_db = MockDB.return_value
-            mock_db.execute_query.return_value = [{"parent_id": "p1"}]
+            mock_db.execute_query.return_value = [{"parent_id": "p1", "profile_id": "c1", "owui_user_id": None}]
             mock_db.execute_write.side_effect = sqlite3.OperationalError("fail")
 
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
@@ -1183,7 +1183,7 @@ class TestAdminProfileErrors:
              _bypass_csrf():
             mock_am.validate_session.return_value = (True, admin_session)
             mock_db = MockDB.return_value
-            mock_db.execute_query.return_value = [{"profile_id": "p1", "owui_user_id": None}]
+            mock_db.execute_query.return_value = [{"profile_id": "p1", "parent_id": "a1", "owui_user_id": None}]
             mock_db.execute_write.side_effect = sqlite3.OperationalError("fail")
 
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
@@ -1201,8 +1201,8 @@ class TestAdminProfileErrors:
              _bypass_csrf():
             mock_am.validate_session.return_value = (True, admin_session)
             mock_db = MockDB.return_value
-            mock_db.execute_query.return_value = [{"profile_id": "p1", "owui_user_id": "owui-123"}]
-            mock_db.execute_write.return_value = None
+            mock_db.execute_query.return_value = [{"profile_id": "p1", "parent_id": "a1", "owui_user_id": "owui-123"}]
+            mock_db.execute_write.return_value = 1
 
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 response = await client.delete("/api/admin/profiles/p1", headers=_auth_header())

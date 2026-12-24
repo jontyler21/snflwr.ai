@@ -789,6 +789,43 @@ def test_incidents_always_match_the_selected_time_range(parent_page):
     assert page.locator(".incidents-body tbody tr").count() == 1
 
 
+def test_a_parent_sees_what_is_deleted_soon_and_can_open_it(parent_page):
+    page = parent_page
+    soon = [
+        {"kind": "incident", "profile_id": "child-a", "count": 2},
+        {"kind": "consent", "profile_id": "child-b", "count": 1},
+    ]
+    _answer(
+        page,
+        "**/api/profiles/parent/*/upcoming-deletions",
+        {"deletions": [{**item, "delete_on": "2027-01-05"} for item in soon]},
+    )
+    old = {"incident_id": 1, "severity": "major", "incident_type": "bullying"}
+    _answer(
+        page,
+        "**/api/safety/incidents/child-a?days=3650",
+        {"incidents": [old, {**old, "incident_id": 2}]},
+    )
+
+    page.evaluate("location.hash = '#/overview'")
+    page.wait_for_selector("text=2 safety records about Ann will be deleted on January 5, 2027")
+    assert page.is_visible("text=Ben's profile will be deleted on January 5, 2027")
+    page.click("text=Open Safety Records")
+    page.wait_for_selector(".incidents-body tbody tr")
+    assert page.inner_text("#incidents-summary") == "2 incidents in all"
+    assert page.locator('button:text-is("Resolve")').count() == 2
+
+
+def test_a_failed_check_for_deletions_is_not_shown_as_nothing(parent_page):
+    page = parent_page
+    page.route(
+        "**/api/profiles/parent/*/upcoming-deletions",
+        lambda route: route.fulfill(status=503, json={"detail": "x"}),
+    )
+    page.evaluate("location.hash = '#/overview'")
+    page.wait_for_selector("text=Could not check whether anything will be deleted soon")
+
+
 def test_a_new_address_is_used_after_its_code(parent_page):
     page = parent_page
     asked, typed = [], []

@@ -11,6 +11,7 @@ import { skeleton } from '../components/skeleton.js';
 import { emptyState } from '../components/emptyState.js';
 import { showSafetySetup } from '../components/safetySetup.js';
 import { uncheckedNotice } from '../components/uncheckedNotice.js';
+import { deletionNotice, deletionNotices } from '../components/deletionNotice.js';
 import { emailAlertsNotice, emailAlertsOff } from '../components/emailAlertsNotice.js';
 import { safetyContactMissing, safetyContactNotice } from '../components/safetyContactNotice.js';
 
@@ -52,6 +53,16 @@ export async function render(container) {
   // Loaded alongside the rest so it adds no wait. The notice is shown only when
   // the server says email is off, so a failure here just means no notice.
   const accountLoad = apiRequest('GET', '/api/auth/account').catch(() => null);
+  let deletionsError = false;
+  const deletionsLoad = apiRequest(
+    'GET',
+    '/api/profiles/parent/' + encodeURIComponent(parentId) + '/upcoming-deletions'
+  )
+    .then((d) => (d && d.deletions) || [])
+    .catch(() => {
+      deletionsError = true;
+      return [];
+    });
 
   let profiles = [];
   let allAlerts = [];
@@ -89,6 +100,7 @@ export async function render(container) {
   }
 
   const account = await accountLoad;
+  const deletions = await deletionsLoad;
 
   // Sync sidebar badge count when alerts loaded cleanly
   if (!alertsError) {
@@ -114,6 +126,13 @@ export async function render(container) {
       container.appendChild(uncheckedNotice({ profile, incidents, onReviewed: () => render(container) }));
     }
   });
+
+  deletionNotices(deletions, profiles).forEach((notice) => container.appendChild(deletionNotice(notice)));
+  if (deletionsError) {
+    container.appendChild(
+      errorCard('Could not check whether anything will be deleted soon.', () => render(container))
+    );
+  }
 
   if (emailAlertsOff(account)) container.appendChild(emailAlertsNotice());
   if (safetyContactMissing(account)) container.appendChild(safetyContactNotice(account));

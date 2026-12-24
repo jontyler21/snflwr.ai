@@ -169,6 +169,8 @@ class SQLiteAdapter(DatabaseAdapter):
                 # Best-effort, continue if unsupported
                 logger.debug(f"Failed to set journal mode (non-critical): {e}")
             conn.execute("PRAGMA synchronous = NORMAL")
+            # Deleted rows are overwritten, not only marked as free.
+            conn.execute("PRAGMA secure_delete = ON")
             conn.execute("PRAGMA cache_size = -20000")  # 20MB cache
             conn.execute("PRAGMA temp_store = MEMORY")
             conn.execute("PRAGMA busy_timeout = 5000")  # 5s wait for locks

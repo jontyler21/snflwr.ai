@@ -296,6 +296,18 @@ services:
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
       - ADMIN_EMAIL=${ADMIN_EMAIL}
       - SAFETY_CONTACT_EMAIL=${SAFETY_CONTACT_EMAIL:?Set it in .env.production to the email address of the adult who is told when a child reports harm by a parent, such as a school counselor (see enterprise/README.md)}
+      # How long data is kept, in days (see the .env example).
+      - SAFETY_LOG_RETENTION_DAYS=${SAFETY_LOG_RETENTION_DAYS:-}
+      - OPEN_INCIDENT_RETENTION_DAYS=${OPEN_INCIDENT_RETENTION_DAYS:-}
+      - FALSE_POSITIVE_RETENTION_DAYS=${FALSE_POSITIVE_RETENTION_DAYS:-}
+      - STUDY_NOTE_RETENTION_DAYS=${STUDY_NOTE_RETENTION_DAYS:-}
+      - CONSENT_WAIT_DAYS=${CONSENT_WAIT_DAYS:-}
+      - SESSION_RETENTION_DAYS=${SESSION_RETENTION_DAYS:-}
+      - ERROR_RETENTION_DAYS=${ERROR_RETENTION_DAYS:-}
+      - AUDIT_LOG_RETENTION_DAYS=${AUDIT_LOG_RETENTION_DAYS:-}
+      - LOG_FILE_RETENTION_DAYS=${LOG_FILE_RETENTION_DAYS:-}
+      - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-30}
+      - OFFHOST_RETENTION_DAYS=${OFFHOST_RETENTION_DAYS:-}
       - INTERNAL_API_KEY=${INTERNAL_API_KEY}
       # Homework-integrity enforcement. NONE of these reached this stack until
       # 2026-09-20, and the consequence was not a degraded feature but an absent
@@ -608,6 +620,16 @@ services:
       # Off-host copy. The remote is defined in enterprise/rclone/rclone.conf.
       - OFFHOST_BACKUP_ENABLED=${OFFHOST_BACKUP_ENABLED:-false}
       - OFFHOST_RETENTION_DAYS=${OFFHOST_RETENTION_DAYS:-}
+      # How long data is kept, in days (see the .env example).
+      - SAFETY_LOG_RETENTION_DAYS=${SAFETY_LOG_RETENTION_DAYS:-}
+      - OPEN_INCIDENT_RETENTION_DAYS=${OPEN_INCIDENT_RETENTION_DAYS:-}
+      - FALSE_POSITIVE_RETENTION_DAYS=${FALSE_POSITIVE_RETENTION_DAYS:-}
+      - STUDY_NOTE_RETENTION_DAYS=${STUDY_NOTE_RETENTION_DAYS:-}
+      - CONSENT_WAIT_DAYS=${CONSENT_WAIT_DAYS:-}
+      - SESSION_RETENTION_DAYS=${SESSION_RETENTION_DAYS:-}
+      - ERROR_RETENTION_DAYS=${ERROR_RETENTION_DAYS:-}
+      - AUDIT_LOG_RETENTION_DAYS=${AUDIT_LOG_RETENTION_DAYS:-}
+      - LOG_FILE_RETENTION_DAYS=${LOG_FILE_RETENTION_DAYS:-}
       - RCLONE_REMOTE=${RCLONE_REMOTE:-}
       - RCLONE_CONFIG=/etc/rclone/rclone.conf
     depends_on:

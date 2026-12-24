@@ -70,65 +70,16 @@ resolution_notes = self.encryption.decrypt_string(row['resolution_notes'])
 
 ---
 
-## 2. Data Retention Policy (COPPA Compliance)
+## 2. Data Retention
 
-### ✅ Comprehensive Retention Periods
+A daily job deletes data about children when its time is over. [How Long Data Is
+Kept](../guides/DATA_RETENTION.md) lists every period with its setting, the warnings
+parents get first, what is left after a deletion, and when the job runs on each kind of
+install.
 
-snflwr.ai implements **data minimization** as required by COPPA through automated data retention policies:
-
-| Data Type | Retention Period | Justification |
-|-----------|-----------------|---------------|
-| **Safety Incidents** | 90 days (resolved) | COPPA compliance, security review period |
-| **Audit Logs** | 365 days | Security auditing, compliance reporting |
-| **Sessions** | 180 days | Educational progress tracking |
-| **Conversations** | 180 days | Parent review period, learning history |
-| **Analytics** | 730 days | Aggregated, non-PII data for improvement |
-| **Auth Tokens** | Immediate (on expiry) | Security best practice |
-
-**Configuration:** `config.py:60-76`
-
-### Automated Cleanup
-
-**Implementation:** `utils/data_retention.py`
-
-**Features:**
-- ✅ Scheduled daily cleanup at 2:00 AM (configurable)
-- ✅ Threaded background scheduler
-- ✅ Comprehensive audit logging of all deletions
-- ✅ Database vacuuming to reclaim disk space
-- ✅ Error handling and recovery
-- ✅ Manual cleanup option available
-
-**Startup Integration:**
-```python
-# To start automated cleanup scheduler
-from utils.data_retention import data_retention_manager
-data_retention_manager.start_scheduler()
-```
-
-**Manual Cleanup:**
-```python
-# Run cleanup manually
-results = data_retention_manager.run_all_cleanup_tasks()
-```
-
-### Data Retention Configuration
-
-**File:** `config.py`
-
-```python
-class SafetyConfig:
-    # Retention periods
-    SAFETY_LOG_RETENTION_DAYS = 90
-    AUDIT_LOG_RETENTION_DAYS = 365
-    SESSION_RETENTION_DAYS = 180
-    CONVERSATION_RETENTION_DAYS = 180
-    ANALYTICS_RETENTION_DAYS = 730
-
-    # Automatic cleanup
-    DATA_CLEANUP_ENABLED = True
-    DATA_CLEANUP_HOUR = 2  # 2 AM
-```
+**Implementation:** `tasks/background_tasks.py` (the jobs), `core/retention.py` (periods
+that need a warning), `core/child_deletion.py` (deleting a child at once),
+`utils/data_retention_cli.py` (counts and manual cleanup).
 
 ---
 
@@ -256,7 +207,7 @@ operator turns on:
 4. **Alert** → Parent notified if threshold met
 5. **Review** → Parent reviews in dashboard
 6. **Resolution** → Incident marked resolved with encrypted notes
-7. **Retention** → Kept for 90 days, then auto-deleted
+7. **Retention** → Deleted 90 days after it was resolved. One that nobody resolved: after 365 days and a warning to the parent
 
 ### Parent Alert Messages
 
@@ -299,7 +250,7 @@ Before production deployment, verify:
 
 - [ ] Encryption key generated and secured
 - [ ] All safety incidents encrypted at rest
-- [ ] Data retention scheduler started
+- [ ] The daily cleanup has run
 - [ ] Audit logging enabled
 - [ ] Parent notification system functional
 - [ ] Content filtering active
@@ -331,16 +282,9 @@ print(f"Content retrieved: {incident.content_snippet}")  # Should be decrypted
 ```
 
 **Test Data Retention:**
-```python
-from utils.data_retention import data_retention_manager
-
-# Get current retention status
-summary = data_retention_manager.get_retention_summary()
-print(summary)
-
-# Run manual cleanup (for testing)
-results = data_retention_manager.run_all_cleanup_tasks()
-print(results)
+```bash
+python -m utils.data_retention_cli status             # periods and volumes
+python -m utils.data_retention_cli cleanup --dry-run  # counts, deletes nothing
 ```
 
 ---
@@ -355,13 +299,7 @@ from storage.encryption import encryption_manager
 # Automatic on import - key generated if needed
 ```
 
-**2. Start Data Retention Scheduler**
-```python
-from utils.data_retention import data_retention_manager
-data_retention_manager.start_scheduler()
-```
-
-**3. Enable Audit Logging**
+**2. Enable Audit Logging**
 ```python
 from config import safety_config
 assert safety_config.ENABLE_AUDIT_LOGGING == True
@@ -369,8 +307,8 @@ assert safety_config.ENABLE_AUDIT_LOGGING == True
 
 ### Changing Retention Settings
 
-Retention periods and the cleanup schedule are not environment variables. Change them
-in `SafetyConfig` in `config.py`, then restart the API and the Celery worker.
+Set the periods as environment variables, then restart. [How Long Data Is
+Kept](../guides/DATA_RETENTION.md) names them.
 
 ### Monitoring
 
@@ -398,19 +336,8 @@ print(policy)
 ```
 
 **Output:**
-```json
-{
-  "safety_incidents": {
-    "retention_days": 90,
-    "description": "Resolved safety incidents are automatically deleted after retention period"
-  },
-  "compliance": {
-    "framework": "COPPA/FERPA",
-    "data_minimization": true,
-    "automatic_cleanup": true,
-    "parent_controls": true
-  }
-}
+```text
+{'safety_incidents': 90, 'open_safety_incidents': 365, 'study_notes': 365, ...}
 ```
 
 ### Audit Trail Access
@@ -450,7 +377,7 @@ LIMIT 100;
 ## Summary
 
 ✅ **Encryption:** All safety incident data encrypted at rest (AES-256 equivalent)
-✅ **Data Retention:** Automated cleanup (90-730 day retention)
+✅ **Data Retention:** Daily cleanup with a period for each kind of data
 ✅ **Access Controls:** Session timeouts, failed login protection, parental controls
 ✅ **Audit Logging:** Comprehensive logging of all security-relevant events
 ✅ **Parental Controls:** Consent, export and deletion
@@ -465,7 +392,7 @@ LIMIT 100;
 - **Configuration:** `config.py`
 - **Encryption:** `storage/encryption.py`
 - **Incident Logging:** `safety/incident_logger.py`
-- **Data Retention:** `utils/data_retention.py`
+- **Data Retention:** `core/retention.py`, [periods](../guides/DATA_RETENTION.md)
 - **Database:** `storage/database.py`
 
 ---

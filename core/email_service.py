@@ -16,16 +16,19 @@ from datetime import datetime, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from html import escape as html_escape
-from typing import Optional
+from typing import List, Optional, Tuple
 from urllib.parse import urlparse
 
-from config import system_config
+from config import safety_config, system_config
 from core.email_crypto import get_email_crypto
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, mask_email, sanitize_log_value
 
 logger = get_logger(__name__)
+
+# In every email that promises to delete something.
+_BACKUPS_EXPIRE = "Backup copies are deleted after another {days} days."
 
 
 def _one_line(value: str) -> str:
@@ -758,9 +761,19 @@ class EmailService:
             <li><strong>Learning activity</strong> (time spent, number of questions and subjects) and <strong>study notes</strong> the tutor saves about schoolwork &mdash; to show you progress and to help {safe_child_name} pick up where they left off.</li>
         </ul>
         <p style="font-size: 14px;">
-            Conversations are deleted automatically 180 days after they are written. You can review
-            or delete {safe_child_name}'s information, or withdraw consent, at any time from your
-            parent dashboard; withdrawing consent deletes {safe_child_name}'s data.
+            <strong>How long we keep it.</strong> Conversations are deleted automatically: the copy
+            in your parent dashboard {safety_config.CONVERSATION_RETENTION_DAYS} days after each
+            message was written, and the copy in the chat page
+            {safety_config.CONVERSATION_RETENTION_DAYS} days after the chat was last used. Safety
+            alerts are deleted {safety_config.SAFETY_LOG_RETENTION_DAYS} days after they are
+            resolved, or after {safety_config.OPEN_INCIDENT_RETENTION_DAYS} days if nobody resolves
+            them, study notes {safety_config.STUDY_NOTE_RETENTION_DAYS} days after they were last
+            changed, and learning activity after {safety_config.ANALYTICS_RETENTION_DAYS} days.
+        </p>
+        <p style="font-size: 14px;">
+            You can review or delete {safe_child_name}'s information, or withdraw consent, at any
+            time from your parent dashboard; withdrawing consent deletes {safe_child_name}'s data.
+            {_BACKUPS_EXPIRE.format(days=system_config.BACKUP_RETENTION_DAYS)}
         </p>
         <p style="font-size: 14px;">
             If you give consent, we also keep a record of it: the name you type, the date and
@@ -778,7 +791,9 @@ class EmailService:
         {privacy_link_html}
         <p style="font-size: 14px;">
             <strong>Your consent is required.</strong> We will not collect any information from
-            {safe_child_name} unless you give it. If you do not, the profile stays inactive.
+            {safe_child_name} unless you give it. If you do not, the profile stays inactive, and we
+            delete it with everything you entered about {safe_child_name}
+            {safety_config.CONSENT_WAIT_DAYS} days after this email.
         </p>
 
         <p style="font-size: 16px; margin-bottom: 20px;">
@@ -809,7 +824,7 @@ class EmailService:
 
         <p style="font-size: 13px; color: #666; margin-top: 20px;">
             If you did not create this profile or do not wish to provide consent, you can safely ignore this email.
-            The profile will remain inactive.
+            The profile stays inactive and is deleted {safety_config.CONSENT_WAIT_DAYS} days after this email.
         </p>
 
         <hr style="border: none; border-top: 1px solid #dee2e6; margin: 30px 0;">
@@ -903,6 +918,7 @@ class EmailService:
         <a href="{dashboard}">Children in your parent dashboard</a> and choose
         <strong>Delete All Data</strong> on {child}'s profile. That withdraws consent and
         permanently deletes {child}'s information.
+        {_BACKUPS_EXPIRE.format(days=system_config.BACKUP_RETENTION_DAYS)}
     </p>
 
     <h2 style="font-size: 18px;">If this was not you</h2>
@@ -927,6 +943,83 @@ class EmailService:
         if not success:
             logger.error("Failed to send consent confirmation: %s", error)
         return success
+
+    def send_deletion_notice(
+        self, to_email: str, items: List[Tuple[str, int, datetime]]
+    ) -> tuple[bool, Optional[str]]:
+        """
+        Tell a parent what will be deleted soon, and what keeps it.
+
+        The email names no child: it only has to bring the parent to the dashboard.
+
+        Args:
+            to_email: The parent account's own email address
+            items: (kind, how many, deleted on), see core/retention.py
+
+        Returns:
+            tuple: (success, error_message or None)
+        """
+        base = system_config.BASE_URL.rstrip("/")
+        words = {
+            "incident": (
+                "safety alert",
+                "that nobody marked as reviewed",
+                "Open it from the Overview page. When you resolve it, it stays for "
+                f"{safety_config.SAFETY_LOG_RETENTION_DAYS} more days.",
+                "overview",
+            ),
+            "note": (
+                "study note",
+                "not changed for almost a year",
+                "A note that is changed stays. You can copy what you want to keep from "
+                "the Study Vault page.",
+                "vault",
+            ),
+            "consent": (
+                "profile",
+                "of a child under 13, waiting for your consent",
+                "Everything in the profile is deleted with it. Give your consent on the "
+                "Children page to keep it.",
+                "children",
+            ),
+        }
+        rows = ""
+        for kind, count, day in items:
+            noun, which, advice, page = words[kind]
+            link = _safe_url(f"{base}/dashboard#/{page}")
+            rows += (
+                f"<li style='margin-bottom: 14px;'><strong>{count} {noun}"
+                f"{'' if count == 1 else 's'}</strong> {which}: deleted on "
+                f"<strong>{day:%B} {day.day}, {day.year}</strong>.<br>{advice} "
+                f'<a href="{link}">Open the page</a></li>'
+            )
+        html_body = f"""
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Some data will be deleted soon</title>
+</head>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+    <h1 style="font-size: 24px;">Some data will be deleted soon</h1>
+    <p style="font-size: 16px;">
+        snflwr.ai does not keep information about children for longer than it is needed.
+        On these dates it deletes the following for good:
+    </p>
+    <ul style="font-size: 16px;">{rows}</ul>
+    <p style="font-size: 16px;">If you do not need any of it, you do not have to do anything.</p>
+    <p style="font-size: 12px; color: #666; margin-top: 30px;">
+        snflwr.ai - K-12 AI tutor. You are receiving this because it is the email address
+        on your parent account.
+    </p>
+</body>
+</html>
+"""
+        return self.send_email(
+            to_email=to_email,
+            subject="Some data in snflwr.ai will be deleted soon",
+            html_content=html_body,
+        )
 
     def _get_parent_email(self, parent_id: str) -> Optional[tuple[str, str, bool]]:
         """

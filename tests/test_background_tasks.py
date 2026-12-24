@@ -105,21 +105,7 @@ class TestCleanupOldSessions:
 
 class TestCleanupOldIncidents:
 
-    @patch("tasks.background_tasks.db_manager")
-    def test_only_deletes_resolved_incidents(self, mock_db):
-        """COPPA: only resolved incidents should be purged."""
-        from tasks.background_tasks import cleanup_old_incidents
-        mock_db.execute_write.return_value = 7
-
-        result = cleanup_old_incidents()
-
-        assert result == 7
-        sql = mock_db.execute_write.call_args[0][0]
-        assert "DELETE FROM safety_incidents" in sql
-        assert "resolved = TRUE" in sql
-        (cutoff,) = mock_db.execute_write.call_args[0][1]
-        assert _days_ago(cutoff) == 90
-
+    # What it deletes is in test_deletion_periods.py, on real databases.
     @patch("tasks.background_tasks.db_manager")
     def test_db_error_fails_the_task(self, mock_db):
         import sqlite3

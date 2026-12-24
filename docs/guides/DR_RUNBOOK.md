@@ -44,7 +44,7 @@ Open WebUI's search index is not saved. After a restore, rebuild it under Admin 
 
 **Chats, notes and uploads are encrypted in the backup.** They are readable where they live, so their files end in `.sealed` and are encrypted with the key in `$APP_DATA_DIR/.encryption_key`. An encrypted `webui.db` keeps its own encryption (`CHAT_DB_ENCRYPTION_KEY` in `.env.home`) and is saved as `.db`.
 
-**A deleted child's data stays in the backups until they expire**, after `BACKUP_RETENTION_DAYS` here and `OFFHOST_RETENTION_DAYS` off-host. Restoring an older backup brings that data back: delete the child again afterwards.
+**A deleted child's data stays in the backups until they expire**, after `BACKUP_RETENTION_DAYS` here and `OFFHOST_RETENTION_DAYS` off-host. Restoring an older backup brings that data back: delete the child again afterwards. What was past its [period](DATA_RETENTION.md) goes with the next daily cleanup.
 
 **SQLite backups copy the encrypted file as-is.** The database key (`DB_ENCRYPTION_KEY`) is *not* in the backup. Restoring a SQLite backup on a host that does not have the same `DB_ENCRYPTION_KEY` (or operator passphrase + `encryption.meta.json`) will produce a file the app cannot open. See `ENCRYPTION_KEY_RECOVERY.md` before you find this out at 3am.
 

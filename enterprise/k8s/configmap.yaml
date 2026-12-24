@@ -95,6 +95,19 @@ data:
   # The Study Vault keeps notes on local disk, which the pods do not share.
   VAULT_ENABLED: "false"
 
+  # --- How long data is kept, in days ----------------------------------------
+  # Explained in .env.production.example. Parents read these periods in the consent
+  # email, so keep your privacy policy in step.
+  SAFETY_LOG_RETENTION_DAYS: "90"
+  OPEN_INCIDENT_RETENTION_DAYS: "365"
+  FALSE_POSITIVE_RETENTION_DAYS: "180"
+  STUDY_NOTE_RETENTION_DAYS: "365"
+  CONSENT_WAIT_DAYS: "30"
+  SESSION_RETENTION_DAYS: "180"
+  ERROR_RETENTION_DAYS: "90"
+  AUDIT_LOG_RETENTION_DAYS: "365"
+  LOG_FILE_RETENTION_DAYS: "30"
+
   # --- Email ----------------------------------------------------------------
   SMTP_ENABLED: "true"
   # The adult who is told when a child reports harm by a parent, or may be at risk of

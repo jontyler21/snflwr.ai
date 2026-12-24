@@ -8,10 +8,11 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.middleware.auth import require_admin
-from core import chat_page_copy
+from core import child_deletion
 from core.auth_email_change import end_mailed_links
 from core.authentication import AuthSession
 from core.contact_address import ADDRESS_NOT_ALLOWED_ADMIN, is_contact_address
+from storage.database import DatabaseManager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import sanitize_log_value
 
@@ -238,6 +239,15 @@ async def update_account(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _children_of(db: DatabaseManager, parent_ids: List[str]) -> List[str]:
+    placeholders = ",".join("?" * len(parent_ids))
+    rows = db.execute_query(
+        f"SELECT profile_id FROM child_profiles WHERE parent_id IN ({placeholders})",
+        tuple(parent_ids),
+    )
+    return [_to_dict(row)["profile_id"] for row in rows or []]
+
+
 @router.delete("/accounts/{parent_id}")
 async def delete_account(parent_id: str, session: AuthSession = Depends(require_admin)):
     """Hard-delete a parent account and all its child profiles (cascade)."""
@@ -250,42 +260,17 @@ async def delete_account(parent_id: str, session: AuthSession = Depends(require_
             raise HTTPException(status_code=404, detail="Account not found")
         _refuse_for_administrators(db, [parent_id], "deleted here")
 
-        # Collect child profiles before FK cascade so Study Vault & OWUI data are wiped too
-        child_rows = (
-            db.execute_query(
-                "SELECT profile_id, owui_user_id FROM child_profiles WHERE parent_id = ?",
-                (parent_id,),
-            )
-            or []
-        )
-        child_dicts = [_to_dict(r) for r in child_rows]
-        child_profile_ids = [
-            r["profile_id"] for r in child_dicts if r.get("profile_id")
-        ]
-        child_owui_ids = [
-            r["owui_user_id"] for r in child_dicts if r.get("owui_user_id")
-        ]
-
-        _refuse_to_leave_chat_logins(db, session, child_profile_ids)
-        chat_page_copy.request_deletion(db, child_owui_ids)
-        db.execute_write("DELETE FROM accounts WHERE parent_id = ?", (parent_id,))
-
-        if child_profile_ids:
-            try:
-                from core.study_vault import study_vault
-
-                for cpid in child_profile_ids:
-                    study_vault.wipe_profile_vault(cpid)
-            except Exception as vault_exc:
-                logger.warning(
-                    "Study Vault wipe failed after admin account delete %r: %s",
-                    sanitize_log_value(parent_id),
-                    vault_exc,
-                )
-        chats_removed = await _delete_chat_accounts(db, child_owui_ids)
+        _refuse_to_leave_chat_logins(db, session, _children_of(db, [parent_id]))
+        deletion = child_deletion.delete_families(db, [parent_id])
+        chats_removed = await _delete_chat_accounts(db, deletion.chat_accounts)
 
         _pkg().audit_log("delete", "account", parent_id, session)
-        return {"success": True, "deleted": parent_id, "chats_removed": chats_removed}
+        return {
+            "success": True,
+            "deleted": parent_id,
+            "chats_removed": chats_removed,
+            "notes_removed": deletion.notes_removed,
+        }
     except HTTPException:
         raise
     except DB_ERRORS as e:
@@ -310,43 +295,17 @@ async def batch_delete_accounts(
     try:
         db = _pkg().DatabaseManager()
         _refuse_for_administrators(db, ids, "deleted here")
-        placeholders = ",".join("?" * len(ids))
-        child_rows = (
-            db.execute_query(
-                f"SELECT profile_id, owui_user_id FROM child_profiles WHERE parent_id IN ({placeholders})",
-                tuple(ids),
-            )
-            or []
-        )
-        child_dicts = [_to_dict(r) for r in child_rows]
-        child_profile_ids = [
-            r["profile_id"] for r in child_dicts if r.get("profile_id")
-        ]
-        child_owui_ids = [
-            r["owui_user_id"] for r in child_dicts if r.get("owui_user_id")
-        ]
-
-        _refuse_to_leave_chat_logins(db, session, child_profile_ids)
-        chat_page_copy.request_deletion(db, child_owui_ids)
-        db.execute_write(
-            f"DELETE FROM accounts WHERE parent_id IN ({placeholders})", tuple(ids)
-        )
-
-        if child_profile_ids:
-            try:
-                from core.study_vault import study_vault
-
-                for cpid in child_profile_ids:
-                    study_vault.wipe_profile_vault(cpid)
-            except Exception as vault_exc:
-                logger.warning(
-                    "Study Vault wipe failed after admin batch account delete: %s",
-                    vault_exc,
-                )
-        chats_removed = await _delete_chat_accounts(db, child_owui_ids)
+        _refuse_to_leave_chat_logins(db, session, _children_of(db, ids))
+        deletion = child_deletion.delete_families(db, ids)
+        chats_removed = await _delete_chat_accounts(db, deletion.chat_accounts)
 
         _pkg().audit_log("delete", "accounts_batch", f"count={len(ids)}", session)
-        return {"success": True, "deleted": len(ids), "chats_removed": chats_removed}
+        return {
+            "success": True,
+            "deleted": len(ids),
+            "chats_removed": chats_removed,
+            "notes_removed": deletion.notes_removed,
+        }
     except HTTPException:
         raise
     except DB_ERRORS as e:
