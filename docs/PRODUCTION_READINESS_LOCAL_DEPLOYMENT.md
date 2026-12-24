@@ -46,7 +46,7 @@ For the GPU/model runtime and the home-vs-enterprise deployment methods (not cov
 - Encryption availability check with clear error messages (server.py:61-73)
 - Database schema initialization fails fast with `RuntimeError` (server.py:117-119)
 - Redis health check at startup if enabled (server.py:146-161)
-- Graceful shutdown: requests in progress get 20 seconds (`API_SHUTDOWN_TIMEOUT_SECONDS`), then queued disclosure checks and parent emails get up to 8, then connections close
+- Graceful shutdown: requests in progress get 60 seconds under Compose and 20 elsewhere (`API_SHUTDOWN_TIMEOUT_SECONDS`), then queued disclosure checks and parent emails get up to 8, then connections close
 
 ### Issues
 

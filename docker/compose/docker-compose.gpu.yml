@@ -2,7 +2,8 @@
 # Requires: NVIDIA Container Toolkit (nvidia-container-toolkit package)
 #
 # Usage:
-#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+#   docker compose --env-file .env.production \
+#     -f docker/compose/docker-compose.yml -f docker/compose/docker-compose.gpu.yml up -d
 #
 # Install toolkit:
 #   sudo apt install nvidia-container-toolkit

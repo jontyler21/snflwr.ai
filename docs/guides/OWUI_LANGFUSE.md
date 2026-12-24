@@ -15,7 +15,7 @@ NEVER captured: prompt or response text, exact age, raw profile/user id, or emai
    `LANGFUSE_NEXTAUTH_SECRET`, `LANGFUSE_SALT`, `LANGFUSE_ENCRYPTION_KEY`
    (each `python -c 'import secrets; print(secrets.token_hex(32))'`), and
    `LANGFUSE_HASH_SALT`.
-2. Bring up the service: `docker compose -f docker/compose/docker-compose.yml --profile observability up -d langfuse`.
+2. Bring up the service: `docker compose --env-file .env.production -f docker/compose/docker-compose.yml --profile observability up -d langfuse`.
    It runs its own migrations against the dedicated `langfuse` database.
 
    > **Already-initialized Postgres:** the `langfuse` role/database are created by a
@@ -40,7 +40,7 @@ NEVER captured: prompt or response text, exact age, raw profile/user id, or emai
    remove the temporary `ports:` mapping if you added one).
 4. Put the keys in `.env.production` as `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`,
    set `LANGFUSE_ENABLED=true`, and restart snflwr-api:
-   `docker compose -f docker/compose/docker-compose.yml up -d snflwr-api`.
+   `docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d snflwr-api`.
 
 ## Exposing the UI (optional)
 By default Langfuse is internal-only (no nginx route). To expose it, add an nginx

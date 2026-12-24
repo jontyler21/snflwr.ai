@@ -77,7 +77,7 @@ snflwr.ai is designed to scale horizontally across multiple dimensions:
 
 **Docker Compose:**
 ```bash
-docker-compose -f docker-compose.yml up -d
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 ```
 
 ---
@@ -198,7 +198,7 @@ kubectl get hpa snflwr-api-hpa -n snflwr-ai
 
 **Docker Compose:**
 ```bash
-docker compose -f docker/compose/docker-compose.yml up -d --scale celery-worker=10
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d --scale celery-worker=10
 ```
 
 **Kubernetes:**

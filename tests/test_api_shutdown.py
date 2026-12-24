@@ -283,7 +283,13 @@ class TestGracePeriods:
         "compose_file", ["docker-compose.yml", "docker-compose.home.yml"]
     )
     def test_api_has_time_for_requests_and_cleanup(self, compose_file):
-        needed = system_config.API_SHUTDOWN_TIMEOUT_SECONDS + lifecycle._CLEANUP_SECONDS
+        text = (REPO / "docker" / "compose" / compose_file).read_text()
+        environment = yaml.safe_load(text)["services"]["snflwr-api"]["environment"]
+        settings = dict(line.split("=", 1) for line in environment)
+        for_requests = int(settings["API_SHUTDOWN_TIMEOUT_SECONDS"])
+        # The certified tutor took 30 to 50 seconds per reply on a home machine.
+        assert for_requests >= 60
+        needed = for_requests + lifecycle._CLEANUP_SECONDS
         assert self._grace_seconds(compose_file, "snflwr-api") >= needed + 2
 
     def test_api_stops_within_the_kubernetes_default(self):
