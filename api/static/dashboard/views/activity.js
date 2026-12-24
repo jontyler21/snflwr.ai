@@ -7,13 +7,16 @@
 
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
-import { formatDuration } from '../core/format.js';
+import { formatDuration, minutesPerDay } from '../core/format.js';
 import { el, freshPane } from '../core/dom.js';
 import { statCard } from '../components/card.js';
 import { skeleton } from '../components/skeleton.js';
 import { svgChart } from '../components/svgChart.js';
 import { attachModalA11y } from '../components/modal.js';
 import { emptyState } from '../components/emptyState.js';
+
+const SESSION_PAGE = 50;
+const CHART_DAYS = 14;
 
 function formatTime(iso) {
   if (!iso) return '—';
@@ -136,7 +139,7 @@ async function loadActivityData(host, profileId, days) {
   try {
     const [usageRes, activityRes] = await Promise.allSettled([
       apiRequest('GET', '/api/analytics/usage/' + ep + '?days=' + days),
-      apiRequest('GET', '/api/analytics/activity/' + ep + '?limit=50&days=' + days),
+      apiRequest('GET', '/api/analytics/activity/' + ep + '?limit=' + SESSION_PAGE + '&days=' + days),
     ]);
     if (usageRes.status === 'fulfilled' && usageRes.value) {
       usage = usageRes.value;
@@ -170,23 +173,16 @@ async function loadActivityData(host, profileId, days) {
   statRow.appendChild(statCard({ label: 'Time', value: formatDuration(totalMinutes) }));
   pane.appendChild(statRow);
 
-  const chartSessions = sessions.slice(0, 14).reverse();
-  const chartSeries = chartSessions.map((s) => Number(s.duration_minutes) || 0);
-  const chartLabels = chartSessions.map((s) => {
-    const d = s.started_at || s.created_at;
-    if (!d) return '';
-    try {
-      const date = new Date(d);
-      return (date.getMonth() + 1) + '/' + date.getDate();
-    } catch (_) { return ''; }
-  });
-
-  if (chartSeries.length > 0) {
+  const perDay = minutesPerDay(sessions);
+  // A full page can end in the middle of its oldest day, which would look too short.
+  if (sessions.length >= SESSION_PAGE && perDay.length > 1) perDay.shift();
+  const chartDays = perDay.slice(-CHART_DAYS);
+  if (chartDays.length > 0) {
     pane.appendChild(
       svgChart({
-        series: chartSeries,
-        labels: chartLabels,
-        title: 'Session Duration (minutes)',
+        series: chartDays.map((day) => day.minutes),
+        labels: chartDays.map((day) => day.label),
+        title: 'Minutes per day',
       })
     );
   }

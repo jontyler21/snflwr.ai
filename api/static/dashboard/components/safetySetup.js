@@ -22,6 +22,12 @@ const ALERT_TRIGGERS = [
   { sev: 'attention', label: 'Age-inappropriate content', note: 'Blocked, then surfaced to you.' },
 ];
 
+// The same words for every family. They must not hint at whether a report was made.
+export const HELD_BACK_TEXT =
+  'Not every report reaches you. If a child writes that someone in the family or at home may be ' +
+  'hurting them, or it is unclear who did, snflwr.ai leaves it out of this account, because telling ' +
+  'could put a child at risk. The child sees help lines. This is the same for every family.';
+
 export function maskEmail(email) {
   const [user, domain] = String(email || '').split('@');
   if (!user || !domain) return email || '';
@@ -227,6 +233,7 @@ export function showSafetySetup({ profile, onDone }) {
     chip.appendChild(tx);
     triggers.appendChild(chip);
   });
+  triggers.appendChild(el('p', { class: 'sfx-held-back', text: HELD_BACK_TEXT }));
   body.appendChild(triggers);
 
   // ---- Row 3: COPPA consent (under-13 only) --------------------------------

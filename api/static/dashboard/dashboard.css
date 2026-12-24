@@ -1606,6 +1606,10 @@ tr:hover td {
 .sfx-trigger-text { display: flex; flex-direction: column; gap: 1px; }
 .sfx-trigger-label { font-size: 0.8125rem; font-weight: var(--font-semibold); color: var(--text-primary); }
 .sfx-trigger-note { font-size: 0.75rem; color: var(--text-secondary); line-height: 1.4; }
+.sfx-held-back {
+  margin: var(--space-3) 0 0; padding-top: var(--space-3); border-top: 1px solid var(--border);
+  font-size: 0.75rem; color: var(--text-secondary); line-height: 1.5;
+}
 
 /* COPPA consent block (action required) ---------------------------------- */
 .sfx-consent {
