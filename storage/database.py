@@ -566,7 +566,11 @@ class DatabaseManager:
             raise
 
     def close(self):
-        """Close database connections"""
+        """Close database connections. The next operation opens them again.
+
+        The manager stays the shared one. The app also uses it after the start-up
+        migration closed it, and a second one would bring a second connection pool.
+        """
         # Close any thread-local adapter if present
         try:
             if hasattr(self._local, "adapter") and self._local.adapter:
@@ -615,14 +619,6 @@ class DatabaseManager:
         except (
             Exception
         ):  # Intentional catch-all: gc/time imports must not crash teardown
-            pass
-        # Remove instance from registry to allow tests to cleanup files
-        try:
-            key = str(self.db_path) if hasattr(self, "db_path") else "default"
-            with self.__class__._global_lock:
-                if key in self.__class__._instances:
-                    del self.__class__._instances[key]
-        except Exception:  # Intentional catch-all: registry cleanup must not crash
             pass
 
 
