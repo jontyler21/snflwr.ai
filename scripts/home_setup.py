@@ -10,7 +10,7 @@ set up:
               and the links in emails, at it
     owner     make sure the owner account exists before the network is let in
     email     offer to turn on safety alert emails, and prove that they work
-    contact   ask for an adult outside the family who hears about harm in the family
+    contact   ask for an adult outside the family who hears about harm by a parent
 
 The settings live in .env.home. That file is read by bash (`source`) and by
 Docker Compose, whose quoting rules differ, so every value written here is in a
@@ -638,10 +638,14 @@ def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
 
     print()
     print(
-        "      If a child says that someone in the family or at home is hurting them,"
+        "      If a child says that a parent, grandparent or another adult at home is"
     )
-    print("      the parent account is not told, because that could put the child at")
-    print("      risk. Name one adult outside the family who should be told, such as a")
+    print(
+        "      hurting them, the parent account is not told, because that could put the"
+    )
+    print(
+        "      child at risk. Name one adult outside the family who should be told, such as a"
+    )
     print("      school counselor or a doctor. They must not have an account here. Ask")
     print("      them first.")
     print("      The email never repeats what the child wrote.")

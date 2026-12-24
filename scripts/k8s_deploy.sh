@@ -29,6 +29,13 @@ fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
 # ── Checks ───────────────────────────────────────────────────────────────────
 
+step "Checking the settings"
+# Before anything changes, so that a school that upgrades keeps what it runs now.
+grep -Eq '^  SAFETY_CONTACT_EMAIL: *"?[^@"[:space:]]+@[^@"[:space:]]+\.[^@"[:space:]]+' "${K8S}/configmap.yaml" \
+    || fail "SAFETY_CONTACT_EMAIL in enterprise/k8s/configmap.yaml is not an email address.
+Name the adult who is told when a child reports harm by a parent, such as the school
+counselor. It must be somebody who has no account here. Nothing was changed."
+
 step "Checking the cluster"
 command -v kubectl >/dev/null || fail "kubectl is not installed."
 kubectl version >/dev/null 2>&1 || fail "kubectl cannot reach a cluster."

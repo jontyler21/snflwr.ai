@@ -390,7 +390,8 @@ class _SystemConfig:
 
     # An adult outside the home, told when a child reports harm by a parent or
     # another caregiver. That report is held back from the parent account, so with
-    # this unset no adult is told. See safety/safety_contact.py.
+    # this unset no adult is told. A school must set it: see tutor_may_open() in
+    # safety/safety_contact.py.
     SAFETY_CONTACT_EMAIL: str = os.getenv("SAFETY_CONTACT_EMAIL", "")
 
     # JWT Authentication
@@ -656,6 +657,13 @@ class _SystemConfig:
             os.getenv("SNFLWR_ENV", "").lower(),
         )
         return any(e in ("production", "prod", "staging") for e in envs)
+
+    def is_school(self) -> bool:
+        """True for the school version, on one server or on Kubernetes.
+
+        Both run in production on PostgreSQL. A home install does neither.
+        """
+        return self.is_production() and self.DB_TYPE == "postgresql"
 
     def is_production_like(self) -> bool:
         """Check if configuration suggests production-like deployment"""

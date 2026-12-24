@@ -24,9 +24,9 @@ const ALERT_TRIGGERS = [
 
 // The same words for every family. They must not hint at whether a report was made.
 export const HELD_BACK_TEXT =
-  'Not every report reaches you. If a child writes that someone in the family or at home may be ' +
-  'hurting them, or it is unclear who did, snflwr.ai leaves it out of this account, because telling ' +
-  'could put a child at risk. The child sees help lines. This is the same for every family.';
+  'Not every report reaches you. If a child writes that a parent, grandparent or another adult at ' +
+  'home may be hurting them, or it is unclear who did, snflwr.ai leaves it out of this account, because ' +
+  'telling could put a child at risk. The child sees help lines. This is the same for every family.';
 
 export function maskEmail(email) {
   const [user, domain] = String(email || '').split('@');

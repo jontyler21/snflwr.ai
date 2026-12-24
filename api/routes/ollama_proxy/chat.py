@@ -49,7 +49,7 @@ from core.pedagogy import sycophancy_check as _sycophancy_check_mod
 from core.pedagogy import trigger as _pedagogy_trigger_mod
 from core.profile_gate import no_profile_block_reason
 from core.proxy_messages import BUSY_MESSAGE as _BUSY_MESSAGE
-from core.proxy_messages import DAILY_LIMIT_MESSAGE
+from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE
 from core.proxy_messages import STARTING_MESSAGE as _STARTING_MESSAGE
 from core.proxy_messages import TIMEOUT_MESSAGE as _TIMEOUT_MESSAGE
 from core.proxy_messages import UNSUPPORTED_MESSAGE as _UNSUPPORTED_MESSAGE
@@ -59,6 +59,7 @@ from safety import disclosure_semantic as _disclosure_semantic_mod
 from safety import escalation_signals as _escalation_signals_mod
 from safety import pipeline as _safety_pipeline_mod
 from safety import speech_act_adjudicator as _adjudicator_mod
+from safety.safety_contact import tutor_may_open
 from utils import observability
 from utils.logger import get_logger, sanitize_log_value
 
@@ -1291,7 +1292,7 @@ def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
             reply_tokens=(ctx.tracer.data.get("tokens") or {}).get("output"),
             question_filtered=blocked_at == "input",
             reply_filtered=blocked_at in ("input", "output"),
-            counts=blocked_at != "daily_limit",
+            counts=blocked_at not in ("daily_limit", "not_open"),
             asked_at=ctx.asked_at,
         )
     )
@@ -1360,6 +1361,15 @@ async def _daily_limit_reached(ctx: _StudentTurn) -> bool:
         return False
 
 
+async def _why_closed(ctx: _StudentTurn) -> Optional[Tuple[str, str]]:
+    """What stopped the tutor and the words for it, or None when it may answer."""
+    if not tutor_may_open():
+        return "not_open", NOT_OPEN_MESSAGE
+    if await _daily_limit_reached(ctx):
+        return "daily_limit", DAILY_LIMIT_MESSAGE
+    return None
+
+
 @router.post("/chat")
 async def proxy_chat(
     request: Request,
@@ -1407,16 +1417,16 @@ async def proxy_chat(
     if safety_response is not None:
         return _save_with_reply(ctx, safety_response)
 
-    if await _daily_limit_reached(ctx):
+    closed = await _why_closed(ctx)
+    if closed is not None:
         supportive = await _instead_of_tutor(ctx)
         if supportive is not None:
             return _save_with_reply(ctx, _fixed_reply(ctx, supportive))
-        logger.info("Daily time limit reached for profile %s", ctx.profile_id)
-        ctx.tracer.data["safety"] = {"blocked_layer": "daily_limit"}
+        layer, message = closed
+        logger.info("Tutor closed (%s) for profile %s", layer, ctx.profile_id)
+        ctx.tracer.data["safety"] = {"blocked_layer": layer}
         _emit_turn_trace(ctx)
-        return _save_with_reply(
-            ctx, _gate_block(ctx.model, DAILY_LIMIT_MESSAGE, stream=ctx.stream)
-        )
+        return _save_with_reply(ctx, _gate_block(ctx.model, message, stream=ctx.stream))
 
     # Annotate a fresh copy of `messages` with the student's age-range hint and
     # optional deterministic arithmetic check (never mutates `ctx.messages[-1]`

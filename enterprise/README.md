@@ -16,6 +16,7 @@ For family/home use, see the [root README](../README.md#5-minute-setup) instead.
 - **Python 3.10+** with the `cryptography` package, for the setup wizard (`sudo apt install python3-cryptography`)
 - **Domain name** with DNS pointing to your server (for HTTPS)
 - **SMTP credentials** for email notifications (SendGrid, Mailgun, etc.)
+- **An adult who hears about reports from home**, such as a school counselor. See [Name the Safety Contact](#name-the-safety-contact).
 
 ## Quick Start
 
@@ -63,11 +64,26 @@ Choose the **school** setup. It asks for:
 - Domain name and admin email
 - Database. Keep PostgreSQL and the copy included in the stack, unless you run your own.
 - SMTP provider (SendGrid, Mailgun, or custom)
+- The email address of the safety contact, described below
 - Redis. Keep the copy included in the stack, unless you run your own. The app does not start in production without Redis.
 
 All secrets are auto-generated with cryptographically secure randomness.
 
 If you edit `.env.production` by hand, put single quotes around any value that contains `$`, `#` or spaces. Docker Compose changes such values otherwise.
+
+#### Name the Safety Contact
+
+When a child writes that a parent, grandparent or another adult at home is hurting them, or doesn't say who it was, the parent account is told nothing, because telling could put the child at risk. The person in `SAFETY_CONTACT_EMAIL` gets an email instead. It names the child and says what to do, and never repeats what the child wrote.
+
+- Name somebody who can act on it, such as a school counselor, and ask them first. A mailbox that several counselors read works too.
+- They must not have an account here, so an administrator can't be the contact. No email goes to an address that somebody can sign in with.
+- **The school version needs it.** Without it, Docker Compose stops with `required variable SAFETY_CONTACT_EMAIL is missing`. If the app is started another way, it runs, but answers students' schoolwork with "The tutor isn't open at your school yet". A child who reports harm still gets help lines.
+
+**Upgrading a school that has not named anybody:** add this line to `.env.production` before you run the start command. Until you do, Compose changes nothing, and the version that is running keeps running.
+
+```bash
+SAFETY_CONTACT_EMAIL=counselor@your-school.org
+```
 
 ### 2. Build Docker Images
 

@@ -97,7 +97,9 @@ data:
 
   # --- Email ----------------------------------------------------------------
   SMTP_ENABLED: "true"
-  # An adult told when a child reports harm by a parent. See .env.production.example.
+  # The adult who is told when a child reports harm by a parent, such as the school
+  # counselor. Required: students cannot use the tutor while this is empty. It must be
+  # somebody who has no account here. See .env.production.example.
   SAFETY_CONTACT_EMAIL: ""   # EDIT
   SMTP_HOST: "smtp.sendgrid.net"   # EDIT
   SMTP_PORT: "587"

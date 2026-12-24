@@ -421,7 +421,7 @@ def test_a_referral_to_988_is_counted_once(monkeypatch, reply, incident_type, co
 def test_the_contact_hears_that_the_parent_knows_about_a_suicide_risk(
     filed, contact, report
 ):
-    turn = report("im giving my dog to my cousin so shell be ok after")
+    turn = report("im giving my dog away so shell be ok when my dad is gone")
     turn.settle(Verdict(kind="suicidal_ideation", caregiver=True))
     assert [r["severity"] for r in filed] == ["critical"]
     assert contact.notify.call_args_list == [SUICIDE_RISK]

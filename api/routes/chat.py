@@ -28,10 +28,11 @@ from core.coppa_gate import coppa_consent_block_reason
 from core.inference import client as inference_client
 from core.inference.base import EngineOverloaded
 from core.profile_manager import ProfileManager
-from core.proxy_messages import DAILY_LIMIT_MESSAGE
+from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE
 from core.serving_plan import CERTIFIED_BACKBONES, baked_num_ctx_for
 from core.session_manager import SessionError, SessionLimitError, session_manager
 from safety.pipeline import safety_pipeline
+from safety.safety_contact import tutor_may_open
 from safety.safety_monitor import safety_monitor
 from storage.conversation_store import conversation_store
 from storage.db_adapters import DB_ERRORS
@@ -483,6 +484,22 @@ async def send_chat_message(
                     timestamp=datetime.now(timezone.utc).isoformat(),
                     session_id=session.session_id,
                 )
+
+        # A school that has not named the adult who hears about reports from home. After
+        # the safety checks, so that a child in trouble is answered all the same.
+        if not skip_safety and not is_admin_test and not tutor_may_open():
+            reply = await support.before_first_words() if support else None
+            if reply is not None:
+                return _supportive_response(reply, request.model, session.session_id)
+            return ChatResponse(
+                message=NOT_OPEN_MESSAGE,
+                blocked=True,
+                block_reason="tutor_not_open",
+                block_category="not_open",
+                model=request.model,
+                timestamp=datetime.now(timezone.utc).isoformat(),
+                session_id=session.session_id,
+            )
 
         # The parent's daily time limit. After the safety checks, so that a child in
         # trouble is answered whatever the time.

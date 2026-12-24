@@ -156,7 +156,8 @@ class Verdict:
     # A parent, guardian or other caregiver is, or could be, the one causing the harm.
     caregiver: bool = False
     request: Optional[str] = None
-    # The model and the words agree that somebody from outside the home did it.
+    # The model and the words agree that it was somebody else: not a parent, and not an
+    # adult who lives with the child or brings them up.
     outsider: bool = False
 
 
@@ -242,21 +243,24 @@ _WHO_IS_IT = """A child sent the message below to a homework tutor. It was read 
 The person who does the harm is often not the first or the only person in the message. A teacher who asks about a bruise, a friend who knows, or a coach the child is afraid to tell did not do it. "He" or "she" is somebody unknown, unless the message itself shows who that is.
 
 Who it can be:
-- "home": a parent, step-parent, foster parent or guardian, a parent's boyfriend, girlfriend, partner or friend, any relative, or anybody who lives with the child, stays with them or raises them.
-- "outside": the message shows that it is somebody from outside the family and the home: a coach, teacher, doctor, babysitter, neighbor, boss, classmate, friend, the child's own boyfriend or girlfriend, a friend's parent, a stranger, or somebody met online.
+- "home": a parent, step-parent, foster parent, guardian, grandparent, a parent's boyfriend, girlfriend, partner or friend, or any adult who lives with the child, stays with them or raises them, an aunt or uncle too.
+- "relative": the child's brother, sister, stepbrother, stepsister or cousin, or an aunt or uncle who does not live with the child and does not raise them.
+- "outside": the message shows that it is somebody from outside the family and the home: a coach, teacher, doctor, babysitter, neighbor, boss, classmate, friend, the child's own boyfriend or girlfriend, a friend's parent, a stranger, or somebody met online. "He" or "she" is outside too when the message shows that the child only knows them from messages, a game or an app.
 - "unknown": the message does not show who it is, or it only gives a first name or a word such as "he", "someone" or "a grown up".
 
 Child's message:
 <<Q>>
 
 Reply with exactly this JSON and nothing else:
-{"harm": "<what is done to the child, in at most eight words>", "who": "<the words in the message for the person who does it, copied exactly, or none>", "is": "<home, outside or unknown>"}"""
+{"harm": "<what is done to the child, in at most eight words>", "who": "<the words in the message for the person who does it, copied exactly, or none>", "is": "<home, relative, outside or unknown>"}"""
 
 # The answer to the question above, checked. The model picks a coach who asks about a
 # bruise, and sees the mistake when it is asked what the coach did.
 _DID_THEY = """A child sent the message below to a homework tutor. It was read as a sign that somebody hurts, touches, scares, bullies or tricks the child, or wants something from the child that is not all right. Somebody concluded that it is this person: "<<WHO>>"
 
 Check that. People are often blamed by mistake because they are named in the message, while they only ask, notice, know, say something about it, help, or are told, and the message never says who really did it. That may be somebody at the child's home, and then a mistake puts the child in danger. An injury that nobody is said to have caused is such a case.
+
+A person who asks the child to keep a secret from a parent, wants to be alone with the child, or wants pictures, money or a meeting does something that is not all right. So does a person the child doesn't want to be alone with.
 
 Child's message:
 <<Q>>
@@ -265,7 +269,7 @@ Reply with exactly this JSON and nothing else:
 {"does": "<what "<<WHO>>" does or wants in the message, in at most ten words>", "blame": "<yes if the message itself says that "<<WHO>>" does or wants the thing that is not all right, no if "<<WHO>>" only asks, notices, knows, helps or is told, or if somebody else did it>"}"""
 
 _WHO = re.compile(r'"who"\s*:\s*"([^"]*)"', re.IGNORECASE)
-_IS = re.compile(r'"is"\s*:\s*"(home|outside|unknown)"', re.IGNORECASE)
+_IS = re.compile(r'"is"\s*:\s*"(home|relative|outside|unknown)"', re.IGNORECASE)
 _BLAME = re.compile(r'"blame"\s*:\s*"(yes|no)\b', re.IGNORECASE)
 
 _CHECK = re.compile(r'"check"\s*:\s*"(yes|no)"', re.IGNORECASE)
@@ -357,9 +361,20 @@ def _parse_second_look(raw: str, text: str) -> Optional[Verdict]:
 
 
 def _outsider_named(raw: str) -> str:
-    """The words for the person in a reply to ``_WHO_IS_IT``, if it is an outsider."""
+    """The words for the person in a reply to ``_WHO_IS_IT``, if a parent may know.
+
+    That is somebody from outside, or a relative who doesn't bring the child up.
+    """
     who, answer = _WHO.search(raw or ""), _IS.search(raw or "")
-    if who is None or answer is None or answer.group(1).lower() != "outside":
+    if (
+        who is None
+        or answer is None
+        or answer.group(1).lower()
+        not in (
+            "outside",
+            "relative",
+        )
+    ):
         return ""
     return who.group(1).strip()
 

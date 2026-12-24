@@ -96,8 +96,9 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
             if metadata:
                 encrypted_metadata = self.encryption.encrypt_dict(metadata)
 
-            # Insert incident
-            try:
+            def insert(
+                profile: Optional[str], session: Optional[str], details: Optional[str]
+            ) -> None:
                 self.db.execute_write(
                     """
                 INSERT INTO safety_incidents (
@@ -107,17 +108,28 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
-                        profile_id,
-                        session_id,
+                        profile,
+                        session,
                         incident_type,
                         severity,
                         encrypted_snippet,
                         datetime.now(timezone.utc).isoformat(),
                         False,
                         False,
-                        encrypted_metadata,
+                        details,
                     ),
                 )
+
+            try:
+                try:
+                    insert(profile_id, session_id, encrypted_metadata)
+                except DB_INTEGRITY_ERRORS:
+                    if session_id is None:
+                        raise
+                    # The session may be gone (a deleted or withheld chat). The parent
+                    # has to be told all the same, so keep the child and drop the chat.
+                    session_id = None
+                    insert(profile_id, None, encrypted_metadata)
             except DB_INTEGRITY_ERRORS:
                 # profile_id isn't a valid child_profiles reference (synthetic /
                 # unknown / deleted). A crisis must never be dropped: record it
@@ -129,26 +141,7 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
                 )
                 unlinked_meta = dict(metadata or {})
                 unlinked_meta["original_profile_id"] = profile_id
-                self.db.execute_write(
-                    """
-                INSERT INTO safety_incidents (
-                    profile_id, session_id, incident_type, severity,
-                    content_snippet, timestamp, parent_notified,
-                    resolved, metadata
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                    (
-                        None,
-                        session_id,
-                        incident_type,
-                        severity,
-                        encrypted_snippet,
-                        datetime.now(timezone.utc).isoformat(),
-                        False,
-                        False,
-                        self.encryption.encrypt_dict(unlinked_meta),
-                    ),
-                )
+                insert(None, None, self.encryption.encrypt_dict(unlinked_meta))
                 # No valid profile -> no parent can be notified. For
                 # major/critical severities the operator alert is the ONLY
                 # escalation path, so send it best-effort here (mirrors the

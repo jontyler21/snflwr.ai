@@ -22,19 +22,43 @@ except ImportError:
     psycopg2 = None  # type: ignore[assignment]
     POSTGRESQL_AVAILABLE = False
 
+try:
+    # Preferred: pysqlcipher3 (needs system libsqlcipher + compilation).
+    from pysqlcipher3 import dbapi2 as sqlcipher
+
+    SQLCIPHER_AVAILABLE = True
+except ImportError:
+    try:
+        # Fallback: sqlcipher3-binary — prebuilt manylinux wheels with
+        # SQLCipher statically linked (no apt / no compile). This is what the
+        # Docker image ships, so encryption at rest works out of the box.
+        from sqlcipher3 import dbapi2 as sqlcipher
+
+        SQLCIPHER_AVAILABLE = True
+    except ImportError:
+        sqlcipher = None
+        SQLCIPHER_AVAILABLE = False
+
 from utils.logger import get_logger
 
-# Unified database exception tuples for dual-backend support.
-# Import these in any module that catches database errors:
+# The exceptions of every database that can be in use here. Import these in any module
+# that catches database errors:
 #   from storage.db_adapters import DB_ERRORS
-if POSTGRESQL_AVAILABLE:
-    DB_ERRORS = (sqlite3.Error, psycopg2.Error)
-    DB_INTEGRITY_ERRORS = (sqlite3.IntegrityError, psycopg2.IntegrityError)
-    DB_OPERATIONAL_ERRORS = (sqlite3.OperationalError, psycopg2.OperationalError)
-else:
-    DB_ERRORS = (sqlite3.Error,)  # type: ignore[assignment]
-    DB_INTEGRITY_ERRORS = (sqlite3.IntegrityError,)  # type: ignore[assignment]
-    DB_OPERATIONAL_ERRORS = (sqlite3.OperationalError,)  # type: ignore[assignment]
+# An encrypted home database raises SQLCipher's own, which are not sqlite3's. A driver
+# that isn't installed raises nothing, and sqlite3 stands in for it.
+_cipher = sqlcipher or sqlite3
+_postgres = psycopg2 or sqlite3
+DB_ERRORS = (sqlite3.Error, _cipher.Error, _postgres.Error)
+DB_INTEGRITY_ERRORS = (
+    sqlite3.IntegrityError,
+    _cipher.IntegrityError,
+    _postgres.IntegrityError,
+)
+DB_OPERATIONAL_ERRORS = (
+    sqlite3.OperationalError,
+    _cipher.OperationalError,
+    _postgres.OperationalError,
+)
 
 logger = get_logger(__name__)
 

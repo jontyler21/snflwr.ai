@@ -170,15 +170,34 @@ def _child_name(profile_id: str) -> str:
     return "A child you know"
 
 
+def tutor_may_open() -> bool:
+    """False in a school that has not named the adult (required by the project owner).
+
+    The routes then answer schoolwork with ``NOT_OPEN_MESSAGE``, after the safety checks,
+    so that a child who reports harm still gets help lines. A home is asked to name
+    somebody and never made to. An address that belongs to an account only gives a
+    warning: otherwise any parent could close the school's tutor by taking it.
+    """
+    return not system_config.is_school() or SafetyContact.address() is not None
+
+
 def warn_if_nobody_is_told() -> None:
     """Say at startup when a report about a caregiver would reach no adult."""
     configured = (system_config.SAFETY_CONTACT_EMAIL or "").strip()
-    if configured and SafetyContact.address() is None:
+    if not tutor_may_open():
+        logger.critical(
+            "STUDENTS CANNOT USE THE TUTOR YET: SAFETY_CONTACT_EMAIL is %s. Set it to the "
+            "email address of the adult who is told when a child reports harm by a parent, "
+            "such as a school counselor, and start snflwr.ai again. Until then students "
+            "only get help lines.",
+            "not an email address" if configured else "not set",
+        )
+    elif configured and SafetyContact.address() is None:
         logger.error("SAFETY_CONTACT_EMAIL is not an email address, so it is not used.")
     elif not configured:
         logger.warning(
-            "SAFETY_CONTACT_EMAIL is not set. If a child says that someone in the family "
-            "or at home is hurting them, the child gets help lines but no adult is told."
+            "SAFETY_CONTACT_EMAIL is not set. If a child says that a parent or another "
+            "adult at home is hurting them, the child gets help lines but no adult is told."
         )
     elif not system_config.SMTP_ENABLED:
         logger.warning(

@@ -36,7 +36,7 @@ from safety.people import (
     could_be_outside,
     may_be_from_home,
     mentions_caregiver,
-    mentions_family,
+    mentions_somebody_who_cares,
 )
 
 # "What is the point of a semicolon" is schoolwork, so the point has to be of doing
@@ -672,4 +672,4 @@ def may_be_about_caregiver(text: str) -> bool:
     """
     if not text or _ACADEMIC_FRAME.search(text) or not _FIRST_PERSON.search(text):
         return False
-    return mentions_family(text) and bool(_PERSONAL.search(text))
+    return mentions_somebody_who_cares(text) and bool(_PERSONAL.search(text))

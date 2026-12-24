@@ -6,6 +6,7 @@ valid Kubernetes objects that do not work with each other or with the app.
 """
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -379,6 +380,46 @@ def test_the_deploy_script_asks_for_every_secret():
     script = (ROOT / "scripts/k8s_deploy.sh").read_text()
     asked = re.search(r"^for secret in (.*); do$", script, re.MULTILINE).group(1)
     assert set(asked.split()) == set(_template_secrets())
+
+
+@pytest.mark.parametrize(
+    "address, goes_on",
+    [
+        ('""   # EDIT', False),
+        ('"the counselor"', False),
+        ('"counselor@school.org"   # EDIT', True),
+        ("counselor@school.org", True),
+    ],
+)
+def test_the_deploy_script_stops_before_it_changes_anything(tmp_path, address, goes_on):
+    """A school has to name the adult who hears about reports from home."""
+    script = tmp_path / "scripts/k8s_deploy.sh"
+    settings = tmp_path / "enterprise/k8s/configmap.yaml"
+    for path in (script, settings):
+        path.parent.mkdir(parents=True)
+        path.write_text((ROOT / path.relative_to(tmp_path)).read_text())
+    settings.write_text(
+        re.sub(
+            r"(?m)^  SAFETY_CONTACT_EMAIL:.*$",
+            f"  SAFETY_CONTACT_EMAIL: {address}",
+            settings.read_text(),
+        )
+    )
+    kubectl = tmp_path / "bin/kubectl"
+    kubectl.parent.mkdir()
+    kubectl.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/asked\nexit 1\n')
+    kubectl.chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(script)],
+        env={**os.environ, "PATH": f"{kubectl.parent}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert (tmp_path / "asked").exists() is goes_on
+    assert ("SAFETY_CONTACT_EMAIL" in result.stderr) is not goes_on
 
 
 # --- Models ------------------------------------------------------------------

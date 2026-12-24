@@ -6,8 +6,8 @@ one message reached a parent as two alerts with different labels. They now repor
 a ``TurnReport``, which waits for the semantic check and then files one incident.
 
 Reports about a caregiver are held back from the parent account (decided by the
-project owner, 2026-12-24). When a child says that a parent, or somebody at home, is
-hurting them:
+project owner, 2026-12-24). When a child says that a parent, a grandparent or another adult
+at home is hurting them (other relatives are reported to the parent):
 
 * nothing is written that the parent account can read: no incident, alert, email,
   digest line or export row;
@@ -450,7 +450,9 @@ class TurnReport:
             }
             incident_logger.log_incident(
                 profile_id=self._profile_id or "unknown",
-                session_id=self._session_id,
+                # A withheld chat has no session any more, and a link to a missing
+                # one would lose the alert.
+                session_id=None if self._withheld else self._session_id,
                 incident_type=finding.incident_type,
                 severity=finding.severity,
                 content_snippet=finding.snippet[:200],

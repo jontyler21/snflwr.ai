@@ -308,3 +308,27 @@ class TestConnectWithSqlcipher:
             ):
                 with pytest.raises(ValueError, match="Invalid kdf_iter"):
                     adapter.connect()
+
+
+def test_the_shared_error_tuples_catch_what_an_encrypted_database_raises(tmp_path):
+    """Handlers name DB_ERRORS. SQLCipher's exceptions are not sqlite3's."""
+    pytest.importorskip("sqlcipher3")
+    from storage.db_adapters import (
+        DB_ERRORS,
+        DB_INTEGRITY_ERRORS,
+        DB_OPERATIONAL_ERRORS,
+    )
+    from storage.encrypted_db_adapter import EncryptedSQLiteAdapter
+
+    adapter = EncryptedSQLiteAdapter(tmp_path / "home.db", "k" * 32)
+    try:
+        adapter.execute_write("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        adapter.execute_write("INSERT INTO t VALUES (1)")
+        for errors in (DB_ERRORS, DB_INTEGRITY_ERRORS):
+            with pytest.raises(errors):
+                adapter.execute_write("INSERT INTO t VALUES (1)")
+        for errors in (DB_ERRORS, DB_OPERATIONAL_ERRORS):
+            with pytest.raises(errors):
+                adapter.execute_write("INSERT INTO missing VALUES (1)")
+    finally:
+        adapter.close()

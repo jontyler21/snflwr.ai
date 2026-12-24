@@ -9,7 +9,12 @@ import pytest
 
 from config import system_config
 from safety import safety_contact as module
-from safety.safety_contact import REPEAT_AFTER_S, SafetyContact, warn_if_nobody_is_told
+from safety.safety_contact import (
+    REPEAT_AFTER_S,
+    SafetyContact,
+    tutor_may_open,
+    warn_if_nobody_is_told,
+)
 from utils import shared_state
 from utils.email_alerts import EmailAlertSystem, EmailConfig, EmailTemplate
 
@@ -217,3 +222,69 @@ def test_startup_says_when_no_adult_would_be_told(monkeypatch, address, smtp, le
         warn_if_nobody_is_told()
     assert bool(logger.warning.called) is (level == "warning")
     assert bool(logger.error.called) is (level == "error")
+
+
+# ---------------------------------------------------------------------------
+# A school has to name somebody (decided by the project owner, 2026-12-24)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def install(monkeypatch):
+    def _install(environment, database, address):
+        monkeypatch.setenv("ENVIRONMENT", environment)
+        monkeypatch.delenv("SNFLWR_ENV", raising=False)
+        monkeypatch.setattr(system_config, "DB_TYPE", database)
+        monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", address)
+
+    return _install
+
+
+@pytest.mark.parametrize(
+    "environment, database, address, opens",
+    [
+        ("production", "postgresql", "", False),
+        ("production", "postgresql", "to be decided", False),
+        ("production", "postgresql", "counselor@school.org", True),
+        # A home is asked, and never made to.
+        ("development", "sqlite", "", True),
+        ("production", "sqlite", "", True),
+        ("development", "postgresql", "", True),
+    ],
+)
+def test_only_a_school_has_to_name_somebody(
+    install, environment, database, address, opens
+):
+    install(environment, database, address)
+    assert tutor_may_open() is opens
+
+
+def test_a_parent_cannot_close_the_school_by_taking_the_address(install, monkeypatch):
+    install("production", "postgresql", "counselor@school.org")
+    monkeypatch.setattr(
+        module, "_account_addresses", lambda: iter(["counselor@school.org"])
+    )
+    assert SafetyContact().problem() == "has_account"
+    assert tutor_may_open()
+
+
+@pytest.mark.parametrize("address, why", [("", "not set"), ("Ms Lee", "not an email")])
+def test_a_school_is_told_at_startup_what_to_do(install, address, why):
+    install("production", "postgresql", address)
+    with patch.object(module, "logger") as logger:
+        warn_if_nobody_is_told()
+    text = logger.critical.call_args.args[0] % logger.critical.call_args.args[1:]
+    assert "STUDENTS CANNOT USE THE TUTOR YET" in text and why in text
+
+
+@pytest.mark.parametrize(
+    "environment, database, issues, warnings",
+    [("production", "postgresql", 1, 0), ("development", "sqlite", 0, 1)],
+)
+def test_the_settings_check_fails_only_for_a_school(
+    install, environment, database, issues, warnings
+):
+    from scripts.validate_env import validate_safety_contact
+
+    install(environment, database, "")
+    assert tuple(map(len, validate_safety_contact())) == (issues, warnings)

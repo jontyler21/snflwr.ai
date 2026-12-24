@@ -315,7 +315,7 @@ def step_database():
     return config
 
 
-def step_email():
+def step_email(admin_email):
     """Configure email for parent notifications."""
     print(_bold(_blue("\n--- Step 3 of 5: Parent Email Alerts ---\n")))
     print("  snflwr.ai can email parents when safety concerns are detected.")
@@ -380,15 +380,26 @@ def step_email():
     from_email = ask("Send emails from this address", default="noreply@snflwr.ai")
 
     print(
-        "\n  If a child says that someone in the family or at home is hurting them, or"
+        "\n  If a child says that a parent, grandparent or another adult at home is hurting"
     )
-    print("  does not say who it was, no parent is told. Name one adult outside the")
-    print("  family who should be, such as a school counselor. They must not have an")
-    print("  account here. Leave empty and no adult is told.")
+    print(
+        "  them, or does not say who it was, no parent is told. Name the adult who is:"
+    )
+    print(
+        "  a school counselor, for example. Students cannot use the tutor until somebody"
+    )
+    print(
+        "  is named. They must not have an account here, so not an administrator. Ask"
+    )
+    print("  them first.")
+    own = {admin_email.lower(), smtp_username.lower(), from_email.lower()}
     safety_contact = ask(
         "Their email address",
-        required=False,
-        validator=lambda answer: validate_email(answer) if answer else None,
+        validator=lambda answer: (
+            "That address is already used here. It has to be somebody else's."
+            if answer.lower() in own
+            else validate_email(answer)
+        ),
     )
 
     return {
@@ -769,7 +780,7 @@ def main():
 
         basics = step_basics()
         database = step_database()
-        email = step_email()
+        email = step_email(basics["admin_email"])
         redis = step_redis()
 
     env_path = step_review_and_write(basics, database, email, redis)

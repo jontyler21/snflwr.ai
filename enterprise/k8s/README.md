@@ -77,7 +77,9 @@ kubectl -n snflwr-ai patch serviceaccount default \
 
 Change every line marked `EDIT` in:
 
-- `enterprise/k8s/configmap.yaml`: addresses, privacy policy, mail server, GPU size
+- `enterprise/k8s/configmap.yaml`: addresses, privacy policy, mail server, GPU size, and
+  `SAFETY_CONTACT_EMAIL`, [the adult who hears about reports from home](../README.md#name-the-safety-contact).
+  The deploy script changes nothing until that adult is named.
 - `enterprise/k8s/ingress.yaml`: the two host names, each in two places
 
 ### 4. Create the secrets
