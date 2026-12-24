@@ -316,6 +316,20 @@ def _ask(prompt: str, check: Callable[[str], Optional[str]]) -> str:
         warn(problem)
 
 
+def _ask_twice(prompt: str, check: Callable[[str], Optional[str]]) -> str:
+    """Ask for an address that nobody would notice is wrong until it is needed."""
+    while True:
+        address = _ask(prompt, check)
+        if not address:
+            return address
+        again = _ask(
+            "Type it once more, to catch a typing mistake", lambda _again: None
+        )
+        if again.lower() == address.lower():
+            return address
+        warn("The two addresses are not the same. Please start again.")
+
+
 def _ask_new_password() -> str:
     while True:
         first = getpass.getpass("      Password (not shown as you type): ")
@@ -669,7 +683,7 @@ def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
     print("      The email never repeats what the child wrote.")
     print()
     skip = "keep the one that is set" if named else "skip"
-    address = _ask(f"Their email address (leave empty to {skip})", problem)
+    address = _ask_twice(f"Their email address (leave empty to {skip})", problem)
     if not address:
         if not named:
             warn("Nobody is named, so no adult will hear about such a report.")

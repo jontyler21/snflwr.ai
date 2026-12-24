@@ -345,8 +345,10 @@ def wizard_output(tmp_path_factory):
     answers = [
         "2", "y", "school.example.org", "admin@example.org", "1", "y",
         "y", "3", "smtp.example.org", "587", "mailer", SMTP_PASSWORD,
-        # Refused: empty, and the administrator's own.
-        "alerts@example.org", "", "Admin@example.org", "counselor@example.org", "y",
+        # Refused: empty, the administrator's own, and one with a typing mistake.
+        "alerts@example.org", "", "Admin@example.org",
+        "counsellor@example.org", "counselor@example.org",
+        "counselor@example.org", "Counselor@example.org", "y",
     ]  # fmt: skip
     result = subprocess.run(
         [sys.executable, "scripts/setup_production.py"],

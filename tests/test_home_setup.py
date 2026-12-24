@@ -352,7 +352,7 @@ def test_no_terminal_never_blocks_a_deploy(env, monkeypatch):
 
 def test_an_adult_outside_the_family_is_asked_for(env, typed):
     env.update({"SMTP_ENABLED": "true", "ADMIN_EMAIL": "pat@gmail.com"})
-    typed(["Pat@gmail.com", "nurse", "nurse@school.org"])
+    typed(["Pat@gmail.com", "nurse", "nurse@school.org", "Nurse@school.org"])
     assert hs.configure_contact(env, force=False) == hs.EXIT_OK
     assert env.get("SAFETY_CONTACT_EMAIL") == "nurse@school.org"
 
@@ -390,7 +390,7 @@ def test_a_parent_with_an_account_is_refused(env, typed, monkeypatch, capsys):
     env.update({"SMTP_ENABLED": "true"})
     answers = {"": 5, "dad@example.org": 4, "nurse@school.org": 0}
     commands = _docker(monkeypatch, 0, answers.__getitem__)
-    typed(["dad@example.org", "nurse@school.org"])
+    typed(["dad@example.org", "nurse@school.org", "nurse@school.org"])
     assert hs.configure_contact(env, force=True, container="api") == hs.EXIT_OK
     assert env.get("SAFETY_CONTACT_EMAIL") == "nurse@school.org"
     assert "has an account here" in capsys.readouterr().out
@@ -401,7 +401,7 @@ def test_a_parent_with_an_account_is_refused(env, typed, monkeypatch, capsys):
 def test_a_first_install_without_accounts_is_not_stopped(env, typed, monkeypatch):
     env.update({"SMTP_ENABLED": "true"})
     _docker(monkeypatch, 1, lambda _typed: 1)
-    typed(["nurse@school.org"])
+    typed(["nurse@school.org"] * 2)
     assert hs.configure_contact(env, force=False, container="api") == hs.EXIT_OK
     assert env.get("SAFETY_CONTACT_EMAIL") == "nurse@school.org"
 
@@ -465,6 +465,21 @@ def test_both_copies_agree_on_what_one_mailbox_is():
         "nonsense",
     ):
         assert hs.same_mailbox(address) == same_mailbox(address)
+
+
+@pytest.mark.parametrize("second", ["nurse@school.org", ""])
+def test_a_typing_mistake_in_the_outside_adults_address_is_noticed(
+    env, typed, capsys, second
+):
+    env.update({"SMTP_ENABLED": "true"})
+    typed(["nurse@shcool.org", second, "nurse@school.org", "nurse@school.org"])
+    assert hs.configure_contact(env, force=False) == hs.EXIT_OK
+    assert env.get("SAFETY_CONTACT_EMAIL") == "nurse@school.org"
+    assert "not the same" in capsys.readouterr().out
+
+    typed(["nurse@shcool.org", second, ""])  # and it is still possible to give up
+    assert hs.configure_contact(env, force=True) == hs.EXIT_OK
+    assert env.get("SAFETY_CONTACT_EMAIL") == "nurse@school.org"
 
 
 def test_skipping_the_outside_adult_says_what_it_means(env, typed, capsys):

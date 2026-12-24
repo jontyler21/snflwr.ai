@@ -124,8 +124,9 @@ chat. That lowers the risk to the child. It does not remove it:
   operator is told that a report could not be delivered. At home only the log says that a
   message could not be sent, because the operator there is a parent. A restart ends the
   attempts.
-- **An address with a typing mistake is not noticed.** Setup checks its form and does not
-  write to it. The mail server accepts such an email, and the message that it could not be
+- **A wrong address can go unnoticed.** Setup asks for it twice, which catches most typing
+  mistakes, but does not write to it, and a value set by hand in `.env` or in Kubernetes is
+  only checked for its form. The mail server accepts an email to a wrong address, and the message that it could not be
   delivered goes to the sending mailbox, which at home can be the parent's, often with the
   whole email in it. Ask the contact to confirm that a test email arrived.
 - The email to the safety contact goes through the configured mail account. If that is a

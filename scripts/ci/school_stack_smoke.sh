@@ -55,10 +55,10 @@ trap on_exit EXIT
 step "Setup wizard"
 # One line per question: school, ready, domain, admin email, PostgreSQL, included
 # PostgreSQL, email alerts, custom SMTP server, its host, port, user name,
-# password and sender, the adult told about reports from home, included Redis.
+# password and sender, the adult told about reports from home (twice), included Redis.
 printf '%s\n' 2 y school.example.org admin@example.org 1 y \
     y 3 smtp.example.org 587 mailer "$SMTP_TEST_PASSWORD" alerts@example.org \
-    counselor@example.org y \
+    counselor@example.org counselor@example.org y \
     | python3 scripts/setup_production.py >/dev/null
 [ "$(stat -c %a .env.production)" = 600 ] || fail ".env.production is readable by others"
 

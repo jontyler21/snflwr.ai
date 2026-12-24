@@ -111,6 +111,16 @@ def ask(prompt, default=None, secret=False, required=True, validator=None):
         return answer
 
 
+def ask_twice(prompt, validator):
+    """Ask for an address that nobody would notice is wrong until it is needed."""
+    while True:
+        address = ask(prompt, validator=validator)
+        again = ask("Type it once more, to catch a typing mistake")
+        if again.lower() == address.lower():
+            return address
+        print(_red("    The two addresses are not the same. Please start again."))
+
+
 def ask_yes_no(prompt, default=True):
     """Ask a yes/no question."""
     hint = "Y/n" if default else "y/N"
@@ -395,7 +405,7 @@ def step_email(admin_email):
     )
     print("  them first.")
     own = {admin_email.lower(), smtp_username.lower(), from_email.lower()}
-    safety_contact = ask(
+    safety_contact = ask_twice(
         "Their email address",
         validator=lambda answer: (
             "That address is already used here. It has to be somebody else's."
