@@ -7,7 +7,8 @@
 #   1. START: the setup wizard, the build script and the start command in the
 #      guide are enough. Nothing is edited by hand in between.
 #   2. HEALTH: every service reports healthy, and one-shot services exited 0.
-#   3. MODELS: Ollama has the tutor and both safety models that the API uses.
+#   3. MODELS: Ollama has the tutor and both safety models that the API uses, and
+#      the safety model answers the API.
 #   4. DATABASE TLS: each application's connection to Postgres is encrypted.
 #   5. HTTPS: the API and the web app answer through nginx, and the CSRF cookie
 #      is marked Secure.
@@ -88,6 +89,17 @@ for setting in OLLAMA_DEFAULT_MODEL SAFETY_MODEL DISCLOSURE_MODEL; do
     [[ "$model" == *:* ]] || model="$model:latest"
     grep -qxF "$model" <<<"$installed" || fail "$setting is $model, which is not installed"
 done
+
+step "The safety model answers"
+# Straight from Ollama: the image can be healthy while every model crashes.
+docker exec snflwr-api python -c '
+import json, os, urllib.request
+body = json.dumps({"model": os.environ["SAFETY_MODEL"], "prompt": "Hello", "stream": False,
+                   "options": {"num_predict": 8}}).encode()
+request = urllib.request.Request(os.environ["OLLAMA_BASE_URL"] + "/api/generate", body)
+answer = json.load(urllib.request.urlopen(request, timeout=120))
+assert answer["done"] and answer["eval_count"] > 0, answer
+' || fail "the safety model does not answer"
 
 step "Database connections are encrypted"
 connections=$(docker exec snflwr-db psql -U snflwr -d snflwr_db -Atc "

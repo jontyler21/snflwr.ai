@@ -185,6 +185,12 @@ def test_every_model_the_api_asks_for_is_built_into_the_image():
         assert f'ollama pull "${{{name}}}"' in dockerfile
 
 
+def test_open_webui_sends_no_hidden_tutor_turns():
+    open_webui = environment("open-webui")
+    for task in ("TITLE", "TAGS", "FOLLOW_UP", "AUTOCOMPLETE"):
+        assert open_webui[f"ENABLE_{task}_GENERATION"] == "false"
+
+
 def test_ollama_keeps_the_tutor_and_both_safety_models_loaded():
     ollama = environment("ollama")
     assert ollama["OLLAMA_MAX_LOADED_MODELS"] == "${OLLAMA_MAX_LOADED_MODELS:-3}"

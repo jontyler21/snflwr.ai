@@ -132,9 +132,12 @@ services:
       - USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_USERS=false
       - USER_PERMISSIONS_NOTES_ALLOW_SHARING=false
       - USER_PERMISSIONS_NOTES_ALLOW_PUBLIC_SHARING=false
-      - ENABLE_TITLE_GENERATION=true
-      - ENABLE_FOLLOW_UP_GENERATION=true
-      - ENABLE_TAGS_GENERATION=true
+      # Off, as at home (scripts/owui_connect.py). Each one is a hidden tutor turn
+      # under the child's name, right after a reply, so the child's next question
+      # finds the tutor busy.
+      - ENABLE_TITLE_GENERATION=false
+      - ENABLE_FOLLOW_UP_GENERATION=false
+      - ENABLE_TAGS_GENERATION=false
       - ENABLE_AUTOCOMPLETE_GENERATION=false
       - SHOW_ADMIN_DETAILS=false
     depends_on:

@@ -57,6 +57,13 @@ RUN case "${TUTOR_MODEL}" in \
         *) false ;; \
     esac || { echo "ERROR: ${TUTOR_MODEL} may not be built on ${CHAT_MODEL}"; exit 1; }
 
+# Ollama's library for Intel Xeons with AMX (Sapphire Rapids and later) crashes on
+# every model it runs, mostly on virtual machines. The safety models run on the
+# CPU, so there every message would be blocked. Without this file Ollama uses its
+# next best library, for Ice Lake. This is the workaround from Ollama's
+# maintainers: https://github.com/ollama/ollama/issues/17249
+RUN rm -f /usr/lib/ollama/libggml-cpu-sapphirerapids.so
+
 # Run as non-root. Created before the pull so that the models are written once
 # with the right owner; changing it afterwards would store every model twice.
 # uid 1000 is already taken by the base image's `ubuntu` user.
