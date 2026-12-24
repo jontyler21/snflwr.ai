@@ -290,8 +290,10 @@ def test_the_networks_share_the_range_the_build_script_checks():
 
 def test_open_webui_sends_no_hidden_tutor_turns():
     open_webui = environment("open-webui")
-    for task in ("TITLE", "TAGS", "FOLLOW_UP", "AUTOCOMPLETE"):
+    for task in ("TAGS", "FOLLOW_UP", "AUTOCOMPLETE"):
         assert open_webui[f"ENABLE_{task}_GENERATION"] == "false"
+    # The proxy answers this one without the tutor (tests/test_chat_title.py).
+    assert open_webui["TITLE_GENERATION_PROMPT_TEMPLATE"].startswith("[snflwr.ai]")
 
 
 def test_ollama_keeps_the_tutor_and_both_safety_models_loaded():
