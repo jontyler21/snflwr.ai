@@ -58,8 +58,8 @@ kubectl -n traefik get service traefik
 ### 2. Build the image
 
 ```bash
-docker build -f docker/Dockerfile -t REGISTRY/snflwr.ai-api:1.3.0 .
-docker push REGISTRY/snflwr.ai-api:1.3.0
+docker build -f docker/Dockerfile -t REGISTRY/snflwr.ai-api:1.4.0 .
+docker push REGISTRY/snflwr.ai-api:1.4.0
 ```
 
 Put the registry and the version in `enterprise/k8s/image/kustomization.yaml`. If

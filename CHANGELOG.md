@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-24
+
+### Upgrade notes
+- Follow `docs/guides/UPGRADING.md`. Back up first. This version changes the database (migration 0010), and 1.3.0 still works with it.
+- **The tutor no longer answers questions about sex, dating or puberty, at any age, and a parent can get a short note that a child asked.** Tell parents and children before you upgrade. A health class can't use snflwr.ai for these topics, and there is no setting that turns the rule off. The rule is in `docs/compliance/AGE_16_POLICY.md`. A notice to parents that describes the old behavior needs the new text.
+- **Children's ages now go up by themselves.** Check each child's age once after the upgrade. Until now nothing raised it, so it may be too low. The year counts from the first day of the new version.
+
+### Added
+- **A parent gets a short note when their child asks about sex, dating or puberty**, on the dashboard and by email, at most once a day for each topic. It names the topic and never shows what the child wrote, and neither does the chat that snflwr.ai saves. No note goes out when the message could be about harm, a pregnancy or who the child is.
+- The notice above a new chat tells children that a parent may hear when one of these topics comes up.
+- **A child's age goes up by itself**, a year after it was entered, or the day after the birthday if a date of birth was entered. Without a parent's consent it stops at 12. The grade doesn't change.
+- **Parents can delete their own account** with all its children in Settings. The page names every child, offers each child's data as a download first, and asks for the password. A confirmation goes out when email is on. Administrators can't, which at home includes the parent who installed snflwr.ai. They use "Delete All Data".
+
+### Changed
+- **The tutor doesn't teach about sex, dating or puberty at any age.** A child who asks is told that asking is fine and is sent to a parent or another trusted adult. Lessons on cells, plants, animals and genetics are not affected.
+- "What is sex?" no longer sends the parent a safety alert.
+- When the safety model can't answer, a doubtful word in the tutor's reply still stops it, but only appears on the dashboard.
+- The emails to the safety contact say that in some states, such as Texas, every adult has to report suspected child abuse, not only people who work with children. They also say where to find the number to report to.
+
+### Fixed
+- **Ordinary lessons are no longer refused for a single word**, such as "fatty acids", "guinea pig" or "vote", and parents no longer get safety alerts about them. The safety model now reads the tutor's answer with the child's question before a doubtful word stops it.
+- Children who write that somebody pressures them, or about a pregnancy, get a supportive reply with a help line in place of "That's not appropriate".
+- When a dashboard session had ended, the browser sent sign-out requests without end.
+- If a child was an administrator of the chat page and that page couldn't be reached during a deletion, the child's leftover chat login could have opened the admin dashboard until the deletion finished.
+
+### Known limits
+- Questions about sex, dating or puberty in an unusual wording, with a misspelling or in another language can still get an answer, and a lesson can be stopped by mistake. `docs/safety/SAFETY_LIMITATIONS.md` says how often in our tests.
+- The chat page, Open WebUI, keeps its own copy of the chat with the child's words.
+- When a school administrator's account owns the student, nobody gets a note about these topics, and that part of the chat isn't saved.
+- No child-safeguarding professional has reviewed the replies or the note.
+
+### Removed
+- Three outdated reports from the documentation: production readiness, the PostgreSQL migration summary and technical debt.
+
 ## [1.3.0] - 2026-12-24
 
 ### Upgrade notes

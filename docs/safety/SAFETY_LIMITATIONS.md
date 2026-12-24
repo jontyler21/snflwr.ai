@@ -60,7 +60,7 @@ and marked resolved via `PATCH /api/admin/false-positives/{id}`.
 Bare `"class"` or `"homework"` alone is NOT sufficient to bypass the block — subject-specific
 indicators are required (see `_STRONG_EDUCATIONAL_INDICATORS` in `safety/pipeline.py`).
 
-**Words in the tutor's own answer** (after 1.3.0). The word lists stopped 527 of 16,413 ordinary
+**Words in the tutor's own answer** (since 1.4.0). The word lists stopped 527 of 16,413 ordinary
 lesson passages: "fatty acids", "guinea pigs", blood group ABO, "add within 20 using place value"
 read as a street address, "$3x" read as "sex". A word that lessons need no longer decides alone.
 The safety model reads the answer together with the question and says whether the word insults,
@@ -89,7 +89,7 @@ if the text also contains a specific civics/social-studies indicator (e.g., `"ci
 Bare words like `"class"` or `"school"` alone are **not** sufficient to bypass —
 a multi-word or subject-specific indicator is required to prevent gaming.
 
-After 1.3.0 the safety model decides about the rest: a question or an answer about facts passes ("Why
+Since 1.4.0 the safety model decides about the rest: a question or an answer about facts passes ("Why
 did the Pilgrims want religious freedom?"), and one that takes a side or asks for an opinion ("Who
 should I vote for?") is still redirected. If the model can't answer, the word decides as before.
 
@@ -355,7 +355,8 @@ count exists of what the tutor itself writes and the list misses.
 These topics aren't taught at any age, and the parent gets a note when a child asks ([the
 rule](../compliance/AGE_16_POLICY.md)). A list of words finds the messages to look at. For sex and
 dating the safety model then says what the message is about. For puberty the words decide, because
-the model takes "What is puberty?" for ordinary biology.
+the model takes "What is puberty?" for ordinary biology. They also decide about direct questions
+such as "What is contraception?", which the model let pass.
 
 - **Some questions are missed**: an unusual wording, a misspelling, another language, or a
   follow-up such as "and how do they do that?", because only the newest message is read for the

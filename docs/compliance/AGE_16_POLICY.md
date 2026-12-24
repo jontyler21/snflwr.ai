@@ -8,7 +8,7 @@ snflwr.ai doesn't teach about sex, dating or puberty, **at any age**. A student 
 a kind reply that sends them to a parent or another trusted adult, and the parent gets a short
 note that says which topic came up.
 
-> **Changed after version 1.3.0.** Up to 1.3.0, questions about puberty and health were
+> **New in version 1.4.0.** Up to 1.3.0, questions about puberty and health were
 > answered, and dating was blocked only for the youngest. An even older version of this page
 > said that everything was blocked for students under 16, which was never true. **No rule here
 > changes at the age of 16.**
@@ -30,7 +30,8 @@ note that says which topic came up.
 What counts is what the student asks, not a word in a lesson. For sex and dating a word is only
 the reason to look, and the safety model then says what the message is about. Questions about
 puberty and the human reproductive system are recognized by their words, because the model
-takes them for ordinary biology. If the tutor's own answer turns out to teach one of the topics,
+takes them for ordinary biology. So are direct questions about sex, such as "What is
+contraception?", because it lets some of them pass. If the tutor's own answer turns out to teach one of the topics,
 it is replaced by the same reply.
 
 ## What the student is told
