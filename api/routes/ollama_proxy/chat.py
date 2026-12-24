@@ -350,7 +350,7 @@ class _StudentTurn:
         self.withhold_from_parent = True
         withhold = partial(chat_recorder.withhold_chat, self.profile_id, self.chat_key)
         try:
-            asyncio.get_running_loop().run_in_executor(None, withhold)
+            chat_recorder.in_background(withhold)
         except RuntimeError:  # not called from the event loop
             withhold()
 
@@ -1304,10 +1304,9 @@ def _save_when_checked(ctx: _StudentTurn, chunks: List[bytes]) -> None:
     child closes the page this task is being cancelled, and an await would be
     cancelled with it.
     """
-    loop = asyncio.get_running_loop()
 
     def _save(_verdict: Any = None) -> None:
-        loop.run_in_executor(None, _store_turn, ctx, chunks)
+        chat_recorder.in_background(_store_turn, ctx, chunks)
 
     verdict = ctx.disclosure_verdict
     if verdict is None or verdict.done():

@@ -20,11 +20,12 @@ Safety incidents are written separately (safety/incident_logger).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, List, Optional
+from typing import Any, Callable, List, Optional, Set
 
 from core.session_manager import Session, session_manager
 from storage.conversation_store import conversation_store
@@ -70,7 +71,7 @@ def turn_key(messages: List[Any]) -> str:
     """Identify a turn by everything the child has written in the chat.
 
     Asking for another answer resends exactly the same messages, so the question is
-    stored once. Typing the same words again adds one.
+    stored once in a session. Typing the same words again adds one.
     """
     return _hash(json.dumps(_written(messages), default=str))
 
@@ -88,7 +89,29 @@ def _hash(text: str) -> str:
 
 
 class ChatRecorder:
+    def __init__(self) -> None:
+        self._unfinished: Set["asyncio.Future[Any]"] = set()
+
     # -- public API --------------------------------------------------------
+
+    def in_background(self, save: Callable[..., Any], *args: Any) -> None:
+        """Run one of the methods below in a thread. Call it from the event loop."""
+        work = asyncio.get_running_loop().run_in_executor(None, save, *args)
+        self._unfinished.add(work)
+        work.add_done_callback(self._unfinished.discard)
+
+    async def finish(self, timeout: float) -> None:
+        """Wait for what runs in the background, before the database closes.
+
+        Call it once the disclosure queue has stopped: its last verdicts start saves,
+        and may remove a chat that the parent must not see.
+        """
+        await asyncio.sleep(0)  # the verdicts' callbacks run now
+        if not self._unfinished:
+            return
+        _, left = await asyncio.wait(set(self._unfinished), timeout=timeout)
+        if left:
+            logger.error("Stopping before %d chat(s) were saved or removed", len(left))
 
     def save_turn(self, turn: ChatTurn) -> bool:
         """Save a turn. Never raises. Returns False if it could not be saved."""
@@ -129,10 +152,14 @@ class ChatRecorder:
     def _store(self, turn: ChatTurn) -> None:
         if self.is_withheld(turn.chat_key):
             return
-        profile = self._profiles().get_profile(turn.profile_id)
-        if profile is None:
+        # Not get_profile(), which also answers None when the query fails.
+        child = conversation_store.db.execute_query(
+            "SELECT parent_id FROM child_profiles WHERE profile_id = ?",
+            (turn.profile_id,),
+        )
+        if not child:
             return  # deleted while the tutor was answering: keep nothing
-        session = self._session(turn, profile.parent_id)
+        session = self._session(turn, child[0]["parent_id"])
         conversation_id = self._conversation(session, turn.profile_id)
 
         stored = conversation_store.add_message(
@@ -142,7 +169,9 @@ class ChatRecorder:
             role="system" if turn.is_page_request else "user",
             content=turn.question,
             safety_filtered=turn.question_filtered,
-            message_id=f"{turn.chat_key}-{turn.turn_key}",
+            # Another answer to the same question is saved below it. After a break it
+            # goes into a new session, and there the question is needed again.
+            message_id=f"{turn.chat_key}-{_hash(turn.turn_key + session.session_id)}",
             timestamp=turn.asked_at,
         )
         if stored is not None and not turn.is_page_request:

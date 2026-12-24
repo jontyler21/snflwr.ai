@@ -427,7 +427,6 @@ async def send_chat_message(
             from api.routes.ollama_proxy import chat as proxy_chat
             from api.routes.ollama_proxy.support import TurnSupport
 
-            loop = asyncio.get_running_loop()
             withhold = partial(
                 chat_recorder.withhold_chat,
                 request.profile_id,
@@ -437,7 +436,7 @@ async def send_chat_message(
 
             def _hold_back() -> None:
                 """Also called when the verdict comes after the chat was saved."""
-                loop.run_in_executor(None, withhold)
+                chat_recorder.in_background(withhold)
 
             withheld = await asyncio.to_thread(_is_withheld, chat_keys)
             if withheld:
@@ -813,9 +812,7 @@ async def send_chat_message(
 
                 def _save_unless_withheld(_verdict: Any) -> None:
                     if not turn_support.report.withheld:
-                        asyncio.get_running_loop().run_in_executor(
-                            None, chat_recorder.save_turn, turn
-                        )
+                        chat_recorder.in_background(chat_recorder.save_turn, turn)
 
                 support.verdict.add_done_callback(_save_unless_withheld)
 

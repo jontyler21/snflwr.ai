@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -235,6 +236,24 @@ class TestWorkLeftInMemory:
         assert time.monotonic() - started < 2
         assert verdict.done() and waiting.done()
         assert "2 disclosure check(s) unfinished" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_chats_are_saved_before_the_database_closes(self, monkeypatch):
+        """A chat that must be withheld from a parent may be among them."""
+        happened = []
+
+        async def finish(timeout):
+            happened.append("chats saved")
+
+        adapter = SimpleNamespace(
+            shutdown_pool=lambda: happened.append("database closed")
+        )
+        monkeypatch.setattr("core.chat_recorder.chat_recorder.finish", finish)
+        monkeypatch.setattr("storage.database.db_manager._get_adapter", lambda: adapter)
+
+        await lifecycle._shut_down(SimpleNamespace(state=SimpleNamespace()), {})
+
+        assert happened == ["chats saved", "database closed"]
 
     def test_queued_emails_are_sent_before_stopping(self, monkeypatch):
         sent = []

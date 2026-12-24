@@ -13,11 +13,15 @@ queue and the report that decide what a parent is told are the real ones.
 import asyncio
 import json
 import sqlite3
+import threading
+import time
+import traceback
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import psycopg2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -25,7 +29,7 @@ from fastapi.testclient import TestClient
 from api.routes.ollama_proxy import support
 from api.routes.ollama_proxy.chat_title import NEUTRAL_TITLE, TITLE_REQUEST
 from config import system_config
-from core.chat_recorder import ChatTurn, chat_recorder
+from core.chat_recorder import ChatRecorder, ChatTurn, chat_recorder
 from core.proxy_messages import DAILY_LIMIT_MESSAGE
 from core.session_manager import session_manager
 from safety.disclosure_queue import DisclosureQueue
@@ -357,6 +361,70 @@ def test_asking_for_another_answer_does_not_save_the_question_twice(chat):
     assert row["message_count"] == 3
 
 
+def test_another_answer_after_a_break_is_shown_with_its_question(chat):
+    """It belongs to a new session, where the parent would read an answer to nothing."""
+    chat.send("How do plants eat?")
+    chat.rewind(45)
+    chat.reply = "Leaves are little kitchens."
+    chat.send("How do plants eat?")
+    assert [text for _, text, _ in chat.transcript()] == [
+        "How do plants eat?",
+        "Plants make sugar from sunlight.",
+        "How do plants eat?",
+        "Leaves are little kitchens.",
+    ]
+    assert [s.questions_asked for s in chat.sessions()] == [1, 1]
+
+
+@pytest.mark.parametrize("table", ["withheld_chats", "child_profiles", "sessions"])
+def test_a_turn_is_saved_when_a_query_fails_once(chat, table):
+    """A failed read must not be taken for "deleted" or "nothing there"."""
+    execute_query = chat.db.execute_query
+    error = (
+        psycopg2.OperationalError
+        if chat.db.db_type == "postgresql"
+        else sqlite3.OperationalError
+    )
+    failed = []
+
+    def fail_once(query, params=()):
+        saving = any(frame.name == "_store" for frame in traceback.extract_stack())
+        if saving and not failed and f"FROM {table}" in query:
+            failed.append(query)
+            raise error("connection lost")
+        return execute_query(query, params)
+
+    with patch.object(chat.db, "execute_query", fail_once):
+        chat.send("How do plants eat?")
+    assert failed
+    assert len(chat.transcript()) == 2
+
+
+async def test_a_save_that_has_begun_is_finished_before_the_server_stops():
+    """The verdict of the last check starts it, just before the connections close."""
+    recorder, saved = ChatRecorder(), []
+    verdict = asyncio.get_running_loop().create_future()
+
+    def slow_save(chat):
+        time.sleep(0.05)
+        saved.append(chat)
+
+    verdict.add_done_callback(lambda _: recorder.in_background(slow_save, "chat"))
+    verdict.set_result(None)
+    await recorder.finish(timeout=5)
+    assert saved == ["chat"]
+
+
+async def test_a_stuck_save_does_not_keep_the_server_from_stopping(caplog):
+    recorder, release = ChatRecorder(), threading.Event()
+    recorder.in_background(release.wait, 10)
+    try:
+        await recorder.finish(timeout=0.05)
+    finally:
+        release.set()
+    assert "1 chat(s)" in caplog.text
+
+
 def test_the_same_words_asked_again_are_saved_again(chat):
     chat.send("hello")
     chat.send("hello", "hello")
@@ -555,7 +623,9 @@ def test_a_parent_account_is_recognised_under_every_address_it_had(chat, monkeyp
     assert not safety_contact.belongs_to_an_account("nurse@example.com")
     assert chat.auth.update_parent_email(chat.parent_id, "nurse@example.com")
     assert safety_contact.belongs_to_an_account("nurse@example.com")
-    assert safety_contact.belongs_to_an_account("parent@example.com")  # signs in with it
+    assert safety_contact.belongs_to_an_account(
+        "parent@example.com"
+    )  # signs in with it
 
 
 def test_a_report_about_someone_else_reaches_the_parent_once(chat):
@@ -769,7 +839,10 @@ def test_a_child_who_discloses_harm_is_answered_after_the_limit(each_database, n
     assert answer == reply_for("predatory_contact", 14)
     # Also when only the semantic check can tell.
     chat.harm["pictures of myself"] = ("predatory_contact", "other")
-    assert chat.send("one", "someone on discord keeps wanting pictures of myself") == answer
+    assert (
+        chat.send("one", "someone on discord keeps wanting pictures of myself")
+        == answer
+    )
 
 
 def test_a_limit_that_cannot_be_checked_does_not_break_the_tutor(chat, caplog):

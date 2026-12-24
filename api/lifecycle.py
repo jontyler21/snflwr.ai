@@ -39,6 +39,8 @@ STARTUP_TIMEOUT_SECONDS = int(os.getenv("STARTUP_TIMEOUT_SECONDS", "60"))
 _CLEANUP_SECONDS = 8.0
 # The disclosure checks go first and can queue emails, so they leave time to send.
 _DISCLOSURE_DRAIN_SECONDS = 5.0
+# The most to spend after that on chats that are being saved or removed.
+_CHAT_SAVE_SECONDS = 2.0
 
 
 def check_setup_rate_limit(request: Request):
@@ -372,6 +374,13 @@ async def _shut_down(app: FastAPI, background: dict[str, asyncio.Task]):
         await stop_disclosure_queue(min(_DISCLOSURE_DRAIN_SECONDS, remaining()))
     except Exception as e:
         logger.error(f"Disclosure queue could not stop cleanly: {e}")
+
+    try:
+        from core.chat_recorder import chat_recorder
+
+        await chat_recorder.finish(min(_CHAT_SAVE_SECONDS, remaining()))
+    except Exception as e:
+        logger.error(f"Could not wait for chats to be saved: {e}")
 
     try:
         from utils.email_alerts import email_alert_system
