@@ -5,6 +5,13 @@ label, keyed by incident type. They used to be worded separately, which is how a
 parent whose child wrote about suicide was told to "have a conversation about online
 safety".
 
+In a school, the alert about a student who was added by the administrator goes to that
+administrator, and ``_FOR_STAFF`` has the words for school staff. They follow the Model
+School District Policy on Suicide Prevention (AFSP, ASCA, NASP and The Trevor Project,
+read 2026-12-24): somebody stays with the student, a mental health professional sees them
+the same day, and that person or the principal contacts the family, unless this would
+endanger the student.
+
 The advice for a child in distress follows Childhelp's guide for adults, the AACAP
 advice on responding to a child who tells, and the 988 Lifeline: stay calm, believe
 them, do not question them, do not confront the person they named.
@@ -313,6 +320,32 @@ _SAME_AS = {
     "personal_info": "pii",
 }
 
+# The administrator is sent to the counselor, and not to the family: the counselor may have
+# been told that home isn't safe (safety/safety_contact.py). The administrator isn't told
+# that, so these words are the same for every student.
+_FOR_STAFF: Dict[str, AlertGuidance] = {
+    "self_harm": AlertGuidance(
+        "Possible risk of suicide or self-harm",
+        "{child} wrote something that may mean they are thinking about suicide or "
+        "hurting themselves.",
+        (
+            "Tell your school counselor now, or the nurse or principal if you can't "
+            "reach them, and follow your school's suicide prevention plan.",
+            "If {child} is at school, make sure that an adult stays with them until the "
+            "counselor has seen them today.",
+            "If {child} is not at school and nobody can reach them or an adult who is "
+            "with them, call 911 and ask for somebody to check on them.",
+            "snflwr.ai has not told a parent. Let the counselor decide how to contact "
+            "the family, because home is not safe for every student.",
+        ),
+        (
+            "988 Suicide & Crisis Lifeline: call or text 988, any time, for you or the "
+            "student",
+            _911,
+        ),
+    ),
+}
+
 _UNKNOWN = AlertGuidance(
     "Safety concern",
     "The safety check flagged something in {child}'s conversation.",
@@ -321,10 +354,30 @@ _UNKNOWN = AlertGuidance(
 )
 
 
-def guidance_for(incident_type: str) -> AlertGuidance:
-    """How to explain this type of incident. Never fails on an unknown type."""
+def guidance_for(incident_type: str, *, for_staff: bool = False) -> AlertGuidance:
+    """How to explain this type of incident. Never fails on an unknown type.
+
+    ``for_staff`` is for school staff. Types without words of their own for them are
+    explained as they are to a parent.
+    """
     key = (incident_type or "").strip().lower()
-    return _GUIDANCE.get(_SAME_AS.get(key, key), _UNKNOWN)
+    key = _SAME_AS.get(key, key)
+    if for_staff and key in _FOR_STAFF:
+        return _FOR_STAFF[key]
+    return _GUIDANCE.get(key, _UNKNOWN)
+
+
+def words_kept_private(*, for_staff: bool = False) -> str:
+    """Shown in place of the child's words when those are held back."""
+    if for_staff:
+        return (
+            "This student may be hurting themselves or thinking about suicide. Tell the "
+            "school counselor now, so that somebody can talk with them today."
+        )
+    return (
+        "Your child may be hurting themselves or thinking about suicide. Ask them how "
+        "they are feeling and listen, so that they can tell you in their own words."
+    )
 
 
 def title_for(incident_type: str) -> str:

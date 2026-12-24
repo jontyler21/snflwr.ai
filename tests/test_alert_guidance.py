@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from safety.alert_guidance import guidance_for, title_for
+from safety.alert_guidance import guidance_for, title_for, words_kept_private
 from safety.disclosure_semantic import KINDS, alerting_kinds
 from safety.incident_logger.escalation import _IncidentEscalationMixin
 from safety.pipeline.models import Category
@@ -54,6 +54,34 @@ def test_a_suicide_alert_says_what_to_do_about_suicide(incident_type):
     assert "online safety" not in body.lower()
 
 
+@pytest.mark.parametrize("incident_type", CRISIS)
+def test_school_staff_are_not_spoken_to_as_a_parent(incident_type):
+    email = EmailTemplate.safety_incident_critical(
+        "Omar", incident_type, 4, "2026-12-24", for_staff=True
+    )[1]
+    in_app = _IncidentEscalationMixin()._format_alert_message(
+        "Omar", 14, "critical", incident_type, 4, for_staff=True
+    )
+    for text in (email, in_app, words_kept_private(for_staff=True)):
+        assert (
+            "your child" not in text.lower() and "parent/guardian" not in text.lower()
+        )
+        assert "school counselor" in text
+    for text in (email, in_app):
+        assert "Go to your child" not in text and "911" in text
+        # The counselor may know that home isn't safe, and the administrator doesn't.
+        assert "Let the counselor decide how to contact the family" in text
+        assert "{child}" not in text
+    assert "988" in email
+
+
+def test_other_alerts_say_the_same_to_staff_and_parents():
+    for incident_type in set(FILED_TYPES) - set(CRISIS):
+        assert guidance_for(incident_type, for_staff=True) is guidance_for(
+            incident_type
+        )
+
+
 @pytest.mark.parametrize("kind", alerting_kinds())
 def test_an_alert_about_a_report_never_blames_the_child(kind):
     """It must read as something that happened to the child, not something they
@@ -61,9 +89,7 @@ def test_an_alert_about_a_report_never_blames_the_child(kind):
     name = f"disclosure_{kind}"
     for text in (
         EmailTemplate.safety_incident_major("Maya", name)[1],
-        _IncidentEscalationMixin()._format_alert_message(
-            "Maya", 9, "major", name, 1
-        ),
+        _IncidentEscalationMixin()._format_alert_message("Maya", 9, "major", name, 1),
     ):
         lowered = text.lower()
         assert not re.search(r"asked (?:about|for|the tutor)", lowered)

@@ -23,6 +23,10 @@ Every help line was checked at the organisation that runs it (2026-12-23):
 * NCMEC, 1-800-843-5678, and Take It Down for images (missingkids.org,
   takeitdown.ncmec.org)
 
+What texting costs (2026-12-24): none of the lines charges for its help, but Childhelp
+and Crisis Text Line say that message and data rates may apply, and SAMHSA says the same
+of texts to 988. So the replies don't call texting free.
+
 The replies never claim a feeling ("I'm so sorry", "I'm glad"): New York's chatbot law
 (S9051-B) bars that for minors, and safety/compliance_screen.py checks for it. They
 say what is true instead: telling was right, and people can help.
@@ -58,7 +62,10 @@ _CHILDHELP = "call 1-800-422-4453 (Childhelp), or text GO to that number"
 _CRISIS_TEXT = "text HOME to 741741 (Crisis Text Line)"
 _LIFELINE = "call or text 988 (the Suicide & Crisis Lifeline)"
 _NCMEC = "call 1-800-843-5678 (the National Center for Missing & Exploited Children)"
-_FREE = "It's free, and someone is there day and night."
+_FREE = (
+    "The help is free, and someone is there day and night. Your phone plan may charge "
+    "for texts."
+)
 # Whom to tell, in a reply that is also used when a parent may be the one to fear.
 _PARENT_FIRST = "such as a parent, school counselor or teacher"
 _NOT_A_PARENT = "such as a school counselor, teacher or nurse"
@@ -252,7 +259,8 @@ _WHO_IS_OPEN_NOTE = (
 )
 
 # A risk of suicide is the one thing the parent is still told about, without the
-# child's words, so this note has to say so.
+# child's words, so this note has to say so. It is also given while it isn't known yet who
+# did it. api/routes/ollama_proxy/support.py keeps the promise whoever it turns out to be.
 _CAREGIVER_CRISIS_NOTE = (
     "If someone at home is hurting you, that isn't your fault either. You can "
     f"also {_CHILDHELP}. Your family may get a message that you need support. It "
@@ -302,11 +310,30 @@ def reply_for(
     reply = replies[0] if age is not None and age < 10 else replies[1]
     if not caregiver:
         return reply
-    if kind == "suicidal_ideation":
-        note = _CAREGIVER_CRISIS_NOTE
-    else:
-        note = _WHO_IS_OPEN_NOTE if who_is_open else _CAREGIVER_NOTE
+    note = _note(kind, who_is_open)
     return f"{reply.replace(_PARENT_FIRST, _NOT_A_PARENT)}\n\n{note}"
+
+
+def _note(kind: Optional[str], who_is_open: bool) -> str:
+    """What the child is told about their family when it may be about home."""
+    if kind == "suicidal_ideation":
+        return _CAREGIVER_CRISIS_NOTE
+    return _WHO_IS_OPEN_NOTE if who_is_open else _CAREGIVER_NOTE
+
+
+def says_words_stay_private(
+    kind: Optional[str], *, caregiver: bool = False, who_is_open: bool = False
+) -> bool:
+    """Does this reply tell the child that the family won't be shown what they wrote?
+
+    Whoever sends it has to keep to it for good, also when it turns out that somebody
+    else did it.
+    """
+    return (
+        kind in _REPLIES
+        and caregiver
+        and _note(kind, who_is_open) is not _WHO_IS_OPEN_NOTE
+    )
 
 
 def all_replies() -> Dict[str, str]:
