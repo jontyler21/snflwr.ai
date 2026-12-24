@@ -14,7 +14,9 @@
 #      is marked Secure.
 #   6. SETUP STEPS: an admin account can be created, and the
 #      configuration checker passes.
-#   7. SETTINGS: a password with shell characters reaches the API unchanged.
+#   7. SIGN-IN: the API believes nginx about visitors' addresses, and one address
+#      can sign in to more accounts than the per-account limit of 5 a minute.
+#   8. SETTINGS: a password with shell characters reaches the API unchanged.
 #
 # The real tutor is a 19 GB download that needs a 22 GB GPU, so this builds the
 # image on a tiny model. build.sh gives that an uncertified name and the app
@@ -134,6 +136,17 @@ docker exec -u snflwr snflwr-api python scripts/bootstrap_admin.py \
     || fail "the admin account is not in the database"
 docker exec -u snflwr snflwr-api python scripts/validate_env.py --env production \
     || fail "the configuration checker reports a problem"
+
+step "A school behind one address can sign in"
+nginx_address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' snflwr-nginx)
+[ "$(docker exec snflwr-api printenv FORWARDED_ALLOW_IPS)" = "$nginx_address" ] \
+    || fail "the API does not trust nginx's address, $nginx_address, so all visitors share one limit"
+for person in 1 2 3 4 5 6 7; do
+    status=$(curl -sk -o /dev/null -w '%{http_code}' -X POST https://localhost/api/auth/login \
+        -H 'Content-Type: application/json' \
+        -d "{\"email\":\"person$person@example.org\",\"password\":\"Wrong-Password-1!\"}")
+    [ "$status" = 401 ] || fail "sign-in $person from one address got $status, not 401 for a wrong password"
+done
 
 step "Settings arrive unchanged"
 [ "$(docker exec snflwr-api printenv SMTP_PASSWORD)" = "$SMTP_TEST_PASSWORD" ] \
