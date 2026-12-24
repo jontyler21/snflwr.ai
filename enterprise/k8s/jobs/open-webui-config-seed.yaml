@@ -1,23 +1,9 @@
-# open-webui-config-seed Job
+# Writes the shared API key into Open WebUI's database, because Open WebUI does not
+# read it from the environment. Without it students see no model to chat with.
 #
-# PURPOSE: Seed the snflwr-api proxy bearer key into Open WebUI's Postgres
-#   `config` table so that OWUI can authenticate to the proxy on first boot
-#   (OWUI v0.9.x ignores the OLLAMA_API_KEY env var; it only reads from its DB).
-#
-# ORDERING: This Job must run AFTER the open-webui Deployment is up, because
-#   OWUI's Alembic migrations (run at container startup) create the `config`
-#   table. The Job uses backoffLimit=10 to retry while OWUI is still booting.
-#
-# POST-SUCCESS: After this Job completes, the operator must restart OWUI so it
-#   reloads the seeded config:
-#     kubectl rollout restart deployment/open-webui -n snflwr-ai
-#   This restart step is intentionally NOT automated here to avoid a restart
-#   loop — do it once after the Job shows Completed.
-#
-# RE-RUNS: Re-running the Job (e.g. after a key rotation) is safe.
-#   owui_connect.py exits 2 when the config is already correct; the shell
-#   wrapper below maps rc=2 → 0 so k8s sees a clean success instead of
-#   retrying 10× and marking the Job Failed.
+# Runs after Open WebUI has started once, which creates the tables. Open WebUI
+# reads the key only at startup, so it has to be restarted afterwards:
+# scripts/owui_k8s_seed_and_restart.sh does both. Safe to run again.
 
 apiVersion: batch/v1
 kind: Job
@@ -36,6 +22,7 @@ spec:
         app: open-webui
         component: config-seed
     spec:
+      automountServiceAccountToken: false
       restartPolicy: OnFailure
       securityContext:
         runAsNonRoot: true
@@ -46,9 +33,10 @@ spec:
           type: RuntimeDefault
       containers:
       - name: config-seed
-        image: ghcr.io/jontyler21/snflwr.ai-api:latest
+        image: ghcr.io/jontyler21/snflwr.ai-api
         command: ["sh", "-c"]
         args:
+        # Exit code 2 means that the key was already in place.
         - |
           python scripts/owui_connect.py; rc=$?; [ "$rc" -eq 2 ] && exit 0; exit "$rc"
         securityContext:
@@ -65,7 +53,7 @@ spec:
               name: openwebui-db-app
               key: password
         - name: DATABASE_URL
-          value: "postgresql://openwebui:$(OWUI_DB_PASSWORD)@snflwr-pg-rw:5432/openwebui"
+          value: "postgresql://openwebui:$(OWUI_DB_PASSWORD)@snflwr-pg-rw:5432/openwebui?sslmode=require"
         - name: INTERNAL_API_KEY
           valueFrom:
             secretKeyRef:

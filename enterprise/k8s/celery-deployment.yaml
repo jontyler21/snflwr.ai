@@ -15,44 +15,102 @@ spec:
       labels:
         app: celery-worker
     spec:
-      # Mirror the snflwr-api pod hardening — Celery holds the full secrets
-      # bundle (DB, email, Redis), so it must not run as root.
+      automountServiceAccountToken: false
+      # A job may take 5 minutes. One that is cut off runs again an hour later.
+      terminationGracePeriodSeconds: 330
       securityContext:
         runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
         fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
-      containers:
-      - name: celery-worker
-        image: ghcr.io/jontyler21/snflwr.ai-api:latest
-        command: ["celery", "-A", "utils.celery_config", "worker", "--loglevel=info", "--concurrency=4"]
-        securityContext:
+      initContainers:
+      # The app decides once, while it starts, whether sessions and rate limits are
+      # shared through Redis. A pod that started first would keep them to itself.
+      - name: wait-for-services
+        image: ghcr.io/jontyler21/snflwr.ai-api
+        command: ["python", "-m", "utils.wait_for_services"]
+        securityContext: &container-security
           allowPrivilegeEscalation: false
           capabilities:
             drop: ["ALL"]
           readOnlyRootFilesystem: true
-        envFrom:
+        envFrom: &settings
         - configMapRef:
             name: snflwr-config
         - secretRef:
             name: snflwr-secrets
+        env: &database-password
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: snflwr-pg-app
+              key: password
         resources:
           requests:
-            memory: "256Mi"
-            cpu: "250m"
+            memory: "128Mi"
+            cpu: "50m"
           limits:
-            memory: "1Gi"
-            cpu: "1000m"
-        volumeMounts:
+            memory: "512Mi"
+            cpu: "500m"
+        volumeMounts: &volumes
+        - name: master-key
+          mountPath: /etc/snflwr/keys
+          readOnly: true
+        - name: data
+          mountPath: /app/data
         - name: logs
           mountPath: /app/logs
         - name: tmp
           mountPath: /tmp
+      containers:
+      - name: celery-worker
+        image: ghcr.io/jontyler21/snflwr.ai-api
+        # -Q is needed: without it the worker takes jobs from "default" only, and
+        # parents' safety alerts wait in "email" forever.
+        command: ["celery", "-A", "utils.celery_config", "worker", "--loglevel=info", "--concurrency=4", "-Q", "default,email,ai,data,maintenance"]
+        securityContext: *container-security
+        envFrom: *settings
+        env: *database-password
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "1536Mi"
+            cpu: "1000m"
+        # Catches a worker that lost its connection to Redis and never came back.
+        livenessProbe:
+          exec:
+            command: ["sh", "-c", "celery -A utils.celery_config inspect ping -d celery@$HOSTNAME --timeout 10"]
+          initialDelaySeconds: 60
+          periodSeconds: 60
+          timeoutSeconds: 30
+          failureThreshold: 5
+        volumeMounts: *volumes
       volumes:
+      - name: master-key
+        secret:
+          secretName: snflwr-master-key
+          defaultMode: 0440
+      - name: data
+        emptyDir: {}
       - name: logs
         emptyDir: {}
       - name: tmp
         emptyDir: {}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: celery-worker
+  namespace: snflwr-ai
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: celery-worker
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -62,7 +120,10 @@ metadata:
   labels:
     app: celery-beat
 spec:
-  replicas: 1  # Only 1 beat scheduler needed
+  # Exactly one scheduler, also during an update: two would run every job twice.
+  replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: celery-beat
@@ -71,40 +132,83 @@ spec:
       labels:
         app: celery-beat
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
         fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
-      containers:
-      - name: celery-beat
-        image: ghcr.io/jontyler21/snflwr.ai-api:latest
-        # Write the beat schedule to the writable emptyDir (readOnlyRootFilesystem
-        # blocks the default ./celerybeat-schedule under /app).
-        command: ["celery", "-A", "utils.celery_config", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
-        securityContext:
+      initContainers:
+      # The app decides once, while it starts, whether sessions and rate limits are
+      # shared through Redis. A pod that started first would keep them to itself.
+      - name: wait-for-services
+        image: ghcr.io/jontyler21/snflwr.ai-api
+        command: ["python", "-m", "utils.wait_for_services"]
+        securityContext: &container-security
           allowPrivilegeEscalation: false
           capabilities:
             drop: ["ALL"]
           readOnlyRootFilesystem: true
-        envFrom:
+        envFrom: &settings
         - configMapRef:
             name: snflwr-config
         - secretRef:
             name: snflwr-secrets
+        env: &database-password
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: snflwr-pg-app
+              key: password
         resources:
           requests:
             memory: "128Mi"
-            cpu: "100m"
+            cpu: "50m"
           limits:
-            memory: "256Mi"
-            cpu: "250m"
-        volumeMounts:
+            memory: "512Mi"
+            cpu: "500m"
+        volumeMounts: &volumes
+        - name: master-key
+          mountPath: /etc/snflwr/keys
+          readOnly: true
+        - name: data
+          mountPath: /app/data
         - name: logs
           mountPath: /app/logs
         - name: tmp
           mountPath: /tmp
+      containers:
+      - name: celery-beat
+        image: ghcr.io/jontyler21/snflwr.ai-api
+        command: ["celery", "-A", "utils.celery_config", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
+        securityContext: *container-security
+        envFrom: *settings
+        env: *database-password
+        resources:
+          requests:
+            memory: "192Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        # Beat serves no port. It rewrites its schedule file at least every 5
+        # minutes while it runs, so a stale file means that it has stopped.
+        livenessProbe:
+          exec:
+            command: ["sh", "-c", "test -n \"$(find /tmp -maxdepth 1 -name 'celerybeat-schedule*' -mmin -15)\""]
+          initialDelaySeconds: 60
+          periodSeconds: 60
+          timeoutSeconds: 10
+        volumeMounts: *volumes
       volumes:
+      - name: master-key
+        secret:
+          secretName: snflwr-master-key
+          defaultMode: 0440
+      - name: data
+        emptyDir: {}
       - name: logs
         emptyDir: {}
       - name: tmp

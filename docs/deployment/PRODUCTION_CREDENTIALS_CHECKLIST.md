@@ -59,7 +59,7 @@ POSTGRES_DB=snflwr_db
 ```
 
 **Also update in:**
-- `enterprise/k8s/secrets.yaml` (if using Kubernetes)
+- The Secrets on the cluster (if using Kubernetes): `scripts/k8s_create_secrets.py`
 - Docker Compose files (if using Docker)
 
 **Impact if not changed:** Database compromise, full data breach.
@@ -155,23 +155,16 @@ BASE_URL=https://api.yourdomain.com             # ❗ UPDATE
 
 ## 7. Kubernetes Secrets (if using K8s)
 
-### ❗ Replace ALL placeholders in enterprise/k8s/secrets.yaml
-**File:** `enterprise/k8s/secrets.yaml`
+`scripts/k8s_create_secrets.py` generates every secret with random values and
+never replaces one that exists. Step 4 of
+[enterprise/k8s/README.md](../../enterprise/k8s/README.md) shows how to run it.
 
-**DO NOT use the YAML file directly in production!** Instead:
+- [ ] A copy of the master key is kept outside the cluster. No backup contains it,
+      and without it the children's data cannot be read.
 
-```bash
-# Option 1: Create from .env.production
-kubectl create secret generic snflwr-secrets \
-  --from-env-file=.env.production \
-  --namespace=snflwr-ai
-
-# Option 2: Use a secret management tool
-# - HashiCorp Vault
-# - AWS Secrets Manager
-# - Azure Key Vault
-# - Google Secret Manager
-```
+To use a secret manager instead, create the Secrets that
+`enterprise/k8s/secrets.yaml.example` describes. The app refuses to start while a
+`CHANGE-THIS` value is left.
 
 **Secrets to replace:**
 - ❗ `JWT_SECRET_KEY`

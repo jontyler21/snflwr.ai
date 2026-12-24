@@ -32,3 +32,8 @@ jobs:
           # strictly validated. Schema-only gate (no live cluster).
           /tmp/kubeconform -strict -ignore-missing-schemas -summary \
             enterprise/k8s/*.yaml
+          # And what actually gets applied: kustomize has to find every file.
+          for folder in enterprise/k8s enterprise/k8s/jobs; do
+            kubectl kustomize "$folder" \
+              | /tmp/kubeconform -strict -ignore-missing-schemas -summary -
+          done

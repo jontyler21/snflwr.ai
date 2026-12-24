@@ -1,22 +1,51 @@
+# The two public addresses. Each host goes to one service, and nothing is cached.
+#
+# Served by Traefik (platform/traefik-values.yaml), which also redirects HTTP to
+# HTTPS. cert-manager gets the certificates (platform/cluster-issuer.yaml).
+# Change both hosts here (EDIT) and the addresses in configmap.yaml together.
+#
+# To use another ingress controller, change ingressClassName, replace the
+# Middleware and update "allow-from-ingress-controller" in network-policies.yaml.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: rate-limit
+  namespace: snflwr-ai
+spec:
+  # Per visitor address. A whole school often shares one, so this only stops a
+  # flood. The app itself limits sign-in attempts per account.
+  rateLimit:
+    average: 100
+    period: 1s
+    burst: 400
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: security-headers
+  namespace: snflwr-ai
+spec:
+  headers:
+    stsSeconds: 31536000
+    contentTypeNosniff: true
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: snflwr-ingress
   namespace: snflwr-ai
   annotations:
-    kubernetes.io/ingress.class: "nginx"
-    cert-manager.io/cluster-issuer: "letsencrypt-prod"
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/rate-limit: "100"
-    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: snflwr-ai-rate-limit@kubernetescrd,snflwr-ai-security-headers@kubernetescrd
 spec:
+  ingressClassName: traefik
   tls:
   - hosts:
-    - api.snflwr.ai
+    - api.snflwr.ai              # EDIT
     secretName: snflwr-tls-cert
   rules:
-  - host: api.snflwr.ai
+  - host: api.snflwr.ai          # EDIT
     http:
       paths:
       - path: /
@@ -26,3 +55,30 @@ spec:
             name: snflwr-api-service
             port:
               number: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: open-webui-ingress
+  namespace: snflwr-ai
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: snflwr-ai-rate-limit@kubernetescrd,snflwr-ai-security-headers@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+  - hosts:
+    - chat.snflwr.ai             # EDIT
+    secretName: snflwr-owui-tls-cert
+  rules:
+  - host: chat.snflwr.ai         # EDIT
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: open-webui-service
+            port:
+              number: 8080

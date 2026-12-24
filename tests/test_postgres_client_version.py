@@ -13,7 +13,6 @@ other place that has to move with it.
 import re
 from pathlib import Path
 
-import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,11 +39,8 @@ def test_image_installs_the_servers_client_version():
     assert '"postgresql-client-${PG_MAJOR}"' in dockerfile
 
 
-@pytest.mark.parametrize(
-    "manifest", ["postgres-deployment.yaml", "postgres-cnpg.yaml"]
-)
-def test_kubernetes_runs_the_same_major(manifest):
-    text = (ROOT / "enterprise" / "k8s" / manifest).read_text()
+def test_kubernetes_runs_the_same_major():
+    text = (ROOT / "enterprise" / "k8s" / "postgres-cnpg.yaml").read_text()
     images = re.findall(r"^\s*(?:image|imageName):\s*(\S*postgres\S*)", text, re.MULTILINE)
     assert images and {_major(image) for image in images} == {SERVER_MAJOR}
 

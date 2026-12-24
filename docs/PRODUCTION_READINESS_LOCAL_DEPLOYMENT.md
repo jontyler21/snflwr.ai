@@ -257,7 +257,7 @@ Interactive wizard generating `.env.production`. Good secure token generation. *
 - **Single-GPU throughput ceiling**: ~13–15 tutor turns/min, and it **plateaus** — concurrency raises per-turn latency, not throughput. Scaling is horizontal (more GPUs), not a bigger model or more concurrency per card.
 
 ### Enterprise deployment — METHOD COMPLETE, throughput scaling UNPROVEN (B+)
-- Full k8s manifest set (`enterprise/k8s/`: api/ollama/postgres/redis/celery/ingress + Prometheus/Grafana/Alertmanager). GPU autoscaling corrected to DCGM GPU-util (not CPU/mem HPA); images pinned.
+- k8s manifest set (`enterprise/k8s/`): API, workers, student chat, PostgreSQL with failover, Redis, Ollama, backup, network rules and ingress. One GPU; see its README. Images pinned.
 - **Horizontal scale-out** = nginx LB → N Ollama replicas (`docker-compose.ollama-cluster.yml`), one model per GPU.
 - **Routing layer VALIDATED** on the single-GPU box (`docker-compose.ollama-cluster.singlegpu.yml`, 2 replicas sharing GPU 0, models mounted read-only from the live volume):
   - Fan-out: 40 requests round-robined **21/20** across two replicas.

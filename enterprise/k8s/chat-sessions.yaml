@@ -1,0 +1,125 @@
+# Remembers which student chat sign-ins were ended. Open WebUI needs a Redis for
+# that: without one, a new password leaves every signed-in device signed in for up
+# to four weeks.
+#
+# It is not the Redis in redis-deployment.yaml. Only Open WebUI may reach this one,
+# and Open WebUI, which visitors talk to, must not reach the API's data.
+#
+# While it is down, nobody can use the student chat. That is on purpose: Open WebUI
+# cannot tell whether a sign-in was ended, so it lets nobody in.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chat-sessions
+  namespace: snflwr-ai
+  labels:
+    app: chat-sessions
+spec:
+  replicas: 1
+  # The volume can be mounted by one pod at a time.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: chat-sessions
+  template:
+    metadata:
+      labels:
+        app: chat-sessions
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999        # "redis" in the image
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: redis
+        image: redis:7.4-alpine
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+        ports:
+        - containerPort: 6379
+        # noeviction: a dropped entry would let an old sign-in work again.
+        # Snapshots instead of an append-only file, so that text which Open WebUI
+        # holds here while the tutor answers leaves the disk once it is deleted. A
+        # full disk must not stop the chat. "exec" lets Redis receive the stop
+        # signal, on which it saves once more.
+        command:
+        - sh
+        - -c
+        - >-
+          exec redis-server --save 15 1 --appendonly no
+          --stop-writes-on-bgsave-error no
+          --maxmemory 128mb --maxmemory-policy noeviction
+          --requirepass "$REDIS_PASSWORD"
+        env:
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: chat-sessions
+              key: password
+        volumeMounts:
+        - name: data
+          mountPath: /data
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "50m"
+          limits:
+            memory: "320Mi"  # a snapshot can briefly need the data twice
+            cpu: "250m"
+        livenessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping | grep PONG
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+        readinessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping | grep PONG
+          periodSeconds: 5
+          timeoutSeconds: 5
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: chat-sessions-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chat-sessions
+  namespace: snflwr-ai
+  labels:
+    app: chat-sessions
+spec:
+  selector:
+    app: chat-sessions
+  ports:
+  - port: 6379
+    targetPort: 6379
+  type: ClusterIP
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: chat-sessions-data
+  namespace: snflwr-ai
+  labels:
+    app: chat-sessions
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi

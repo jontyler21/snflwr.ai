@@ -111,8 +111,18 @@ def check_system_initialized() -> bool:
         return False
 
 
+def setup_needed() -> bool:
+    """Whether the login page should offer the first-run wizard."""
+    return _config.system_config.WEB_SETUP_ENABLED and not check_system_initialized()
+
+
 def ensure_setup_allowed() -> None:
-    """Ensure the system has zero accounts before permitting first-run setup."""
+    """Ensure setup is on and the system has zero accounts before running it."""
+    if not _config.system_config.WEB_SETUP_ENABLED:
+        raise SetupAlreadyCompletedError(
+            "Web setup is turned off on this installation. "
+            "Sign in with the administrator account."
+        )
     try:
         rows = _database_mod.db_manager.execute_query(
             "SELECT COUNT(*) as count FROM accounts"

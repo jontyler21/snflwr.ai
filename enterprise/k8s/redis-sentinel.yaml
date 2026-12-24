@@ -1,5 +1,5 @@
 # Redis HA via Sentinel — OPT-IN alternative to redis-deployment.yaml.
-# Apply with:  kubectl apply -f redis-sentinel.yaml   (do NOT also apply redis-deployment.yaml)
+# To use it, replace redis-deployment.yaml in kustomization.yaml with this file.
 # Topology: 1 master + 2 replicas (StatefulSet "redis") + 3 sentinels (StatefulSet "redis-sentinel").
 apiVersion: v1
 kind: ConfigMap
@@ -83,7 +83,7 @@ spec:
     spec:
       containers:
       - name: redis
-        image: redis:7-alpine
+        image: redis:7.4-alpine
         command: ["sh", "/conf/start-redis.sh"]
         ports:
         - containerPort: 6379
@@ -141,7 +141,7 @@ spec:
     spec:
       containers:
       - name: sentinel
-        image: redis:7-alpine
+        image: redis:7.4-alpine
         command: ["sh", "/conf/start-sentinel.sh"]
         ports:
         - containerPort: 26379

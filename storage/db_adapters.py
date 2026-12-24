@@ -362,18 +362,40 @@ class PostgreSQLAdapter(DatabaseAdapter):
                 f"Timed out after {self._pool_timeout}s waiting for PostgreSQL connection"
             )
         try:
-            return self.pool.getconn()
+            return self._live_connection()
         except Exception:
             self._pool_sem.release()
             raise
 
+    def _live_connection(self):
+        """Take a connection from the pool, dropping any that the server has ended.
+
+        A restart or a failover ends every connection, and the client only finds
+        out by using one. Without this check each of them fails a request.
+        """
+        for _ in range(self.max_connections):
+            conn = self.pool.getconn()
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT 1")
+                return conn
+            except psycopg2.Error:
+                self._discard_or_return(conn, close=True)
+        return self.pool.getconn()
+
+    def _discard_or_return(self, conn, close: bool = False) -> None:
+        """Hand a connection back. The pool drops it if it is closed, but has to be
+        told: otherwise the connection keeps its place until none are left."""
+        try:
+            if self.pool is not None:
+                self.pool.putconn(conn, close=close)
+        except psycopg2.Error:
+            pass
+
     def _return_to_pool(self, conn) -> None:
         """Return a checked-out connection to the pool and release its semaphore slot."""
         try:
-            if self.pool is not None and not getattr(conn, "closed", False):
-                self.pool.putconn(conn)
-        except psycopg2.Error:
-            pass
+            self._discard_or_return(conn)
         finally:
             self._pool_sem.release()
 
@@ -382,6 +404,9 @@ class PostgreSQLAdapter(DatabaseAdapter):
         self._ensure_pool()
 
         if self.connection is None or self.connection.closed:
+            if self.connection is not None:
+                self._discard_or_return(self.connection)
+                self.connection = None
             if getattr(self._local, "holds_permit", False):
                 self._local.holds_permit = False
                 self._pool_sem.release()
@@ -412,10 +437,7 @@ class PostgreSQLAdapter(DatabaseAdapter):
         holds_permit = getattr(self._local, "holds_permit", False)
         if conn is not None:
             try:
-                if self.pool is not None and not getattr(conn, "closed", False):
-                    self.pool.putconn(conn)
-            except psycopg2.Error:
-                pass
+                self._discard_or_return(conn)
             finally:
                 self.connection = None
                 if holds_permit:

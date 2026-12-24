@@ -1,62 +1,104 @@
+# Settings shared by the API, the workers and the Jobs. Nothing here is secret.
+# The lines marked EDIT are specific to your installation.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: snflwr-config
   namespace: snflwr-ai
 data:
-  # Application Configuration
   ENVIRONMENT: "production"
   LOG_LEVEL: "INFO"
 
-  # API Server
+  # --- Addresses ------------------------------------------------------------
+  # The two hosts must match ingress.yaml.
+  BASE_URL: "https://api.snflwr.ai"          # EDIT: used for links in parents' emails
+  OPEN_WEBUI_URL: "https://chat.snflwr.ai"   # EDIT: where students chat
+  CORS_ORIGINS: "https://api.snflwr.ai,https://chat.snflwr.ai"   # EDIT
+  # EDIT: your published privacy policy. Consent emails to parents of children
+  # under 13 must link to it (COPPA, 16 CFR 312.4).
+  PRIVACY_POLICY_URL: "https://snflwr.ai/privacy"
+  OPEN_WEBUI_INTERNAL_URL: "http://open-webui-service:8080"
+
+  # --- API server -----------------------------------------------------------
   API_HOST: "0.0.0.0"
   API_PORT: "8000"
-  API_WORKERS: "4"
+  API_WORKERS: "2"
+  # How long a stopping pod may take to finish the answers it is giving. The pod's
+  # terminationGracePeriodSeconds has to be longer.
+  API_SHUTDOWN_TIMEOUT_SECONDS: "90"
+  CSRF_COOKIE_SECURE: "true"
+  # The administrator comes from the Secret open-webui-admin. With the setup wizard
+  # on, the first visitor to the public address could become one instead.
+  WEB_SETUP_ENABLED: "false"
+  # The administrator creates the parents' accounts. With "true", anyone who opens the
+  # dashboard can register as a parent, a child included.
+  PARENT_REGISTRATION_ENABLED: "false"
+  # Whose X-Forwarded-For to believe: the ingress controller's pod, which has a
+  # private address. Without this every visitor looks like the controller, so a
+  # whole school shares one address in rate limits and consent records. Never "*",
+  # which accepts an address that the visitor made up.
+  FORWARDED_ALLOW_IPS: "10.0.0.0/8,100.64.0.0/10,172.16.0.0/12,192.168.0.0/16,fc00::/7"
 
-  # Database
+  # --- Encryption -----------------------------------------------------------
+  # Every pod reads the same key from the Secret snflwr-master-key. Without this
+  # each pod would create its own and could not read what the others stored.
+  MASTER_KEY_FILE: "/etc/snflwr/keys/master-key"
+  ENCRYPT_CONVERSATIONS: "true"
+
+  # --- PostgreSQL (postgres-cnpg.yaml) --------------------------------------
   DB_TYPE: "postgresql"
-  POSTGRES_HOST: "postgres-service"
-  # Postgres HA (opt-in): when applying postgres-cnpg.yaml instead of
-  # postgres-deployment.yaml, UNCOMMENT the next line (CNPG primary service)
-  # and comment out the postgres-service line above.
-  # POSTGRES_HOST: "snflwr-pg-rw"
+  POSTGRES_HOST: "snflwr-pg-rw"   # always the current primary
   POSTGRES_PORT: "5432"
   POSTGRES_DB: "snflwr_db"
   POSTGRES_USER: "snflwr"
+  POSTGRES_SSLMODE: "require"
+  # Per process. Otherwise sized from the node's CPU count, and a few pods on
+  # large nodes would use up every connection (max_connections in
+  # postgres-cnpg.yaml).
+  POSTGRES_MIN_CONNECTIONS: "1"
+  POSTGRES_MAX_CONNECTIONS: "10"
 
-  # Redis
+  # --- Redis ----------------------------------------------------------------
   REDIS_ENABLED: "true"
   REDIS_HOST: "redis-service"
   REDIS_PORT: "6379"
-
-  # Celery (uses REDIS_HOST/REDIS_PORT above for broker/backend)
-  CELERY_ENABLED: "true"
-  CELERY_WORKERS: "4"
-
-  # Ollama
-  OLLAMA_HOST: "http://ollama-service:11434"
-  OLLAMA_DEFAULT_MODEL: "snflwr.ai-31b"
-  OLLAMA_TIMEOUT: "300"
-
-  # Safety Monitoring
-  ENABLE_SAFETY_MONITORING: "true"
-
-  # CORS
-  CORS_ORIGINS: "https://app.snflwr.ai"
-
-  # SMTP
-  SMTP_ENABLED: "true"
-  SMTP_HOST: "smtp.sendgrid.net"
-  SMTP_PORT: "587"
-  SMTP_USE_TLS: "true"
-
-  # --- Redis HA (opt-in; UNCOMMENT these only when applying redis-sentinel.yaml
-  # instead of redis-deployment.yaml). Default install uses standalone Redis. ---
+  REDIS_MAX_CONNECTIONS: "20"
+  # Only with redis-sentinel.yaml (see "Redis failover" in README.md):
   # REDIS_SENTINEL_ENABLED: "true"
   # REDIS_SENTINEL_MASTER: "mymaster"
   # REDIS_SENTINEL_HOSTS: "redis-sentinel:26379"
 
-  # Open WebUI (student chat UI) — internal is server-to-server (admin SSO / families),
-  # public is browser-facing. See open-webui-* manifests.
-  OPEN_WEBUI_INTERNAL_URL: "http://open-webui-service:8080"
-  OPEN_WEBUI_URL: "https://chat.snflwr.ai"
+  CELERY_ENABLED: "true"
+  # The CronJob in backup-cronjob.yaml makes the backups. The workers schedule the
+  # same task but have no backup volume, so it would fail every day.
+  BACKUP_ENABLED: "false"
+
+  # --- Models ---------------------------------------------------------------
+  OLLAMA_HOST: "http://ollama-service:11434"
+  OLLAMA_TIMEOUT: "300"
+  OLLAMA_DEFAULT_MODEL: "snflwr.ai-31b"
+  # EDIT: memory of the GPU that Ollama runs on, in GB. The tutor needs 22.
+  INFERENCE_VRAM_GB: "24"
+  # The "-cpu" classifier stays off the GPU, which a 24 GB card needs: the tutor
+  # leaves no room for it. With 32 GB or more, use granite4.1-guardian:8b-q4_K_M,
+  # which answers faster.
+  SAFETY_MODEL: "granite4.1-guardian-cpu:latest"
+  # Tutoring turns at the same time: one per GPU. Counted in Redis, because the
+  # API pods share the GPU but not a disk.
+  INFERENCE_MAX_CONCURRENT: "1"
+  INFERENCE_SLOT_BACKEND: "redis"
+
+  ENABLE_SAFETY_MONITORING: "true"
+  # The Study Vault keeps notes on local disk, which the pods do not share.
+  VAULT_ENABLED: "false"
+
+  # --- Email ----------------------------------------------------------------
+  SMTP_ENABLED: "true"
+  SMTP_HOST: "smtp.sendgrid.net"   # EDIT
+  SMTP_PORT: "587"
+  SMTP_USE_TLS: "true"
+
+  # --- Logs and error reports -----------------------------------------------
+  # Read logs with `kubectl logs`. The files are lost when a pod is replaced.
+  LOG_PATH: "/app/logs"
+  SENTRY_ENABLED: "false"   # needs SENTRY_DSN in the Secret as well

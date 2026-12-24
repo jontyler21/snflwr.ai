@@ -14,7 +14,7 @@ set -euo pipefail
 NS=cnpg-test
 CLUSTER=snflwr-pg-ci
 RW="${CLUSTER}-rw"
-PSQL_IMG="ghcr.io/cloudnative-pg/postgresql:16.4"
+PSQL_IMG="ghcr.io/cloudnative-pg/postgresql:16.16-system-trixie"
 PSQL_N=0
 
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
