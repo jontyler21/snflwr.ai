@@ -1160,45 +1160,45 @@ class TestResetPassword:
 
 
 class TestChangeEmail:
+    """What the routes do is tested on every database we deploy, in
+    tests/test_routes_on_every_database.py. This is what a mock can show better."""
 
-    def test_change_email_success(self, parent_session, mock_deps):
-        """A valid new email updates and is echoed back (masked or full)."""
-        from api.routes.auth import change_email, ChangeEmailRequest
-
-        mock_deps["auth_manager"].update_parent_email.return_value = True
-
-        request = ChangeEmailRequest(new_email="newaddr@example.com")
-        result = change_email(request, session=parent_session)
-
-        mock_deps["auth_manager"].update_parent_email.assert_called_once_with(
-            "test-parent-id", "newaddr@example.com"
-        )
-        assert result["status"] == "success"
-        assert result["email"] == "newaddr@example.com"
-
-    def test_change_email_rejected(self, parent_session, mock_deps):
-        """A duplicate/invalid email (manager returns False) maps to 400."""
-        from api.routes.auth import change_email, ChangeEmailRequest
-
-        mock_deps["auth_manager"].update_parent_email.return_value = False
-
-        request = ChangeEmailRequest(new_email="taken@example.com")
-        with pytest.raises(HTTPException) as exc:
-            change_email(request, session=parent_session)
-        assert exc.value.status_code == 400
-
-    def test_change_email_db_error(self, parent_session, mock_deps):
-        """A DB error maps to 503."""
-        from api.routes.auth import change_email, ChangeEmailRequest
-
-        mock_deps["auth_manager"].update_parent_email.side_effect = sqlite3.Error(
-            "boom"
+    @pytest.fixture(autouse=True)
+    def email_works(self, monkeypatch):
+        service = MagicMock(enabled=True)
+        monkeypatch.setattr("api.routes.auth.email_service", service)
+        monkeypatch.setattr(
+            "api.routes.auth.rate_limiter.check_rate_limit",
+            lambda **_: (True, {}),
         )
 
-        request = ChangeEmailRequest(new_email="newaddr@example.com")
-        with pytest.raises(HTTPException) as exc:
-            change_email(request, session=parent_session)
-        assert exc.value.status_code == 503
+    @pytest.mark.parametrize(
+        "error, status", [(sqlite3.Error("boom"), 503), (RuntimeError("boom"), 500)]
+    )
+    def test_an_error_is_not_shown_to_the_parent(
+        self, parent_session, mock_deps, error, status
+    ):
+        from api.routes.auth import (
+            ChangeEmailRequest,
+            ConfirmEmailRequest,
+            change_email,
+            confirm_email_change,
+        )
+
+        auth = mock_deps["auth_manager"]
+        auth.start_email_change.side_effect = error
+        auth.finish_email_change.side_effect = error
+        new = "newaddr@example.com"
+        for call in (
+            lambda: change_email(ChangeEmailRequest(new_email=new), parent_session),
+            lambda: confirm_email_change(
+                ConfirmEmailRequest(new_email=new, code="ABCD-2345"), parent_session
+            ),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                call()
+            assert exc.value.status_code == status
+            assert "boom" not in exc.value.detail
 
 
 # ============================================================================
@@ -1320,11 +1320,23 @@ class TestGetAccount:
             assert get_account(session=parent_session)["email_ready"] is enabled
 
     @pytest.mark.parametrize(
-        "problem, ready, has_account",
-        [(None, True, False), ("unset", False, False), ("has_account", False, True)],
+        "problem, ready, has_account, unconfirmed",
+        [
+            (None, True, False, False),
+            ("unset", False, False, False),
+            ("has_account", False, True, False),
+            ("unconfirmed", False, False, True),
+        ],
     )
     def test_get_account_says_whether_an_outside_adult_would_be_told(
-        self, parent_session, mock_deps, monkeypatch, problem, ready, has_account
+        self,
+        parent_session,
+        mock_deps,
+        monkeypatch,
+        problem,
+        ready,
+        has_account,
+        unconfirmed,
     ):
         """And never who it is: that person could be asked what they were told."""
         from api.routes.auth import get_account
@@ -1339,6 +1351,7 @@ class TestGetAccount:
             account = get_account(session=parent_session)
         assert account["safety_contact_ready"] is ready
         assert account["safety_contact_has_account"] is has_account
+        assert account["safety_contact_unconfirmed"] is unconfirmed
         assert "nurse" not in str(account)
 
     def test_get_account_not_found(self, parent_session, mock_deps):

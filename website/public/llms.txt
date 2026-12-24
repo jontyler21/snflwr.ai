@@ -6,6 +6,7 @@
 
 - [Homepage](https://snflwr.ai/): Product overview, core capabilities, and quick start.
 - [AI & Researcher Overview](https://snflwr.ai/ai-summary/): Plain, structured semantic HTML fact sheet, architecture breakdown, comparison table, and FAQ optimized for web fetchers and educators.
+- [Crisis Protocol](https://snflwr.ai/crisis-protocol/): What the software does when a child writes about suicide, self-harm, an eating disorder or being hurt by someone.
 - [Full Technical Reference (Markdown)](https://snflwr.ai/llms-full.txt): Complete plain-text Markdown documentation covering safety pipeline stages, model stack, Study Vault, sandboxed learning tools, privacy controls, hardware requirements, and deployment modes.
 
 ## Key Facts

@@ -88,7 +88,9 @@ def _apply_ollama(config: dict, key: str, proxy_url: str) -> dict:
 
 
 # Required child-safety disclosures surfaced in the student chat UI as a
-# persistent, non-dismissible Open WebUI banner. Wording mirrors the vetted
+# non-dismissible Open WebUI banner. Open WebUI draws banners only on a new, empty
+# chat, so replies carry the not-human notice too
+# (api/routes/ollama_proxy/break_reminder.py). Wording mirrors the vetted
 # dashboard notices (api/static/dashboard/components/disclosures.js): the AI and
 # not-a-human notice, then the crisis/988 notice. The native home launchers do not
 # run this script; they get the same banner from WEBUI_BANNERS in their compose

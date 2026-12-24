@@ -902,7 +902,7 @@ class TestNativeBreakReminder(_HandlerTestBase):
     def test_reminder_leads_the_reply_when_due(self):
         from api.routes.ollama_proxy import break_reminder as br
 
-        with patch.object(br, "due", return_value=True):
+        with patch.object(br, "notice_for", return_value=br.REMINDER_TEXT):
             result = self._run_handler(ollama_text="The answer is 42.")
         assert result.message.startswith(br.REMINDER_TEXT)
         assert result.message.endswith("The answer is 42.")
@@ -910,21 +910,34 @@ class TestNativeBreakReminder(_HandlerTestBase):
     def test_no_reminder_when_not_due(self):
         from api.routes.ollama_proxy import break_reminder as br
 
-        with patch.object(br, "due", return_value=False):
+        with patch.object(br, "notice_for", return_value=""):
             result = self._run_handler(ollama_text="The answer is 42.")
         assert result.message == "The answer is 42."
 
     def test_admin_path_never_gets_the_reminder(self):
         from api.routes.ollama_proxy import break_reminder as br
 
-        with patch.object(br, "due", return_value=True) as due:
+        with patch.object(br, "notice_for", return_value=br.NOTICE_TEXT) as notice:
             result = self._run_handler(
                 auth_role="admin",
                 profile_id="no_profile_admin",
                 ollama_text="Unrestricted response.",
             )
         assert result.message == "Unrestricted response."
-        due.assert_not_called()
+        notice.assert_not_called()
+
+
+    def test_the_model_does_not_see_notices_in_its_earlier_replies(self):
+        from api.routes import chat as chat_route
+        from api.routes.ollama_proxy import break_reminder as br
+
+        with patch.object(
+            chat_route.break_reminder,
+            "without_notices",
+            wraps=br.without_notices,
+        ) as strip:
+            self._run_handler(ollama_text="The answer is 42.")
+        strip.assert_called_once()
 
 
 class TestNativePhraseScreen(_HandlerTestBase):

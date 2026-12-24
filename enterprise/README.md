@@ -80,8 +80,13 @@ In the school version this person is also told whenever a student may be at risk
 - A student who was added from your class list belongs to the administrator's account, so that account gets the student's alerts, and no parent does. When the student may be at risk of suicide, the alert tells the administrator to go to the school counselor.
 - Name somebody who can act on it, such as a school counselor, and ask them first. A mailbox that several counselors read works too.
 - They must not have an account here, so an administrator can't be the contact. The app refuses to make an account with the contact's address. If an account already has it, no email goes out, and `ADMIN_EMAIL` is told.
-- Send the contact a test email yourself and ask whether it arrived. The app does not notice a typing mistake in the address.
+- **They have to confirm the address.** When the server starts with a new address, it emails that person a code. The email is the same for every school and says nothing about a student. Ask them for the code, sign in at `/admin`, and type it on the Overview page. There you can also send it again. Students can't use the tutor until this is done. If you name somebody else later, that person gets a code of their own. Without the admin page, use the command below.
 - **The school version needs it, and needs email.** Without `SAFETY_CONTACT_EMAIL` or `SMTP_ENABLED`, Docker Compose stops with `required variable ... is missing`. If `SMTP_ENABLED` is not `true`, or a mail setting is empty, `enterprise/build.sh` stops and says which. The API doesn't start then either, and gives the reason in its log. If the app is started another way without a safety contact, it runs, but answers students' schoolwork with "The tutor isn't open at your school yet". A child who reports harm still gets help lines.
+
+```bash
+# Prints nothing when the code is right.
+echo "ABCD-2345" | docker exec -i -u snflwr snflwr-api python scripts/check_safety_contact.py --confirm || echo "Not confirmed"
+```
 
 **Upgrading a school that has not named anybody:** add these lines to `.env.production`, with your mail server's `SMTP_` settings, before you run the start command. Until you do, Compose changes nothing, and the version that is running keeps running.
 

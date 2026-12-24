@@ -22,7 +22,7 @@
    It goes only to the email address on the parent's own account. A request naming any
    other address is refused, because otherwise anyone signed in could approve the
    profile from an inbox of their own. To use a different address, the parent changes
-   it in Settings first.
+   it in Settings first, and types the code that is sent to the new address.
 3. **The email is the direct notice.** It lists what is collected and why, who else
    receives it, how long chats are kept and how to withdraw, and links the online
    privacy notice when `PRIVACY_POLICY_URL` is set. The link works for 7 days, once,
@@ -77,8 +77,9 @@ operator and the school, which does not exist yet.
   disclosed to others. Alert emails carry the child's name through a mail provider. Is
   that provider acting only as support for internal operations here?
 - Who is the "operator" of an installation a family runs on its own computer?
-- Changing the account's email address does not require confirming the new one. Should
-  consent require a recently confirmed address?
+- An address that the parent changes in Settings is confirmed with a code. One given at
+  sign-up or set by an administrator can still be unconfirmed when consent is asked for.
+  Should consent require a confirmed address?
 
 ## Code
 

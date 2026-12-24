@@ -138,6 +138,9 @@ kubectl -n snflwr-ai wait --for=condition=complete job/backup-test --timeout=300
 kubectl -n snflwr-ai delete job backup-test
 ```
 
+Then type the code that the safety contact got by email on the Overview page of `/admin`.
+[The tutor stays closed to students](../README.md#name-the-safety-contact) until you do.
+
 Then sign in to the student chat with the email address from step 4 and this
 password:
 

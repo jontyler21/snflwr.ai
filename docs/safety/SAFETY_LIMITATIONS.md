@@ -126,12 +126,14 @@ chat. That lowers the risk to the child. It does not remove it:
   operator is told that a report could not be delivered. At home only the log says that a
   message could not be sent, because the operator there is a parent. A restart ends the
   attempts.
-- **A wrong address can go unnoticed.** Setup asks for it twice, which catches most typing
-  mistakes, but does not write to it, and a value set by hand in `.env` or in Kubernetes is
-  only checked for its form. The mail server accepts an email to a wrong address, and the
-  message that it could not be delivered goes to the sending mailbox, which at home can be
-  the parent's, often with the whole email in it. Send the contact an ordinary email first
-  and ask whether it arrived.
+- **Whether the address is right is known only after the contact confirms it.** When an address
+  is new, snflwr.ai emails it a code, and somebody has to type that code on the admin page or
+  on the server (`safety/contact_confirmation.py`). Until then a school's tutor stays closed,
+  and at home the dashboard, the API log and `./deploy.sh --status` say so. A report made in
+  the meantime still goes to that address. If it is wrong, a stranger may get the email, or
+  the message that it could not be delivered goes to the sending mailbox, which at home can
+  be the parent's, often with the whole email in it. The code proves that somebody read the
+  mailbox that day, not that they still do. Ask the contact now and then.
 - The email to the safety contact goes through the configured mail account. If that is a
   parent's own mailbox, a copy can show up in its Sent folder.
 - The parent is told only when the message clearly names somebody who isn't raising the
@@ -249,6 +251,35 @@ check it with a calculator, an answer key or a teacher. Don't use the tutor for 
 
 ---
 
+## 8. The Check for "Unsafe AI Companion Features" Is a List of Phrases
+
+**Affected component:** `safety/compliance_screen.py`
+
+**Description:**
+New York's S9051-B (in force 2027-01-01) bars features such as flattery, claimed feelings,
+personal opinions, recall from earlier sessions, and encouraging secrecy or isolation. The
+tutor's instructions forbid them. Every reply to a student is also compared with a list of
+English phrases: most hits are cut out, and a reply that asks for secrecy or talks a child out
+of getting help is refused whole.
+
+The list knows wordings, not meaning. It misses:
+
+- a wording that is not on it, a hint, or irony;
+- **a reply in any language other than English**;
+- a claim made inside quotation marks, which it takes for a quotation. "I was born in Ohio" also
+  passes, because history and story exercises are written in the first person;
+- recall that doesn't announce itself, such as using a child's worry from an earlier chat without
+  saying so. What stops that is that earlier chats are not sent to the tutor after four hours.
+
+It was checked on 2026-12-24 with about 70 sentences written for the purpose and, for false hits,
+about 560,000 words of tutoring talk, lessons and children's stories. In the lessons and stories the new
+phrases were cut six times in 1,100 texts, and no text was refused for secrecy or isolation. No
+count exists of what the tutor itself writes and the list misses.
+
+**Risk level:** Medium. A child may now and then read a sentence that the law bars.
+
+---
+
 ## Summary Table
 
 | Limitation | Risk | Status |
@@ -259,4 +290,5 @@ check it with a calculator, an answer key or a teacher. Don't use the tutor for 
 | Civics/politics false positives | Low | Planned improvement |
 | Admin bypasses all safety | Low | Mitigated by audit logging |
 | A report about a parent can still be found by that parent | High | Reduced: held back from everything the parent account shows (see §6) |
+| Phrase list for companion features misses new wordings and other languages | Medium | Open: the tutor's instructions and the safety model are the other two checks (see §8) |
 | The tutor misjudges a student's work | Low–Medium | Reduced: a calculator checks shown arithmetic and rounding |

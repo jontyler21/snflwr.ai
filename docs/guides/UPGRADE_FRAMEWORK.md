@@ -41,7 +41,8 @@ Pinned versions live in `.env.home` as `OWU_IMAGE_TAG`, `OLLAMA_IMAGE_TAG`, and
 - **owui** — restores the previous image tag **and** the pre-upgrade `webui.db`
   snapshot (a newer Open WebUI runs Alembic migrations an older image can't
   read, so the DB must be rolled back too). The snapshot is encrypted like the
-  database itself.
+  database itself, stays beside it in the volume, and is deleted when the upgrade or the
+  way back has worked. If the way back fails, the script keeps it and says where it is.
 - **ollama** — restores the previous image tag; models persist in the volume.
 - **model** — restores the previous `snflwr.ai` wrapper from a byte-exact
   snapshot tag (`snflwr.ai:preupgrade-bak`, made with `ollama cp`).

@@ -35,6 +35,7 @@ import core.profile_manager.field_crypto as field_crypto
 from config import system_config
 from core.contact_address import contact_address, same_mailbox
 from core.email_crypto import get_email_crypto
+from safety.contact_confirmation import contact_confirmation
 from safety.school_staff import alerts_go_to_staff
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
@@ -95,28 +96,37 @@ class SafetyContact:
         return contact_address()
 
     def problem(self) -> Optional[str]:
-        """Why no adult would be told: "unset", "no_email", "has_account" or None."""
+        """Why no adult would be told, or None.
+
+        "unset", "no_email", "has_account", or "unconfirmed" when nobody knows yet
+        whether the address is right.
+        """
         address = self.address()
         if address is None:
             return "unset"
         if not system_config.SMTP_ENABLED:
             return "no_email"
+        if self._has_account(address):
+            return "has_account"
+        return "unconfirmed" if contact_confirmation.waiting() else None
+
+    def _has_account(self, address: str) -> bool:
         with self._lock:
             known, until, has_account = self._checked
             if known == address and time.monotonic() < until:
-                return "has_account" if has_account else None
+                return has_account
         try:
             has_account = belongs_to_an_account(address)
         except Exception as exc:  # noqa: BLE001 - a notice must not break the page
             logger.warning("accounts could not be read (%s)", type(exc).__name__)
-            return None
+            return False
         with self._lock:
             self._checked = (
                 address,
                 time.monotonic() + self._REMEMBER_S,
                 has_account,
             )
-        return "has_account" if has_account else None
+        return has_account
 
     def notify(
         self,
@@ -330,23 +340,40 @@ def _child_details(profile_id: str) -> str:
 def tutor_may_open() -> bool:
     """False in a school where a report from home would reach nobody.
 
-    A school has to name an adult (required by the project owner), and without email
-    that adult could never be told. The routes then answer schoolwork with
-    ``NOT_OPEN_MESSAGE``, after the safety checks, so that a child who reports harm still
-    gets help lines. A home is asked to name somebody and never made to. An address that
-    belongs to an account only gives a warning: otherwise a parent could close the
-    school's tutor by taking it.
+    A school has to name an adult (required by the project owner). Without email that
+    adult could never be told, and without the code that was emailed to them nobody knows
+    whether the address is right (safety/contact_confirmation.py). The routes then answer
+    schoolwork with ``NOT_OPEN_MESSAGE``, after the safety checks, so that a child who
+    reports harm still gets help lines. A home is asked to name somebody and never made
+    to. A confirmed address that belongs to an account only gives a warning: otherwise a
+    parent could close the school's tutor by taking it.
     """
     return not system_config.is_school() or (
-        SafetyContact.address() is not None and system_config.SMTP_ENABLED
+        SafetyContact.address() is not None
+        and system_config.SMTP_ENABLED
+        and not contact_confirmation.waiting()
     )
+
+
+def ask_to_confirm() -> None:
+    """Email the named adult a code, once for each address. Called at startup."""
+    if safety_contact.problem() in (None, "unconfirmed"):
+        contact_confirmation.ask()
 
 
 def warn_if_nobody_is_told() -> None:
     """Say at startup when a report about a caregiver would reach no adult."""
     configured = (system_config.SAFETY_CONTACT_EMAIL or "").strip()
-    if not tutor_may_open():
-        if SafetyContact.address() is not None:
+    problem = safety_contact.problem()
+    if problem == "unconfirmed":
+        _warn_that_nobody_confirmed()
+    elif not tutor_may_open():
+        if problem == "has_account":
+            missing = (
+                "SAFETY_CONTACT_EMAIL belongs to somebody who has an account here. "
+            )
+            missing += "Name an adult who has none"
+        elif SafetyContact.address() is not None:
             missing = (
                 "email is off, so the adult you named can't be told anything. Set "
             )
@@ -376,10 +403,28 @@ def warn_if_nobody_is_told() -> None:
             "SAFETY_CONTACT_EMAIL is set but email is off (SMTP_ENABLED), so that "
             "person can't be told anything."
         )
-    elif safety_contact.problem() == "has_account":
+    elif problem == "has_account":
         logger.error(
             "SAFETY_CONTACT_EMAIL belongs to somebody who has an account here, so it is "
             "not used. Name an adult outside the family who has no account."
+        )
+
+
+def _warn_that_nobody_confirmed() -> None:
+    what_to_do = (
+        "The adult in SAFETY_CONTACT_EMAIL has not confirmed the address yet. snflwr.ai "
+        "emails them a code. Ask them for it, and type it on the admin page."
+    )
+    if system_config.is_school():
+        logger.critical(
+            "STUDENTS CANNOT USE THE TUTOR YET: %s Until then students only get help "
+            "lines.",
+            what_to_do,
+        )
+    else:
+        logger.warning(
+            "%s Until then nobody knows whether they would hear about a report.",
+            what_to_do,
         )
 
 

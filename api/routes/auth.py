@@ -5,7 +5,7 @@ Parent/admin authentication
 
 import requests  # type: ignore[import-untyped]
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from api.middleware.auth import audit_log, get_current_session, is_genuine_admin
 from api.middleware.csrf_protection import set_csrf_cookie
@@ -134,6 +134,13 @@ class ChangeEmailRequest(BaseModel):
     """Change the account / notification email of the current parent"""
 
     new_email: str
+
+
+class ConfirmEmailRequest(BaseModel):
+    """The code that was sent to the new address"""
+
+    new_email: str
+    code: str = Field(max_length=40)
 
 
 class ChangePasswordRequest(BaseModel):
@@ -316,6 +323,7 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             # parent (safety/safety_contact.py). Says nothing about any report.
             "safety_contact_ready": contact_problem is None,
             "safety_contact_has_account": contact_problem == "has_account",
+            "safety_contact_unconfirmed": contact_problem == "unconfirmed",
         }
 
     except HTTPException:
@@ -328,33 +336,101 @@ def get_account(session: AuthSession = Depends(get_current_session)):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _limit_per_account(session: AuthSession, what: str, per_hour: int) -> None:
+    """Counts for the account, because a school shares one address on the network."""
+    allowed, info = rate_limiter.check_rate_limit(
+        identifier=f"{what}:{session.user_id}",
+        max_requests=per_hour,
+        window_seconds=3600,
+        limit_type="auth",
+    )
+    if not allowed:
+        wait = info.get("retry_after") or 60
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many tries. Try again in {max(1, round(wait / 60))} minutes.",
+            headers={"Retry-After": str(wait)},
+        )
+
+
+_ADDRESS_REFUSED = "Could not update email. It may be invalid or already in use."
+
+
 @router.post("/change-email")
 def change_email(
     request: ChangeEmailRequest,
     session: AuthSession = Depends(get_current_session),
 ):
     """
-    Update the current parent's account / notification email.
+    Send a code to the address that the current parent wants for the account.
 
-    This is where safety alerts and account notifications are delivered. It is
-    intentionally separate from the sign-in identity — changing it does not
-    change the email you log in with.
+    Safety alerts, consent requests and account notifications go to that address, so it
+    changes only when the code is typed (``/change-email/confirm``). It is separate from
+    the sign-in identity: changing it does not change the email you log in with.
 
     [LOCKED] SECURED: Acts only on the authenticated session's own account.
     """
     try:
-        updated = auth_manager.update_parent_email(session.user_id, request.new_email)
-        if not updated:
-            # update_parent_email returns False for an invalid format or an
-            # address already in use by another account.
+        if not email_service.enabled:
+            raise HTTPException(
+                status_code=503,
+                detail="Email is not set up on this server, so a new address can't be "
+                "confirmed. Ask whoever runs snflwr.ai to turn email on.",
+            )
+        _limit_per_account(session, "email-change", per_hour=5)
+
+        new_email = request.new_email.strip()
+        code = auth_manager.start_email_change(session.user_id, new_email)
+        if code is None:
+            raise HTTPException(status_code=400, detail=_ADDRESS_REFUSED)
+        if not email_service.send_email_change_code(new_email, code):
+            raise HTTPException(
+                status_code=503,
+                detail="The email with the code could not be sent. Check the address, "
+                "or try again later.",
+            )
+        return {"status": "code_sent"}
+
+    except HTTPException:
+        raise
+    except DB_ERRORS as e:
+        logger.error(f"Database error during email change: {e}")
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable")
+    except Exception as e:
+        logger.exception(f"Unexpected error during email change: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.post("/change-email/confirm")
+def confirm_email_change(
+    request: ConfirmEmailRequest,
+    session: AuthSession = Depends(get_current_session),
+):
+    """
+    Change the account's address, given the code that was sent there.
+
+    [LOCKED] SECURED: Acts only on the authenticated session's own account.
+    """
+    try:
+        _limit_per_account(session, "email-change-code", per_hour=10)
+
+        before = auth_manager.get_user_info(session.user_id) or {}
+        new_email = request.new_email.strip().lower()
+        if not auth_manager.finish_email_change(
+            session.user_id, new_email, request.code
+        ):
             raise HTTPException(
                 status_code=400,
-                detail="Could not update email. It may be invalid or already in use.",
+                detail="That code is wrong or older than an hour. Check it, or have a "
+                "new one sent.",
             )
 
         audit_log("update", "account_email", session.user_id, session)
+        old_email = before.get("email")
+        if old_email and old_email.lower() != new_email:
+            email_service.send_email_changed_notice(old_email)
 
-        return {"status": "success", "email": request.new_email}
+        return {"status": "success", "email": new_email}
 
     except HTTPException:
         raise

@@ -45,7 +45,7 @@ _CHAT_SAVE_SECONDS = 2.0
 
 def check_setup_rate_limit(request: Request):
     """
-    Rate limiting for system setup endpoints.
+    Rate limiting for making the first account.
     Conservative: 5 requests per hour per IP to prevent brute-force
     account creation on fresh deployments.
     """
@@ -307,9 +307,10 @@ async def lifespan(app: FastAPI):
         logger.warning("Could not start disclosure check probe: %s", exc)
 
     try:
-        from safety.safety_contact import warn_if_nobody_is_told
+        from safety.safety_contact import ask_to_confirm, warn_if_nobody_is_told
 
         warn_if_nobody_is_told()
+        ask_to_confirm()
     except Exception as exc:
         logger.warning("Could not check the safety contact: %s", exc)
 

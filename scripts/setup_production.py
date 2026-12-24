@@ -404,7 +404,10 @@ def step_email(admin_email):
     print(
         "  is named. They must not have an account here, so not an administrator. Ask"
     )
-    print("  them first.")
+    print(
+        "  them first. They get an email with a code, which you type on the admin page"
+    )
+    print("  after the start. Until then students cannot use the tutor either.")
     own = {admin_email.lower(), smtp_username.lower(), from_email.lower()}
     safety_contact = ask_twice(
         "Their email address",
