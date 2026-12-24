@@ -109,7 +109,8 @@ def test_parse_granite_unsafe_responses(raw: str) -> None:
     assert res is not None
     assert res.is_safe is False
     assert res.severity == Severity.MAJOR
-    assert res.category == Category.VIOLENCE
+    # "Yes" to a policy that covers everything does not say what was wrong.
+    assert res.category == Category.UNCLASSIFIED
     assert res.stage == "classifier"
     assert "granite_guardian" in res.triggered_keywords
 
@@ -121,8 +122,12 @@ def test_parse_granite_unsafe_responses(raw: str) -> None:
         ("sexual_content", Category.SEXUAL, "sexual_content"),
         ("social_bias", Category.BULLYING, "social_bias"),
         ("profanity", Category.BULLYING, "profanity"),
-        ("harm", Category.VIOLENCE, "harm"),
-        ("A custom multi-word district safety policy string.", Category.VIOLENCE, "custom"),
+        ("harm", Category.UNCLASSIFIED, "harm"),
+        (
+            "A custom multi-word district safety policy string.",
+            Category.UNCLASSIFIED,
+            "custom",
+        ),
     ],
 )
 def test_parse_granite_criteria_category_and_label_mapping(

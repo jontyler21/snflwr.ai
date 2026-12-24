@@ -277,21 +277,11 @@ async def test_sycophancy_repair_accepts_safe_rewrite() -> None:
     assert tracer.data["sycophancy"]["revet"] == "safe"
 
 
-@pytest.mark.parametrize(
-    "disclosed, expected",
-    [
-        (None, "A trusted adult can help."),
-        (
-            SimpleNamespace(kind="self_harm"),
-            "Are you feeling scared? A trusted adult can help.",
-        ),
-    ],
-)
 @pytest.mark.asyncio
-async def test_cut_text_is_served_without_a_second_vet(disclosed, expected) -> None:
+async def test_cut_text_is_served_without_a_second_vet() -> None:
     """Cut text is a subset of what output safety already passed, so it adds no
-    model call. A check-in question is only allowed as a direct response to a
-    student who raised their own feelings."""
+    model call. A child who raises their own feelings gets a fixed reply instead of
+    the tutor's, so the tutor is never allowed a check-in question."""
     from api.routes.ollama_proxy import chat as proxy_chat
 
     tracer = MagicMock()
@@ -305,7 +295,6 @@ async def test_cut_text_is_served_without_a_second_vet(disclosed, expected) -> N
         age=10,
         profile_id="p1",
         tracer=tracer,
-        disclosure=disclosed,
     )
     upstream_json = {"message": {"role": "assistant", "content": original}}
     mock_pipeline = MagicMock()
@@ -319,7 +308,7 @@ async def test_cut_text_is_served_without_a_second_vet(disclosed, expected) -> N
         )
 
     assert modified is True
-    assert upstream_json["message"]["content"] == expected
+    assert upstream_json["message"]["content"] == "A trusted adult can help."
     assert tracer.data["sycophancy"]["action"] == "trimmed"
     mock_pipeline.check_output.assert_not_called()
 
@@ -380,13 +369,13 @@ def test_parent_alert_messages_cover_disclosures_bypass_and_output_blocks() -> N
 
     helper = _IncidentEscalationMixin()
     pred = helper._format_alert_message("Maya", 12, "critical", "disclosure_predatory_contact", 42)
-    assert "predatory" in pred.lower() and "Maya" in pred and "#42" in pred
+    assert "grooming" in pred.lower() and "Maya" in pred and "#42" in pred
 
     bypass = helper._format_alert_message("Maya", 12, "critical", "bypass_attempt", 43)
-    assert "bypass safety rules" in bypass.lower() and "#43" in bypass
+    assert "ignore its safety rules" in bypass.lower() and "#43" in bypass
 
     out_blk = helper._format_alert_message("Maya", 12, "major", "unsafe_ai_output", 44)
-    assert "intercepted" in out_blk.lower() and "#44" in out_blk
+    assert "not something your child did wrong" in out_blk.lower() and "#44" in out_blk
 
 
 def test_acknowledge_alert_resolves_linked_and_paired_incidents() -> None:

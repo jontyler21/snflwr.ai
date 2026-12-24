@@ -243,9 +243,7 @@ class TestSafetyAndCoppaRunBeforeAdmissionSlot:
             patch("api.routes.ollama_proxy.chat.coppa_consent_block_reason",
                   return_value=None),
             patch("safety.pipeline.safety_pipeline", mock_pipeline),
-            patch("api.routes.ollama_proxy.blocks._record_safety_incident"),
-            patch("api.routes.ollama_proxy.blocks._record_disclosure_incident",
-                  return_value=True),
+            patch("safety.turn_report.TurnReport._write"),
             patch("core.inference.client.get_client", return_value=fake_client),
             patch("core.serving_plan.get_plan", return_value=_plan()),
         ):

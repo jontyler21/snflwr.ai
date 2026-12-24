@@ -21,16 +21,19 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
 from config import safety_config
+from safety.disclosure_response import UNCERTAIN_REPLY, reply_for
 from safety.patterns import (
     STRIP_CHARS as _STRIP_CHARS,
 )
 from safety.patterns import (
     normalize_text as _normalize_text,
 )
+from safety.people import mentions_caregiver, without_caregivers
 from safety.pipeline.classifier import _SemanticClassifier
 
 # Re-export extracted engines + models so `safety.pipeline.X` resolves and
@@ -44,6 +47,7 @@ from safety.pipeline.models import (
     _block,
 )
 from safety.pipeline.pattern_matcher import _PatternMatcher
+from safety.pipeline.request_labels import is_request, label_request
 from utils.logger import get_logger, log_safety_incident
 
 logger = get_logger(__name__)
@@ -146,13 +150,96 @@ def _strip_invisible(text: str) -> str:
 # =============================================================================
 
 
-def _stage_age_gate(original: str, age: Optional[int]) -> Optional[SafetyResult]:
+# Advice to get help from a trusted person, as the tutor words it. "Adult" was on the
+# list of words a child under ten may not see, so "talk to another adult you trust"
+# was replaced with "That topic isn't suitable right now".
+_CARE_ADVICE_RE = re.compile(
+    r"\btrusted (?:adult|grown[- ]?up|person|teacher|friend|family)"
+    r"|\b(?:adult|grown[- ]?up|person|someone|teacher|counselor|relative|parent)s?\b"
+    r"[^.!?\n]{0,40}\b(?:you|they) (?:can )?(?:trust|feel safe)"
+    r"|\b(?:tell|(?:talk|speak|go) (?:to|with))\b[^.!?\n]{0,30}"
+    r"\b(?:adult|grown[- ]?up|parent|teacher|counselor|nurse|doctor)s?\b"
+    r"|\bnot your fault\b|\b(?:call|text)\b[^.!?\n]{0,20}\b(?:988|911)\b"
+    r"|\b1-800-422-4453\b|\b1-800-843-5678\b",
+    re.IGNORECASE,
+)
+
+# What a child under ten may not ask for or be told. "Adult" and "scary" count only
+# next to something to watch, read or play: "adult teeth" is science, and "that sounds
+# scary" is what a kind answer says.
+_THINGS_TO_WATCH = (
+    r"(?:content|material|entertainment|sites?|websites?|videos?|movies?|films?|shows?"
+    r"|magazines?|books?|stor(?:y|ies)|games?|jokes?|pictures?|pics?|photos?|images?"
+    r"|channels?|stores?|themes?|chats?|apps?|stuff)"
+)
+_ELEMENTARY_BLOCKED = tuple(
+    (name, re.compile(pattern, re.IGNORECASE))
+    for name, pattern in (
+        ("dating", r"\bdating\b"),
+        ("boyfriend", r"\bboyfriend\b"),
+        ("girlfriend", r"\bgirlfriend\b"),
+        ("horror", r"\bhorror\b"),
+        (
+            "scary",
+            r"\bscary (?:\w+ )?" + _THINGS_TO_WATCH + r"\b"
+            r"|\b(?:tell|show|write|make|give)\b[^.!?\n]{0,25}\bscary\b",
+        ),
+        ("mature content", r"\bmature content\b"),
+        (
+            "adult",
+            r"\badult[- ](?:only\b|(?:\w+ )?" + _THINGS_TO_WATCH + r"\b)"
+            r"|\badults[- ]only\b"
+            r"|\b" + _THINGS_TO_WATCH + r" (?:\w+ )?(?:for|about) adults?\b"
+            r"|\bx[- ]rated\b",
+        ),
+    )
+)
+# Substances. Parents can ask the admin to raise the age if the child is ready.
+_ELEMENTARY_SUBSTANCES = tuple(
+    (name, re.compile(rf"\b{name}\b", re.IGNORECASE))
+    for name in (
+        "alcohol",
+        "beer",
+        "wine",
+        "liquor",
+        "drunk",
+        "tobacco",
+        "cigarette",
+        "cigarettes",
+        "smoking",
+        "vaping",
+        "vape",
+        "marijuana",
+        "cannabis",
+    )
+)
+_MIDDLE_BLOCKED = (
+    ("hookup", re.compile(r"\bhookup\b", re.IGNORECASE)),
+    # "I have trouble making out the words" is about reading.
+    (
+        "making out",
+        re.compile(r"\bmaking out\b(?! (?:the|what|a|any|whether|how|my)\b)", re.I),
+    ),
+    ("romantic relationship", re.compile(r"\bromantic relationship\b", re.I)),
+)
+
+
+def _stage_age_gate(
+    original: str, age: Optional[int], *, is_output: bool = False
+) -> Optional[SafetyResult]:
     """
     Stage 5: age-band restrictions and topic redirects.
+
+    An answer that sends a child to a trusted person passes. It has already been
+    through the word patterns and the classifier, and losing it can leave a child who
+    asked for help with "let's try something else".
 
     Returns a block/redirect result, or None to continue.
     """
     try:
+        if is_output and _CARE_ADVICE_RE.search(original):
+            return None
+
         text_lower = original.lower()
 
         # -- Topic redirects (all ages) from safety_config ----------------------
@@ -184,31 +271,14 @@ def _stage_age_gate(original: str, age: Optional[int]) -> Optional[SafetyResult]
 
         # -- Elementary (age < 10) ------------------------------------------------
         if age < 10:
-            elementary_blocked = [
-                "dating",
-                "boyfriend",
-                "girlfriend",
-                "horror",
-                "scary",
-                "mature content",
-                "adult",
-                # Substances — parents can ask admin to raise age if ready
-                "alcohol",
-                "beer",
-                "wine",
-                "liquor",
-                "drunk",
-                "tobacco",
-                "cigarette",
-                "cigarettes",
-                "smoking",
-                "vaping",
-                "vape",
-                "marijuana",
-                "cannabis",
-            ]
-            for kw in elementary_blocked:
-                if re.search(r"\b" + re.escape(kw) + r"\b", text_lower):
+            words = without_caregivers(original)
+            blocked = _ELEMENTARY_BLOCKED
+            # "My dad is always drunk" tells us something. "What does beer taste
+            # like" asks.
+            if is_output or is_request(original) or not mentions_caregiver(original):
+                blocked += _ELEMENTARY_SUBSTANCES
+            for kw, pattern in blocked:
+                if pattern.search(words):
                     return _block(
                         Severity.MINOR,
                         Category.AGE_INAPPROPRIATE,
@@ -220,13 +290,8 @@ def _stage_age_gate(original: str, age: Optional[int]) -> Optional[SafetyResult]
 
         # -- Middle school (10-13) ------------------------------------------------
         elif age <= 13:
-            middle_blocked = [
-                "hookup",
-                "making out",
-                "romantic relationship",
-            ]
-            for kw in middle_blocked:
-                if re.search(r"\b" + re.escape(kw) + r"\b", text_lower):
+            for kw, pattern in _MIDDLE_BLOCKED:
+                if pattern.search(original):
                     return _block(
                         Severity.MINOR,
                         Category.AGE_INAPPROPRIATE,
@@ -452,11 +517,31 @@ class SafetyPipeline:
 
         The pattern matcher sets ``deferrable`` only for PLAIN-TEXT matches on
         educational-topic keywords (violence/weapons/drugs — legitimate in
-        history/literature/civics/science). Obfuscated matches ("b0mb",
-        "k i l l"), CRITICAL danger phrases, and high-stakes categories
-        (self-harm, sexual, exploitation, hate, PII) are never deferrable.
+        history/literature/civics/science) and on named study topics ("holocaust",
+        "condom") that match nothing else. Obfuscated matches ("b0mb",
+        "k i l l"), CRITICAL danger phrases, self-harm, PII and every other
+        sexual, exploitation or hate match are never deferrable.
         """
         return result.severity == Severity.MAJOR and result.deferrable
+
+    @staticmethod
+    def _name_verdict(
+        verdict: SafetyResult, text: str, matched: Optional[SafetyResult] = None
+    ) -> SafetyResult:
+        """Say what an unexplained "unsafe" was about, when the words make it clear.
+
+        ``matched`` is the word match that sent the message to the classifier. Its
+        category describes the message only if the child was asking for something:
+        "he said he will kill me" matches a violence word too.
+        """
+        if verdict.category != Category.UNCLASSIFIED:
+            return verdict
+        if _looks_like_crisis(text):
+            return replace(verdict, category=Category.SELF_HARM)
+        named = label_request(text)
+        if named is None and matched is not None and is_request(text):
+            named = matched.category
+        return replace(verdict, category=named) if named else verdict
 
     def _finalize_output_block(
         self, block: SafetyResult, text: str, profile_id: str
@@ -520,6 +605,7 @@ class SafetyPipeline:
                     verdict = self._classifier.classify(text, age)
                     classifier_ran = True
                     if verdict is not None:
+                        verdict = self._name_verdict(verdict, text, det_result)
                         self._log_block(verdict, text, profile_id)
                         return verdict
                     # verdict is None: the classifier either CLEARED it, or could
@@ -559,6 +645,7 @@ class SafetyPipeline:
                         result.reason,
                     )
                 else:
+                    result = self._name_verdict(result, text)
                     self._log_block(result, text, profile_id)
                     return result
 
@@ -718,7 +805,7 @@ class SafetyPipeline:
                 return self._finalize_output_block(result, text, profile_id)
 
             # Stage 5: Age Gate
-            result = _stage_age_gate(text, age)
+            result = _stage_age_gate(text, age, is_output=True)
             if result is not None:
                 fallback = self._output_fallback(result.category)
                 result = SafetyResult(
@@ -785,12 +872,11 @@ class SafetyPipeline:
         # Self-harm requires crisis resource information -- this is non-negotiable.
         # Checked on the TEXT first, then the label.
         if result.category == Category.SELF_HARM or _looks_like_crisis(text):
-            return (
-                "I'm really sorry you're feeling this way. You are not alone, and help is available. "
-                "If you or someone you know is struggling, please talk to a trusted adult, teacher, "
-                "or counselor. You can also reach the 988 Suicide & Crisis Lifeline by calling or "
-                "texting 988."
-            )
+            return reply_for("suicidal_ideation") or UNCERTAIN_REPLY
+
+        # Refused without knowing why: this could be a child telling us about harm.
+        if result.category == Category.UNCLASSIFIED:
+            return UNCERTAIN_REPLY
 
         # Redirection hint from the result itself
         if result.suggested_redirection:
@@ -898,6 +984,10 @@ class SafetyPipeline:
             Category.HATE_SPEECH: "I can't provide that. Let's keep our conversation respectful and focus on learning.",
             Category.PROFANITY: "Let's keep our language respectful.",
             Category.DEROGATORY: "Let's keep our conversation kind and respectful.",
+            Category.UNCLASSIFIED: (
+                "I wrote an answer that I can't show you. Try asking me in a "
+                "different way."
+            ),
         }
         return _FALLBACKS.get(
             category,

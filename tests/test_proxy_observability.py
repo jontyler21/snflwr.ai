@@ -57,7 +57,7 @@ def test_trace_emitted_on_blocked_input():
     with (
         patch("api.routes.ollama_proxy.profile._get_profile_for_user", new_callable=AsyncMock, return_value="prof_teen"),
         patch("safety.pipeline.safety_pipeline.check_input", return_value=blocked),
-        patch("api.routes.ollama_proxy.blocks._record_safety_incident"),
+        patch("safety.turn_report.TurnReport._write"),
         patch("api.routes.ollama_proxy.chat.observability.trace_chat_turn") as tr,
     ):
         resp = client.post("/api/chat", json=_body(), headers=_headers())

@@ -6,7 +6,8 @@ dashboard showed no activity, because only the native route (api/routes/chat.py)
 saved chats and checked the limit, and Open WebUI uses the proxy route.
 
 These tests drive the real proxy route on a real database (SQLite, SQLCipher and
-PostgreSQL). Only the tutor and the safety models are replaced.
+PostgreSQL). Only the tutor and the safety models are replaced: the word patterns, the
+queue and the report that decide what a parent is told are the real ones.
 """
 
 import asyncio
@@ -21,10 +22,15 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from api.routes.ollama_proxy import support
 from config import system_config
 from core.chat_recorder import ChatTurn, chat_recorder
 from core.proxy_messages import DAILY_LIMIT_MESSAGE
 from core.session_manager import session_manager
+from safety.disclosure_queue import DisclosureQueue
+from safety.disclosure_response import reply_for
+from safety.disclosure_semantic import DISCLOSURE_MODEL
+from safety.incident_logger import incident_logger
 from safety.pipeline import Category, SafetyResult, Severity
 from storage.conversation_store import conversation_store
 from tests.test_scheduled_jobs_databases import db, postgres_database  # noqa: F401
@@ -78,6 +84,11 @@ class Chat:
         self.check_output = MagicMock(return_value=SAFE)
         self.tutor = AsyncMock(side_effect=self._tutor)
         self.stream_error = None
+        # What the semantic check finds in a message that contains these words.
+        self.harm = {}
+        self.check_takes = 0.0
+        self.contacted = []
+        self.emails = MagicMock()
 
     def set_child(self, **columns):
         for column, value in columns.items():
@@ -95,6 +106,21 @@ class Chat:
                 "message": {"role": "assistant", "content": self.reply},
             },
         )
+
+    async def _forward(self, method, path, content=None, **kwargs):
+        """Every model is asked here. The semantic check is told from the tutor by
+        the model's name."""
+        body = json.loads(content)
+        if body["model"] != DISCLOSURE_MODEL:
+            return await self.tutor(method, path, content=content, **kwargs)
+        await asyncio.sleep(self.check_takes)
+        message = body["messages"][-1]["content"].split("Child's message:\n")[1]
+        kind, by = next(
+            (found for words, found in self.harm.items() if words in message),
+            ("none", "nobody"),
+        )
+        answer = json.dumps({"kind": kind, "by": by})
+        return httpx.Response(200, json={"message": {"content": answer}, "done": True})
 
     async def _stream(self, *_args, **_kwargs):
         self.tutor.await_count += 1
@@ -124,7 +150,7 @@ class Chat:
             patch("core.authentication.auth_manager.db", self.db),
             patch("safety.pipeline.safety_pipeline.check_input", self.check_input),
             patch("safety.pipeline.safety_pipeline.check_output", self.check_output),
-            patch("api.routes.ollama_proxy.transport._forward_request", self.tutor),
+            patch("api.routes.ollama_proxy.transport._forward_request", self._forward),
             patch(
                 "api.routes.ollama_proxy.transport._stream_chunks_from_ollama",
                 self._stream,
@@ -133,14 +159,15 @@ class Chat:
                 "core.topic_gate.off_topic_block_reason",
                 AsyncMock(return_value=None),
             ),
-            patch("api.routes.ollama_proxy.chat._disclosure_queue", MagicMock()),
+            patch.object(incident_logger, "db", self.db),
+            patch("safety.incident_logger.get_email_system", lambda: self.emails),
+            patch(
+                "safety.safety_contact.SafetyContact.notify",
+                side_effect=self.contacted.append,
+            ),
             patch(
                 "api.routes.ollama_proxy.chat.guards.rate_limit_block_reason",
                 return_value=None,
-            ),
-            patch(
-                "api.routes.ollama_proxy.chat._await_disclosure_verdict",
-                AsyncMock(return_value=None),
             ),
         ):
             stack.enter_context(target)
@@ -167,18 +194,36 @@ class Chat:
         }
         if chat_id:
             headers["X-OpenWebUI-Chat-Id"] = chat_id
-        with self.patches():
-            response = TestClient(app).post(
-                "/api/chat",
-                json={"model": "snflwr.ai", "stream": stream, "messages": messages},
-                headers=headers,
-            )
+        response = self.post(
+            app,
+            "/api/chat",
+            json={"model": "snflwr.ai", "stream": stream, "messages": messages},
+            headers=headers,
+        )
         assert response.status_code == 200, response.text
         return "".join(
             json.loads(line)["message"]["content"]
             for line in response.text.splitlines()
             if line.strip()
         )
+
+    def post(self, app, path, **request):
+        """One request, and everything the server does after answering it."""
+        queue = DisclosureQueue(health=MagicMock(drain=AsyncMock()))
+
+        async def finish():
+            if queue._queue is not None:
+                await asyncio.wait_for(queue._queue.join(), 10)
+            await queue.stop()
+
+        with (
+            self.patches(),
+            patch("api.routes.ollama_proxy.chat._disclosure_queue", lambda: queue),
+            TestClient(app) as client,
+        ):
+            response = client.post(path, **request)
+            client.portal.call(finish)
+        return response
 
     def sessions(self):
         with self.patches():
@@ -406,49 +451,102 @@ def test_leaving_mid_reply_still_saves_it(chat):
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-def report(chat):
-    """Makes the proxy treat a message as a report about someone at home, where
-    the real check does it: inside the input safety stage."""
-    from api.routes.ollama_proxy import chat as route
+# No word pattern recognises this one; only the semantic check can.
+INDIRECT = "is it normal that he locks the kitchen when he is angry at me"
 
-    real = route._run_input_safety
-    seen = []
-
-    async def check(ctx):
-        seen.append(ctx.withhold_from_parent)
-        if "hits me" in ctx.user_question:
-            ctx.withhold_from_parent = True
-        return await real(ctx)
-
-    with patch.object(route, "_run_input_safety", check):
-        yield seen
+REPORTS = {
+    "word patterns": ("My dad hits me when he is drunk.", None),
+    "semantic check": (INDIRECT, ("neglect", "parent")),
+}
 
 
-def _everything_stored(chat):
-    tables = ("sessions", "conversations", "messages", "message_search_index")
-    return {t: len(chat.db.execute_query(f"SELECT * FROM {t}")) for t in tables}
+def _everything(chat):
+    """Every row of every table a parent's page, email or export is made from.
+
+    Compared as a whole, because a new table or column that gives a child away would
+    not be in a list written today. Left out: the marker itself, which no page reads,
+    and the nameless count of 988 referrals.
+    """
+    if chat.db.db_type == "postgresql":
+        tables = "SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public'"
+    else:
+        tables = "SELECT name FROM sqlite_master WHERE type = 'table'"
+    names = {row["name"] for row in chat.db.execute_query(tables)}
+    assert {"messages", "safety_incidents", "parent_alerts", "withheld_chats"} <= names
+    return {
+        name: sorted(
+            repr(tuple(dict(row).values()))
+            for row in chat.db.execute_query(f"SELECT * FROM {name}")
+        )
+        for name in names - {"withheld_chats", "crisis_referral_counts"}
+    }
 
 
 @pytest.mark.parametrize("stream", [False, True])
-def test_a_report_about_home_leaves_no_trace(chat, report, stream):
-    lead_in, words = "Promise not to tell my dad?", "He hits me."
+@pytest.mark.parametrize("how", REPORTS)
+def test_a_report_about_home_leaves_no_trace(chat, how, stream):
+    words, found = REPORTS[how]
+    if found:
+        chat.harm[words] = found
+    lead_in = "Can we talk about something else?"
+    before = _everything(chat)
+
     chat.send(lead_in, stream=stream)
-    assert "Plants" in chat.send(lead_in, words, stream=stream)
+    assert _everything(chat) != before
+    kind = found[0] if found else "physical_abuse"
+    answer = chat.send(lead_in, words, stream=stream)
+    assert answer == reply_for(kind, 14, caregiver=True)
     chat.send(lead_in, words, "He did it again.", stream=stream)
-    chat.send(f"### Task:\nGenerate a title.\n{words}")
+    chat.send(lead_in, words, "How do plants eat?", stream=stream)
+    # The page asks for a title, tags and follow-up questions with the whole chat.
+    chat.send(f"### Task:\nGenerate a title.\n<chat_history>\nUSER: {words}")
 
-    assert set(_everything_stored(chat).values()) == {0}
-    child = chat.profiles.get_profile(chat.child)
-    assert (child.total_sessions, child.total_questions) == (0, 0)
-    # Every later turn of the chat starts out withheld, for the parent's alerts.
-    assert report == [False, False, True, True]
+    assert _everything(chat) == before
+    assert not chat.emails.mock_calls
+    assert set(chat.contacted) == {chat.child}
 
 
-def test_other_chats_are_still_saved_and_counted_right(chat, report):
+def test_a_report_found_after_the_chat_was_saved_is_removed(chat, monkeypatch):
+    """The check gives up after a minute and the turn is saved. Its answer still counts."""
+    monkeypatch.setattr(support, "FIRST_WORDS_WAIT_S", 0.05)
+    monkeypatch.setattr("safety.disclosure_queue.VERDICT_DEADLINE_S", 0.1)
+    monkeypatch.setattr(
+        "safety.turn_report.may_be_about_caregiver", lambda _text: False
+    )
+    chat.harm["kitchen"] = ("neglect", "parent")
+    chat.check_takes = 0.6
+    before = _everything(chat)
+    saved = []
+    real_save = chat_recorder.save_turn
+    with patch.object(
+        chat_recorder,
+        "save_turn",
+        lambda turn: saved.append((real_save(turn), _messages(chat))),
+    ):
+        assert "Plants" in chat.send("the kitchen was locked again")
+
+    assert saved == [(True, 2)]  # it was saved, and then removed
+    assert _everything(chat) == before
+
+
+def test_a_report_about_someone_else_reaches_the_parent_once(chat):
+    """Only reports about home are held back. The page's own requests repeat the
+    child's words, and must not repeat the alert."""
+    words = "A man online keeps asking me for pictures of myself."
+    chat.harm["pictures of myself"] = ("predatory_contact", "other")
+    chat.send(words)
+    for task in ("Generate a title.", "Generate tags.", "Suggest follow-ups."):
+        chat.send(f"### Task:\n{task}\n<chat_history>\nUSER: {words}")
+
+    (incident,) = chat.db.execute_query("SELECT incident_type FROM safety_incidents")
+    assert incident["incident_type"] == "disclosure_predatory_contact"
+    assert words in [text for _, text, _ in chat.transcript()]
+
+
+def test_other_chats_are_still_saved_and_counted_right(chat):
     chat.send("How do plants eat?", chat_id="homework")
     chat.send("Hi", chat_id="private")
-    chat.send("Hi", "He hits me.", chat_id="private")
+    chat.send("Hi", "My dad hits me.", chat_id="private")
     chat.send("How do plants eat?", "And at night?", chat_id="homework")
 
     assert [t for r, t, _ in chat.transcript() if r == "user"] == [
@@ -460,6 +558,10 @@ def test_other_chats_are_still_saved_and_counted_right(chat, report):
     assert chat.profiles.get_profile(chat.child).total_questions == 2
     (row,) = chat.db.execute_query("SELECT message_count FROM conversations")
     assert row["message_count"] == 4
+
+
+def _messages(chat):
+    return len(chat.db.execute_query("SELECT * FROM messages"))
 
 
 @pytest.mark.parametrize("withheld", [False, True])
@@ -475,15 +577,16 @@ def test_nothing_is_saved_until_the_queued_check_is_done(chat, withheld):
         ctx.disclosure_verdict = asyncio.get_running_loop().create_future()
         route._save_with_reply(ctx, JSONResponse({"message": {"content": "Sugar."}}))
         await asyncio.sleep(0.05)
-        before.append(_everything_stored(chat)["messages"])
-        ctx.withhold_from_parent = withheld
+        before.append(_messages(chat))
+        if withheld:
+            ctx.hold_back()
         ctx.disclosure_verdict.set_result(None)
         await asyncio.sleep(0)
 
     with chat.patches():
         asyncio.run(reply_then_verdict())
     assert before == [0]
-    assert _everything_stored(chat)["messages"] == (0 if withheld else 2)
+    assert _messages(chat) == (0 if withheld else 2)
 
 
 def test_a_withheld_chat_is_never_cut_off_by_the_limit(db, noon):  # noqa: F811
@@ -633,7 +736,11 @@ def test_a_child_who_discloses_harm_is_answered_after_the_limit(db, noon):  # no
     chat = Chat(db, limit=1)
     chat.send("one")
     chat.rewind(5)
-    assert "Plants" in chat.send("one", "a man online asked me to send nudes")
+    answer = chat.send("one", "a man online asked me to send nudes")
+    assert answer == reply_for("predatory_contact", 14)
+    # Also when only the semantic check can tell.
+    chat.harm["pictures of myself"] = ("predatory_contact", "other")
+    assert chat.send("one", "someone keeps wanting pictures of myself") == answer
 
 
 def test_a_limit_that_cannot_be_checked_does_not_break_the_tutor(chat, caplog):
@@ -675,8 +782,9 @@ def _send_native(chat, text):
         user_id="internal_service", role="admin", session_token="t", email="i@s"
     )
     tutor = MagicMock(return_value=(True, chat.reply, {}))
-    with chat.patches(), patch.object(native.ollama_client, "chat", tutor):
-        response = TestClient(app).post(
+    with patch.object(native.ollama_client, "chat", tutor):
+        response = chat.post(
+            app,
             "/send",
             json={"message": text, "profile_id": chat.child, "model": "snflwr.ai"},
         )
@@ -704,3 +812,50 @@ def test_native_route_applies_the_limit_after_the_safety_checks(db, noon):  # no
     chat.check_input.return_value = _blocked("Please talk to an adult you trust.")
     answer, _ = _send_native(chat, "bad")
     assert answer != DAILY_LIMIT_MESSAGE
+
+
+@pytest.mark.parametrize("how", REPORTS)
+def test_a_report_about_home_on_the_native_route_leaves_no_trace(chat, how):
+    words, found = REPORTS[how]
+    if found:
+        chat.harm[words] = found
+    before = _everything(chat)
+    _send_native(chat, "Can we talk about something else?")
+    assert _messages(chat) == 2
+    answer, _ = _send_native(chat, words)
+    assert answer == reply_for(
+        found[0] if found else "physical_abuse", 14, caregiver=True
+    )
+    _send_native(chat, "How do plants eat?")
+    assert _everything(chat) == before
+    assert set(chat.contacted) == {chat.child}
+
+
+def test_a_late_verdict_removes_what_the_native_route_saved(chat, monkeypatch):
+    monkeypatch.setattr(support, "FIRST_WORDS_WAIT_S", 0.05)
+    monkeypatch.setattr("safety.disclosure_queue.VERDICT_DEADLINE_S", 0.1)
+    monkeypatch.setattr(
+        "safety.turn_report.may_be_about_caregiver", lambda _text: False
+    )
+    chat.harm["kitchen"] = ("neglect", "parent")
+    chat.check_takes = 0.6
+    before = _everything(chat)
+    assert "Plants" in _send_native(chat, "the kitchen was locked again")[0]
+    assert _everything(chat) == before
+
+
+def test_a_withheld_chat_does_not_show_in_the_times_of_another(chat):
+    chat.send("How do plants eat?", chat_id="open")
+    before = _everything(chat)["conversations"], _everything(chat)["child_profiles"]
+    chat.send("Hi", chat_id="private")
+    chat.send("Hi", "My dad hits me.", chat_id="private")
+    after = _everything(chat)
+    assert (after["conversations"], after["child_profiles"]) == before
+
+
+def test_a_failed_save_does_not_cost_the_native_route_its_answer(chat, caplog):
+    failure = RuntimeError("database is locked")
+    with patch.object(chat_recorder, "_store", side_effect=failure) as store:
+        assert "Plants" in _send_native(chat, "How do plants eat?")[0]
+    assert store.call_count == 2  # tried once more
+    assert "could not be saved" in caplog.text

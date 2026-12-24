@@ -154,7 +154,7 @@ def test_the_incident_row_is_accepted_and_holds_none_of_the_childs_words(monkeyp
 
 
 async def _run_queue(health, generate, **kwargs):
-    q = DisclosureQueue(generate, MagicMock(return_value=False), health=health, **kwargs)
+    q = DisclosureQueue(generate, health=health, **kwargs)
     q.start()
     q.submit(_Job(profile_id="p1", child_text="my secret words"))
     await q._queue.join()
@@ -196,7 +196,7 @@ async def test_a_checked_turn_is_reported_as_checked(health):
 
 
 async def test_a_turn_dropped_from_a_full_queue_is_reported(health):
-    q = DisclosureQueue(None, MagicMock(), maxsize=1, health=health)
+    q = DisclosureQueue(None, maxsize=1, health=health)
     q.start()
     assert q.submit(_Job(profile_id="p1", child_text="a"))
     assert not q.submit(_Job(profile_id="p2", child_text="b"))

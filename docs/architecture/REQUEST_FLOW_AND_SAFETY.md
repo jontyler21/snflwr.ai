@@ -89,13 +89,24 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
 
 ## Crisis handling & escalation
 
-- A self-harm disclosure always returns a supportive response with the **988
-  Suicide & Crisis Lifeline** and "talk to a trusted adult" (non-negotiable,
-  `get_safe_response`).
-- Blocked student messages (input or output) call
-  `_record_safety_incident()` in the proxy, which logs a DB incident and — for
-  major/critical severity — queues a **parent alert** (`incident_logger`). This
-  is fail-safe: a logging error never blocks the child's safe response.
+- A child who tells us about abuse, grooming, neglect, violence at home, bullying,
+  an eating problem or suicidal thoughts gets a **fixed, reviewed reply** with the
+  right US help line, in place of the tutor's (`safety/disclosure_response.py`). No
+  model writes or edits these. A message that is refused for an unknown reason gets
+  the supportive reply, not "let's focus on your schoolwork".
+- Two checks look for a disclosure: word patterns (`disclosure_detector.py`), which
+  answer at once, and a local model (`disclosure_semantic.py`), which runs beside
+  the tutor. The first words of a reply wait up to 10 s for the model only when the
+  message may be about the child's own life (`api/routes/ollama_proxy/support.py`).
+- One message gives at most **one parent alert**. Everything noticed about it goes to
+  a `TurnReport` (`safety/turn_report.py`), which files the most serious finding when
+  the model has answered, or after 60 s, or when the server stops. A logging error
+  never costs the child their reply.
+- **Harm by a parent or another caregiver is held back from the parent account**: no
+  incident, alert, email, digest line or export row. The adult in
+  `SAFETY_CONTACT_EMAIL` is told, without the child's words. If it is unset, no adult
+  is told. A risk of suicide is still reported to the parent, without the child's
+  words. See `docs/safety/SAFETY_LIMITATIONS.md` for what this can't prevent.
 - **Known limitation:** a profile-less session uses a synthetic `profile_id`
   that can't satisfy the `safety_incidents` foreign key (kept for COPPA
   cascade-delete), so the DB row is dropped; it is still captured in the file

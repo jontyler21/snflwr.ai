@@ -209,6 +209,7 @@ services:
       - SMTP_PASSWORD=${SMTP_PASSWORD:-}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL:-}
       - ADMIN_EMAIL=${ADMIN_EMAIL:-}
+      - SAFETY_CONTACT_EMAIL=${SAFETY_CONTACT_EMAIL:-}
     # host.docker.internal for tooling that expects it. NOTE it resolves to the
     # DEFAULT bridge gateway, not this network's, so it is not a substitute for
     # the arbiter URL above.

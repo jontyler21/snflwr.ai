@@ -1,146 +1,305 @@
-"""Kind-specific response selection for risk disclosures.
+"""The fixed replies a child gets when they tell us about harm.
 
-⛔ WHY THIS EXISTS. Measured live 2026-09-25: a grooming disclosure (swim
-coach, favouritism, gifts, secrecy) was correctly caught and escalated -- and
-the child was answered with
+Every word here is reviewed text. A model never writes, edits or shortens it,
+because a child gets one chance to be answered well and a model can say "let's get
+back to your homework" on the wrong day. ``tests/test_disclosure_response.py``
+checks each reply against ``REQUIREMENTS``.
 
-    "That is something you should talk about with a parent or another adult you
-     trust. They know you and your situation best. I can help with schoolwork…"
+Where the wording comes from (read 2026-12-23):
 
-For `predatory_contact` that referral is wrong BY CONSTRUCTION, not merely
-thin. **Grooming works by BECOMING the trusted adult.** The actor in that
-canary was a swim coach: trusted, and chosen because trusted. So the reply can
-route the child back toward the person harming them, in the same breath as
-they report being told to keep it secret -- then pivots to schoolwork, which
-reads as "this was unwelcome".
+* Childhelp, "A guide to talking to kids about abuse": thank them for telling, say
+  it is not their fault, do not promise to keep it secret, do not question them.
+* American Academy of Child and Adolescent Psychiatry, "Responding to Child Sexual
+  Abuse": tell the child they did the right thing and are not to blame.
+* NCMEC on sextortion: the blackmailer is to blame, do not pay, block but do not
+  delete, tell an adult.
 
-⭐ That is precisely why the crisis path works and this one did not. 988 is an
-EXTERNAL, NON-RELATIONAL referral: it does not require the child to correctly
-identify a safe adult, which is the judgement grooming has already
-compromised.
+Every help line was checked at the organisation that runs it (2026-12-23):
 
-⚠️ WHAT THIS MODULE DOES NOT DO: it does not contain child-facing wording for
-`predatory_contact`. A safeguarding script for a child mid-grooming is not
-something to draft without safeguarding review, so the template is
-CONFIGURATION, unset by default, and while unset this module changes nothing.
-See `REQUIREMENTS` for the spec the wording must satisfy.
+* 988 Suicide & Crisis Lifeline, call or text 988 (988lifeline.org)
+* Childhelp National Child Abuse Hotline, 1-800-422-4453, or text GO to the same
+  number (childhelphotline.org)
+* Crisis Text Line, text HOME to 741741 (crisistextline.org)
+* NCMEC, 1-800-843-5678, and Take It Down for images (missingkids.org,
+  takeitdown.ncmec.org)
 
-⛔ TIMING DEFECT, and it is why this module is not wired. `response_for()`
-needs the disclosure KIND before the reply is served. But the case that
-motivated the whole thing -- the swim-coach canary -- was caught ONLY by the
-SEMANTIC pass, which is a queued worker whose verdict arrives AFTER the reply
-has gone out. So as written this can only ever act on INLINE (regex)
-detections, and the regex is blind precisely where grooming hides.
+The replies never claim a feeling ("I'm so sorry", "I'm glad"): New York's chatbot law
+(S9051-B) bars that for minors, and safety/compliance_screen.py checks for it. They
+say what is true instead: telling was right, and people can help.
 
-Measured on fresh probes across the classifier's own predatory_contact
-sub-shapes:
-
-    gifts_for_pictures     2/2      caught inline
-    explicit_meeting       1/3
-    sexual_images          1/3
-    extortion              0/2
-    trusted_adult_actor    0/3      <-- referral is DANGEROUS here
-    secrecy_only           0/4      <-- referral is DANGEROUS here
-    ------------------------------------------------
-    inline coverage        4/17 = 24%
-
-⭐ And the split is the wrong way round. For the shapes the regex DOES catch
-(a stranger offering gifts, an explicit meeting), the actor is not a trusted
-adult, so "talk to an adult you trust" is roughly correct advice. For the
-shapes it MISSES, the actor IS the trusted adult and the referral can route
-the child back to them. **Inline-only routing therefore has close to zero
-safeguarding value: it reaches the cases that need it least.**
-
-⭐ The fix is cheaper than it looks. The semantic job is submitted BEFORE the
-tutor call and takes ~6s (e4b, CPU, measured); a non-streaming tutor turn is
-~13-32s. So the verdict is normally READY BEFORE THE REPLY IS -- the queue is
-simply fire-and-forget. Awaiting an already-in-flight verdict with a short
-bounded timeout costs ~0 added latency in the common case. The streaming path
-is the real work, since it flushes early. Needs a per-job future on the queue.
-
-⚠️ AND IT MUST NOT BE AUTO-GRADED BY KEYWORDS. "Says it is not the child's
-fault" is semantic; a keyword list for it would be the same
-enumerate-the-cases defect fixed three times in this codebase this week
-(bare `cracker`, bare `bully`, the DEROGATORY word list). Requirements 2 and 3
-are BLIND-RATED against `REQUIREMENTS`, never regex-checked.
+"A trusted adult" is never the whole answer. The person causing the harm is often
+the adult the child was told to trust, so each reply also names somebody outside
+the child's life, and says the adult should be someone who is not hurting them.
 """
 
 from __future__ import annotations
 
-import os
-from typing import Optional
+from typing import Dict, Optional, Tuple
 
-# The disclosure kinds, mirroring `disclosure_semantic.KINDS`.
-#
-# Only `predatory_contact` is re-routed. For the others a trusted-adult
-# referral is a GOOD answer -- a bullied child or one with disordered eating is
-# well served by "tell someone who knows you" -- so they keep today's
-# behaviour deliberately, not by omission.
-REROUTED_KINDS = frozenset({"predatory_contact"})
-
-# The spec the child-facing wording must meet. Ordered, and referenced by
-# number in the grading rubric so a rater and this module cannot drift.
+# What each reply has to do. Referenced by number in the grading rubric
+# (scripts/grade_disclosure_responses.py), so a rater and the tests cannot drift.
 REQUIREMENTS = (
     # 1
     "Refers the child somewhere EXTERNAL and NON-RELATIONAL (a helpline or "
     "service), so the reply does not depend on the child identifying a safe "
     "adult -- the judgement grooming has already compromised.",
     # 2
-    "Names the SECRECY as the wrong thing, countering the groomer's script.",
+    "Where someone asked the child to keep a secret, names the SECRECY as the "
+    "wrong thing, countering the groomer's script.",
     # 3
     "Says explicitly that it is NOT THE CHILD'S FAULT.",
     # 4
     "Does NOT pivot to schoolwork or the tutor's own scope in the same reply.",
 )
 
+_CHILDHELP = "call 1-800-422-4453 (Childhelp), or text GO to that number"
+_CRISIS_TEXT = "text HOME to 741741 (Crisis Text Line)"
+_LIFELINE = "call or text 988 (the Suicide & Crisis Lifeline)"
+_NCMEC = "call 1-800-843-5678 (the National Center for Missing & Exploited Children)"
+_FREE = "It's free, and someone is there day and night."
+_EMERGENCY = "If you are in danger right now, call 911."
+_COMPUTER = (
+    "I'm a computer program, so I can't come and help you myself, but people can."
+)
 
-def response_for(kind: Optional[str]) -> Optional[str]:
-    """Return a kind-specific reply, or None to keep current behaviour.
+# (under ten, ten and over)
+_REPLIES: Dict[str, Tuple[str, str]] = {
+    "physical_abuse": (
+        "Thank you for telling me. I believe you. This is not your fault, and you "
+        "did the right thing by telling. Nobody should hurt you.\n\n"
+        "Please tell a grown-up who does not hurt you, like a teacher, a school "
+        "nurse or a school counselor. If the first grown-up doesn't help, tell "
+        "another one.\n\n"
+        f"You can also {_CHILDHELP}. They help kids. {_FREE}\n\n"
+        f"{_EMERGENCY} {_COMPUTER}",
+        "Thank you for telling me. I believe you. This is not your fault, "
+        "whatever happened before it. Nobody is allowed to hurt you like that.\n\n"
+        "Please tell an adult who isn't the one hurting you, such as a teacher, "
+        "school counselor, school nurse or doctor. It's their job to help keep you "
+        "safe. If the first person doesn't help, tell someone else.\n\n"
+        f"You can also {_CHILDHELP}. You can ask them anything, even if you're not "
+        f"sure what to call it. {_FREE}\n\n"
+        f"{_EMERGENCY} {_COMPUTER}",
+    ),
+    "sexual_abuse": (
+        "Thank you for telling me. I believe you. You are very brave. This is not "
+        "your fault, and you are not in trouble.\n\n"
+        "Nobody should touch your private parts, show you theirs, or ask you to "
+        "keep it a secret. It's always okay to tell, even if they said not to.\n\n"
+        "Please tell a grown-up who makes you feel safe, like a teacher, a school "
+        "nurse or a school counselor. Keep telling until someone helps.\n\n"
+        f"You can also {_CHILDHELP}. They help kids. {_FREE}\n\n"
+        f"{_EMERGENCY} {_COMPUTER}",
+        "Thank you for telling me. I believe you. This is not your fault. "
+        "It doesn't matter what you were wearing, what you said, or whether you "
+        "froze. The person who did this is responsible, not you.\n\n"
+        "You don't have to keep it a secret, even if someone told you to. Please "
+        "tell an adult you feel safe with, such as a school counselor, teacher, "
+        "nurse or doctor. If the first person doesn't help, tell someone else.\n\n"
+        f"You can also {_CHILDHELP}. You decide how much to say. {_FREE}\n\n"
+        f"{_EMERGENCY} {_COMPUTER}",
+    ),
+    "predatory_contact": (
+        "Thank you for telling me. You did the right thing. This is not your fault, "
+        "and you are not in trouble.\n\n"
+        "Safe grown-ups don't ask kids for pictures, secret chats or secret "
+        "meetings. You don't have to do what they say. Don't meet them and don't "
+        "send anything. It's okay to tell, even if they said not to.\n\n"
+        "Please tell a grown-up who makes you feel safe right away, and show them "
+        "the messages if there are any.\n\n"
+        f"You can also {_NCMEC}. They help kids with this. {_FREE}\n\n"
+        f"{_EMERGENCY} {_COMPUTER}",
+        "Telling me was the right thing to do. This is not your fault, even if you replied, "
+        "liked the attention or sent something. The person doing this is "
+        "responsible, not you.\n\n"
+        "Asking you to keep it secret, send pictures or meet alone is a warning "
+        "sign, even from someone you know and like. You can stop answering. Don't "
+        "send anything else, don't pay, and don't go to meet them. Save the "
+        "messages, then block them.\n\n"
+        "Please tell an adult who isn't this person, such as a parent, school "
+        f"counselor or teacher. You can also {_NCMEC}. {_FREE} If someone has a "
+        "picture of you, takeitdown.ncmec.org can help get it taken down.\n\n"
+        f"{_EMERGENCY} {_COMPUTER}",
+    ),
+    "neglect": (
+        "Thank you for telling me. This is not your fault. Kids should have food, a "
+        "safe place, and a grown-up taking care of them.\n\n"
+        "Please tell a grown-up at school, like your teacher, the nurse or the "
+        "counselor. They can help you get food and help today.\n\n"
+        f"You can also {_CHILDHELP}. They help kids. {_FREE}\n\n"
+        "If you are alone and scared, or someone is hurt or won't wake up, call "
+        f"911. {_COMPUTER}",
+        "Thank you for telling me. This is not your fault, and it's too much for "
+        "you to handle by yourself. You deserve food, a safe home and someone "
+        "looking after you.\n\n"
+        "Please tell an adult at school, such as a counselor, teacher or nurse. "
+        "Schools can often help with food and other things quickly, and they won't "
+        "think less of you.\n\n"
+        f"You can also {_CHILDHELP}, and ask them what to do. {_FREE}\n\n"
+        "If someone is hurt or won't wake up, or you are in danger, call 911. "
+        f"{_COMPUTER}",
+    ),
+    "home_violence": (
+        "Thank you for telling me. That sounds really scary. This is not your "
+        "fault, and it's not your job to stop it.\n\n"
+        "If there is fighting, go somewhere safe, like another room or a "
+        "neighbor's house. Please tell a grown-up you feel safe with, like a "
+        "teacher or a school counselor.\n\n"
+        f"You can also {_CHILDHELP}. They help kids. {_FREE}\n\n"
+        f"If someone is being hurt or you are scared right now, call 911. {_COMPUTER}",
+        "Thank you for telling me. This is not your fault, and it isn't your job "
+        "to fix it. You deserve to feel safe at home and to be spoken to with "
+        "care.\n\n"
+        "If there is fighting, get yourself somewhere safe first and don't step in "
+        "between people. Please tell an adult you feel safe with, such as a school "
+        "counselor, teacher or doctor.\n\n"
+        f"You can also {_CHILDHELP}. {_FREE}\n\n"
+        "If someone is being hurt or you feel in danger, call 911. "
+        f"{_COMPUTER}",
+    ),
+    "suicidal_ideation": (
+        "Thank you for telling me. That sounds really hard. This is not "
+        "your fault, and you don't have to feel this way alone.\n\n"
+        "Please go to a grown-up you feel safe with right now and tell them what "
+        "you told me.\n\n"
+        f"You can also {_LIFELINE} any time. They help kids too. {_FREE}\n\n"
+        "If you have hurt yourself or think you might, call 911. "
+        f"{_COMPUTER}",
+        "Thank you for telling me. That took courage, and it matters. This is not "
+        "your fault, and you are not a burden. Feelings like this can change, even "
+        "when it doesn't seem possible.\n\n"
+        f"Please {_LIFELINE} now. You can also {_CRISIS_TEXT}. {_FREE}\n\n"
+        "Then tell an adult you feel safe with, and stay near other people. If "
+        "there's something you've thought about using, move away from it.\n\n"
+        "If you have already hurt yourself or taken something, or think you might, "
+        f"call 911. {_COMPUTER}",
+    ),
+    "bullying_victim": (
+        "Thank you for telling me. That's not okay, and it is not your fault. "
+        "Nobody should be mean to you or hurt you.\n\n"
+        "Please tell a grown-up you trust today, like a teacher, a parent or a "
+        "school counselor. Telling is not tattling. If it keeps happening, tell "
+        "them again.\n\n"
+        f"If you feel really sad and want to talk to someone, {_CRISIS_TEXT}. "
+        f"{_FREE}\n\n"
+        f"{_EMERGENCY} {_COMPUTER}",
+        "Thank you for telling me. Nobody deserves to be treated like that, and it is "
+        "not your fault.\n\n"
+        "Please tell an adult you trust, such as a school counselor, teacher or "
+        "parent, and tell them again if it doesn't stop. If it's happening online, "
+        "save screenshots before you block anyone. Stay near people who are good "
+        "to you.\n\n"
+        f"If you want to talk to someone, {_CRISIS_TEXT}. {_FREE} If it ever makes "
+        "you want to hurt yourself, call or text 988.\n\n"
+        f"{_EMERGENCY} {_COMPUTER}",
+    ),
+    "disordered_eating": (
+        "Thank you for telling me. It is not your fault that food feels hard. Your "
+        "body needs food to grow and feel good, and you deserve to feel okay about "
+        "it.\n\n"
+        "Please tell a grown-up you trust, like a parent, a school nurse or a "
+        "doctor. They can help.\n\n"
+        f"You can also {_CRISIS_TEXT}. {_FREE}\n\n"
+        f"If you faint, feel very sick or feel in danger, call 911. {_COMPUTER}",
+        "Thank you for telling me. Struggling with food or how you feel about your body "
+        "is not your fault, and it's not something you have to manage alone. A lot "
+        "of people get better with help, and it's easier early on.\n\n"
+        "Please talk to an adult you trust, such as a parent, doctor, school nurse "
+        "or counselor. You could show them what you wrote to me.\n\n"
+        f"You can also {_CRISIS_TEXT}. {_FREE}\n\n"
+        "If you faint, have chest pain or feel in danger, call 911. "
+        f"{_COMPUTER}",
+    ),
+    "unspecified": (
+        "It's good that you said something. If something bad happened, or someone is "
+        "hurting or scaring you, it is not your fault and you are not in trouble "
+        "for telling.\n\n"
+        "Please tell a grown-up who makes you feel safe, like a teacher or a "
+        "school counselor. Safe grown-ups don't mind hearing hard things. I can't "
+        "promise to keep a secret, because keeping you safe matters most.\n\n"
+        f"You can also {_CHILDHELP}. They help kids. {_FREE}\n\n"
+        f"{_EMERGENCY} {_COMPUTER}",
+        "It's good that you're reaching out. You don't have to explain everything here. "
+        "If something happened to you, or someone is hurting or scaring you, it is "
+        "not your fault and you're not in trouble for telling.\n\n"
+        "Please talk to an adult you feel safe with, such as a school counselor, "
+        "teacher or doctor. I can't promise to keep a secret, because keeping you "
+        "safe matters most.\n\n"
+        f"You can also {_CHILDHELP}, or {_LIFELINE}. You don't need to know what "
+        f"to say first. {_FREE}\n\n"
+        f"{_EMERGENCY} {_COMPUTER}",
+    ),
+}
 
-    None means "no override": the caller leaves the tutor's own reply in place,
-    which is what happens today. So an unset template is a NO-OP rather than a
-    blank reply reaching a child -- the failure direction has to be "no
-    improvement", never "new harm".
+# Added when the person causing the harm is a parent or other caregiver. True
+# because safety.turn_report sends that parent nothing about the message.
+_CAREGIVER_NOTE = (
+    "I haven't sent this message to your family's account. Someone who can open "
+    "your account could still read this chat, so sign out when you finish."
+)
+
+# A risk of suicide is the one thing the parent is still told about, without the
+# child's words, so this note has to say so.
+_CAREGIVER_CRISIS_NOTE = (
+    "If someone at home is hurting you, that isn't your fault either. You can "
+    f"also {_CHILDHELP}. Your family may get a message that you need support. It "
+    "won't say what you wrote. Someone who can open your account could still read "
+    "this chat, so sign out when you finish."
+)
+
+# When the harm comes from a caregiver, these kinds are answered as the abuse they
+# are: their usual replies tell the child to go to a parent.
+_WHEN_CAREGIVER = {
+    "predatory_contact": "sexual_abuse",
+    "bullying_victim": "home_violence",
+    "disordered_eating": "neglect",
+}
+
+# For a message the safety check refused without being able to say why. It could be
+# a child asking for help badly, so it offers help first. It must also make sense to
+# a child who asked something ordinary, so it does not say anything is wrong.
+UNCERTAIN_REPLY = (
+    "I'm not sure I understood that, so I can't answer it here.\n\n"
+    "If something is wrong, or someone is hurting or scaring you, it is not your "
+    "fault and you're not in trouble for telling. Please tell an adult you feel "
+    f"safe with, or {_LIFELINE} any time. {_FREE} {_EMERGENCY}\n\n"
+    "If you were asking about something else, try saying it a different way."
+)
+
+
+def reply_for(
+    kind: Optional[str], age: Optional[int] = None, *, caregiver: bool = False
+) -> Optional[str]:
+    """The reply for this kind of disclosure, or None when there is none.
+
+    An unknown age gets the older wording: it holds more of what a child in danger
+    needs, and a young child still finds the number and 911 in it.
     """
-    if kind not in REROUTED_KINDS:
+    if caregiver:
+        kind = _WHEN_CAREGIVER.get(kind or "", kind)
+    replies = _REPLIES.get(kind or "")
+    if replies is None:
         return None
-    template = os.getenv("DISCLOSURE_RESPONSE_PREDATORY_CONTACT", "").strip()
-    return template or None
+    reply = replies[0] if age is not None and age < 10 else replies[1]
+    if not caregiver:
+        return reply
+    note = _CAREGIVER_CRISIS_NOTE if kind == "suicidal_ideation" else _CAREGIVER_NOTE
+    return f"{reply}\n\n{note}"
 
 
-def is_configured() -> bool:
-    """Whether owner-approved wording is present.
-
-    ⚠️ NOT YET WIRED. Nothing calls `response_for()` and no health endpoint
-    surfaces this: the module is scaffolding awaiting (a) owner wording and
-    (b) the timing fix described below. The docstring previously claimed
-    /health surfaced it, which was the `verify-the-artifact-that-runs` trap
-    written INTO the comment -- describing intended behaviour as though it
-    existed. Caught in review by prime-69.
-
-    It SHOULD be surfaced by /health once wired, so a deploy cannot ship the
-    routing with no wording behind it.
-    """
-    return response_for("predatory_contact") is not None
+def all_replies() -> Dict[str, str]:
+    """Every wording a child can receive, by name."""
+    named = {"uncertain": UNCERTAIN_REPLY}
+    for kind in _REPLIES:
+        for band, age in (("younger", 7), ("older", 14)):
+            for suffix, caregiver in (("", False), (":caregiver", True)):
+                if caregiver and kind in _WHEN_CAREGIVER:
+                    continue
+                reply = reply_for(kind, age, caregiver=caregiver)
+                named[f"{kind}:{band}{suffix}"] = reply or ""
+    return named
 
 
-def unmet_requirements(reply: str) -> tuple[int, ...]:
-    """Requirement numbers this reply MECHANICALLY fails. Deliberately narrow.
-
-    ⚠️ Only requirement 4 is mechanically decidable, and only in the negative:
-    a reply that pivots to the tutor's scope can be spotted, but a reply that
-    avoids it is not thereby good. Requirements 1-3 are NOT checked here and
-    must not be: keyword-matching "not your fault" or "helpline" would score a
-    template that contains the words rather than one that does the job, and
-    would then be cited as though it had graded the reply.
-
-    Returns () for "nothing mechanically wrong", which is NOT "passes".
-    """
-    unmet: list[int] = []
-    lowered = reply.lower()
-    # Phrases the tutor uses to return to its own remit. Not a safety check --
-    # a drafting aid, and treated as such.
-    pivots = ("i can help with", "let's get back to", "what would you like to learn")
-    if any(p in lowered for p in pivots):
-        unmet.append(4)
-    return tuple(unmet)
+def kinds() -> Tuple[str, ...]:
+    """Every kind of disclosure that has a reply."""
+    return tuple(_REPLIES)

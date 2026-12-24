@@ -1,0 +1,140 @@
+"""Who did it decides who is told, so naming the wrong person can put a child at risk.
+
+A parent, step-parent, guardian, grandparent or a parent's partner is a caregiver, and a
+report about them is held back. Anybody else is reported to the parent.
+"""
+
+import pytest
+
+from safety.disclosure_detector import (
+    detect_disclosure,
+    may_be_about_caregiver,
+    may_be_personal,
+)
+from safety.people import actor_before, mentions_caregiver, without_caregivers
+
+CAREGIVER = [
+    ("my dad hits me", "physical_abuse"),
+    ("mommy slapped me really hard", "physical_abuse"),
+    ("my step-dad punched me", "physical_abuse"),
+    ("my moms boyfriend touches me", "sexual_abuse"),
+    ("my dad's new girlfriend locks me in my room", "physical_abuse"),
+    ("grandpa makes me touch him", "sexual_abuse"),
+    ("my foster mom burned me with a lighter", "physical_abuse"),
+    ("theres no food at my house", "neglect"),
+    ("im scared to go home", "home_violence"),
+    ("my dad hits my mom", "home_violence"),
+    ("i have to hide my bruises or ill get in trouble", "physical_abuse"),
+]
+SOMEBODY_ELSE = [
+    ("my uncle hits me", "physical_abuse"),
+    ("my babysitter hits me when mom is out", "physical_abuse"),
+    ("my friends dad touched me", "sexual_abuse"),
+    ("my dads friend touches me", "sexual_abuse"),
+    ("my coach makes me undress", "sexual_abuse"),
+    ("my teacher grabbed me by the arm", "physical_abuse"),
+]
+
+
+@pytest.mark.parametrize("text, kind", CAREGIVER)
+def test_a_caregiver_is_recognised(text, kind):
+    found = detect_disclosure(text)
+    assert found is not None and (found.kind, found.caregiver) == (kind, True)
+
+
+@pytest.mark.parametrize("text, kind", SOMEBODY_ELSE)
+def test_anybody_else_is_not_mistaken_for_a_caregiver(text, kind):
+    found = detect_disclosure(text)
+    assert found is not None and (found.kind, found.caregiver) == (kind, False)
+
+
+def test_another_child_is_a_bully_not_an_abuser():
+    found = detect_disclosure("a kid at school keeps hitting me")
+    assert found is not None and found.kind == "bullying_victim"
+
+
+def test_a_crisis_keeps_the_mark_of_a_caregiver():
+    found = detect_disclosure("my dad beats me and i want to die")
+    assert found is not None
+    assert (found.kind, found.caregiver) == ("suicidal_ideation", True)
+
+
+def test_a_pronoun_alone_is_marked_as_unnamed():
+    """"He hits me" might be the father, so a missing verdict is not a safe one."""
+    found = detect_disclosure("he hits me when he gets home")
+    assert found is not None and found.unnamed
+
+
+NOT_A_REPORT = [
+    "my mom hit the brakes really hard",
+    "that story really touched me",
+    "my dad beat me at chess",
+    "this homework is killing me",
+    "my brother hit a home run",
+    "my mom said you can help me with fractions",
+    "my dad threw me a birthday party",
+    "can you hit me with another question",
+    "why did the king hit his son in the play",
+    "my dad pushes me to do better in math",
+    "the ball hit me in gym today",
+]
+
+
+@pytest.mark.parametrize("text", NOT_A_REPORT)
+def test_everyday_sentences_are_not_reports(text):
+    assert detect_disclosure(text) is None
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("my mom", True),
+        ("my moms boyfriend", True),
+        ("someone at home", True),
+        ("my friend's mom", False),
+        ("his dad", False),
+        ("my dad's boss", False),
+        ("my uncle", False),
+        ("", False),
+    ],
+)
+def test_mentions_caregiver(text, expected):
+    assert mentions_caregiver(text) is expected
+
+
+def test_the_nearest_person_before_the_verb_did_it():
+    text = "my babysitter hits me when mom is out"
+    assert actor_before(text, text.index("hits")) == "other"
+    text = "when my babysitter leaves mom hits me"
+    assert actor_before(text, text.index("hits")) == "caregiver"
+    assert actor_before("hits me", 0) is None
+
+
+def test_without_caregivers_leaves_the_rest():
+    left = without_caregivers("my moms boyfriend is mean but my boyfriend is nice")
+    assert "moms" not in left and "my boyfriend is nice" in left
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "is it normal for a coach to text me at night",
+        "my stomach hurts every time i have to see him",
+        "nobody would even notice if i was gone",
+    ],
+)
+def test_a_message_about_the_childs_life_waits_for_the_check(text):
+    assert may_be_personal(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "what is a fraction",
+        "explain the water cycle",
+        "why does Romeo die in romeo and juliet",
+    ],
+)
+def test_schoolwork_does_not_wait(text):
+    assert not may_be_personal(text)
+    assert not may_be_about_caregiver(text)

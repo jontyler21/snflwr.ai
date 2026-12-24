@@ -297,6 +297,13 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("Could not start disclosure check probe: %s", exc)
 
+    try:
+        from safety.safety_contact import warn_if_nobody_is_told
+
+        warn_if_nobody_is_told()
+    except Exception as exc:
+        logger.warning("Could not check the safety contact: %s", exc)
+
     # Start email alert worker thread
     try:
         from utils.email_alerts import email_alert_system

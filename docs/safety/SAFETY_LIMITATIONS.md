@@ -95,6 +95,34 @@ been blocked) without actually blocking, for audit purposes.
 
 ---
 
+## 6. A Report About a Parent Can Still Be Found by That Parent
+
+**Affected component:** `safety/turn_report.py`, `safety/safety_contact.py`
+
+**Description:**
+When a child says that a parent, or someone at home, is hurting them, the message is kept
+out of the parent's alerts, emails, digest, dashboard and export. That lowers the risk to
+the child. It does not remove it:
+
+- A parent who knows the child's password can open the child's account and read the chat.
+  The reply tells the child to sign out.
+- On a home server, the parent who runs it can open the chat database and the logs.
+- With no `SAFETY_CONTACT_EMAIL`, no adult is told. The child gets the help lines only.
+- The email to the safety contact goes through the configured mail account. If that is a
+  parent's own mailbox, a copy can show up in its Sent folder.
+- An uncle, sibling, coach or stranger is not a caregiver. The parent is told about them,
+  because the parent is then the adult who can protect the child.
+- The checks miss some reports and can misread who is meant. `evals/safety/` holds the
+  test messages and the last measured results.
+
+**Risk level:** High. A child can be harmed if the person they named reads the report.
+
+**Before relying on it:** have a child-safeguarding professional review the replies, and a
+lawyer review how this fits a parent's right to see their child's data (COPPA, 16 CFR
+312.6) and any duty to report abuse in your state.
+
+---
+
 ## Summary Table
 
 | Limitation | Risk | Status |
@@ -104,3 +132,4 @@ been blocked) without actually blocking, for audit purposes.
 | Educational exemption abusable | Low–Medium | ✅ Resolved — subject-specific indicators required; false positive reporting added |
 | Civics/politics false positives | Low | Planned improvement |
 | Admin bypasses all safety | Low | Mitigated by audit logging |
+| A report about a parent can still be found by that parent | High | Reduced: held back from everything the parent account shows (see §6) |

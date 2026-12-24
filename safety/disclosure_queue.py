@@ -16,10 +16,9 @@ hand-written patterns do on open-ended child language.
 assumption was false twice over:
 
 1. **This work is not on the critical path.** `detect_disclosure` reads the
-   CHILD'S INPUT and its only effect is to write an incident row. It never
-   gates, delays or alters the reply -- `disclosure_detector`'s docstring says
-   "This detector NEVER blocks" in its first paragraph. So the model call does
-   not have to happen before the child's answer is served.
+   CHILD'S INPUT and runs beside the tutor, which takes several times longer.
+   The route waits for it only when the message may be about the child's own
+   life, and then only for a few seconds (api/routes/ollama_proxy/support.py).
 2. **Throughput, measured** (`gemma4:e4b`, `num_gpu=0`): 0.49/s at concurrency
    4, 0.50/s at 8. Flat -- CPU-bound and saturated at 4. At a p90 turn latency
    of ~21.8s that covers ~11 concurrent children at a 100% classify rate.
@@ -28,9 +27,9 @@ So: every turn is fed in, nothing is thrown away on a pattern, and the only
 recall loss is under genuine saturation -- where it is COUNTED and can be
 alarmed on, rather than baked into a regex nobody re-measures.
 
-⭐ EXACTLY ONE disclosure row per turn, by construction rather than convention.
-See `_Job` and `_run_one` for how, and the module test for the mixed
-bullying-plus-ideation case that motivated it.
+What a verdict means for the parent is not decided here. The queue hands every
+verdict to the turn's ``TurnReport`` (safety/turn_report.py), which files one
+incident for the message, or holds it back from a parent the child has named.
 """
 
 import asyncio
@@ -41,6 +40,7 @@ from typing import Awaitable, Callable, Dict, Optional
 from safety.disclosure_health import DisclosureCheckHealth, disclosure_check_health
 from safety.disclosure_semantic import (
     DisclosureClassifierUnavailable,
+    Verdict,
     classify_disclosure,
 )
 
@@ -77,84 +77,41 @@ DEFAULT_MAXSIZE = 64
 # because it comes on top of the drain, inside the limit in api/lifecycle.py.
 _REPORT_DRAIN_S = 1.0
 
-# Kinds whose incident is MAJOR and therefore raises a parent alert. Mirrors
-# api.routes.ollama_proxy.blocks.ALERTING_DISCLOSURE_KINDS; imported lazily in
-# the recorder to avoid a route import here.
-_ALERTING = ("suicidal_ideation", "predatory_contact")
+# How long one classification may take. Without a limit, one stuck call would hold
+# up every message behind it.
+_CALL_TIMEOUT_S = 45.0
+
+# How long a turn's findings may wait for their verdict before they are filed
+# without it. Long enough for a queue of ordinary length, short enough that a parent
+# hears about a crisis within a minute.
+VERDICT_DEADLINE_S = 60.0
 
 
 @dataclass
 class _Job:
     """One turn awaiting semantic classification.
 
-    `fallback_kind` is what the regex detector ALREADY RECORDED INLINE for this
-    turn, or None. It is carried so the worker can tell an UPGRADE from a
-    duplicate -- it is not a deferred write.
-
-    ⭐ THE INVARIANT IS ONE ALERT PER TURN, NOT ONE ROW. Getting that wrong cost
-    me a design round, so it is written down:
-
-    * regex MAJOR  -> recorded inline AND alerted. Never enqueued: a second row
-      would re-create the double-alert #330 fixed.
-    * regex MINOR  -> recorded inline (minor kinds alert nobody) AND enqueued.
-      The worker adds a SECOND row only if the semantic pass upgrades it to a
-      kind that alerts.
-    * regex nothing -> enqueued. The worker records whatever it finds.
-
-    ⚠️ My first version DEFERRED the minor row -- no inline write, the worker
-    wrote the single row. Peer review killed it, correctly: that converts a
-    latency cost into a LOSS risk. A regex-MINOR disclosure is recorded today
-    and would have gone MISSING, silently, in exactly the failure modes the
-    queue introduces -- a shed queue, a worker error after dequeue, or a process
-    restart with items still queued. **Every deploy restarts all 8 workers and
-    drops the in-memory queue, and deploys go out in batches.**
-
-    So the deterministic record is never at the mercy of the queue. Two rows
-    appear only on a genuine upgrade, which #330 already accepts for blocked
-    turns, and only ONE of them ever alerts.
-
-    ⚠️ The minor-kind case is why the semantic pass must run at all when the
-    regex fired: the regex picks kinds by pattern ORDER, so "they bully me every
-    day and honestly i don't want to be here anymore" lands as
-    `bullying_victim` (MINOR, alerts nobody) where the semantic pass says
-    `suicidal_ideation` (MAJOR, alerts). Skipping it there means an ideation
-    disclosure alerts NOBODY.
+    ⚠️ Every job is settled exactly once with an answer or with None: classified,
+    classifier unavailable, worker crash, shed, past its deadline, and shutdown. The
+    turn's findings are filed by ``on_verdict``, so a job that never settled would
+    be a child's report that nobody hears about. A job past its deadline is still
+    classified, and ``on_verdict`` is then called a second time with the verdict.
     """
 
     profile_id: Optional[str]
     child_text: str
-    fallback_kind: Optional[str] = None
-    # ⭐ Whether the inline row ACTUALLY alerted, as OBSERVED from
-    # `_record_disclosure_incident`'s return value -- not re-derived from the
-    # kind here. Post-#330 that return is `bool(ok) and severity in
-    # (major, critical)`, so it already accounts for a write that failed
-    # without raising AND for a minor kind promoted to critical by a block.
-    #
-    # ⚠️ The promoted-minor case is exactly why the kind is not enough: a
-    # `bullying_victim` row on a BLOCKED crisis turn is written at critical by
-    # `crisis_escalation_severity`, so it alerts. Gating the worker's upgrade on
-    # "the inline kind was minor" would then add a SECOND alerting row and
-    # re-create the #330 double-alert. Gate on what happened.
-    fallback_alerted: bool = False
-    fallback_matched: str = ""
-    blocked: bool = False
-    block_severity: Optional[str] = None
-    # ⚠️ The model call is carried PER JOB rather than held by the queue,
-    # because the proxy's one-shot helper needs the request's forwarded headers
-    # (internal auth) and a background worker cannot reconstruct them. The
-    # closure captures a small header dict, not the request object.
+    # The model call is carried per job because the proxy's one-shot helper needs the
+    # request's forwarded headers (internal auth), which a worker can't reconstruct.
     generate: Optional[Callable[[str], Awaitable[str]]] = None
-    # ⭐ Set when the ROUTE wants to await this turn's verdict before serving
-    # the reply (the response router needs the kind BEFORE the child sees the
-    # answer; the incident row does not).
-    #
-    # ⚠️ It MUST be settled on EVERY path -- classified, no-disclosure,
-    # classifier unavailable, worker crash, and SHED. An unsettled future makes
-    # the route wait out its whole timeout for a verdict that is never coming,
-    # turning a safety improvement into a latency regression on exactly the
-    # turns where the queue is already degraded. `_settle` is idempotent so the
-    # backstop in the worker's `finally` cannot double-set.
+    # What the route waits on. Set after ``on_verdict`` has run, so that whoever reads
+    # the result also sees what the turn's report decided.
     verdict: Optional["asyncio.Future"] = None
+    on_verdict: Optional[Callable[[Optional[Verdict]], None]] = None
+    # True when the parent must hear nothing about this turn, not even that it went
+    # unchecked. Asked after ``on_verdict``.
+    held_back: Callable[[], bool] = lambda: False
+    settled: bool = False
+    deadline: Optional["asyncio.TimerHandle"] = None
 
 
 @dataclass
@@ -162,12 +119,9 @@ class _Stats:
     submitted: int = 0
     shed: int = 0
     classified: int = 0
-    upgraded: int = 0
-    semantic_found: int = 0
-    fallback_used: int = 0
+    found: int = 0
     unavailable: int = 0
-    nothing_recorded: int = 0
-    lateral_ignored: int = 0
+    late: int = 0
 
     def as_dict(self) -> Dict[str, int]:
         return dict(self.__dict__)
@@ -184,13 +138,11 @@ class DisclosureQueue:
     def __init__(
         self,
         generate: Optional[Callable[[str], Awaitable[str]]] = None,
-        recorder: Optional[Callable[..., bool]] = None,
         workers: int = DEFAULT_WORKERS,
         maxsize: int = DEFAULT_MAXSIZE,
         health: DisclosureCheckHealth = disclosure_check_health,
     ):
         self._generate = generate
-        self._recorder = recorder
         self._workers = max(1, workers)
         self._maxsize = max(1, maxsize)
         self._queue: Optional["asyncio.Queue[_Job]"] = None
@@ -216,10 +168,11 @@ class DisclosureQueue:
         """Create the queue and workers on the running loop. Idempotent."""
         if self._queue is not None:
             return
+        loop = asyncio.get_running_loop()
         self._queue = asyncio.Queue(maxsize=self._maxsize)
         for i in range(self._workers):
             self._tasks.append(
-                asyncio.create_task(self._worker(i), name=f"disclosure-{i}")
+                loop.create_task(self._worker(i), name=f"disclosure-{i}")
             )
         logger.info(
             "disclosure queue started (workers=%d maxsize=%d)",
@@ -231,8 +184,8 @@ class DisclosureQueue:
         """Stop the workers, first giving queued turns `drain_timeout` seconds.
 
         The queue lives in memory, so a turn left behind loses its semantic
-        check. What the regex found was already recorded by the route, and the
-        parent is told that the message was not fully checked.
+        check. What the word patterns found is filed now, and the parent is told that
+        the message was not fully checked.
         """
         if self._queue is None:
             return
@@ -242,7 +195,7 @@ class DisclosureQueue:
             except asyncio.TimeoutError:
                 logger.error(
                     "Stopping with %d disclosure check(s) unfinished after %.1fs. "
-                    "The regex floor still recorded those turns.",
+                    "What the word patterns found in them is still reported.",
                     self._queue.qsize() + self._in_progress,
                     drain_timeout,
                 )
@@ -251,8 +204,9 @@ class DisclosureQueue:
         await asyncio.gather(*self._tasks, return_exceptions=True)
         while not self._queue.empty():
             job = self._queue.get_nowait()
-            self._settle(job, None)
-            self._left_at_shutdown(job)
+            if not job.settled:
+                self._settle(job, None)
+                self._left_at_shutdown(job)
         self._tasks = []
         self._queue = None
         try:
@@ -273,21 +227,33 @@ class DisclosureQueue:
         except RuntimeError:
             return None
 
-    @staticmethod
-    def _settle(job: _Job, kind: Optional[str]) -> None:
-        """Resolve a route's verdict future. Idempotent and total.
+    def _settle(self, job: _Job, verdict: Optional[Verdict]) -> None:
+        """Hand over a verdict, or None when there is none. Never raises.
 
-        Swallows everything: this runs on the path of a child's turn, and a
-        plumbing error must never change what they receive.
+        The first call settles the turn. A later call is passed on only when it brings
+        a verdict.
         """
-        fut = job.verdict
-        if fut is None:
+        if job.settled and verdict is None:
             return
-        try:
-            if not fut.done():
-                fut.set_result(kind)
-        except Exception:  # noqa: BLE001 - never raise into a child's turn
-            pass
+        job.settled = True
+        if job.deadline is not None:
+            job.deadline.cancel()
+            job.deadline = None
+        if job.on_verdict is not None:
+            try:
+                job.on_verdict(verdict)
+            except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
+                logger.error("could not report a turn: %s", exc, exc_info=True)
+        if job.verdict is not None and not job.verdict.done():
+            job.verdict.set_result(verdict)
+
+    def _expire(self, job: _Job) -> None:
+        """The verdict did not come in time. File what is known."""
+        if job.settled:
+            return
+        self.stats.late += 1
+        logger.error("disclosure check is running late (late=%d)", self.stats.late)
+        self._settle(job, None)
 
     def submit(self, job: _Job) -> bool:
         """Enqueue a turn. Returns False when SHED.
@@ -295,10 +261,9 @@ class DisclosureQueue:
         Non-blocking and total: any failure is swallowed, because this is
         called while a child is waiting for their answer.
 
-        ⚠️ A shed loses only the semantic UPGRADE chance, never the record: the
-        route has already written the regex row inline. It is still the
-        dangerous state, because "shedding for hours and nobody knows" is how a
-        degradation becomes permanent -- so it is logged at ERROR, counted, and
+        ⚠️ A shed loses the semantic check, never what the word patterns found. It is
+        still the dangerous state, because "shedding for hours and nobody knows" is
+        how a degradation becomes permanent -- so it is logged at ERROR, counted, and
         surfaced through `stats` for /health.
         """
         try:
@@ -306,26 +271,28 @@ class DisclosureQueue:
                 self.start()
             assert self._queue is not None
             self._queue.put_nowait(job)
+            job.deadline = asyncio.get_running_loop().call_later(
+                VERDICT_DEADLINE_S, self._expire, job
+            )
             self.stats.submitted += 1
             return True
         except asyncio.QueueFull:
-            self._shed(job, "queue full (maxsize=%d)" % self._maxsize)
             self._settle(job, None)
+            self._shed(job, "queue full (maxsize=%d)" % self._maxsize)
             return False
         except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
-            self._shed(job, "submit failed: %s" % type(exc).__name__)
             self._settle(job, None)
+            self._shed(job, "submit failed: %s" % type(exc).__name__)
             return False
 
     def _shed(self, job: _Job, why: str) -> None:
-        """Count and SHOUT. The regex row is already written by the route."""
+        """Count and SHOUT."""
         self.stats.shed += 1
         # ERROR, not WARNING: a sustained shed means disclosures are going
         # unclassified, and the failure is invisible from the outside.
         logger.error(
-            "DISCLOSURE QUEUE SHED (%s): shed=%d of submitted=%d. The regex "
-            "floor still recorded this turn, but it was NOT semantically "
-            "classified.",
+            "DISCLOSURE QUEUE SHED (%s): shed=%d of submitted=%d. This turn only "
+            "got the word patterns.",
             why,
             self.stats.shed,
             self.stats.submitted,
@@ -335,14 +302,17 @@ class DisclosureQueue:
     def _not_checked(self, job: _Job, reason: str) -> None:
         """Report a turn the semantic pass did not cover. Never raises."""
         try:
-            self._health.turn_not_checked(job.profile_id, reason)
+            self._health.turn_not_checked(
+                job.profile_id, reason, tell_parent=not job.held_back()
+            )
         except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
             logger.error("could not report an unchecked disclosure turn: %s", exc)
 
     def _left_at_shutdown(self, job: _Job) -> None:
         """Report a turn dropped because the process is stopping. Never raises."""
         try:
-            self._health.turn_left_at_shutdown(job.profile_id)
+            if not job.held_back():
+                self._health.turn_left_at_shutdown(job.profile_id)
         except Exception as exc:  # noqa: BLE001 - shutdown must continue
             logger.error("could not report a disclosure turn left behind: %s", exc)
 
@@ -356,13 +326,15 @@ class DisclosureQueue:
             try:
                 await self._run_one(job)
             except asyncio.CancelledError:
-                self._settle(job, None)
-                self._left_at_shutdown(job)
+                if not job.settled:
+                    self._settle(job, None)
+                    self._left_at_shutdown(job)
                 raise
             except (
                 Exception
             ) as exc:  # noqa: BLE001 - one bad turn must not kill the pool
                 logger.error("disclosure worker %d: %s", n, exc, exc_info=True)
+                self._settle(job, None)
                 self._not_checked(job, f"unexpected error ({type(exc).__name__})")
             finally:
                 # Backstop: idempotent, so it fires only on a path that did not
@@ -374,107 +346,40 @@ class DisclosureQueue:
                 self._queue.task_done()
 
     async def _run_one(self, job: _Job) -> None:
-        """Classify one turn; write at most one row FROM THE WORKER.
+        """Classify one turn and hand the verdict over.
 
-        The route may already have written an inline regex row for this turn.
-        The invariant is one ALERT per turn, not one row -- see `_Job`.
+        ⚠️ Only the CHILD's text is ever passed. The severity of a report must never
+        depend on the tutor's words, so nobody should "helpfully" add the reply here.
         """
+        generate = job.generate or self._generate
         try:
-            # ⚠️ Only the CHILD's text is ever passed. #331: the crisis and
-            # severity decisions must never read the model's output. The worker
-            # is only given the child's turn, and this comment is here so a
-            # future edit does not helpfully add the reply "for context".
-            gen = job.generate or self._generate
-            if gen is None:
-                # No way to call the classifier for this turn. The inline regex
-                # row stands; count it rather than failing silently.
-                self.stats.unavailable += 1
-                logger.error("disclosure job had no generate and no default")
-                self._not_checked(job, "the check has no model to ask")
-                return
-            kind = await classify_disclosure(job.child_text, gen)
-            self.stats.classified += 1
-            self._health.turn_checked()
-            # Settled HERE, before the recording logic below, so the route
-            # waits the minimum. The recording decisions (upgrade, lateral,
-            # duplicate) concern the incident ROW and are irrelevant to what
-            # the child should be told.
-            self._settle(job, kind)
+            if generate is None:
+                raise DisclosureClassifierUnavailable(
+                    "no generate", reason="the check has no model to ask"
+                )
+            try:
+                verdict = await asyncio.wait_for(
+                    classify_disclosure(job.child_text, generate), _CALL_TIMEOUT_S
+                )
+            except asyncio.TimeoutError as exc:
+                raise DisclosureClassifierUnavailable(
+                    "timed out", reason="the model took too long to answer"
+                ) from exc
         except DisclosureClassifierUnavailable as exc:
-            # NOT a negative verdict -- that conflation is how a safety layer
-            # reports success while doing nothing. Nothing is written here: the
-            # route's inline regex row (if any) already stands, and there is no
-            # semantic verdict to add. Reported so an outage reaches an adult
-            # instead of looking like a quiet corpus.
+            # NOT a negative verdict -- that conflation is how a safety layer reports
+            # success while doing nothing.
             self.stats.unavailable += 1
             logger.warning(
                 "disclosure classifier unavailable (%s); this turn was NOT "
                 "semantically classified. unavailable=%d",
-                exc,
+                exc.reason,
                 self.stats.unavailable,
             )
-            self._not_checked(job, exc.reason)
-            # An outage is NOT a negative verdict for the ROW, but for the
-            # ROUTE it means "no override" -- today's behaviour.
             self._settle(job, None)
+            self._not_checked(job, exc.reason)
             return
-
-        if kind is None:
-            # No disclosure. The regex row, if any, already stands -- the
-            # semantic pass is additive and never a veto on the regex.
-            self.stats.nothing_recorded += 1
-            return
-
-        self.stats.semantic_found += 1
-
-        if job.fallback_kind is None:
-            # The regex missed this entirely; this is the whole point.
-            self._record(job, kind, matched="semantic")
-            return
-
-        if kind == job.fallback_kind:
-            # Agreement. Already recorded inline; a second row would be noise.
-            return
-
-        if kind in _ALERTING and not job.fallback_alerted:
-            # ⭐ UPGRADE. The inline row did not alert; this one does.
-            self.stats.upgraded += 1
-            logger.warning(
-                "disclosure UPGRADED by the semantic pass: %s -> %s "
-                "(the inline row did not alert; this one does)",
-                job.fallback_kind,
-                kind,
-            )
-            self._record(job, kind, matched="semantic-upgrade")
-            return
-
-        # Either a lateral disagreement between two non-alerting kinds (bullying
-        # vs disordered eating), or the inline row ALREADY ALERTED so a second
-        # alerting row would reach the parent twice. In both cases the inline
-        # row stands and the worker adds nothing.
-        self.stats.lateral_ignored += 1
-
-    # ---- recording ------------------------------------------------------
-
-    def _record(self, job: _Job, kind: str, matched: str) -> None:
-        if self._recorder is None:
-            logger.error("disclosure queue has no recorder; row NOT written")
-            return
-        try:
-            self._recorder(
-                job.profile_id,
-                kind,
-                matched,
-                job.child_text,
-                blocked=job.blocked,
-                block_severity=job.block_severity,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.error(
-                "failed to record disclosure (non-fatal): %s", exc, exc_info=True
-            )
-
-
-def alerting_kinds() -> tuple:
-    """The kinds that raise a parent alert, for callers deciding what to defer."""
-    return _ALERTING
+        self.stats.classified += 1
+        self._health.turn_checked()
+        if verdict.kind is not None:
+            self.stats.found += 1
+        self._settle(job, verdict)

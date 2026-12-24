@@ -29,12 +29,9 @@ from typing import Any, List, Optional
 from core.session_manager import Session, session_manager
 from storage.conversation_store import conversation_store
 from utils.logger import get_logger
+from utils.page_requests import is_page_request
 
 logger = get_logger(__name__)
-
-# Open WebUI sends its own requests (chat titles, search terms) under the child's
-# name. Its templates all start like this.
-_PAGE_REQUEST_PREFIX = "### Task:"
 
 
 @dataclass(frozen=True)
@@ -52,12 +49,14 @@ class ChatTurn:
     reply_filtered: bool = False  # a safety check replaced the reply
     # False for a turn refused by the daily limit, which uses no tutoring time.
     counts: bool = True
+    # The session to save into. By default the child's current one.
+    session_id: Optional[str] = None
     asked_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     reply_id: str = field(default_factory=lambda: secrets.token_hex(16))
 
     @property
     def is_page_request(self) -> bool:
-        return self.question.startswith(_PAGE_REQUEST_PREFIX)
+        return is_page_request(self.question)
 
 
 def chat_key(profile_id: str, chat_id: Optional[str], messages: List[Any]) -> str:
@@ -98,10 +97,24 @@ class ChatRecorder:
             alert=turn.question_filtered or turn.reply_filtered,
         )
 
-    def withhold_chat(self, profile_id: str, key: str) -> bool:
-        """Remove a chat from what the parent can see, for good. Never raises."""
+    def withhold_chat(
+        self, profile_id: str, key: str, session_id: Optional[str] = None
+    ) -> bool:
+        """Remove a chat from what the parent can see, for good. Never raises.
+
+        ``session_id`` names a session that was started for this chat. It goes too if
+        nothing else is in it.
+        """
         # Reported like any other failed save: at home the operator is the parent.
-        return self._attempt(lambda: self._withhold(profile_id, key), alert=False)
+        return self._attempt(
+            lambda: self._withhold(profile_id, key, session_id), alert=False
+        )
+
+    def discard_empty_session(self, profile_id: str, session_id: str) -> bool:
+        """Delete a session in which nothing is saved. Never raises."""
+        return self._attempt(
+            lambda: self._delete_if_empty(session_id, profile_id), alert=False
+        )
 
     def is_withheld(self, key: str) -> bool:
         """Raises if the database cannot be read."""
@@ -154,7 +167,10 @@ class ChatRecorder:
             self._remove(turn.profile_id, turn.chat_key)
 
     def _session(self, turn: ChatTurn, parent_id: Optional[str]) -> Session:
-        session = session_manager.get_active_session(turn.profile_id)
+        session = None
+        if turn.session_id:
+            session = session_manager.get_session(turn.session_id)
+        session = session or session_manager.get_active_session(turn.profile_id)
         if not turn.counts:
             # Refused by the daily limit: belongs with today's tutoring, and must
             # not start a session of its own.
@@ -196,16 +212,18 @@ class ChatRecorder:
         )
         self._profiles().increment_question_count(profile_id, change)
 
-    def _withhold(self, profile_id: str, key: str) -> None:
+    def _withhold(self, profile_id: str, key: str, session_id: Optional[str]) -> None:
         conversation_store.db.execute_write(
             "INSERT INTO withheld_chats (chat_key, profile_id) VALUES (?, ?) "
             "ON CONFLICT (chat_key) DO NOTHING",
             (key, profile_id),
         )
         self._remove(profile_id, key)
+        if session_id:
+            self._delete_if_empty(session_id, profile_id)
 
     def _remove(self, profile_id: str, key: str) -> None:
-        """Delete a chat's messages and every trace of them in the counts."""
+        """Delete a chat's messages and every trace of them in counts and times."""
         db = conversation_store.db
         rows = db.execute_query(
             "SELECT m.message_id, m.role, c.conversation_id, c.session_id "
@@ -217,28 +235,43 @@ class ChatRecorder:
         conversations = {r["conversation_id"]: r["session_id"] for r in rows}
         for row in rows:
             # The search index goes with the message (ON DELETE CASCADE).
-            db.execute_write(
+            deleted = db.execute_write(
                 "DELETE FROM messages WHERE message_id = ?", (row["message_id"],)
             )
-            if row["role"] == "user":
+            # Not counted twice when two threads remove the same chat at once.
+            if deleted and row["role"] == "user":
                 self._count_questions(row["session_id"], profile_id, -1)
         for conversation_id, session_id in conversations.items():
             (left,) = db.execute_query(
-                "SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ?",
+                "SELECT COUNT(*) AS n, MAX(timestamp) AS latest FROM messages "
+                "WHERE conversation_id = ?",
                 (conversation_id,),
             )
             if left["n"]:
                 db.execute_write(
-                    "UPDATE conversations SET message_count = ? "
+                    "UPDATE conversations SET message_count = ?, updated_at = ? "
                     "WHERE conversation_id = ?",
-                    (left["n"], conversation_id),
+                    (left["n"], left["latest"], conversation_id),
                 )
             else:
-                # The empty conversation goes with its session.
-                db.execute_write(
-                    "DELETE FROM sessions WHERE session_id = ?", (session_id,)
-                )
-                self._profiles().increment_session_count(profile_id, -1)
+                self._delete_if_empty(session_id, profile_id)
+        if conversations:
+            db.execute_write(
+                "UPDATE child_profiles SET last_active = "
+                "(SELECT MAX(updated_at) FROM conversations WHERE profile_id = ?) "
+                "WHERE profile_id = ?",
+                (profile_id, profile_id),
+            )
+
+    def _delete_if_empty(self, session_id: str, profile_id: str) -> None:
+        """Delete a session in which nothing is saved, with its conversation."""
+        if conversation_store.db.execute_write(
+            "DELETE FROM sessions WHERE session_id = ? AND profile_id = ? "
+            "AND NOT EXISTS (SELECT 1 FROM messages m JOIN conversations c "
+            "ON c.conversation_id = m.conversation_id WHERE c.session_id = ?)",
+            (session_id, profile_id, session_id),
+        ):
+            self._profiles().increment_session_count(profile_id, -1)
 
     @staticmethod
     def _profiles():

@@ -39,6 +39,9 @@ class Category(Enum):
     AGE_INAPPROPRIATE = "age_inappropriate"
     VALIDATION_ERROR = "validation_error"
     CLASSIFIER_ERROR = "classifier_error"
+    # Judged unsafe without a reason. It may be a request, or a child telling us
+    # about harm, so nothing may treat it as something the child did wrong.
+    UNCLASSIFIED = "unclassified"
 
 
 @dataclass(frozen=True)
@@ -59,8 +62,9 @@ class SafetyResult:
     modified_content: Optional[str] = None
     possible_false_positive: bool = False
     # True when this deterministic block is a PLAIN-TEXT match on an
-    # educational-topic keyword (violence/weapons/drugs) that should be
-    # adjudicated by the semantic classifier rather than hard-blocked. Set ONLY
+    # educational-topic keyword (violence/weapons/drugs, or a study topic such as
+    # the Holocaust or anatomy) that should be adjudicated by the semantic
+    # classifier rather than hard-blocked. Set ONLY
     # for non-obfuscated matches — an obfuscated keyword ("b0mb", "k i l l") is
     # treated as evasion and never deferred.
     deferrable: bool = False

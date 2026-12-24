@@ -552,6 +552,11 @@ SMTP_ENABLED=false
 # SMTP_PASSWORD=your-app-password
 # SMTP_FROM_EMAIL=snflwr@yourdomain.com
 # ADMIN_EMAIL=parent@yourdomain.com
+# An adult outside the home, such as a relative or a school counselor. If a child
+# says that a parent or someone at home is hurting them, this person gets an email
+# and the parent account is told nothing. Left empty, no adult is told. Mail sent from
+# a parent's own mailbox can show up in its Sent folder, so use a separate one.
+# SAFETY_CONTACT_EMAIL=
 EOF
     info "Created $ENV_FILE"
 else

@@ -24,6 +24,7 @@ from websockets.sync.client import connect
 import api.lifecycle as lifecycle
 from config import system_config
 from safety.disclosure_queue import DisclosureQueue, _Job
+from safety.disclosure_semantic import Verdict
 from utils.celery_config import celery_app
 from utils.email_alerts import EmailAlertSystem
 
@@ -203,22 +204,26 @@ class TestWorkLeftInMemory:
             await asyncio.sleep(0.05)
             return "suicidal_ideation"
 
-        queue = DisclosureQueue(
-            classify, lambda *args, **kwargs: recorded.append(args) or True
-        )
+        queue = DisclosureQueue(classify)
         for number in range(3):
-            queue.submit(_Job(profile_id=f"p{number}", child_text="a worrying message"))
+            queue.submit(
+                _Job(
+                    profile_id=f"p{number}",
+                    child_text="a worrying message",
+                    on_verdict=recorded.append,
+                )
+            )
 
         await queue.stop(drain_timeout=5)
 
-        assert len(recorded) == 3
+        assert recorded == [Verdict(kind="suicidal_ideation")] * 3
 
     @pytest.mark.asyncio
     async def test_stuck_disclosure_check_is_abandoned_at_the_limit(self, caplog):
         async def never_answers(_prompt):
             await asyncio.sleep(60)
 
-        queue = DisclosureQueue(never_answers, lambda *args, **kwargs: True)
+        queue = DisclosureQueue(never_answers)
         verdict = queue.new_verdict_future()
         queue.submit(_Job(profile_id="p", child_text="hello", verdict=verdict))
         waiting = queue.new_verdict_future()

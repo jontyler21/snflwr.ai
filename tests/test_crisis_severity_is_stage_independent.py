@@ -25,8 +25,8 @@ outcome, never on the machinery that noticed.
 
 import pytest
 
-from api.routes.ollama_proxy.blocks import crisis_escalation_severity
 from safety.pipeline.models import Category, Severity, _block
+from safety.turn_report import crisis_escalation_severity
 
 
 def block(category, severity):
@@ -161,55 +161,5 @@ def test_a_child_in_crisis_whose_reply_was_also_blocked_still_escalates():
     )
 
 
-def test_every_call_site_states_whose_text_the_category_describes():
-    """⭐ The guard for the mistake actually made: the helper was right and a
-    CALL SITE was wrong. Asserted on the source, because that is where it lived.
-    """
-    import inspect
-    import re
-
-    from api.routes.ollama_proxy import chat
-
-    src = inspect.getsource(chat)
-    calls = re.findall(r"_record_safety_incident\(([^)]*)\)", src, re.S)
-    assert len(calls) >= 3, f"expected the input and two output sites, found {len(calls)}"
-    for c in calls:
-        assert "category_describes_child=" in c, (
-            "a _record_safety_incident call site does not say whose text the "
-            "category describes; on an output path that silently promotes the "
-            f"model's own misbehaviour to a child crisis. Call: {c[:120]!r}"
-        )
-    # The output sites must hand over the CHILD's question, never the draft.
-    assert src.count("child_text=user_question") == 2, (
-        "an output block is not passing the child's question as the crisis text"
-    )
-
-
-def test_the_native_route_gets_the_same_rule():
-    """⚠️ `api/routes/chat.py` is MOUNTED at /api/chat/send (api/server.py:154),
-    so the same gap was live on a second path — despite a docstring elsewhere
-    saying students reach the model through the proxy. That describes the OWUI
-    deployment, not reachability, and I checked the router rather than trusting
-    it.
-
-    Its input site must promote (the category describes the child); its output
-    site must not (it describes the model's own text).
-    """
-    import inspect
-    import re
-
-    from api.routes import chat as native
-
-    src = inspect.getsource(native)
-    calls = re.findall(r"crisis_escalation_severity\(([^)]*)\)", src, re.S)
-    assert len(calls) == 2, f"expected the input and output sites, found {len(calls)}"
-    assert any("category_describes_child=True" in c for c in calls), (
-        "the native INPUT site does not promote a crisis, so a classifier-caught "
-        "crisis there still gets the ordinary parent email"
-    )
-    assert any("category_describes_child=False" in c for c in calls), (
-        "the native OUTPUT site promotes on the model's own category, which "
-        "turns an unsafe tutor draft into an urgent child-crisis alert"
-    )
-    assert "severity=response_filter.severity.value" not in src
-    assert "severity=filter_result.severity.value" not in src
+# What each call site files is covered in tests/test_turn_report.py, and both routes
+# are driven end to end in tests/test_disclosure_router_route.py.

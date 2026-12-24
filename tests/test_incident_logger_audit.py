@@ -484,11 +484,12 @@ class TestFormatAlertMessage:
 
     def test_self_harm_message(self, logger):
         msg = logger._format_alert_message("Tommy", 10, "critical", "self_harm", 2)
-        assert "self-harm" in msg
+        assert "thinking about suicide" in msg
+        assert "988" in msg
 
     def test_unknown_type(self, logger):
         msg = logger._format_alert_message("Tommy", 10, "minor", "unknown_type", 3)
-        assert "Safety concern" in msg
+        assert "flagged something in Tommy's conversation" in msg
 
     def test_severity_levels(self, logger):
         minor = logger._format_alert_message("T", 10, "minor", "test", 1)

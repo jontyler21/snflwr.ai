@@ -129,6 +129,7 @@ class TestCategoryEnum:
             "age_inappropriate",
             "validation_error",
             "classifier_error",
+            "unclassified",
         }
         actual = {c.value for c in Category}
         assert actual == expected
@@ -136,7 +137,7 @@ class TestCategoryEnum:
     def test_category_count(self):
         from safety.pipeline import Category
 
-        assert len(Category) == 17
+        assert len(Category) == 18
 
     def test_category_from_value(self):
         from safety.pipeline import Category
@@ -2274,7 +2275,7 @@ class TestSafeResponses:
 
         result = _block(Severity.CRITICAL, Category.SELF_HARM, "self-harm")
         msg = pipeline.get_safe_response(result)
-        assert "trusted adult" in msg.lower()
+        assert "an adult you feel safe with" in msg.lower()
 
     def test_redirection_hint(self, pipeline):
         from safety.pipeline import _block, Severity, Category

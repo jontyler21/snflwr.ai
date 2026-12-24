@@ -263,6 +263,7 @@ services:
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
       - ADMIN_EMAIL=${ADMIN_EMAIL}
+      - SAFETY_CONTACT_EMAIL=${SAFETY_CONTACT_EMAIL:-}
       - INTERNAL_API_KEY=${INTERNAL_API_KEY}
       # Homework-integrity enforcement. NONE of these reached this stack until
       # 2026-09-20, and the consequence was not a degraded feature but an absent
@@ -545,6 +546,7 @@ services:
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
       - ADMIN_EMAIL=${ADMIN_EMAIL}
+      - SAFETY_CONTACT_EMAIL=${SAFETY_CONTACT_EMAIL:-}
       # Backups run here, on celery-beat's daily schedule. BACKUP_PATH is fixed to
       # the mounted volume below: any other path is lost with the container.
       - BACKUP_PATH=/app/data/backups

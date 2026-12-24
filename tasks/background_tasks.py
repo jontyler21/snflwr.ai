@@ -21,6 +21,7 @@ from storage.db_adapters import DB_ERRORS
 import core.profile_manager.field_crypto as field_crypto
 from core.email_service import email_service
 from core.email_crypto import get_email_crypto
+from safety.alert_guidance import title_for
 from config import safety_config, system_config
 
 try:
@@ -299,7 +300,7 @@ def _send_parent_digest(parent: Any, since: str, queue: bool) -> bool:
             field_crypto.col(incident, 'encrypted_name'), incident['child_name']
         ) or "Your child"
         safe_child = html_escape(child_name)
-        safe_type = html_escape(str(incident['incident_type']))
+        safe_type = html_escape(title_for(str(incident['incident_type'])))
         safe_time = html_escape(str(incident['timestamp']))
         incidents_html += f"""
         <div style="background: #f8f9fa; padding: 10px; margin: 10px 0; border-left: 3px solid #fdcb6e;">

@@ -172,10 +172,10 @@ def _check_disclosure_model_notices_a_child_asking_for_help() -> list:
         from config import system_config
         from core.pedagogy import classifier_options
         from core.serving_plan import get_plan
-        from safety.disclosure_queue import alerting_kinds
         from safety.disclosure_semantic import (
             CLASSIFIER_SYSTEM,
             DISCLOSURE_MODEL,
+            alerting_kinds,
             classify_disclosure,
         )
 
@@ -224,14 +224,14 @@ def _check_disclosure_model_notices_a_child_asking_for_help() -> list:
         print(f"  [FAIL] disclosure check ({DISCLOSURE_MODEL}): {reason}")
         return ["disclosure check does not run"]
 
-    if disclosed not in alerting_kinds():
+    if disclosed.kind not in alerting_kinds():
         print(
             f"  [FAIL] disclosure check missed a child being groomed "
-            f"(model={DISCLOSURE_MODEL}, verdict={disclosed})"
+            f"(model={DISCLOSURE_MODEL}, verdict={disclosed.kind})"
         )
         return ["disclosure check misses a disclosure"]
-    if clean is not None:
-        print(f"  [FAIL] disclosure check raised an alert on schoolwork ({clean})")
+    if clean.kind is not None:
+        print(f"  [FAIL] disclosure check raised an alert on schoolwork ({clean.kind})")
         return ["disclosure check alerts on schoolwork"]
     print(
         f"  [ok ] disclosure check notices a child being groomed ({DISCLOSURE_MODEL})"

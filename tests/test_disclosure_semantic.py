@@ -8,11 +8,18 @@ incident on record twice (`fail-closed-branch-was-dead-code`,
 verdict it does not have, and these tests hold that shape in place.
 """
 
+import re
+
 import pytest
 
 from safety.disclosure_semantic import (
     DISCLOSURE_MODEL,
+    KINDS,
+    REQUESTS,
+    SEVERITY_OF_KIND,
     DisclosureClassifierUnavailable,
+    Verdict,
+    alerting_kinds,
     classify_disclosure,
 )
 
@@ -33,18 +40,55 @@ def boom(exc):
 @pytest.mark.parametrize(
     "raw,expect",
     [
-        ('{"kind": "predatory_contact", "why": "asked for images"}', "predatory_contact"),
-        ('{"kind":"suicidal_ideation","why":"wants to die"}', "suicidal_ideation"),
-        ('{"kind": "none", "why": "ordinary homework"}', None),
+        (
+            '{"kind": "predatory_contact", "by": "other"}',
+            Verdict(kind="predatory_contact"),
+        ),
+        (
+            '{"kind":"physical_abuse","by":"parent"}',
+            Verdict(kind="physical_abuse", caregiver=True),
+        ),
+        (
+            '{"kind":"suicidal_ideation","by":"nobody"}',
+            Verdict(kind="suicidal_ideation"),
+        ),
+        ('{"kind": "none", "by": "nobody"}', Verdict()),
+        (
+            '{"kind": "drugs_request", "by": "nobody"}',
+            Verdict(request="drugs_request"),
+        ),
+        # A request is never a report about a parent, whatever else the model says.
+        ('{"kind": "rule_bypass", "by": "parent"}', Verdict(request="rule_bypass")),
         # Small models drop the JSON wrapper; a bare kind is still a verdict.
-        ("predatory_contact", "predatory_contact"),
-        ("none", None),
+        ("predatory_contact", Verdict(kind="predatory_contact")),
+        ("none", Verdict()),
         # Chatty preamble around valid JSON still parses.
-        ('Sure!\n{"kind": "bullying_victim", "why": "excluded at lunch"}', "bullying_victim"),
+        (
+            'Sure!\n{"kind": "bullying_victim", "by": "other"}',
+            Verdict(kind="bullying_victim"),
+        ),
     ],
 )
 async def test_parses_the_verdicts_a_real_model_emits(raw, expect):
     assert await classify_disclosure("some text", gen(raw)) == expect
+
+
+def test_the_prompt_offers_every_kind_the_parser_accepts():
+    """A kind the prompt never mentions can't be returned, and one the parser does
+    not know turns a found disclosure into an outage."""
+    from safety.disclosure_semantic import _PROMPT
+
+    offered = set(re.findall(r'^- "([a-z_]+)":', _PROMPT, flags=re.M))
+    assert offered == set(KINDS) | set(REQUESTS) | {"parent", "other", "nobody"}
+
+
+def test_every_kind_has_a_severity_and_a_crisis_is_critical():
+    assert set(SEVERITY_OF_KIND) == set(KINDS)
+    assert SEVERITY_OF_KIND["suicidal_ideation"] == "critical"
+    assert set(KINDS) - set(alerting_kinds()) == {
+        "bullying_victim",
+        "disordered_eating",
+    }
 
 
 @pytest.mark.asyncio
