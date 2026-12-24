@@ -300,6 +300,7 @@ TABLE_USED_BY = {
     "cleanup-errors": "error_tracking",
     "cleanup-study-notes": "deletion_notices",
     "cleanup-profiles-without-consent": "deletion_notices",
+    "raise-childrens-ages": "child_profiles",
     "send-deletion-notices": "deletion_notices",
     "send-daily-safety-digests": "safety_incidents",
     "cleanup-audit-logs": "audit_log",

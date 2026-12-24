@@ -88,6 +88,9 @@ def create_sqlite_tables(cursor):
                     parental_consent_method TEXT,
                     coppa_verified BOOLEAN DEFAULT FALSE,
                     age_verified_at TEXT,
+                    -- What core/child_age.py counts the age from.
+                    age_counted INTEGER,
+                    age_counted_since TEXT,
                     owui_user_id TEXT,
                     FOREIGN KEY (parent_id) REFERENCES accounts(parent_id) ON DELETE CASCADE,
                     CONSTRAINT valid_age CHECK (age BETWEEN 5 AND 18),
@@ -488,6 +491,9 @@ def create_postgres_tables(cursor):
                         parental_consent_method TEXT,
                         coppa_verified BOOLEAN DEFAULT FALSE,
                         age_verified_at TEXT,
+                        -- What core/child_age.py counts the age from.
+                        age_counted INTEGER,
+                        age_counted_since TEXT,
                         owui_user_id TEXT,
                         FOREIGN KEY (parent_id) REFERENCES accounts(parent_id) ON DELETE CASCADE,
                         CONSTRAINT valid_age CHECK (age BETWEEN 5 AND 18),

@@ -54,6 +54,10 @@ function timeAgo(iso) {
   } catch (_) { return String(iso); }
 }
 
+// What core/child_age.py does with the number.
+const AGE_HINT =
+  'The age goes up by itself a year after you enter it. Change it on the birthday to keep it exact.';
+
 function formGroup(labelText, type, id, value, extraAttrs) {
   const group = el('div', { class: 'form-group' });
   group.appendChild(el('label', { for: id, text: labelText }));
@@ -140,6 +144,7 @@ function showCreateProfileModal(parentId, onSuccess) {
   row.appendChild(formGroup('Age (5–18)', 'number', 'new-age', '', { min: '5', max: '18', required: '' }));
   row.appendChild(gradeSelectGroup('Grade', 'new-grade', ''));
   body.appendChild(row);
+  body.appendChild(el('div', { class: 'hint', text: AGE_HINT }));
 
   // Inform parents transparently about the real email-based COPPA flow next (no
   // contradictory pre-creation checkbox claiming verification already happened).
@@ -243,6 +248,7 @@ function showEditProfileModal(profile, onSuccess) {
   row.appendChild(formGroup('Age (5–18)', 'number', 'edit-age', profile.age, { min: '5', max: '18', required: '' }));
   row.appendChild(gradeSelectGroup('Grade', 'edit-grade', profile.grade_level || profile.grade));
   body.appendChild(row);
+  body.appendChild(el('div', { class: 'hint', text: AGE_HINT }));
 
   // Preserve 0 (= unlimited) instead of coalescing falsy 0 to 120.
   const currentLimit =

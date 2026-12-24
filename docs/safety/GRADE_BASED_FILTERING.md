@@ -8,8 +8,9 @@ Most safety rules are the same for every student. A few depend on the **age** in
 profile, which the parent or school enters. The grade is stored too, but no safety rule
 uses it.
 
-**snflwr.ai doesn't raise the age on a birthday.** Change it in the dashboard when it is no
-longer right.
+**The age goes up by itself, a whole year after somebody entered it.** snflwr.ai doesn't ask a
+parent for the birthday, so it waits until the child is certainly older: up to a year late, and
+never early. Change the age on the birthday to keep it exact. The grade doesn't go up by itself.
 
 > **Corrected on 2026-12-24.** This page used to describe a filter for Open WebUI that works by
 > grade. snflwr.ai doesn't install that filter.
@@ -42,10 +43,20 @@ Limitations](SAFETY_LIMITATIONS.md) what gets through or is blocked by mistake.
 ## If the age is wrong
 
 The rules follow the age that was entered, and nothing checks it. A parent can correct it
-under **Children** in the parent dashboard, and a school in the admin dashboard.
+under **Children** in the parent dashboard, and a school in the admin dashboard. From then on
+the corrected age counts, also if a stored date of birth says something else.
 
 The form in the parent dashboard asks for the age. A school's import of families asks for the
-date of birth, works out the age from it once, and stores the date encrypted.
+date of birth and stores it encrypted. Such a child's age goes up the day after the birthday.
+
+## Turning 13
+
+From 13, the consent rule for younger children no longer applies. The age gets there by
+itself only if the consent was given before. A child whose parent hasn't consented stays 12 until
+a parent or the school changes the age.
+
+After an update from a version that didn't raise ages, the year counts from the first day of the new
+version. Check the ages once after the update.
 
 ## The filter for Open WebUI
 

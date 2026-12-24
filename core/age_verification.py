@@ -56,12 +56,13 @@ class ParentalConsentRequired(Exception):
     pass
 
 
-def calculate_age_from_birthdate(birthdate: str) -> int:
+def calculate_age_from_birthdate(birthdate: str, on: Optional[date] = None) -> int:
     """
-    Calculate current age from birthdate
+    Calculate the age on a day from the birthdate
 
     Args:
         birthdate: ISO 8601 date string (YYYY-MM-DD)
+        on: The day, today if left out
 
     Returns:
         Age in years
@@ -74,7 +75,7 @@ def calculate_age_from_birthdate(birthdate: str) -> int:
     except ValueError:
         raise ValueError(f"Invalid birthdate format: {birthdate}. Expected YYYY-MM-DD")
 
-    today = date.today()
+    today = on or date.today()
     age = today.year - birth_date.year
 
     # Adjust if birthday hasn't occurred this year yet
