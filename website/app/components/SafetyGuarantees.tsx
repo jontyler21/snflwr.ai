@@ -10,13 +10,13 @@ const guarantees = [
   },
   {
     label: 'Crisis & Disclosure Escalation',
-    title: 'Immediate support + parent alert',
-    desc: 'Self-harm, abuse, bullying, and predatory contact disclosures bypass normal chat generation to show age-appropriate crisis resources and immediately alert parents.',
+    title: 'Help lines first, then alerts',
+    desc: 'When snflwr.ai recognizes that a child is writing about self-harm, abuse, bullying or predatory contact, they see a fixed message with help lines instead of a model reply. Most safety alerts also reach parents, on the dashboard and, once email is set up, by email.',
   },
   {
     label: 'Privacy Controls',
     title: 'Zero telemetry, full data control',
-    desc: 'Names, birthdates, emails and chats encrypted, zero cloud accounts, and one-click parental export or hard-delete across chats, incidents, and Study Vault notes.',
+    desc: 'Names, birthdates and emails encrypted, zero cloud accounts, and one-click parental export or hard-delete across chats, incidents, and Study Vault notes.',
   },
   {
     label: 'Verifiable Security Posture',

@@ -115,6 +115,25 @@ A turn is refused when the safety classifier cannot run. It is not refused when
 the disclosure check cannot run, because the pattern check has already read it.
 That gap is reported instead: an incident on the child's page, an email to
 `ADMIN_EMAIL`, and `disclosure_check` in `/health`.
+While that gap lasts, one API process asks the model a harmless question every
+minute, and the first answer ends it. Nobody has to write for `/health` to recover.
+
+### Loading the models ahead of a message
+
+Loading all three models takes over a minute on a 24 GB card. The API therefore
+loads them when it starts, when Ollama comes back after a restart (within about
+half a minute), and when somebody opens the chat page
+(`api/routes/ollama_proxy/warm_up.py`). It sends the requests that a child's
+message would send, so the tutor needs no more graphics memory than it does in use.
+
+- The tutor still gives the card back after `OLLAMA_KEEP_ALIVE` (30 minutes)
+  without a message. Opening the chat page loads it again.
+- If the card is too full, the tutor is not put on the processor instead. The API
+  tries again after 30 seconds, then less and less often, up to every 10 minutes.
+- With `SNFLWR_GPU_ARBITER_URL` set, the tutor waits for the first message, because
+  loading it would take the card from the other program.
+- With several Ollama servers behind one address, only the one that answers is
+  loaded ahead.
 
 At runtime the serving plan serves that window **capped at the largest window a
 tutoring run has validated** for the backbone

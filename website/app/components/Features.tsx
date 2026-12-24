@@ -33,7 +33,7 @@ const features = [
       </svg>
     ),
     title: 'Parent & Admin Dashboards',
-    desc: 'Real-time safety alerts, encrypted conversation transcripts, daily time limits, false-positive review, and one-click release updates from a clean web console.',
+    desc: 'Safety alerts, child profiles by age and grade, consent, data export and deletion, false-positive review, and release updates from one web console.',
     accent: false,
   },
   {
@@ -78,8 +78,8 @@ const features = [
         <path d="M7 11V7a5 5 0 0 1 10 0v4" />
       </svg>
     ),
-    title: 'Encrypted Everything',
-    desc: 'AES-256 home database encryption via SQLCipher, automatic HTTPS via Caddy, and Argon2id password hashing. Names, birthdates, emails and chats are encrypted. Data export and deletion are built in.',
+    title: 'Encrypted Family Data',
+    desc: 'AES-256 home database encryption via SQLCipher, automatic HTTPS via Caddy, and Argon2id password hashing. Names, birthdates and emails are encrypted. The chat page keeps chats on your machine without encryption of its own, so turn on disk encryption.',
     accent: false,
   },
   {
