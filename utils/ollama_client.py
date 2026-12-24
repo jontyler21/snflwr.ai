@@ -281,6 +281,7 @@ class OllamaClient:
         stream: bool = False,
         system: Optional[str] = None,
         keep_alive: Optional[str] = None,
+        raw: bool = False,
     ) -> Tuple[bool, Optional[str], Optional[Dict]]:
         """
         Generate response from model
@@ -299,6 +300,8 @@ class OllamaClient:
                 scored 0/27 with every verdict unparseable.
             keep_alive: How long the model stays loaded after this call, such as
                 "30m". None leaves it to the Ollama server.
+            raw: Send the prompt as it is, without the model's own template. The
+                caller writes the role markers.
 
         Returns:
             Tuple of (success, response or None, metadata or None)
@@ -311,6 +314,9 @@ class OllamaClient:
 
             if keep_alive is not None:
                 request_data["keep_alive"] = keep_alive
+
+            if raw:
+                request_data["raw"] = True
 
             if context:
                 request_data["context"] = context

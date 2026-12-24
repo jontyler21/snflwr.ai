@@ -42,6 +42,13 @@ UNKNOWN = "unknown"
 AVAILABLE = "available"
 UNAVAILABLE = "unavailable"
 
+# The workers agree through utils/once.py on which of them sends a message. The
+# hourly claim is never given back, so a check that fails and recovers again and
+# again cannot fill an inbox.
+_HOURLY = "disclosure_check_alert_this_hour"
+_DOWN = "disclosure_check_down"
+_UP = "disclosure_check_up"
+
 GapRecorder = Callable[[Optional[str], int, str], None]
 
 
@@ -70,6 +77,20 @@ def _default_recorder(profile_id: Optional[str], missed: int, reason: str) -> No
     )
     if not ok:
         logger.error("disclosure check outage incident was NOT recorded")
+
+
+def _claim(key: str, every_seconds: float) -> bool:
+    from utils import once
+
+    # A minute short, so that a process whose own time is up is never refused by
+    # the claim it made the time before.
+    return once.claim(key, every_seconds - 60)
+
+
+def _release(key: str) -> None:
+    from utils import once
+
+    once.release(key)
 
 
 def _default_alerter(subject: str, description: str) -> None:
@@ -181,7 +202,7 @@ class DisclosureCheckHealth:
                 "OPERATOR_ALERT disclosure_check_unavailable reason=%s", reason
             )
             self._run(
-                self._alert,
+                self._alert_down,
                 "Disclosure check is missing messages",
                 "Some messages are not getting the check that notices when a "
                 "child is telling us about abuse, grooming or self-harm. They "
@@ -202,7 +223,7 @@ class DisclosureCheckHealth:
         logger.info("disclosure check is running")
         if tell:
             self._run(
-                self._alert,
+                self._alert_up,
                 "Disclosure check is running again",
                 "The model that notices when a child is telling us about harm "
                 "is answering again. Messages sent during the outage were not "
@@ -211,9 +232,22 @@ class DisclosureCheckHealth:
 
     def _record(self, profile_id: Optional[str], missed: int, reason: str) -> None:
         try:
-            self._recorder(profile_id, missed, reason)
+            if _claim(f"disclosure_check_missed:{profile_id}", INCIDENT_EVERY_S):
+                self._recorder(profile_id, missed, reason)
         except Exception as exc:  # noqa: BLE001 - never raise into a turn
             logger.error("could not record the disclosure check outage: %s", exc)
+
+    def _alert_down(self, subject: str, description: str) -> None:
+        if _claim(_HOURLY, NEW_OUTAGE_ALERT_EVERY_S) and _claim(
+            _DOWN, ONGOING_ALERT_EVERY_S
+        ):
+            _release(_UP)
+            self._alert(subject, description)
+
+    def _alert_up(self, subject: str, description: str) -> None:
+        if _claim(_UP, ONGOING_ALERT_EVERY_S):
+            _release(_DOWN)
+            self._alert(subject, description)
 
     def _alert(self, subject: str, description: str) -> None:
         try:

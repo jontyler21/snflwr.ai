@@ -141,6 +141,31 @@ class SharedState:
         finally:
             con.close()
 
+    def set_if_absent(
+        self, key: str, value: Any, ttl: int, namespace: str = "snflwr"
+    ) -> bool:
+        """Store ``value`` unless the key is there. True for the caller that did."""
+        now = self._now()
+        con = self._connect()
+        try:
+            cur = con.execute(
+                "INSERT INTO kv (k, v, expires_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(k) DO UPDATE SET v = excluded.v, "
+                "expires_at = excluded.expires_at WHERE kv.expires_at <= ?",
+                (self._k(key, namespace), str(value), now + ttl, now),
+            )
+            return cur.rowcount == 1
+        finally:
+            con.close()
+
+    def delete(self, key: str, namespace: str = "snflwr") -> bool:
+        con = self._connect()
+        try:
+            cur = con.execute("DELETE FROM kv WHERE k = ?", (self._k(key, namespace),))
+            return cur.rowcount == 1
+        finally:
+            con.close()
+
 
 _instance: Optional[SharedState] = None
 

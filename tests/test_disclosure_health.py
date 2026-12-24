@@ -24,6 +24,7 @@ from safety.disclosure_health import (
 )
 from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_semantic import DISCLOSURE_MODEL
+from utils import once
 
 
 class Clock:
@@ -40,7 +41,8 @@ def clock():
 
 
 @pytest.fixture
-def health(clock):
+def health(clock, monkeypatch):
+    monkeypatch.setattr(once, "_clock", clock)
     h = DisclosureCheckHealth(recorder=MagicMock(), alerter=MagicMock(), clock=clock)
     return h
 
