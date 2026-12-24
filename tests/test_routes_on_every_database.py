@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+import requests
 
 httpx = pytest.importorskip("httpx")
 pytest.importorskip("email_validator")
@@ -24,6 +25,7 @@ from scripts import bootstrap_admin
 
 import core.authentication as authentication
 from api.server import app
+from config import system_config
 from core.coppa_gate import coppa_consent_block_reason
 from core.email_service import email_service
 from core.session_manager import session_manager
@@ -205,10 +207,29 @@ def _import(admin, *ages, consent=True):
         "/api/admin/students/import",
         {
             "students": _roster(*ages),
-            "password": PASSWORD,
             "accept_institutional_coppa": consent,
         },
     )
+
+
+def _imported(admin, *ages):
+    result = _import(admin, *ages)
+    return result["imported"], result["failed"]
+
+
+def _new_passwords(admin, *profiles, expect=200):
+    return admin(
+        "POST", "/api/admin/students/passwords", {"profile_ids": profiles}, expect
+    )
+
+
+def _can_sign_in(email, password):
+    reply = requests.post(
+        "http://chat/api/v1/auths/signin",
+        json={"email": email, "password": password},
+        timeout=10,
+    )
+    return reply.status_code == 200
 
 
 def _profile_of(db, age):
@@ -232,7 +253,6 @@ LOGIN_ROUTES = {
         "/api/admin/students/import",
         {
             "students": _roster(9),
-            "password": PASSWORD,
             "accept_institutional_coppa": True,
         },
     ),
@@ -371,8 +391,9 @@ def test_an_administrators_login_is_not_given_to_a_student(db, admin, chat_app):
 
 def test_a_waiting_login_is_opened_for_its_student(db, admin, chat_app):
     chat_app.add("student9@school.example.com", "pending")
-    assert _import(admin, 9)["imported"] == 1
+    (login,) = _import(admin, 9)["logins"]
     assert chat_app.roles()["student9@school.example.com"] == "user"
+    assert _can_sign_in(login["sign_in_name"], login["password"])
 
 
 def test_a_student_cannot_open_the_admin_page(loop, student_admin, chat_app):
@@ -469,7 +490,8 @@ def test_bootstrap_makes_the_adult_the_administrator_of_both(
     chat_app.users.clear()
     assert _bootstrap(monkeypatch) == 0
     admin = Caller(loop, "/api/admin/login", ADMIN_EMAIL)
-    assert _import(admin, 9, 14) == {"imported": 2, "failed": []}
+    logins = _import(admin, 9, 14)["logins"]
+    passwords = dict(zip((9, 14), (login["password"] for login in logins), strict=True))
 
     assert chat_app.roles() == {
         ADMIN_EMAIL: "admin",
@@ -481,7 +503,7 @@ def test_bootstrap_makes_the_adult_the_administrator_of_both(
         reply = Browser(loop).request(
             "POST",
             "/api/admin/login",
-            {"email": f"student{age}@school.example.com", "password": PASSWORD},
+            {"email": f"student{age}@school.example.com", "password": passwords[age]},
         )
         assert reply.status_code == 403
 
@@ -510,19 +532,41 @@ def test_bootstrap_again_finishes_an_older_install(
     assert _import(admin, 9)["imported"] == 1
 
 
-def test_bootstrap_keeps_the_account_of_an_owner_who_moved_from_home(
-    db, admin, chat_app, monkeypatch
+def test_an_owner_who_moved_from_home_is_a_parent_at_the_school(
+    db, loop, chat_app, monkeypatch, capsys
 ):
-    """The move brings their account and children along, but the chat page is new."""
-    _import(admin, 9)
+    """The move makes them one. The chat page that knew their password stayed home."""
+    owner = _sign_up(loop, PARENT_EMAIL)
+    child = _add_child(owner, datetime.now().year - 14)
+    db.execute_write("UPDATE accounts SET password_hash = 'OPENWEBUI_AUTH'")
     chat_app.users.clear()
-    monkeypatch.setattr(chat_app, "new_id", lambda: "id-at-school")
-    assert _bootstrap(monkeypatch) == 0
 
-    owner = Caller(admin.loop, "/api/admin/login", ADMIN_EMAIL)
-    assert owner.id == admin.id
-    assert _count(db, "accounts") == 1
-    assert len(owner("GET", "/api/admin/students")) == 1
+    assert _bootstrap(monkeypatch, email=PARENT_EMAIL) == 1
+    assert "parent's account" in capsys.readouterr().out
+    assert chat_app.roles() == {}
+    assert _bootstrap(monkeypatch) == 0
+    admin = Caller(loop, "/api/admin/login", ADMIN_EMAIL)
+
+    links = []
+    monkeypatch.setattr(
+        email_service,
+        "send_password_reset_email",
+        lambda **message: links.append(message["reset_token"]) or (True, None),
+    )
+    visitor = Browser(loop)
+    visitor.request("POST", "/api/auth/forgot-password", {"email": PARENT_EMAIL})
+    reply = visitor.request(
+        "POST",
+        "/api/auth/reset-password",
+        {"token": links[0], "new_password": PASSWORD, "verify_password": PASSWORD},
+    )
+    assert reply.status_code == 200, reply.text
+    owner = Caller(loop, "/api/auth/login", PARENT_EMAIL)
+    children = owner("GET", f"/api/profiles/parent/{owner.id}")
+    assert [c["profile_id"] for c in children["profiles"]] == [child]
+    owner("GET", "/api/admin/students", expect=403)
+    (login,) = _new_passwords(admin, child)["logins"]
+    assert _can_sign_in(login["sign_in_name"], login["password"])
 
 
 def test_bootstrap_creates_nothing_while_the_chat_page_is_down(
@@ -573,7 +617,7 @@ def test_admin_sign_in_keeps_the_chat_app_token(db, admin):
 
 
 def test_imported_students_can_chat(db, admin, chat_app):
-    assert _import(admin, 9, 14) == {"imported": 2, "failed": []}
+    assert _imported(admin, 9, 14) == (2, [])
 
     assert chat_app.roles() == {
         ADMIN_EMAIL: "admin",
@@ -592,6 +636,173 @@ def test_imported_students_can_chat(db, admin, chat_app):
     assert students[9]["name"] == "Student 9"
     assert students[9]["parental_consent_given"] and students[9]["coppa_verified"]
     assert not students[14]["parental_consent_given"]
+
+
+def _student(age):
+    return f"student{age}@school.example.com"
+
+
+@pytest.fixture
+def older_roster(db, admin, chat_app):
+    """Imported by version 1.1.0, which gave everybody the same password."""
+    _import(admin, 9, 14, 16)
+    for age in (9, 14, 16):
+        chat_app.user(_student(age))["password"] = PASSWORD
+    return {age: _profile_of(db, age) for age in (9, 14, 16)}
+
+
+def test_every_imported_student_gets_their_own_password(db, admin, chat_app, caplog):
+    result = _import(admin, 9, 14, 16)
+
+    logins = {login["sign_in_name"]: login for login in result["logins"]}
+    assert list(logins) == [_student(9), _student(14), _student(16)]
+    assert logins[_student(9)]["name"] == "Student 9"
+    assert logins[_student(9)]["grade_level"] == "4th"
+    assert result["chat_url"]
+    passwords = [login["password"] for login in result["logins"]]
+    assert len(set(passwords)) == 3
+    for email in logins:
+        works = [p for p in passwords if _can_sign_in(email, p)]
+        assert works == [logins[email]["password"]]
+
+    saved = "".join(
+        str(dict(row))
+        for table in ("child_profiles", "accounts", "audit_log")
+        for row in db.execute_query(f"SELECT * FROM {table}")
+    )
+    assert not any(p in saved or p in caplog.text for p in passwords)
+
+
+@pytest.mark.parametrize("path", ["import", "passwords"])
+def test_a_password_list_is_not_kept_by_the_browser(db, admin, older_roster, path):
+    body = {
+        "import": {"students": _roster(17)},
+        "passwords": {"profile_ids": [older_roster[9]]},
+    }[path]
+    reply = admin.request("POST", f"/api/admin/students/{path}", body)
+    assert reply.status_code == 200
+    assert reply.headers["Cache-Control"] == "no-store"
+
+
+def test_one_password_for_everybody_is_refused(db, admin, chat_app, caplog):
+    """An older admin page still open in a browser asks for this."""
+    body = {"students": _roster(14), "password": "Same-For-All-1!"}
+    admin("POST", "/api/admin/students/import", body, expect=422)
+
+    assert _count(db, "child_profiles") == 0
+    assert "Same-For-All-1!" not in caplog.text
+    assert "422" in caplog.text
+
+
+def test_an_older_roster_gets_new_passwords(db, admin, older_roster, caplog):
+    result = _new_passwords(admin, *older_roster.values())
+
+    assert result["failed"] == []
+    assert [login["profile_id"] for login in result["logins"]] == [
+        *older_roster.values()
+    ]
+    passwords = {login["sign_in_name"]: login["password"] for login in result["logins"]}
+    assert len(set(passwords.values())) == 3
+    for age in older_roster:
+        assert not _can_sign_in(_student(age), PASSWORD)
+        assert _can_sign_in(_student(age), passwords[_student(age)])
+    assert result["logins"][0]["name"] == "Student 9"
+    assert not any(p in caplog.text for p in passwords.values())
+    assert "chat_login" in str(admin("GET", "/api/admin/audit-log"))
+
+
+def test_a_deactivated_students_old_password_ends_too(admin, older_roster):
+    """Their chats are still there for whoever signs in."""
+    child = older_roster[9]
+    admin("PATCH", f"/api/admin/profiles/{child}", {"is_active": False})
+    assert len(_new_passwords(admin, child)["logins"]) == 1
+    assert not _can_sign_in(_student(9), PASSWORD)
+
+
+def test_new_passwords_go_on_after_a_student_who_cannot_have_one(
+    admin, chat_app, older_roster
+):
+    chat_app.user(_student(9))["role"] = "admin"
+    result = _new_passwords(admin, "nobody", *older_roster.values())
+
+    assert len(result["logins"]) == 2
+    unknown, administrator = result["failed"]
+    assert "not found" in unknown["error"]
+    assert administrator["name"] == "Student 9"
+    assert "administrator" in administrator["error"]
+    assert _can_sign_in(_student(9), PASSWORD)
+
+
+def test_passwords_made_before_the_chat_page_stopped_are_shown(
+    admin, chat_app, older_roster, monkeypatch
+):
+    """They are saved nowhere else, so an error page would lose them."""
+    from api.routes import chat_login
+
+    set_password, changed = chat_login._set_password, set()
+
+    def stops_after_the_first(user_id, password, token):
+        if changed - {user_id}:
+            chat_app.reachable = False
+        changed.add(user_id)
+        set_password(user_id, password, token)
+
+    monkeypatch.setattr(chat_login, "_set_password", stops_after_the_first)
+    result = _new_passwords(admin, *older_roster.values())
+
+    assert [login["sign_in_name"] for login in result["logins"]] == [_student(9)]
+    assert [f["name"] for f in result["failed"]] == ["Student 14", "Student 16"]
+    assert all("not answering" in f["error"] for f in result["failed"])
+
+
+def test_a_student_without_a_login_gets_one(db, admin, chat_app, older_roster):
+    """For children who came along from a home install."""
+    chat_app.users.remove(chat_app.user(_student(9)))
+    (login,) = _new_passwords(admin, older_roster[9])["logins"]
+
+    assert login["sign_in_name"] == "student@snflwr.local"
+    assert _can_sign_in(login["sign_in_name"], login["password"])
+    (row,) = db.execute_query("SELECT owui_user_id FROM child_profiles WHERE age = 9")
+    assert row["owui_user_id"] == chat_app.user(login["sign_in_name"])["id"]
+
+
+def test_new_passwords_need_the_chat_pages_administrator(dashboard_admin):
+    reply = _new_passwords(dashboard_admin, "somebody", expect=409)
+    assert "chat page" in reply["detail"]
+
+
+def test_importing_a_student_again_changes_nothing(db, admin, chat_app, older_roster):
+    result = _import(admin, 9)
+
+    assert (result["imported"], result["logins"]) == (0, [])
+    assert "already" in result["failed"][0]["error"]
+    assert _count(db, "child_profiles") == 3
+    assert _can_sign_in(_student(9), PASSWORD)
+
+
+def test_an_adults_login_is_not_given_to_a_student(db, admin, chat_app):
+    """A teacher who once administered the chat page, and is now an ordinary user."""
+    adult = chat_app.add(_student(9), "admin")
+    Caller(admin.loop, "/api/admin/login", adult["email"])
+    adult["role"] = "user"
+
+    result = _import(admin, 9)
+    assert "adult" in result["failed"][0]["error"]
+    assert _count(db, "child_profiles") == 0
+    assert _can_sign_in(_student(9), PASSWORD)
+
+
+def test_the_safety_contacts_login_is_not_given_to_a_student(
+    db, admin, chat_app, monkeypatch
+):
+    """The school's counselor may use the chat page. An import must not lock them out."""
+    chat_app.add(_student(9), "user")
+    monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", _student(9).upper())
+
+    result = _import(admin, 9)
+    assert "SAFETY_CONTACT_EMAIL" in result["failed"][0]["error"]
+    assert _count(db, "child_profiles") == 0
+    assert _can_sign_in(_student(9), PASSWORD)
 
 
 def test_under_13_is_refused_without_institutional_consent(db, admin, chat_app):
@@ -631,7 +842,7 @@ def test_import_fails_a_child_whose_consent_was_not_saved(
     assert len(refused) == 1
     refused.clear()
 
-    assert _import(admin, 9) == {"imported": 1, "failed": []}
+    assert _imported(admin, 9) == (1, [])
     assert coppa_consent_block_reason(_profile_of(db, 9)) is None
 
 

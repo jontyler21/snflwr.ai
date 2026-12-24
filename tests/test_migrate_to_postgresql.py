@@ -205,6 +205,26 @@ def test_every_row_of_every_table_arrives(home, school, capsys):
         assert f"{table:<28}{2:>10}{2:>10}" in said
 
 
+def test_the_home_administrator_arrives_as_an_ordinary_parent(home, school, capsys):
+    """At the school an administrator sees every student, not only their own."""
+    home.execute_write("UPDATE accounts SET role = 'admin' WHERE name LIKE '%1'")
+    columns = _sqlite_schema(home)["tables"]["accounts"]["columns"]
+    others = {name: spec for name, spec in columns.items() if name != "role"}
+    sent = _rows(home, "accounts", others)
+    roles = home.execute_query("SELECT parent_id, role FROM accounts")
+    assert "admin" in [r["role"] for r in roles]
+    home.adapter.close()
+
+    assert _move(home) == 0
+    said = " ".join(capsys.readouterr().out.split())
+    assert "administrator at home is an ordinary parent at the school" in said
+    arrived = school.execute_query("SELECT parent_id, role FROM accounts")
+    assert {r["parent_id"]: r["role"] for r in arrived} == {
+        r["parent_id"]: "parent" if r["role"] == "admin" else r["role"] for r in roles
+    }
+    assert _rows(school, "accounts", others) == sent
+
+
 def test_encrypted_fields_are_still_readable(home, school):
     _move(home)
     for table, column in ENCRYPTED:

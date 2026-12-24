@@ -681,15 +681,8 @@ redirects = {
 
 ### Adding Bulk Users
 
-For schools adding many students:
-
-```bash
-# Use the database directly
-docker exec open-webui sh -c "sqlite3 /app/backend/data/webui.db"
-
-# Then run SQL to bulk insert users
-# (Contact support for bulk import script)
-```
+Import the roster on the admin page. Every student gets a password of their own, and
+you get slips to hand out. See [Add the Students](../../enterprise/README.md#7-add-the-students).
 
 ---
 

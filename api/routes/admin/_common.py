@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from api.middleware.auth import audit_log, require_admin
 from api.middleware.csrf_protection import set_csrf_cookie
@@ -35,6 +35,7 @@ from core.authentication import (
     hash_session_token,
 )
 from core.chat_admin import has_no_accounts
+from core.contact_address import ADDRESS_NOT_ALLOWED_ADMIN, is_contact_address
 from core.email_crypto import get_email_crypto
 from storage.database import DatabaseManager
 from storage.db_adapters import DB_ERRORS
@@ -230,21 +231,29 @@ def _owui_find_user_by_email(open_webui_url: str, owui_token: str, email: str):
         return None, "An internal error occurred"
 
 
-def _owui_activate_user(open_webui_url: str, owui_token: str, user: dict):
-    """Set an existing OWU user's role to 'user' (activates pending accounts)."""
+def _owui_activate_user(
+    open_webui_url: str, owui_token: str, user: dict, password: Optional[str] = None
+):
+    """Set an existing OWU user's role to 'user' (activates pending accounts).
+
+    With ``password``, the account gets that password as well.
+    """
     import requests as http_client  # type: ignore[import-untyped]
 
     headers = {"Authorization": f"Bearer {owui_token}"}
     user_id = user.get("id", "")
+    changes = {
+        "role": "user",
+        "name": user.get("name", ""),
+        "email": user.get("email", ""),
+        "profile_image_url": user.get("profile_image_url", "/user.png"),
+    }
+    if password:
+        changes["password"] = password
     try:
         resp = http_client.post(
             f"{open_webui_url}/api/v1/users/{user_id}/update",
-            json={
-                "role": "user",
-                "name": user.get("name", ""),
-                "email": user.get("email", ""),
-                "profile_image_url": user.get("profile_image_url", "/user.png"),
-            },
+            json=changes,
             headers=headers,
             timeout=10,
         )
@@ -283,6 +292,21 @@ def _owui_delete_user(open_webui_url: str, owui_token: str, owui_user_id: str) -
         return False
 
 
+def _whose_login(owui_user_id: str) -> Optional[str]:
+    """Why this chat account cannot become a new student's, or None if it can."""
+    db = _pkg().DatabaseManager()
+    if db.execute_query(
+        "SELECT 1 FROM child_profiles WHERE owui_user_id = ?", (owui_user_id,)
+    ):
+        return (
+            "This email already belongs to a student here. To give them a new "
+            "password, use New Passwords on the Students page"
+        )
+    if db.execute_query("SELECT 1 FROM accounts WHERE parent_id = ?", (owui_user_id,)):
+        return "This email belongs to an adult's account, so it cannot be a student's"
+    return None
+
+
 def _owui_create_user(
     open_webui_url: str,
     owui_token: str,
@@ -295,13 +319,15 @@ def _owui_create_user(
 
     Never through sign-up, which makes the first account the administrator.
 
-    If the email is already registered (e.g. leftover pending account from a previous
-    failed attempt), this activates the existing account instead of erroring.
+    If the email is already registered and nobody here uses that account (e.g. it is
+    left over from a failed attempt), the account is activated with the new password.
     With ``adopt_existing=False`` the error is ``child_login.NAME_TAKEN`` instead.
     Returns (owui_user_id, error_detail) tuple.
     """
     if not owui_token:
         return None, "Not signed in to Open WebUI as its administrator"
+    if is_contact_address(email):
+        return None, ADDRESS_NOT_ALLOWED_ADMIN
 
     import requests as http_client  # type: ignore[import-untyped]
 
@@ -362,7 +388,12 @@ def _owui_create_user(
                         "so it cannot be a student's"
                     )
                 if existing:
-                    if _pkg()._owui_activate_user(open_webui_url, owui_token, existing):
+                    in_use = _whose_login(existing.get("id", ""))
+                    if in_use:
+                        return None, in_use
+                    if _pkg()._owui_activate_user(
+                        open_webui_url, owui_token, existing, password
+                    ):
                         return existing.get("id"), None
                     return None, "The login already on the chat page was not activated"
                 return (
@@ -492,9 +523,15 @@ class StudentImportRecord(BaseModel):
 
 
 class BulkImportRequest(BaseModel):
+    # Refuses the single password for everybody that older versions asked for.
+    model_config = ConfigDict(extra="forbid")
+
     students: List[StudentImportRecord] = Field(..., min_length=1, max_length=500)
-    password: str = Field(..., min_length=8)
     accept_institutional_coppa: bool = False
+
+
+class NewPasswordsRequest(BaseModel):
+    profile_ids: List[str] = Field(..., min_length=1, max_length=500)
 
 
 class FalsePositiveReview(BaseModel):

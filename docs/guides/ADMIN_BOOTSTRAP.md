@@ -253,7 +253,7 @@ At home the same steps work. Leave out `docker exec snflwr-db` and look at the l
 
 ### 3. Close what was open
 
-- Give every student a new password under **Admin Panel**, **Users** if they still use the roster password.
+- Give every student a password of their own: in `/admin`, under **Students**, choose **New Passwords** for **All students**, and hand out the slips. Until then every student can sign in with the roster password as any other.
 - On the chat page, look at **Admin Panel**, **Settings** for changes you did not make, and at **Users** for accounts you do not know.
 - If the student opened `/admin`, look at the **System Log** there for what was done with the account from step 1.
 - An export of chats leaves no trace on the chat page. If someone other than you may have used the account, treat the chats and email addresses on it as seen, and follow your school's rules for telling parents.

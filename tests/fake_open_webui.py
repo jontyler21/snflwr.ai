@@ -6,6 +6,7 @@ an administrator can add accounts, and nobody else can change or delete the firs
 account.
 """
 
+import itertools
 import json as jsonlib
 from urllib.parse import urlparse
 
@@ -15,6 +16,7 @@ import requests
 class FakeOpenWebUI:
     def __init__(self, monkeypatch):
         self.users = []
+        self._ids = itertools.count(1)
         self.reachable = True
         # What /auths/add gives a new account instead of the role it was asked for.
         self.forced_role = None
@@ -33,7 +35,7 @@ class FakeOpenWebUI:
         return user
 
     def new_id(self):
-        return f"owui-{len(self.users) + 1}"
+        return f"owui-{next(self._ids)}"
 
     def user(self, email):
         return next((u for u in self.users if u["email"] == email), None)
