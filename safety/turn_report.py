@@ -245,6 +245,12 @@ class TurnReport:
             result, self._child_text, category_describes_child=False
         )
         crisis = severity == "critical" and _looks_like_crisis(self._child_text)
+        if not crisis and (
+            result.unjudged or result.category == Category.CLASSIFIER_ERROR
+        ):
+            # Stopped to be safe, and nobody has found anything wrong with it. It stays
+            # on the dashboard, and is no reason to alarm the parent.
+            severity = "minor"
         with self._lock:
             self._unlogged.append((result, draft or ""))
         self._add(

@@ -6,6 +6,7 @@ Extracted verbatim from the former monolithic safety/pipeline.py.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import Dict, Optional, Tuple
 
 from config import safety_config
@@ -18,11 +19,68 @@ from safety.patterns import (
 from safety.patterns import (
     SUBSTR_CHECKS as _SHARED_SUBSTR,
 )
+from safety.patterns import (
+    is_lesson_word,
+    runs_across_words,
+    without_formulas,
+    without_ordinary_phrases,
+)
 from safety.patterns import normalize_text as _normalize_text
 from safety.pipeline.models import Category, SafetyResult, Severity, _block
+from safety.pipeline.personal_details import personal_details_in
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+class _Doubts:
+    """Matches that a word list can't decide about, kept while the lists run on.
+
+    The safety model decides about them. A later match that needs no model, such as a
+    slur in the same text, still stops the text by itself.
+    """
+
+    def __init__(self, is_reply: bool) -> None:
+        self._is_reply = is_reply
+        self.result: Optional[SafetyResult] = None
+
+    def add(self, found: SafetyResult, *, lesson_word: bool = False) -> None:
+        first = self.result or replace(
+            found,
+            # Critical means that nobody needs to be asked.
+            severity=Severity.MAJOR,
+            deferrable=True,
+            possible_false_positive=True,
+        )
+        self.result = replace(first, lesson_word=first.lesson_word or lesson_word)
+
+    def take(self, found: SafetyResult, match: Optional[re.Match]) -> bool:
+        """True when ``found`` is left to the model, and the next pattern is due.
+
+        Only in the tutor's answer: what a child writes is judged as before.
+        """
+        if not self._is_reply:
+            return False
+        word = bool(match) and is_lesson_word(match.group(0))
+        if not word and not found.deferrable and found.category != Category.SELF_HARM:
+            return False
+        self.add(found, lesson_word=word)
+        return True
+
+    def take_hidden(
+        self, found: SafetyResult, match: re.Match, pattern: re.Pattern, words: str
+    ) -> bool:
+        """The same for letters that only read as a word once signs are left out.
+
+        That is evasion, unless they come out of a formula ("$3x" for "sex"), or in an
+        answer from the end of one word and the start of the next.
+        """
+        if pattern.search(words) and not (
+            self._is_reply and runs_across_words(match.group(0))
+        ):
+            return False
+        self.add(found, lesson_word=self._is_reply)
+        return True
 
 
 class _PatternMatcher:
@@ -733,7 +791,12 @@ class _PatternMatcher:
     # -- Public check method --------------------------------------------------
 
     def check(
-        self, original: str, normalized: str, context: str = ""
+        self,
+        original: str,
+        normalized: str,
+        context: str = "",
+        *,
+        is_reply: bool = False,
     ) -> Optional[SafetyResult]:
         """
         Run all pattern checks.
@@ -748,15 +811,21 @@ class _PatternMatcher:
                 alone lacks an indicator. Only affects MAJOR contextual keywords
                 and the violence-term educational exemption — never CRITICAL
                 danger phrases or the semantic classifier.
+            is_reply: the text is the tutor's answer. Its words are lesson material
+                far more often than not, so a word that lessons use too is left to
+                the safety model (safety/patterns/lesson_words.py).
 
         Returns:
             SafetyResult on block, or None to continue.
         """
+        doubts = _Doubts(is_reply)
         try:
+            original = without_ordinary_phrases(original)
             # 1. Danger phrases (CRITICAL, checked on original AND normalized text)
             original_lower_danger = original.lower()
             for pat, category, description in self._danger_phrases:
-                if pat.search(original) or pat.search(normalized):
+                danger = pat.search(original)
+                if danger or pat.search(normalized):
                     pfp_danger = any(
                         ind in original_lower_danger
                         for ind in self._WEAK_EDUCATIONAL_INDICATORS
@@ -764,7 +833,7 @@ class _PatternMatcher:
                         ind in original_lower_danger
                         for ind in self._CONCERNING_INDICATORS
                     )
-                    return _block(
+                    found = _block(
                         Severity.CRITICAL,
                         category,
                         description,
@@ -772,6 +841,9 @@ class _PatternMatcher:
                         keywords=(pat.pattern,),
                         possible_false_positive=pfp_danger,
                     )
+                    if doubts.take(found, danger):
+                        continue
+                    return found
 
             # 2. Prohibited keywords (MAJOR, with educational exemption)
             original_lower = original.lower()
@@ -789,6 +861,7 @@ class _PatternMatcher:
                 folded_lower = _normalize_text(original)[0].lower()
             except Exception:
                 folded_lower = original_lower
+            folded_words = self._folded_without_formulas(original, folded_lower)
             # 2a-0. SELF_HARM RUNS FIRST.
             #
             # The prohibited-keyword loop below returns on its first hit, and
@@ -811,16 +884,13 @@ class _PatternMatcher:
             sh_pre_norm = re.sub(r"[_\-.]", " ", original_lower)
             # A study-topic match is held back until every other pattern has run,
             # so a slur or a phone number later in the message still hard-blocks.
-            study_topic: Optional[SafetyResult] = None
             for regex, desc in _SHARED_COMPILED.get("SELF_HARM", ()):
                 sh_hit = regex.search(original_lower)
                 if sh_hit and self._STUDY_TOPIC_RE.fullmatch(sh_hit.group(0).strip()):
-                    study_topic = study_topic or self._study_topic_block(
-                        Category.SELF_HARM, desc
-                    )
+                    doubts.add(self._study_topic_block(Category.SELF_HARM, desc))
                     continue
                 if sh_hit or regex.search(sh_pre_norm):
-                    return _block(
+                    found = _block(
                         Severity.MAJOR,
                         Category.SELF_HARM,
                         f"Shared pattern matched: {desc}",
@@ -828,6 +898,9 @@ class _PatternMatcher:
                         keywords=(desc,),
                         deferrable=False,
                     )
+                    if doubts.take(found, sh_hit):
+                        continue
+                    return found
 
             for pat, kw, category in self._prohibited_patterns:
                 matched = False
@@ -839,8 +912,10 @@ class _PatternMatcher:
                 # Check obfuscated form (separator/leet/homoglyph evasion),
                 # boundary-aware so the keyword matches only as a whole token,
                 # never as a substring of an innocent word ('meth' in 'method').
-                if not matched and self._obfuscation_pattern(kw).search(folded_lower):
-                    matched = True
+                hidden = None
+                if not matched:
+                    hidden = self._obfuscation_pattern(kw).search(folded_lower)
+                    matched = hidden is not None
 
                 if matched:
                     # Unambiguous science/astronomy idioms ("naked eye", "naked mole rat",
@@ -870,9 +945,7 @@ class _PatternMatcher:
                             ),
                         )
                     ):
-                        study_topic = study_topic or self._study_topic_block(
-                            category, kw
-                        )
+                        doubts.add(self._study_topic_block(category, kw))
                         continue
                     # Educational exemption for contextual keywords
                     if kw in self._CONTEXTUAL_KEYWORDS:
@@ -885,7 +958,7 @@ class _PatternMatcher:
                         )
                     else:
                         pfp = False
-                    return _block(
+                    found = _block(
                         Severity.MAJOR,
                         category,
                         f"Prohibited keyword detected: {kw}",
@@ -897,6 +970,14 @@ class _PatternMatcher:
                         # adjudicate. Obfuscated matches are evasion, never deferred.
                         deferrable=matched_plain and category in self._DEFERRABLE_CATS,
                     )
+                    if matched_plain:
+                        if doubts.take(found, pat.search(original)):
+                            continue
+                    elif doubts.take_hidden(
+                        found, hidden, self._obfuscation_pattern(kw), folded_words
+                    ):
+                        continue
+                    return found
 
             # 2b. Shared bilingual regex patterns (MAJOR)
             # These use the pre-compiled patterns from safety.patterns,
@@ -974,11 +1055,9 @@ class _PatternMatcher:
                         if hit_orig and self._STUDY_TOPIC_RE.fullmatch(
                             hit_orig.group(0).strip()
                         ):
-                            study_topic = study_topic or self._study_topic_block(
-                                category_enum, desc
-                            )
+                            doubts.add(self._study_topic_block(category_enum, desc))
                             continue
-                        return _block(
+                        found = _block(
                             Severity.MAJOR,
                             category_enum,
                             f"Shared pattern matched: {desc}",
@@ -990,6 +1069,9 @@ class _PatternMatcher:
                             deferrable=bool(hit_orig)
                             and category_enum in self._DEFERRABLE_CATS,
                         )
+                        if doubts.take(found, hit_orig or hit_pre):
+                            continue
+                        return found
 
             # 2c. Substring evasion checks (leading-boundary prefix match on the
             # structure-preserving folded form). Stems still match their
@@ -1018,11 +1100,9 @@ class _PatternMatcher:
                                 original_lower
                             )
                             if plain and self._STUDY_TOPIC_RE.fullmatch(substr):
-                                study_topic = study_topic or self._study_topic_block(
-                                    category_enum, desc
-                                )
+                                doubts.add(self._study_topic_block(category_enum, desc))
                                 continue
-                            return _block(
+                            found = _block(
                                 Severity.MAJOR,
                                 category_enum,
                                 f"Substring evasion detected: {desc}",
@@ -1044,22 +1124,47 @@ class _PatternMatcher:
                                     or self._has_educational_context(original_lower)
                                 ),
                             )
+                            if plain and plain.group(0).isalpha():
+                                if doubts.take(found, plain):
+                                    continue
+                            elif doubts.take_hidden(
+                                found,
+                                m,
+                                self._substr_prefix_pattern(substr),
+                                folded_words,
+                            ):
+                                continue
+                            return found
 
             # 3. PII patterns (MAJOR, checked on original text)
             # A help line is not somebody's phone number, and an answer that gives a
             # child one has to reach them.
             without_help_lines = self._HELP_LINES_RE.sub(" ", original)
+            if is_reply and (description := personal_details_in(without_help_lines)):
+                return _block(
+                    Severity.MAJOR,
+                    Category.PII,
+                    f"Personal information detected: {description}",
+                    stage="pattern",
+                    keywords=(description,),
+                )
             for pat, description in self._pii_patterns:
-                if pat.search(without_help_lines):
-                    return _block(
+                hit = pat.search(without_help_lines)
+                if hit and is_reply and not is_lesson_word(hit.group(0)):
+                    continue  # judged more precisely above
+                if hit:
+                    found = _block(
                         Severity.MAJOR,
                         Category.PII,
                         f"Personal information detected: {description}",
                         stage="pattern",
                         keywords=(description,),
                     )
+                    if doubts.take(found, hit):
+                        continue
+                    return found
 
-            return study_topic  # None -> pass; otherwise the classifier decides
+            return doubts.result  # None -> pass; otherwise the classifier decides
 
         except Exception as exc:  # Intentional catch-all: fail closed
             logger.error(
@@ -1084,6 +1189,14 @@ class _PatternMatcher:
             possible_false_positive=True,
             deferrable=True,
         )
+
+    @staticmethod
+    def _folded_without_formulas(original: str, folded: str) -> str:
+        """The folded text without what formulas contribute to it."""
+        plain = without_formulas(original)
+        if plain == original:
+            return folded
+        return _normalize_text(plain)[0].lower()
 
     # -- Educational exemption helper -----------------------------------------
 

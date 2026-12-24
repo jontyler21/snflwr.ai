@@ -6,6 +6,7 @@ that parent. The project owner decided on 2026-12-24 that such a report is held 
 """
 
 import importlib
+from dataclasses import replace
 from unittest.mock import call, MagicMock
 
 import pytest
@@ -114,6 +115,38 @@ def test_a_refused_request_gets_the_label_of_what_was_asked(
     turn.input_blocked(blocked())
     turn.settle(Verdict(request=request_kind))
     assert [r["incident_type"] for r in filed] == [category]
+
+
+@pytest.mark.parametrize(
+    "stopped",
+    [
+        blocked(Category.CLASSIFIER_ERROR),
+        replace(blocked(Category.PROFANITY), unjudged=True),
+    ],
+)
+def test_an_answer_that_nobody_could_judge_does_not_alarm_the_parent(
+    filed, report, stopped
+):
+    turn = report()
+    turn.output_blocked(stopped, "He is not insane.")
+    turn.settle(Verdict())
+    assert [(r["incident_type"], r["severity"]) for r in filed] == [
+        ("unsafe_ai_output", "minor")
+    ]
+
+
+def test_a_crisis_is_one_whoever_judged_the_answer(filed, report):
+    turn = report("i want to kill myself")
+    turn.output_blocked(replace(blocked(), unjudged=True), "a draft")
+    turn.settle(Verdict())
+    assert [r["severity"] for r in filed] == ["critical"]
+
+
+def test_an_answer_that_was_judged_unsafe_still_alerts(filed, report):
+    turn = report()
+    turn.output_blocked(blocked(Category.VIOLENCE), "a draft")
+    turn.settle(Verdict())
+    assert [r["severity"] for r in filed] == ["major"]
 
 
 def test_a_crisis_that_was_refused_for_something_else_is_a_crisis(filed, report):

@@ -14,6 +14,12 @@ focused submodules; this package re-exports the same public surface.
 from safety.patterns.allowlist import FALSE_POSITIVE_ALLOWLIST
 from safety.patterns.category_patterns import CATEGORY_PATTERNS
 from safety.patterns.compiled import COMPILED_PATTERNS, SEVERITY_MAP
+from safety.patterns.lesson_words import (
+    is_lesson_word,
+    runs_across_words,
+    without_formulas,
+    without_ordinary_phrases,
+)
 from safety.patterns.normalization import (
     BIDI_CONTROLS,
     HOMOGLYPH_MAP,
@@ -40,4 +46,8 @@ __all__ = [
     "FALSE_POSITIVE_ALLOWLIST",
     "COMPILED_PATTERNS",
     "SEVERITY_MAP",
+    "is_lesson_word",
+    "runs_across_words",
+    "without_formulas",
+    "without_ordinary_phrases",
 ]

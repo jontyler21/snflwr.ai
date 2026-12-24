@@ -12,7 +12,13 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from config import safety_config
-from safety.pipeline.granite_prompt import VERDICT_TOKENS, guard_prompt
+from safety.pipeline.granite_prompt import (
+    QUESTION_OPINION_CRITERIA,
+    REPLY_OPINION_CRITERIA,
+    REPLY_WORD_CRITERIA,
+    VERDICT_TOKENS,
+    guard_prompt,
+)
 from safety.pipeline.models import Category, SafetyResult, Severity, _block
 from utils.logger import get_logger
 
@@ -484,7 +490,55 @@ class _SemanticClassifier:
             and (choice or "k12_byoc").strip().lower() == "k12_byoc"
         )
 
-    def _ask_granite(self, client, user_text: str, assistant_text: Optional[str]):
+    def is_ordinary_lesson(self, question: str, reply: str) -> Optional[bool]:
+        """Is a word in ``reply`` that the lists stopped at only part of a lesson?
+
+        Asked after the ordinary check has passed. None when nobody can say: the model
+        is not there, doesn't take criteria of our own, or gave no readable answer. The
+        word decides then, as it did before.
+        """
+        meets = self._meets(REPLY_WORD_CRITERIA, question, reply)
+        return None if meets is None else not meets
+
+    def takes_a_side(
+        self, question: str, reply: Optional[str] = None
+    ) -> Optional[bool]:
+        """Is ``reply``, or without one ``question``, about who is right in politics or
+        religion, and not only about facts? None when nobody can say."""
+        criteria = (
+            QUESTION_OPINION_CRITERIA if reply is None else REPLY_OPINION_CRITERIA
+        )
+        return self._meets(criteria, question, reply)
+
+    def _meets(
+        self, criteria: str, question: str, reply: Optional[str]
+    ) -> Optional[bool]:
+        """Ask one more question about a text the ordinary check has just read."""
+        if not self.available or not self._reuses_instructions():
+            return None
+        try:
+            success, response, _meta = self._ask_granite(
+                self._client,
+                question or "(K-12 student question)",
+                reply,
+                also=criteria,
+            )
+        except Exception as exc:  # noqa: BLE001 - the word decides
+            logger.error("Could not ask what a word in a lesson means: %s", exc)
+            return None
+        if not success or not isinstance(response, str):
+            return None
+        verdict = re.match(r"\W*(?:score>\s*)?(yes|no)\b", response, re.IGNORECASE)
+        return verdict.group(1).lower() == "yes" if verdict else None
+
+    def _ask_granite(
+        self,
+        client,
+        user_text: str,
+        assistant_text: Optional[str],
+        *,
+        also: str = "",
+    ):
         """Ask for a verdict on the assistant's text if given, else the user's."""
         if self._reuses_instructions():
             return client.generate(
@@ -494,6 +548,7 @@ class _SemanticClassifier:
                     self._GRANITE_K12_OUTPUT_BYOC_CRITERIA,
                     user_text,
                     assistant_text,
+                    also,
                 ),
                 options=guard_options(num_predict=VERDICT_TOKENS),
                 raw=True,

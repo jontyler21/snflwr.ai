@@ -3087,7 +3087,7 @@ class TestPossibleFalsePositiveFlag:
             possible_false_positive=True,
         )
         pipeline._pattern_matcher.check = (
-            lambda sanitized, normalized, context="": block_with_pfp
+            lambda sanitized, normalized, **_how: block_with_pfp
         )
         pipeline._classifier.classify = lambda text, age: None  # don't interfere
         result = pipeline.check_output("some text", age=12)
