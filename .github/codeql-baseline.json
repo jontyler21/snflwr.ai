@@ -11,6 +11,12 @@
     },
     {
       "rule": "py/clear-text-logging-sensitive-data",
+      "path": "scripts/k8s_create_secrets.py",
+      "count": 2,
+      "reason": "False positive: the two status lines of create_all() print the NAME of a Kubernetes Secret object ('created  snflwr-secrets'). Checked in the SARIF: all 8 taint paths start at the literal tuples of SECRETS, whose first field is that name, and none starts at a generated value. The values exist only in the dict that build(args) returns, which goes to _create() and is never printed."
+    },
+    {
+      "rule": "py/clear-text-logging-sensitive-data",
       "path": "scripts/validate_env.py",
       "count": 2,
       "reason": "False positive, same taint-through-len() shape, and the file is hardened against exactly this: validate_jwt_secret() reads JWT_SECRET_KEY straight from os.environ ('to avoid taint propagation through config object'), derives only _jwt_len and an == comparison, then `del _jwt_raw`. Every appended issue string is a fixed literal, so no secret value can reach print_error() or the summary loop. Two sinks (the print_error helper and the end-of-run summary) report the same one source."
