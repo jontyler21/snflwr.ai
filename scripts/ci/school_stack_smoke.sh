@@ -15,6 +15,7 @@
 #   6. SETUP STEPS: one step makes an adult the administrator of the chat page and
 #      of the admin page. An imported student is an administrator of neither.
 #   7. CHAT PAGE: it lists the tutor, with nothing run by hand.
+#      It starts a second time on the settings that the first start saved.
 #   8. REPLACED API: nginx finds the new container. The configuration checker
 #      passes.
 #   9. SIGN-IN: the API believes nginx about visitors' addresses, and one address
@@ -179,6 +180,13 @@ chat_models() {
 tutor=$(sed -n 's/^OLLAMA_DEFAULT_MODEL=//p' .env.production)
 models=$(chat_models) || fail "the chat page has no model list"
 [[ " $models " == *" $tutor:latest "* ]] || fail "the chat page does not offer $tutor, only: ${models:-nothing}"
+
+step "The chat page starts again on a database that holds its settings"
+# The first start writes them and later ones read them back, as after an upgrade.
+"${COMPOSE[@]}" up -d --wait --force-recreate --no-deps open-webui >/dev/null 2>&1 \
+    || fail "the chat page does not start a second time"
+models=$(chat_models) || fail "the chat page has no model list after a restart"
+[[ " $models " == *" $tutor:latest "* ]] || fail "the chat page lost the tutor after a restart, and offers only: ${models:-nothing}"
 
 step "nginx follows a replaced API container"
 network=$(docker inspect snflwr-nginx --format '{{range $name, $net := .NetworkSettings.Networks}}{{$name}}{{end}}')
