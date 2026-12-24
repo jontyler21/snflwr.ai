@@ -1561,7 +1561,6 @@ class TestBulkImportStudents:
                         "students": [
                             {"name": "Alice", "email": "alice@test.com", "age": 10, "grade_level": "4"}
                         ],
-                        "password": "SecurePass123!",
                         "accept_institutional_coppa": False
                     },
                     headers=_auth_header()
@@ -1591,7 +1590,6 @@ class TestBulkImportStudents:
                         "students": [
                             {"name": "Bob", "email": "bob@test.com", "age": 15, "grade_level": "9"}
                         ],
-                        "password": "SecurePass123!",
                         "accept_institutional_coppa": False
                     },
                     headers=_auth_header()
@@ -1619,7 +1617,6 @@ class TestBulkImportStudents:
                         "students": [
                             {"name": "Bob", "email": "bob@test.com", "age": 15, "grade_level": "9"}
                         ],
-                        "password": "SecurePass123!",
                         "accept_institutional_coppa": False
                     },
                     headers=_auth_header()
@@ -1652,7 +1649,6 @@ class TestBulkImportStudents:
                         "students": [
                             {"name": "Bob", "email": "bob@test.com", "age": 15, "grade_level": "9"}
                         ],
-                        "password": "SecurePass123!",
                         "accept_institutional_coppa": False
                     },
                     headers=_auth_header()
@@ -1683,13 +1679,13 @@ class TestBulkImportStudents:
                         "students": [
                             {"name": "Alice", "email": "alice@test.com", "age": 10, "grade_level": "4"}
                         ],
-                        "password": "SecurePass123!",
                         "accept_institutional_coppa": True
                     },
                     headers=_auth_header()
                 )
         assert response.status_code == 200
-        assert response.json() == {"imported": 1, "failed": []}
+        assert response.json()["imported"] == 1
+        assert response.json()["failed"] == []
         mock_avm.log_parental_consent.assert_called_once()
 
 

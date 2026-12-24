@@ -1,27 +1,40 @@
-"""The chat login of one child, for the parent dashboard and the admin page.
+"""Children's chat logins, for the parent dashboard and the admin page.
 
 Making a login needs an administrator of the chat page (Open WebUI). A parent is
 not one, so the work is done with the owner's sign-in. That is only right for
 parents whom the owner added: where anyone can register, a child could register
 as a parent and make a login of their own.
+
+A password is returned once, to be written down or handed out. snflwr.ai neither
+stores nor logs it.
 """
+
+from typing import Optional
 
 import requests  # type: ignore[import-untyped]
 from fastapi import APIRouter, Depends, HTTPException, Response
 
-from api.middleware.auth import VerifyProfileAccess, audit_log, is_genuine_admin
+from api.middleware.auth import (
+    VerifyProfileAccess,
+    audit_log,
+    is_genuine_admin,
+    require_admin,
+)
 from api.routes.admin import _common
 from api.routes.profiles import check_profile_rate_limit
 from config import system_config
 from core import child_login
 from core.authentication import AuthSession, auth_manager
-from core.profile_manager import ProfileManager
+from core.profile_manager import ChildProfile, ProfileManager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
 
 router = APIRouter()
+admin_router = APIRouter()
+
+_NOT_ANSWERING = "The chat page is not answering. Wait a minute and try again."
 
 
 def _refuse(detail: str) -> HTTPException:
@@ -94,8 +107,11 @@ def _ends_sign_ins(account: dict, password: str, token: str) -> bool:
         return False
 
 
-def _reset_password(account: dict, token: str) -> tuple:
-    """Returns the new password and whether every device was signed out."""
+def _reset_password(account: dict, token: str, ends_sign_ins: Optional[bool]) -> tuple:
+    """Returns the new password and whether every device was signed out.
+
+    ``ends_sign_ins`` is the answer for another child, if it is known already.
+    """
     if account.get("role") == "admin":
         raise _refuse(
             "This profile belongs to an administrator of the chat page. Change "
@@ -103,7 +119,9 @@ def _reset_password(account: dict, token: str) -> tuple:
         )
     password = child_login.new_password()
     _set_password(account["id"], password, token)
-    return password, _ends_sign_ins(account, password, token)
+    if ends_sign_ins is None:
+        ends_sign_ins = _ends_sign_ins(account, password, token)
+    return password, ends_sign_ins
 
 
 def _create_and_link(profile_id: str, name: str, old_id: str, token: str) -> tuple:
@@ -137,6 +155,38 @@ def _create_and_link(profile_id: str, name: str, old_id: str, token: str) -> tup
     return email, password
 
 
+def _issue_login(
+    profile: ChildProfile,
+    token: str,
+    session: AuthSession,
+    ends_sign_ins: Optional[bool] = None,
+) -> dict:
+    """Make the child's login, or give the one they have a new password."""
+    row = auth_manager.db.execute_query(
+        "SELECT owui_user_id FROM child_profiles WHERE profile_id = ?",
+        (profile.profile_id,),
+    )[0]
+    old_id = row["owui_user_id"] or ""
+    account = _chat_account(old_id, token) if old_id else {}
+    signed_out = None
+    if account:
+        email = account["email"]
+        password, signed_out = _reset_password(account, token, ends_sign_ins)
+    else:
+        email, password = _create_and_link(
+            profile.profile_id, profile.name, old_id, token
+        )
+    audit_log(
+        "update" if account else "create", "chat_login", profile.profile_id, session
+    )
+    return {
+        "created": not account,
+        "sign_in_name": email,
+        "password": password,
+        "signed_out": signed_out,
+    }
+
+
 @router.post("/{profile_id}/chat-login")
 def issue_chat_login(
     profile_id: str,
@@ -161,35 +211,72 @@ def issue_chat_login(
             raise _refuse(f"Reactivate {profile.name}'s profile first.")
 
         token = _administrator_token(session, profile.name)
-        row = auth_manager.db.execute_query(
-            "SELECT owui_user_id FROM child_profiles WHERE profile_id = ?",
-            (profile_id,),
-        )[0]
-        old_id = row["owui_user_id"] or ""
-        account = _chat_account(old_id, token) if old_id else {}
-        signed_out = None
-        if account:
-            email = account["email"]
-            password, signed_out = _reset_password(account, token)
-        else:
-            email, password = _create_and_link(profile_id, profile.name, old_id, token)
-
-        audit_log("update" if account else "create", "chat_login", profile_id, session)
         return {
-            "created": not account,
-            "sign_in_name": email,
-            "password": password,
-            "signed_out": signed_out,
+            **_issue_login(profile, token, session),
             **child_login.chat_addresses(),
         }
     except HTTPException:
         raise
     except requests.RequestException as e:
         logger.error(f"Chat login: Open WebUI did not do as asked: {e}")
-        raise HTTPException(
-            status_code=503,
-            detail="The chat page is not answering. Wait a minute and try again.",
-        )
+        raise HTTPException(status_code=503, detail=_NOT_ANSWERING)
     except DB_ERRORS as e:
         logger.error(f"Database error making a chat login: {e}")
         raise HTTPException(status_code=503, detail="Service temporarily unavailable")
+
+
+@admin_router.post("/students/passwords")
+def issue_new_passwords(
+    request: _common.NewPasswordsRequest,
+    response: Response,
+    session: AuthSession = Depends(require_admin),
+):
+    """Give each of these students a new chat password of their own.
+
+    A student without a login gets one. Whatever happens to one student, the answer
+    lists the passwords that the others got, because they are saved nowhere else.
+    Deactivated students are included: whoever knows a password can read the chats.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        token = _common._owui_admin_token(session)
+    except requests.RequestException as e:
+        logger.error(f"New passwords: Open WebUI did not answer: {e}")
+        raise HTTPException(status_code=503, detail=_NOT_ANSWERING) from e
+    if not token:
+        raise _refuse(
+            "No password was changed, because you are not signed in to the chat page. "
+            "Sign out, then sign in here with the email and password of the chat "
+            "page's administrator."
+        )
+
+    profiles = ProfileManager(auth_manager.db)
+    logins: list = []
+    failed: list = []
+    answering = True
+    ends_sign_ins = None
+    for profile_id in dict.fromkeys(request.profile_ids):
+        student = {"profile_id": profile_id, "name": ""}
+        try:
+            profile = profiles.get_profile(profile_id)
+            if not profile:
+                raise HTTPException(status_code=404, detail="Student not found.")
+            student["name"] = profile.name
+            if not answering:
+                raise HTTPException(status_code=503, detail=_NOT_ANSWERING)
+            login = _issue_login(profile, token, session, ends_sign_ins)
+        except HTTPException as e:
+            failed.append({**student, "error": e.detail})
+        except requests.RequestException as e:
+            logger.error(f"New password for {profile_id}: Open WebUI failed: {e}")
+            failed.append({**student, "error": _NOT_ANSWERING})
+            # An error about one account says nothing about the next one.
+            answering = isinstance(e, requests.HTTPError)
+        except DB_ERRORS as e:
+            logger.error(f"New password for {profile_id}: database error: {e}")
+            failed.append({**student, "error": "The database is not answering."})
+        else:
+            if login["signed_out"] is not None:
+                ends_sign_ins = login["signed_out"]
+            logins.append({**student, "grade_level": profile.grade, **login})
+    return {"logins": logins, "failed": failed, **child_login.chat_addresses()}

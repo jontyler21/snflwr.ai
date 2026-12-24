@@ -4,11 +4,12 @@ import uuid
 from datetime import datetime, timezone
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 
 import core.profile_manager.field_crypto as field_crypto
 from api.middleware.auth import require_admin
 from config import system_config
+from core import child_login
 from core.age_verification import AgeVerificationManager
 from core.authentication import AuthSession
 from storage.database import DatabaseManager
@@ -163,23 +164,28 @@ def _undo_import(db: DatabaseManager, profile_id: str) -> str:
 
 
 @router.post("/students/import")
-async def bulk_import_students(
-    request: BulkImportRequest, session: AuthSession = Depends(require_admin)
+def bulk_import_students(
+    request: BulkImportRequest,
+    response: Response,
+    session: AuthSession = Depends(require_admin),
 ):
     """Bulk provision students from a school roster.
 
     Creates an Open WebUI account and a linked snflwr profile for each student.
+    Each gets a password of their own. ``logins`` lists them for the school to hand
+    out; they are returned once and stored nowhere in snflwr.ai.
     Answers 409, and adds nobody, until an adult is the chat page's administrator.
     Fail-forward: one student failing does not abort the rest.
 
     For students under 13, ``accept_institutional_coppa`` must be True — the
     admin accepts COPPA responsibility on behalf of the institution.
     """
+    response.headers["Cache-Control"] = "no-store"
     db = _pkg().DatabaseManager()
     open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
     age_manager = _pkg().AgeVerificationManager(db)
 
-    created = []
+    logins = []
     failed = []
     owui_token = _require_chat_administrator(session)
 
@@ -195,8 +201,9 @@ async def bulk_import_students(
             continue
 
         # Create Open WebUI account
+        password = child_login.new_password()
         owui_user_id, error = _pkg()._owui_create_user(
-            open_webui_url, owui_token, s.name, s.email, request.password
+            open_webui_url, owui_token, s.name, s.email, password
         )
         if error:
             failed.append({"email": s.email, "error": error})
@@ -246,13 +253,26 @@ async def bulk_import_students(
         logger.info(
             f"Imported student {mask_email(s.email)} → profile {profile_id!r}, owui {owui_user_id!r}"
         )
-        created.append(s.email)
+        logins.append(
+            {
+                "profile_id": profile_id,
+                "name": s.name,
+                "grade_level": s.grade_level,
+                "sign_in_name": s.email,
+                "password": password,
+            }
+        )
 
     _pkg().audit_log(
-        "create", "student_bulk_import", f"imported={len(created)}", session
+        "create", "student_bulk_import", f"imported={len(logins)}", session
     )
 
-    return {"imported": len(created), "failed": failed}
+    return {
+        "imported": len(logins),
+        "failed": failed,
+        "logins": logins,
+        **child_login.chat_addresses(),
+    }
 
 
 @router.get("/students")

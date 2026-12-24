@@ -144,7 +144,7 @@ docker exec -u snflwr snflwr-api python scripts/bootstrap_admin.py \
 [ "$(admin_count)" -eq $((admins_before + 1)) ] \
     || fail "the admin account is not in the database"
 
-step "An imported student is an ordinary user"
+step "Imported students are ordinary users with passwords of their own"
 json_field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 # sign_in PATH EMAIL PASSWORD [curl options]
 sign_in() {
@@ -154,23 +154,48 @@ sign_in() {
 cookies=$(mktemp)
 session=$(sign_in /api/admin/login admin@example.org "Smoke-Test-1!" -f -c "$cookies") \
     || fail "the administrator cannot sign in to the admin page"
-result=$(curl -fsSk -b "$cookies" -X POST https://localhost/api/admin/students/import \
-    -H "Authorization: Bearer $(json_field token <<<"$session")" \
-    -H "X-CSRF-Token: $(json_field csrf_token <<<"$session")" \
-    -H 'Content-Type: application/json' \
-    -d '{"password":"Roster-Pass-1!","accept_institutional_coppa":true,"students":[
+# admin_post PATH JSON
+admin_post() {
+    curl -fsSk -b "$cookies" -X POST "https://localhost/api/admin/$1" \
+        -H "Authorization: Bearer $(json_field token <<<"$session")" \
+        -H "X-CSRF-Token: $(json_field csrf_token <<<"$session")" \
+        -H 'Content-Type: application/json' -d "$2"
+}
+# login_field EMAIL FIELD, from a list of new passwords
+login_field() {
+    python3 -c 'import json, sys
+print({login["sign_in_name"]: login for login in json.load(sys.stdin)["logins"]}[sys.argv[1]][sys.argv[2]])' "$@"
+}
+imported=$(admin_post students/import '{"accept_institutional_coppa":true,"students":[
          {"name":"First Student","email":"first@example.org","age":9,"grade_level":"4th"},
          {"name":"Second Student","email":"second@example.org","age":14,"grade_level":"9th"}]}') \
     || fail "the roster was not imported"
-rm -f "$cookies"
-[ "$(json_field imported <<<"$result")" = 2 ] || fail "the roster was not imported: $result"
+[ "$(json_field imported <<<"$imported")" = 2 ] || fail "the roster was not imported"
 for student in first second; do
-    role=$(sign_in /api/v1/auths/signin "$student@example.org" "Roster-Pass-1!" -f | json_field role) \
+    password=$(login_field "$student@example.org" password <<<"$imported")
+    role=$(sign_in /api/v1/auths/signin "$student@example.org" "$password" -f | json_field role) \
         || fail "the $student student cannot sign in to the chat page"
     [ "$role" = user ] || fail "the $student student has the role $role on the chat page"
-    status=$(sign_in /api/admin/login "$student@example.org" "Roster-Pass-1!" -o /dev/null -w '%{http_code}')
+    status=$(sign_in /api/admin/login "$student@example.org" "$password" -o /dev/null -w '%{http_code}')
     [ "$status" = 403 ] || fail "the $student student got $status from the admin page, not 403"
 done
+if sign_in /api/v1/auths/signin first@example.org "$password" -f >/dev/null; then
+    fail "a student can sign in as a classmate"
+fi
+
+step "A new password ends the old one and signs the student out"
+renewed=$(admin_post students/passwords \
+    "{\"profile_ids\":[\"$(login_field second@example.org profile_id <<<"$imported")\"]}") \
+    || fail "the student got no new password"
+[ "$(login_field second@example.org signed_out <<<"$renewed")" = True ] \
+    || fail "the student is still signed in on their devices"
+sign_in /api/v1/auths/signin second@example.org \
+    "$(login_field second@example.org password <<<"$renewed")" -f >/dev/null \
+    || fail "the student cannot sign in with the new password"
+if sign_in /api/v1/auths/signin second@example.org "$password" -f >/dev/null; then
+    fail "the student's old password still works"
+fi
+rm -f "$cookies"
 
 step "The chat page is connected to the safety API"
 # Its model list comes from the API, which refuses a caller without the key.

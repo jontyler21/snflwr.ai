@@ -35,8 +35,10 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     content dict so any future non-serializable field also round-trips.
     """
     errors = exc.errors()
+    # Not the values: they can be passwords or what a child wrote.
+    problems = [(e["loc"], e["type"]) for e in errors]
     logger.warning(
-        f"422 Unprocessable Entity: {request.method} {request.url.path} — {errors}"
+        f"422 Unprocessable Entity: {request.method} {request.url.path} — {problems}"
     )
     return JSONResponse(
         status_code=422,

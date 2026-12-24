@@ -159,6 +159,7 @@ app.include_router(admin.router)  # Admin routes have prefix in router definitio
 app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
 app.include_router(profiles.router, prefix="/api/profiles", tags=["profiles"])
 app.include_router(chat_login.router, prefix="/api/profiles", tags=["profiles"])
+app.include_router(chat_login.admin_router, prefix="/api/admin", tags=["admin"])
 app.include_router(safety.router, prefix="/api/safety", tags=["safety"])
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(analytics.router, prefix="/api/analytics", tags=["analytics"])
