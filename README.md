@@ -49,7 +49,7 @@
 
 No cloud accounts. US-origin Gemma 4 +
 IBM Granite Guardian run locally via
-Ollama, even from a USB drive. Tutoring
+Ollama. Tutoring
 works offline; email alerts and under-13
 consent need a connection.
 
@@ -252,7 +252,7 @@ Run `python install.py` directly, then `./start_snflwr.sh`.
 <details>
 <summary><strong>USB drive?</strong></summary>
 
-Double-click `Start Snflwr` in the USB root. Platform-specific launchers (`.bat`, `.desktop`, `.command`) detect your OS automatically.
+snflwr.ai can't run from a stick yet. It can keep its data on one: see [snflwr.ai and USB sticks](docs/deployment/USB_DEPLOYMENT_GUIDE.md), which also says what a finder could read.
 
 </details>
 
@@ -270,7 +270,7 @@ Or use `START_SNFLWR.bat` instead.
 
 | Scenario | Command | What you get |
 |----------|---------|--------------|
-| **Family / USB** | `./setup.sh && ./start_snflwr.sh` | SQLite, AES-256 encryption, tutoring works offline |
+| **One computer** | `./setup.sh && ./start_snflwr.sh` | SQLite, AES-256 encryption, tutoring works offline |
 | **Home Server** | `./deploy.sh` | Docker, auto GPU detection, persistent services |
 | **School / Enterprise** | `enterprise/build.sh` | PostgreSQL, Redis, Celery, Prometheus, Grafana |
 

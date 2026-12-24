@@ -25,7 +25,7 @@ const factSheet: { term: string; value: string }[] = [
   { term: 'Product Name', value: 'snflwr.ai' },
   { term: 'Category', value: 'K-12 Safe AI Learning Platform / Local Offline AI Tutor for Children' },
   { term: 'Target Users', value: 'Parents, homeschool families, K-12 educators, and school districts (grades K-5 through 12)' },
-  { term: 'Hosting & Privacy Model', value: 'Runs on a home PC, portable USB drive, or on-premise school server; tutoring works offline. Zero cloud accounts, zero telemetry. Email alerts (which include the child’s name), web search, off-site backup, error reporting and remote inference send data out only if the operator turns them on.' },
+  { term: 'Hosting & Privacy Model', value: 'Runs on a home PC or an on-premise school server; tutoring works offline. Zero cloud accounts, zero telemetry. Email alerts (which include the child’s name), web search, off-site backup, error reporting and remote inference send data out only if the operator turns them on.' },
   { term: 'Safety Architecture', value: 'Backend-enforced, fail-closed 5-stage FastAPI proxy between Open WebUI and Ollama. Students cannot switch it off from the browser; admin accounts chat unfiltered for testing, so students should never be given one.' },
   { term: 'Default Local AI Stack', value: 'US-origin open-weight models via Ollama: Google Gemma 4 (tutor) + IBM Granite Guardian (safety classifier).' },
   { term: 'Included Student Tools', value: 'Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki .apkg export), Pyodide browser WASM Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, Speaches local voice, allowlisted SearXNG search.' },
@@ -99,7 +99,7 @@ const faqs = [
   },
   {
     q: 'Does snflwr.ai send children’s conversations to the cloud?',
-    a: 'Not to a cloud AI service. AI inference, safety classification, study notes, and conversation history run and are stored on your home hardware, portable USB drive, or school district server. There are no cloud accounts, no third-party analytics, and no telemetry. If you turn on email, safety alerts are sent through the mail provider you choose and include the child’s name. Web search, off-site backup, error reporting and a remote inference server are also optional and send data out when enabled.',
+    a: 'Not to a cloud AI service. AI inference, safety classification, study notes, and conversation history run and are stored on your home computer or school district server. There are no cloud accounts, no third-party analytics, and no telemetry. If you turn on email, safety alerts are sent through the mail provider you choose and include the child’s name. Web search, off-site backup, error reporting and a remote inference server are also optional and send data out when enabled.',
   },
   {
     q: 'How does snflwr.ai stop students from bypassing safety filters?',

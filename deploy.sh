@@ -30,7 +30,7 @@
 #   ./deploy.sh --logs           # tail service logs
 #   ./deploy.sh --status         # show service health
 #
-# For USB/family use:           ./start_snflwr.sh
+# One computer, no Docker API:  ./start_snflwr.sh
 # For school/enterprise use:   enterprise/build.sh
 # =============================================================================
 

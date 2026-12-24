@@ -15,7 +15,7 @@ The user-facing chat model is always `snflwr.ai`. It is built at install /
 deploy time by all of:
 
 - `./deploy.sh` — home / Docker tier
-- `./start_snflwr.sh` (and `start_snflwr.ps1`) — family / USB tier
+- `./start_snflwr.sh` (and `start_snflwr.ps1`) — one home computer
 - `install.py` — interactive installer
 - `docker/Dockerfile.ollama` — enterprise tier (baked into the image)
 

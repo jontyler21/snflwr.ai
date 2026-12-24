@@ -5,7 +5,7 @@
 
 ## System Overview
 
-snflwr.ai is built as a layered, modular Python application designed for both offline USB deployment and enterprise cloud deployment.
+snflwr.ai is built as a layered, modular Python application designed for one home computer and for school servers.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -357,25 +357,15 @@ CREATE TABLE parent_alerts (
 
 ## Deployment Models
 
-### USB Deployment (Offline)
+### Home
 
 **Architecture:**
-- Portable SQLite database on USB drive
-- Ollama LLM runs locally
-- No internet connection required
-- Single-user or family use
+- SQLite database on the computer, encrypted with SQLCipher
+- Ollama runs the models locally
+- One family
 
-**Components:**
-- Portable Python environment
-- Pre-downloaded Ollama model
-- Launcher script (launcher.sh)
-- USB image builder (create_usb_image.sh)
-
-**Setup:**
-```bash
-./create_usb_image.sh /dev/sdX  # Create bootable USB
-./launcher.sh                    # Start all services
-```
+**Setup:** `./deploy.sh` (Docker), or `python install.py` and then `./start_snflwr.sh`.
+snflwr.ai [can't run from a USB stick](../deployment/USB_DEPLOYMENT_GUIDE.md).
 
 ### Enterprise Deployment (Cloud)
 
@@ -446,9 +436,9 @@ docker-compose up -d  # Start all services
 ## Technology Stack
 
 ### Backend
-- **Language:** Python 3.10+
+- **Language:** Python 3.11+
 - **Web Framework:** FastAPI 0.100+
-- **Database:** SQLite 3 (USB) / PostgreSQL (Enterprise)
+- **Database:** SQLite 3 (home) / PostgreSQL (Enterprise)
 - **ORM:** Raw SQL with parameterized queries
 - **Authentication:** JWT (PyJWT)
 - **Encryption:** argon2-cffi, cryptography, SQLCipher
@@ -471,7 +461,6 @@ docker-compose up -d  # Start all services
 - **Security Scanning:** Safety, Trivy, CodeQL, Gitleaks
 
 ### Deployment
-- **USB Launcher:** Bash scripts
 - **Process Manager:** Subprocess module
 - **Reverse Proxy:** nginx (optional)
 

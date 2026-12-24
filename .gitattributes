@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# cmd can miss the label of a goto in a file with Unix line ends
+*.bat text eol=crlf

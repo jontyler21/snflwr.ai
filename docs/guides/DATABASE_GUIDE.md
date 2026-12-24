@@ -12,14 +12,13 @@ snflwr.ai supports two database backends, each optimized for different deploymen
 **Best For:**
 - Individual families and homeschools
 - Privacy-focused deployments
-- Offline/USB operation
+- Tutoring without internet
 - K-12 school computer labs
 - Zero server administration
 
 **Advantages:**
-- ✅ **True Privacy**: All data stored on parent's USB device
+- ✅ **Local**: The database stays on the family's own computer
 - ✅ **Offline First**: No server or network required
-- ✅ **Simple Deployment**: Just plug in USB and run
 - ✅ **Physical Control**: Parents can see/backup the `.db` file
 - ✅ **Data Control**: No cloud database
 - ✅ **Cross-Platform**: Works on Windows, macOS, Linux
@@ -28,17 +27,13 @@ snflwr.ai supports two database backends, each optimized for different deploymen
 ```bash
 # .env file
 DATABASE_TYPE=sqlite
-DATABASE_PATH=/path/to/usb/snflwr.db
+DATABASE_PATH=/path/to/data/snflwr.db
 
 # Or leave unset - SQLite is the default
 ```
 
-**USB Deployment:**
-```bash
-# Database automatically created on USB device
-# Parents physically control all data
-# Can unplug and take home - complete data portability
-```
+The data can also be kept on a stick, with limits: [snflwr.ai and USB
+sticks](../deployment/USB_DEPLOYMENT_GUIDE.md).
 
 **Limitations:**
 - Single concurrent writer (fine for individual families)
@@ -86,7 +81,7 @@ POSTGRES_DATABASE=snflwr_production
 
 **Trade-offs:**
 - Requires PostgreSQL server setup/management
-- Data stored on server (not on parent's USB device)
+- Data stored on server (not on the family's computer)
 - Network connectivity required
 - More complex deployment
 
@@ -100,7 +95,6 @@ POSTGRES_DATABASE=snflwr_production
 - ✅ Offline operation is required
 - ✅ Simple deployment is important
 - ✅ Serving individual families/small groups
-- ✅ K-12 school computer labs (isolated USBs)
 
 ### Use PostgreSQL If:
 - ✅ Serving entire school districts
@@ -130,7 +124,7 @@ pg_dump snflwr_ai > backup.sql
 
 # 2. Switch to SQLite
 DATABASE_TYPE=sqlite
-DATABASE_PATH=/path/to/usb/snflwr.db
+DATABASE_PATH=/path/to/data/snflwr.db
 
 # 3. Import data (custom script required)
 # Contact support for data export assistance
@@ -160,13 +154,12 @@ DATABASE_PATH=/path/to/usb/snflwr.db
 
 ### SQLite Privacy Model
 ```
-Parent's USB Device
+The family's computer
 ├── snflwr.db (all data)
 ├── .encryption_key (master key)
 └── logs/ (activity logs)
 
 ✅ Parent has complete physical custody
-✅ Can unplug and data goes with them
 ✅ No cloud/server dependency
 ✅ Parental export and deletion controls
 ```

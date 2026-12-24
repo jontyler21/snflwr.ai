@@ -7,7 +7,7 @@ Complete setup instructions for the snflwr.ai K-12 Safe Learning Platform.
 
 ## Prerequisites
 
-- Python 3.10 or higher
+- Python 3.11 or higher
 - Docker and Docker Compose (for Open WebUI)
 - An NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk. On a smaller
   machine the tutor stays off

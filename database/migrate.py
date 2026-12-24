@@ -39,7 +39,7 @@ def _next_revision():
 def cmd_new(slug):
     rev = _next_revision()
     path = runner._MIGRATIONS_DIR / f"{rev}_{slug}.py"
-    path.write_text(_TEMPLATE.format(rev=rev, slug=slug))
+    path.write_text(_TEMPLATE.format(rev=rev, slug=slug), encoding="utf-8")
     print(f"Created {path}")
     return 0
 

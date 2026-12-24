@@ -23,11 +23,11 @@ ADMIN_DIR = Path(__file__).parent.parent / "static" / "admin"
 async def serve_admin_dashboard():
     """Serve the admin dashboard SPA (auth handled client-side by admin.js)"""
     html_path = ADMIN_DIR / "index.html"
-    return HTMLResponse(content=html_path.read_text())
+    return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
 
 
 @router.get("/admin/", response_class=HTMLResponse)
 async def serve_admin_dashboard_trailing():
     """Handle trailing slash"""
     html_path = ADMIN_DIR / "index.html"
-    return HTMLResponse(content=html_path.read_text())
+    return HTMLResponse(content=html_path.read_text(encoding="utf-8"))

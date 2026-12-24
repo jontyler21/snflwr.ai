@@ -188,7 +188,12 @@ def pull_default_model(model="gemma4:e4b"):
 
     try:
         result = subprocess.run(
-            ["ollama", "list"], capture_output=True, text=True, check=True
+            ["ollama", "list"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
         )
         # Match the exact model name at the start of a line to avoid
         # false positives like "gemma4:e4b-instruct" matching "gemma4:e4b"
@@ -261,7 +266,7 @@ def build_snflwr_wrapper(
 
     # Substitute FROM line
     try:
-        original = modelfile_src.read_text()
+        original = modelfile_src.read_text(encoding="utf-8")
     except OSError as exc:
         print_warning(f"Could not read modelfile: {exc}")
         return False
@@ -299,7 +304,7 @@ def build_snflwr_wrapper(
     import tempfile
 
     with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".modelfile", delete=False
+        mode="w", suffix=".modelfile", delete=False, encoding="utf-8"
     ) as tmp:
         tmp.write(rewritten)
         tmp_path = tmp.name
@@ -310,6 +315,8 @@ def build_snflwr_wrapper(
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         print_success(f"'{wrapper_name}' built successfully")
         return True

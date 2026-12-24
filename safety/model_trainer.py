@@ -240,6 +240,8 @@ class SafetyModelTrainer:
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=300,  # 5 minute timeout
             )
 
@@ -339,7 +341,7 @@ Output: {json.dumps(correct_classification)}"""
             # Count edge cases from file
             total_cases = 0
             if self.EDGE_CASES_PATH.exists():
-                with open(self.EDGE_CASES_PATH, "r") as f:
+                with open(self.EDGE_CASES_PATH, "r", encoding="utf-8") as f:
                     total_cases = sum(1 for line in f if line.strip())
 
             # Get database stats

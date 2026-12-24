@@ -19,7 +19,6 @@ import pytest
 
 from scripts import check_lock_sync as cls
 
-
 # ---------------------------------------------------------------------------
 # name normalization (PEP 503)
 # ---------------------------------------------------------------------------
@@ -108,7 +107,12 @@ def test_no_drift_when_lock_contains_every_pin():
 
 def test_extra_packages_in_lock_are_fine():
     """The lock legitimately contains transitive deps the top file never names."""
-    assert cls.find_drift({"fastapi": "0.135.1"}, {"fastapi": "0.135.1", "anyio": "4.13.0"}) == []
+    assert (
+        cls.find_drift(
+            {"fastapi": "0.135.1"}, {"fastapi": "0.135.1", "anyio": "4.13.0"}
+        )
+        == []
+    )
 
 
 def test_detects_package_missing_from_lock():
@@ -126,9 +130,7 @@ def test_detects_version_mismatch():
 
 
 def test_reports_every_problem_not_just_the_first():
-    drift = cls.find_drift(
-        {"a": "1.0", "b": "2.0", "c": "3.0"}, {"a": "9.9"}
-    )
+    drift = cls.find_drift({"a": "1.0", "b": "2.0", "c": "3.0"}, {"a": "9.9"})
     assert len(drift) == 3
 
 
@@ -185,7 +187,9 @@ def test_locked_redis_satisfies_the_kombu_redis_transport():
     declared = [
         req
         for req in map(Requirement, requires("kombu") or [])
-        if req.name == "redis" and req.marker and req.marker.evaluate({"extra": "redis"})
+        if req.name == "redis"
+        and req.marker
+        and req.marker.evaluate({"extra": "redis"})
     ]
     assert declared, "kombu no longer declares a redis requirement — update this test"
 
@@ -196,3 +200,21 @@ def test_locked_redis_satisfies_the_kombu_redis_transport():
             f"requirements.lock has redis {locked}, but kombu needs {req.specifier}: "
             "the Celery worker cannot start"
         )
+
+
+# ---------------------------------------------------------------------------
+# pins for other systems (the image is Linux on x86-64)
+# ---------------------------------------------------------------------------
+
+
+def test_a_pin_for_other_systems_is_not_expected_in_the_lock():
+    text = (
+        'driver-linux==1.0; sys_platform == "linux" and platform_machine == "x86_64"\n'
+        'driver==2.0; sys_platform != "linux" or platform_machine != "x86_64"  # rest\n'
+    )
+    assert cls.parse_requirements(text) == {"driver-linux": "1.0"}
+
+
+def test_a_marker_that_cannot_be_read_does_not_hide_the_pin():
+    """Better a false alarm than a package that is silently missing."""
+    assert cls.parse_requirements("odd==1.0; not a marker\n") == {"odd": "1.0"}

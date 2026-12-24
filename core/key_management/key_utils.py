@@ -46,7 +46,7 @@ def check_key_rotation_status(
         return result
 
     try:
-        with open(metadata_file, "r") as f:
+        with open(metadata_file, "r", encoding="utf-8") as f:
             metadata = json.load(f)
 
         created_at = datetime.fromisoformat(

@@ -21,11 +21,11 @@ That's it! The interactive installer will guide you through setup.
 
 The installer automatically:
 
-1. ✅ Detects your operating system and USB drives
+1. ✅ Detects your operating system and drives
 2. ✅ Checks Python version and dependencies
 3. ✅ Installs missing packages
 4. ✅ Guides you through deployment choice:
-   - **Family/USB** (privacy-first, offline)
+   - **Family** (one computer)
    - **Enterprise/Server** (scale, cloud)
 5. ✅ Generates secure credentials
 6. ✅ Creates `.env` configuration file
@@ -43,24 +43,21 @@ The installer automatically:
 - AI tutor for your kids
 - Complete data privacy
 - No cloud/server setup
-- USB drive storage
 
 **Steps:**
 ```bash
-# 1. Plug in USB drive
-# 2. Run installer
+# 1. Run the installer, and choose option 1
 python install.py
 
-# 3. Choose option 1 (Family/USB)
-# 4. Follow prompts (installer detects USB automatically)
-# 5. Done! Start the app:
-python -m uvicorn api.server:app --reload
+# 2. Start snflwr.ai (Windows: START_SNFLWR.bat)
+./start_snflwr.sh
 ```
 
 **Access:**
-- Open browser: `http://localhost:8000`
-- Parent dashboard: `http://localhost:8000/dashboard`
-- Your data: On your USB drive in `SnflwrAI/` folder
+- Chat page: `http://localhost:3000`
+- Parent dashboard: `http://localhost:39150/dashboard`
+- Your data: in the folder `SnflwrAI` in your home folder
+- Keep a copy of the file `.env` somewhere safe. Without it nobody can open the data
 
 ---
 
@@ -97,7 +94,7 @@ python -m uvicorn api.server:app --host 0.0.0.0
 ## Prerequisites
 
 ### Required
-- **Python 3.10+** (check: `python --version`)
+- **Python 3.11+** (check: `python --version`)
 - **pip** (check: `pip --version`)
 
 ### Optional (Installer handles these)
@@ -114,14 +111,11 @@ If packages are missing, the installer will offer to install them automatically.
 
 ## First Run
 
-### Option 1: Family/USB Mode
+### Option 1: Family
 
 ```bash
-# Start the application
-python -m uvicorn api.server:app --reload
-
-# Open your browser
-open http://localhost:8000
+# Start the application. It opens the chat page, http://localhost:3000
+./start_snflwr.sh
 
 # Access parent dashboard
 # Password is in .env file (PARENT_DASHBOARD_PASSWORD)
@@ -143,9 +137,9 @@ python -m uvicorn api.server:app --host 0.0.0.0 --port 8000
 
 ### Your Data Location
 
-**Family/USB Mode:**
+**Family:**
 ```
-USB Drive/
+Your home folder/
 └── SnflwrAI/
     ├── snflwr.db          # All conversations and profiles
     ├── .encryption_key       # Master encryption key
@@ -210,31 +204,10 @@ open http://localhost:8000/dashboard
 
 ---
 
-## USB Drive Best Practices
+## USB sticks
 
-If using Family/USB mode:
-
-### ✅ DO:
-- Use a dedicated USB drive for snflwr.ai
-- Label the USB drive clearly ("Emma's AI Tutor")
-- Keep the USB drive in a safe place
-- Back up the USB drive regularly
-- Eject the USB drive safely before removing
-
-### ❌ DON'T:
-- Share the USB drive between multiple families (data privacy)
-- Remove USB drive while app is running (data corruption)
-- Use a USB drive with other important files (keep it dedicated)
-- Lose the USB drive (contains all data!)
-
-### Backup Your USB Drive
-
-```bash
-# Copy entire SnflwrAI folder to backup location
-cp -r /Volumes/USB/SnflwrAI ~/Backups/SnflwrAI-backup-2024-01-15
-
-# Or use system backup (Time Machine, File History, etc.)
-```
+snflwr.ai can't run from a stick yet. The installer can put its data on one. Read [snflwr.ai
+and USB sticks](../deployment/USB_DEPLOYMENT_GUIDE.md) first: it says what a finder could read.
 
 ---
 
@@ -310,11 +283,10 @@ python -m uvicorn api.server:app --port 8080
 
 ## Uninstalling
 
-### Family/USB Mode
+### Family
 ```bash
 # 1. Stop the application
-# 2. Eject USB drive
-# 3. Delete local files (if any)
+# 2. Delete the data and the settings
 rm -rf ~/SnflwrAI
 rm .env .env.backup
 ```
@@ -333,8 +305,8 @@ rm .env .env.backup
 
 ## What stays with you, and what doesn't
 
-**Family/USB Mode:**
-- ✅ ALL data stored on YOUR USB drive
+**Family:**
+- ✅ The data is stored on your own computer
 - ✅ No cloud AI service: chats are answered on your own machine
 - ✅ Tutoring works offline
 - ⚠️ Email alerts include your child's name and go through the mail provider you set up. Email is required for under-13 consent

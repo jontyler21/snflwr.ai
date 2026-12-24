@@ -1,6 +1,10 @@
 @echo off
 setlocal enabledelayedexpansion
 
+:: .env, the tutor's instructions and what Python prints are all UTF-8
+chcp 65001 >nul
+set "PYTHONUTF8=1"
+
 :: Resolve script directory so paths work regardless of cwd
 set "SCRIPT_DIR=%~dp0"
 cd /d "%SCRIPT_DIR%"
@@ -19,16 +23,16 @@ echo.
 where python >nul 2>&1
 if %ERRORLEVEL% neq 0 (
     echo ERROR: Python is not installed.
-    echo Run setup.bat first, or install Python 3.10+ from https://www.python.org/downloads/
+    echo Run setup.bat first, or install Python 3.11+ from https://www.python.org/downloads/
     echo IMPORTANT: Check "Add Python to PATH" during installation.
     pause
     exit /b 1
 )
 
-:: Verify Python 3.10+
-python -c "import sys; exit(0 if sys.version_info >= (3, 10) else 1)" 2>nul
+:: Verify Python 3.11+
+python -c "import sys; exit(0 if sys.version_info >= (3, 11) else 1)" 2>nul
 if %ERRORLEVEL% neq 0 (
-    echo ERROR: Python 3.10+ is required.
+    echo ERROR: Python 3.11+ is required.
     echo Run setup.bat to install a supported version.
     pause
     exit /b 1
@@ -169,7 +173,7 @@ if "%OLLAMA_DEFAULT_MODEL%"=="" (
     :: none of the persona / pedagogy / S9051B compliance work measured on it.
     :: usebackq + backticks, NOT 'single quotes'. `for /f ... in ('cmd')` ends the
     :: command at the first embedded single quote, and the Python below needs them
-    :: for its string literals — so the quoted form would have been truncated
+    :: for its string literals - so the quoted form would have been truncated
     :: before it ever ran. With usebackq the command is delimited by backticks and
     :: inner single quotes are literal.
     :: THE TUTOR IS ONE MODEL (2026-09-20). Only `snflwr.ai-31b` has a sealed
@@ -292,12 +296,12 @@ if %ERRORLEVEL%==0 (
     goto :compose_found
 )
 
-:: Docker not found — try to install via winget
+:: Docker not found - try to install via winget
 echo.
 echo Docker is not installed. The Open WebUI chat interface requires Docker.
 where winget >nul 2>&1
 if !ERRORLEVEL! neq 0 (
-    echo winget is not available — cannot install Docker automatically.
+    echo winget is not available - cannot install Docker automatically.
     echo Install Docker Desktop manually from: https://www.docker.com/products/docker-desktop/
     echo Continuing without Open WebUI frontend.
     echo.
@@ -377,7 +381,7 @@ if not exist "%COMPOSE_FILE%" (
 :: Remove stale open-webui container from a previous run
 docker rm -f open-webui >nul 2>&1
 
-:: Kill anything already occupying port 3000 (exact match — avoid hitting 30000+)
+:: Kill anything already occupying port 3000 (exact match - avoid hitting 30000+)
 for /f "tokens=5" %%p in ('netstat -ano 2^>nul ^| findstr /c:":3000 " ^| findstr LISTENING') do (
     echo Port 3000 is already in use (PID: %%p^) - stopping...
     taskkill /f /pid %%p >nul 2>&1
@@ -480,7 +484,7 @@ if !WEBUI_READY!==0 (
 if !WEBUI_READY!==1 (
     set "WEBUI_RUNNING=1"
 ) else (
-    :: Container started but not yet responding — check if it's at least running
+    :: Container started but not yet responding - check if it's at least running
     docker inspect -f "{{.State.Status}}" open-webui 2>nul | findstr /i "running" >nul 2>&1
     if !ERRORLEVEL!==0 (
         set "WEBUI_RUNNING=1"
@@ -509,7 +513,7 @@ echo.
 
 if "%HEADLESS%"=="1" goto :headless_mode
 
-:: Interactive (terminal) mode — open browser
+:: Interactive (terminal) mode - open browser
 if "!WEBUI_RUNNING!"=="1" (
     start "" http://localhost:3000
 ) else (
@@ -522,7 +526,7 @@ goto :shutdown
 :headless_mode
 echo Running in headless mode.
 :: GUI launcher manages the lifecycle and has its own "Open in Browser"
-:: button — don't auto-open a tab the launcher can't close on stop.
+:: button - don't auto-open a tab the launcher can't close on stop.
 :: Loop with short timeouts so Ctrl+C followed by N triggers clean shutdown.
 :headless_wait
 timeout /t 5 /nobreak >nul 2>&1

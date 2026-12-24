@@ -1,5 +1,5 @@
 @echo off
-:: snflwr.ai Launcher — friendly name for USB root
+:: snflwr.ai Launcher
 :: Delegates to the GUI launcher or falls back to the terminal startup script
 
 :: Resolve the directory this .bat lives in

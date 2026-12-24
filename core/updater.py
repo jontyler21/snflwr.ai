@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
+from packaging.markers import InvalidMarker, Marker
 from packaging.version import InvalidVersion, Version
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,13 @@ _PIN_LINE_RE = re.compile(
     r"(?P<version>[^\s;#\\]+)"
     r"(?P<suffix>.*)$"
 )
+# requirements.lock is compiled for the Docker image: Linux on x86-64.
+_LOCK_SYSTEM = {
+    "os_name": "posix",
+    "sys_platform": "linux",
+    "platform_system": "Linux",
+    "platform_machine": "x86_64",
+}
 _NPM_VER_RE = re.compile(r"^(?P<prefix>[\^~]?)(?P<version>\d+\.\d+\.\d+.*)$")
 
 
@@ -185,8 +193,29 @@ class UpdateReport:
         }
 
 
-def parse_python_pins(path: Path) -> Dict[str, Tuple[str, str]]:
-    """Return ``{canonical_name: (original_name, pinned_version)}`` from a requirements file."""
+def _is_for_the_lock(suffix: str) -> bool:
+    """Whether the system that the lock is made for installs a pin with this suffix.
+
+    An unreadable marker counts as yes: a false alarm is better than a package
+    that is silently missing from the image.
+    """
+    before, separator, marker = suffix.split("#")[0].rstrip("\\ ").partition(";")
+    if before.strip() or not separator:
+        return True
+    try:
+        return Marker(marker.strip()).evaluate(dict(_LOCK_SYSTEM))
+    except InvalidMarker:
+        return True
+
+
+def parse_python_pins(
+    path: Path, *, for_the_lock: bool = False
+) -> Dict[str, Tuple[str, str]]:
+    """Return ``{canonical_name: (original_name, pinned_version)}`` from a requirements file.
+
+    ``for_the_lock`` leaves out pins that ``requirements.lock`` can't hold because
+    their marker is for another system.
+    """
     pins: Dict[str, Tuple[str, str]] = {}
     if not path.exists():
         return pins
@@ -195,7 +224,7 @@ def parse_python_pins(path: Path) -> Dict[str, Tuple[str, str]]:
         if not stripped or stripped.startswith("#") or stripped.startswith("-"):
             continue
         m = _PIN_LINE_RE.match(line)
-        if m:
+        if m and (not for_the_lock or _is_for_the_lock(m.group("suffix"))):
             orig = m.group("name")
             pins[canon_name(orig)] = (orig, m.group("version"))
     return pins
@@ -213,7 +242,9 @@ def check_lockfile_sync(repo_root: Path = REPO_ROOT) -> LockSyncStatus:
             problems=["requirements.txt or requirements.lock missing"],
         )
 
-    reqs = {k: v for k, (_, v) in parse_python_pins(req_path).items()}
+    reqs = {
+        k: v for k, (_, v) in parse_python_pins(req_path, for_the_lock=True).items()
+    }
     lock = {k: v for k, (_, v) in parse_python_pins(lock_path).items()}
     problems: List[str] = []
     for name, ver in sorted(reqs.items()):

@@ -17,4 +17,4 @@ Production deployment guides and operational documentation.
 - [Performance Testing](PERFORMANCE_TESTING.md)
 - [Production Credentials Checklist](PRODUCTION_CREDENTIALS_CHECKLIST.md)
 - [Production Packaging](PRODUCTION_PACKAGING.md)
-- [USB Deployment Guide](USB_DEPLOYMENT_GUIDE.md)
+- [snflwr.ai and USB Sticks](USB_DEPLOYMENT_GUIDE.md)

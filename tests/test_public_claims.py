@@ -147,6 +147,11 @@ FALSE_CLAIMS = {
     "sex education is blocked under 16": re.compile(
         r"(blocks?\s+)?ALL\s+sexual\s+content|age\s+16\s+policy", re.IGNORECASE
     ),
+    # Nothing starts from a stick (docs/deployment/USB_DEPLOYMENT_GUIDE.md).
+    "runs from a USB stick": re.compile(
+        r"portable\s+USB|even\s+from\s+a\s+USB|plug\s+in\s+(the\s+)?USB",
+        re.IGNORECASE,
+    ),
     # A filter misses things (docs/safety/SAFETY_LIMITATIONS.md).
     "guarantees": re.compile(
         r"(safety|privacy|security)\s+guarantees?\b", re.IGNORECASE

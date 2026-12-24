@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
 """
 USB Image Builder for snflwr.ai
-Creates a self-contained, distributable USB image with pre-configured SQLite
 
-Usage:
-    python scripts/build_usb_image.py [output_dir]
-
-Output:
-    - Creates a ready-to-use USB directory structure
-    - Pre-initializes SQLite database with schema
-    - Includes launcher scripts for all platforms
-    - Packages as .zip for easy distribution
+Refuses to build. An image made by USBImageBuilder doesn't start: it lacks modules,
+the task queue and the encryption driver, starts from an unencrypted database that
+the app refuses, brings neither the chat page nor the certified tutor, and gives
+every copy the same secrets. docs/deployment/USB_DEPLOYMENT_GUIDE.md says what works.
+The class stays as the start for a real one.
 """
 
 import os
@@ -22,7 +18,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from storage.schema import create_indexes, create_sqlite_tables
+GUIDE = "docs/deployment/USB_DEPLOYMENT_GUIDE.md"
 
 
 def print_step(msg):
@@ -181,6 +177,8 @@ class USBImageBuilder:
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA synchronous=NORMAL")
             cursor.execute("PRAGMA foreign_keys=ON")
+            from storage.schema import create_indexes, create_sqlite_tables
+
             create_sqlite_tables(cursor)
             create_indexes(cursor, "sqlite")
             conn.commit()
@@ -815,28 +813,13 @@ chmod +x run_snflwr.sh
 
 
 def main():
-    """Main entry point"""
-    # Get output directory from args or use default
-    if len(sys.argv) > 1:
-        output_dir = Path(sys.argv[1])
-    else:
-        output_dir = Path.cwd() / "dist"
-
-    # Create output directory
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    # Build USB image
-    builder = USBImageBuilder(output_dir)
-
-    try:
-        builder.build()
-        return 0
-    except Exception as e:
-        print_error(f"Build failed: {e}")
-        import traceback
-
-        traceback.print_exc()
-        return 1
+    """Say why there is no image, before anything is created."""
+    print(
+        "Running snflwr.ai from a USB stick doesn't work yet, so no image was built.\n"
+        f"What works instead: {GUIDE}",
+        file=sys.stderr,
+    )
+    return 1
 
 
 if __name__ == "__main__":

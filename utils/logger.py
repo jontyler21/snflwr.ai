@@ -376,7 +376,7 @@ class ProcessSafeRotatingFileHandler(logging.handlers.RotatingFileHandler):
         if _fcntl is None:
             return super().emit(record)
         try:
-            with open(self._lock_path, "a") as lock:
+            with open(self._lock_path, "a", encoding="utf-8") as lock:
                 _fcntl.flock(lock, _fcntl.LOCK_EX)
                 try:
                     if self._stream_is_stale():
@@ -408,7 +408,7 @@ def _file_lock(path: Path) -> Iterator[None]:
     if _fcntl is None:
         yield
         return
-    with open(f"{path}.lock", "a") as lock:
+    with open(f"{path}.lock", "a", encoding="utf-8") as lock:
         _fcntl.flock(lock, _fcntl.LOCK_EX)
         try:
             yield

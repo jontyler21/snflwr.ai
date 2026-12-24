@@ -372,7 +372,8 @@ def restore_folder(backup: Path, root: Path, replaced: Path) -> None:
 
 def _give_to(paths: Any, owner: os.stat_result) -> None:
     """Restores run as root; the files belong to whoever owned the place before."""
-    if os.geteuid() == 0:
+    # Windows has no such user, and gives new files to whoever makes them.
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
         for path in paths:
             os.chown(path, owner.st_uid, owner.st_gid)
 
