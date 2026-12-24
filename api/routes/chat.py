@@ -414,7 +414,10 @@ async def send_chat_message(
             from api.routes.ollama_proxy.support import check_input
 
             filter_result = await check_input(
-                request.message, age=profile.age, profile_id=request.profile_id
+                safety_pipeline,
+                request.message,
+                age=profile.age,
+                profile_id=request.profile_id,
             )
         else:
             filter_result = None

@@ -363,7 +363,7 @@ class TestPedagogyProxyHook:
 
         call_count = {"n": 0}
 
-        def _check_output_side_effect(text, age=None, profile_id=None, context=None):
+        def _check_output_side_effect(text, **_kwargs):
             call_count["n"] += 1
             # First call: original assistant text → safe.
             # Second call: rewrite text → unsafe.

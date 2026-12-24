@@ -589,7 +589,12 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
     safe to forward to the tutor.
     """
     with ctx.tracer.stage("guard_in"):
-        result = await check_input(ctx.text, age=ctx.age, profile_id=ctx.profile_id)
+        result = await check_input(
+            _safety_pipeline_mod.safety_pipeline,
+            ctx.text,
+            age=ctx.age,
+            profile_id=ctx.profile_id,
+        )
 
     # ---- Speech-act adjudicator (DEROGATORY trigger only, default OFF) ------
     if (

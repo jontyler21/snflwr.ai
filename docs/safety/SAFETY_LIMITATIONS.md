@@ -149,7 +149,7 @@ chat. That lowers the risk to the child. It does not remove it:
   why. No child-safeguarding professional has looked at this yet.
 - The verdict on who is meant can come after the 60 seconds that an alert waits for it. If
   it then names somebody at home, the alert and the chat are removed, but a parent may have
-  read the email. The safety contact is told so.
+  read the email, and the log keeps the line that an incident was stored. The safety contact is told so.
 - If the database fails while a chat is being removed, it is tried again for about five
   hours, and with the child's next message. The earlier messages of that chat can be read
   until then, and after a restart in that time.

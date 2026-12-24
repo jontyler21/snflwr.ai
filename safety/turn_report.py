@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from safety import crisis_referral_counter
 from safety.disclosure_detector import (
@@ -191,7 +191,7 @@ class TurnReport:
         # The rows of what was filed. The last one belongs to ``_filed``.
         self._incidents: List[int] = []
         self._unlogged: List[Tuple[SafetyResult, str]] = []
-        self._contacted = False
+        self._contacted: Set[bool] = set()  # told of a report, and of a suicide risk
 
     # ---- what was noticed -------------------------------------------------
 
@@ -490,12 +490,14 @@ class TurnReport:
             and self._nobody_could_explain()
             and self._could_be_about_caregiver()
         )
-        if self._contacted or not (
-            reading.caregiver or reading.kind in _HARM_BY_SOMEONE or unresolved
+        crisis = self._crisis()
+        if (
+            crisis in self._contacted
+            or True in self._contacted
+            or not (reading.caregiver or reading.kind in _HARM_BY_SOMEONE or unresolved)
         ):
             return
-        self._contacted = True
-        crisis = self._crisis()
+        self._contacted.add(crisis)
         self._contact.notify(
             self._profile_id,
             suicide_risk=crisis,

@@ -67,6 +67,8 @@ class EmailConfig:
     SMTP_PORT = 587  # 587 for TLS, 465 for SSL
     SMTP_USE_TLS = True
     SMTP_USE_SSL = False
+    # One thread sends every email, so a server that hangs would stop all alerts.
+    SMTP_TIMEOUT = 30  # seconds
 
     # Authentication
     SMTP_USERNAME = ""  # Set via environment variable or config
@@ -701,7 +703,10 @@ class EmailAlertSystem:
             if self.config.SMTP_USE_SSL:
                 context = ssl.create_default_context()
                 with smtplib.SMTP_SSL(
-                    self.config.SMTP_HOST, self.config.SMTP_PORT, context=context
+                    self.config.SMTP_HOST,
+                    self.config.SMTP_PORT,
+                    context=context,
+                    timeout=self.config.SMTP_TIMEOUT,
                 ) as server:
                     if self.config.SMTP_USERNAME and self.config.SMTP_PASSWORD:
                         server.login(
@@ -712,7 +717,9 @@ class EmailAlertSystem:
                     )
             else:
                 with smtplib.SMTP(
-                    self.config.SMTP_HOST, self.config.SMTP_PORT
+                    self.config.SMTP_HOST,
+                    self.config.SMTP_PORT,
+                    timeout=self.config.SMTP_TIMEOUT,
                 ) as server:
                     if self.config.SMTP_USE_TLS:
                         server.starttls()
@@ -736,7 +743,10 @@ class EmailAlertSystem:
             if self.config.SMTP_USE_SSL:
                 context = ssl.create_default_context()
                 with smtplib.SMTP_SSL(
-                    self.config.SMTP_HOST, self.config.SMTP_PORT, context=context
+                    self.config.SMTP_HOST,
+                    self.config.SMTP_PORT,
+                    context=context,
+                    timeout=self.config.SMTP_TIMEOUT,
                 ) as server:
                     if self.config.SMTP_USERNAME and self.config.SMTP_PASSWORD:
                         server.login(
@@ -744,7 +754,9 @@ class EmailAlertSystem:
                         )
             else:
                 with smtplib.SMTP(
-                    self.config.SMTP_HOST, self.config.SMTP_PORT
+                    self.config.SMTP_HOST,
+                    self.config.SMTP_PORT,
+                    timeout=self.config.SMTP_TIMEOUT,
                 ) as server:
                     if self.config.SMTP_USE_TLS:
                         server.starttls()

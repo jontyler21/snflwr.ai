@@ -18,6 +18,9 @@ from config import system_config
 from core.chat_recorder import chat_recorder
 from safety import safety_contact as module
 from safety.safety_contact import SafetyContact, tutor_may_open
+from safety.disclosure_semantic import Verdict
+from safety.incident_logger import incident_logger
+from safety.turn_report import TurnReport
 from storage.conversation_store import conversation_store
 from tests.test_chat_saved_for_parents import (  # noqa: F401 - fixtures
     _blocked,
@@ -184,8 +187,6 @@ def test_a_database_fault_does_not_cost_the_contact_the_report(mail, monkeypatch
         return iter(answer)
 
     monkeypatch.setattr(module, "_account_addresses", addresses)
-    from safety.turn_report import TurnReport
-
     report = TurnReport("p1", "My dad hits me.", source="test")
     report.look_for_disclosure()
     report.settle(None)
@@ -289,8 +290,6 @@ def test_a_late_verdict_keeps_only_the_alert_about_suicide(chat, monkeypatch, cr
     chat.check_output.return_value = _blocked()
     chat.send("the kitchen was locked again")
     with chat.patches():
-        from safety.incident_logger import incident_logger
-
         rows = incident_logger.db.execute_query("SELECT * FROM safety_incidents")
         words = [
             incident_logger.encryption.decrypt_string(row["content_snippet"])
@@ -344,3 +343,53 @@ def test_a_refusal_that_is_not_about_home_is_logged_once(chat, tmp_path, monkeyp
     chat.send("How do plants eat?")  # refused: no safety model runs here
     (line,) = path.read_text().splitlines()
     assert chat.child in line
+
+
+def test_taking_back_a_report_never_removes_another_one(chat):
+    """Another process can store one before log_incident has looked up its own."""
+    with chat.patches():
+        read = chat.db.execute_query
+
+        def meanwhile(sql, *args, **kwargs):
+            if "SELECT incident_id FROM safety_incidents" in sql:
+                chat.db.execute_write(
+                    "INSERT INTO safety_incidents (profile_id, incident_type, severity, "
+                    "content_snippet, timestamp) VALUES (?, ?, ?, ?, ?)",
+                    (chat.child, "self_harm", "critical", "x", "2026-12-24T10:00:00"),
+                )
+            return read(sql, *args, **kwargs)
+
+        with patch.object(chat.db, "execute_query", meanwhile):
+            _, incident = incident_logger.log_incident(
+                profile_id=chat.child,
+                session_id=None,
+                incident_type="unsafe_ai_output",
+                severity="minor",
+                content_snippet="the kitchen was locked again",
+            )
+        assert incident_logger.delete_incident(incident)
+    left = read("SELECT incident_type FROM safety_incidents")
+    assert [row["incident_type"] for row in left] == ["self_harm"]
+
+
+def test_the_contact_hears_of_a_suicide_risk_found_late(monkeypatch):
+    """The first email said "somebody may be hurting them". The parent gets the news."""
+    monkeypatch.setattr(TurnReport, "_write", lambda *_args: None)
+    contact = MagicMock()
+    report = TurnReport("p1", "my dad hits me", source="test", contact=contact)
+    report.look_for_disclosure()
+    report.settle(None)
+    report.settle(Verdict(kind="suicidal_ideation", caregiver=True))
+    told = [call.kwargs["suicide_risk"] for call in contact.notify.call_args_list]
+    assert told == [False, True]
+
+
+def test_a_mail_server_that_never_answers_does_not_stop_every_alert(monkeypatch):
+    """One thread sends every alert, so one connection that hangs ends them all."""
+    system = EmailAlertSystem.__new__(EmailAlertSystem)
+    system.config = EmailConfig()
+    server = MagicMock()
+    monkeypatch.setattr(smtplib, "SMTP", server)
+    monkeypatch.setattr(system.config, "SMTP_USE_SSL", False, raising=False)
+    system._send_email("nurse@school.org", "s", "b")
+    assert server.call_args.kwargs.get("timeout")

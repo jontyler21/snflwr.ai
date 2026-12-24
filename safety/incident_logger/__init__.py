@@ -96,6 +96,8 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
             if metadata:
                 encrypted_metadata = self.encryption.encrypt_dict(metadata)
 
+            timestamp = datetime.now(timezone.utc).isoformat()
+
             def insert(
                 profile: Optional[str], session: Optional[str], details: Optional[str]
             ) -> None:
@@ -113,7 +115,7 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
                         incident_type,
                         severity,
                         encrypted_snippet,
-                        datetime.now(timezone.utc).isoformat(),
+                        timestamp,
                         False,
                         False,
                         details,
@@ -157,10 +159,12 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
                     )
                 return True, None  # no linked profile -> no incident-id lookup/alert
 
-            # Get incident ID
+            # This row and not the child's latest one, which another process may have
+            # added since. Encrypting the same words twice gives different text.
             result = self.db.execute_query(
-                "SELECT incident_id FROM safety_incidents WHERE profile_id = ? ORDER BY incident_id DESC LIMIT 1",
-                (profile_id,),
+                "SELECT incident_id FROM safety_incidents "
+                "WHERE profile_id = ? AND timestamp = ? AND content_snippet = ?",
+                (profile_id, timestamp, encrypted_snippet),
             )
 
             if result:

@@ -20,7 +20,7 @@ from safety.disclosure_detector import Disclosure, may_be_personal
 from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_response import UNCERTAIN_REPLY, reply_for
 from safety.disclosure_semantic import Verdict
-from safety.pipeline import _looks_like_crisis, safety_pipeline
+from safety.pipeline import SafetyPipeline, _looks_like_crisis, safety_pipeline
 from safety.pipeline.models import Category, SafetyResult, Severity
 from safety.turn_report import TurnReport, count_referral, is_only_about_eating
 from utils.logger import get_logger
@@ -37,7 +37,11 @@ FIRST_WORDS_WAIT_S = float(os.getenv("DISCLOSURE_FIRST_WORDS_WAIT_S", "10"))
 
 
 async def check_input(
-    text: str, *, age: Optional[int], profile_id: Optional[str]
+    pipeline: SafetyPipeline,
+    text: str,
+    *,
+    age: Optional[int],
+    profile_id: Optional[str],
 ) -> SafetyResult:
     """The safety check of a child's message. A check that fails refuses the message.
 
@@ -46,7 +50,7 @@ async def check_input(
     """
     try:
         return await asyncio.to_thread(
-            safety_pipeline.check_input,
+            pipeline.check_input,
             text=text,
             age=age,
             profile_id=profile_id,
