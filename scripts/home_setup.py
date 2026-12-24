@@ -1,0 +1,561 @@
+#!/usr/bin/env python3
+"""Interactive, security-relevant setup steps for the home server.
+
+Called by ./deploy.sh on the host, so it uses the standard library only. Each
+subcommand is safe to run on every deploy and changes nothing that is already
+set up:
+
+    network   find the address other devices use and point the HTTPS gateway,
+              and the links in emails, at it
+    owner     make sure the owner account exists before the network is let in
+    email     offer to turn on safety alert emails, and prove that they work
+
+The settings live in .env.home. That file is read by bash (`source`) and by
+Docker Compose, whose quoting rules differ, so every value written here is in a
+form both read the same way.
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import ipaddress
+import json
+import os
+import re
+import smtplib
+import socket
+import ssl
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Callable, NamedTuple, Optional
+
+EXIT_OK = 0
+EXIT_FAILED = 1
+EXIT_NEEDS_OWNER = 3
+
+# Ports inside the gateway container (docker/caddy/Caddyfile.home). The
+# published ports are GATEWAY_*_PORT and may differ.
+_CHAT_PORT, _DASHBOARD_PORT = 3443, 3444
+
+_EMAIL_RE = re.compile(r"^[^@\s'\"<>]+@[^@\s'\"<>]+\.[^@\s'\"<>]+$")
+_HOSTNAME_RE = re.compile(
+    r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+    r"(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+)
+_PLAIN_VALUE_RE = re.compile(r"^[A-Za-z0-9_./:@%+,=-]*$")
+
+# For the owner's password.
+MIN_CHARACTERS = 10
+MAX_BYTES = 72  # Open WebUI hashes with bcrypt, which stops there.
+
+
+def _paint(code: str, text: str) -> str:
+    return f"\033[{code}m{text}\033[0m"
+
+
+def info(text: str) -> None:
+    print(f"  {_paint('32', '[+]')} {text}", flush=True)
+
+
+def warn(text: str) -> None:
+    print(f"  {_paint('33', '[!]')} {text}", flush=True)
+
+
+def interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+# --- .env.home ---------------------------------------------------------------
+
+
+class EnvFile:
+    """Read and edit KEY=value lines, leaving comments and order alone."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def _lines(self) -> list[str]:
+        return self.path.read_text(encoding="utf-8").splitlines()
+
+    @staticmethod
+    def _key(line: str) -> Optional[str]:
+        match = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)=", line)
+        return match.group(1) if match else None
+
+    def get(self, key: str, default: str = "") -> str:
+        value = default
+        for line in self._lines():
+            if self._key(line) == key:  # the last one wins, as in bash
+                value = line.split("=", 1)[1].strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                    value = value[1:-1]
+        return value
+
+    @staticmethod
+    def quote(value: str) -> str:
+        if _PLAIN_VALUE_RE.match(value):
+            return value
+        if "'" in value or any(ord(ch) < 32 for ch in value):
+            raise ValueError("value cannot contain a single quote or line break")
+        return f"'{value}'"
+
+    def update(self, values: dict[str, str]) -> bool:
+        """Set several keys in one atomic write. Returns True if it changed."""
+        pending = {key: f"{key}={self.quote(val)}" for key, val in values.items()}
+        old, new, done = self._lines(), [], set()
+        for line in old:
+            key = self._key(line)
+            if key not in pending:
+                new.append(line)
+            elif key not in done:
+                new.append(pending[key])
+                done.add(key)
+        new += [line for key, line in pending.items() if key not in done]
+        if new == old:
+            return False
+        # Same directory, so the replace is atomic. mkstemp creates mode 0600,
+        # which is what a file full of keys should be.
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".env.home.")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write("\n".join(new) + "\n")
+            os.replace(tmp, self.path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+        return True
+
+
+def strict_mode_blocker(env: EnvFile) -> Optional[str]:
+    """Why the API would refuse to start with email on or a LAN address set.
+
+    config.py treats either as a real deployment and enforces checks an older
+    home install may not meet. Turning them on there would take a working
+    install down, so callers leave the setting alone and say why.
+    """
+    if env.get("DB_ENCRYPTION_ENABLED", "true").lower() != "true":
+        return "database encryption is off (DB_ENCRYPTION_ENABLED)"
+    if not env.get("DB_ENCRYPTION_KEY"):
+        return "DB_ENCRYPTION_KEY is not set"
+    if len(env.get("INTERNAL_API_KEY")) < 32:
+        return "INTERNAL_API_KEY is missing or too short"
+    return None
+
+
+# --- network -----------------------------------------------------------------
+
+
+def detect_lan_ip() -> Optional[str]:
+    """The address of the interface that leads to the rest of the network."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            # Connecting a UDP socket sends nothing. It only picks a route.
+            # 192.0.2.1 is reserved for documentation.
+            probe.connect(("192.0.2.1", 9))
+            address = probe.getsockname()[0]
+        except OSError:
+            return None
+    return None if ipaddress.ip_address(address).is_loopback else address
+
+
+def running_in_wsl() -> bool:
+    try:
+        return "microsoft" in Path("/proc/version").read_text().lower()
+    except OSError:
+        return False
+
+
+def _valid_host(host: str) -> bool:
+    try:
+        ipaddress.IPv4Address(host)
+        return True
+    except ValueError:
+        return bool(_HOSTNAME_RE.match(host)) and not re.fullmatch(r"[\d.]+", host)
+
+
+def site_hosts(primary: str, detected_ip: Optional[str], hostname: str) -> list[str]:
+    """Every address the gateway should hold a valid certificate for.
+
+    Not 127.0.0.1: browsers name no server for a bare IP address, so all of them
+    get the certificate for ``primary``, and that one would never be served.
+    """
+    short = hostname.split(".")[0].lower()
+    candidates = [primary, detected_ip, f"{short}.local", "localhost"]
+    return list(dict.fromkeys(h for h in candidates if h and _valid_host(h)))
+
+
+def configure_network(env: EnvFile) -> int:
+    override = env.get("HOME_HOST").strip().lower()
+    if override and not _valid_host(override):
+        warn(f"HOME_HOST={override} is not a valid name or IPv4 address; ignoring it.")
+        override = ""
+    detected = detect_lan_ip()
+    if running_in_wsl() and not override:
+        # WSL has its own private network. That address works on no other device.
+        detected = None
+        warn("Running inside WSL, so the address of this PC cannot be detected.")
+        warn("Set HOME_HOST=<this PC's IP address> in .env.home and run this again.")
+    primary = override or detected or "localhost"
+
+    hosts = site_hosts(primary, detected, socket.gethostname())
+    values = {
+        "HOME_LAN_HOST": primary,
+        "GATEWAY_CHAT_SITES": ", ".join(f"https://{h}:{_CHAT_PORT}" for h in hosts),
+        "GATEWAY_DASHBOARD_SITES": ", ".join(
+            f"https://{h}:{_DASHBOARD_PORT}" for h in hosts
+        ),
+    }
+
+    # Links in alert and consent emails. Follow the address while it is ours to
+    # manage, and leave a value the family set themselves alone.
+    port = env.get("GATEWAY_DASHBOARD_PORT") or str(_DASHBOARD_PORT)
+    current = env.get("BASE_URL")
+    previous = env.get("HOME_LAN_HOST")
+    managed = not current or (
+        bool(previous) and current.startswith(f"https://{previous}:")
+    )
+    blocker = strict_mode_blocker(env)
+    if primary != "localhost" and managed:
+        if blocker:
+            warn(f"Links in emails will only open on this computer: {blocker}.")
+        else:
+            values["BASE_URL"] = f"https://{primary}:{port}"
+
+    env.update(values)
+    if primary == "localhost":
+        warn("No home network address found; only this computer can open snflwr.ai.")
+    else:
+        info(f"Other devices will reach this computer at {primary}.")
+    return EXIT_OK
+
+
+# --- owner -------------------------------------------------------------------
+
+
+class ApiError(Exception):
+    pass
+
+
+def _call(url: str, payload: Optional[dict] = None, timeout: float = 20) -> dict:
+    """JSON request to a service on this computer, never through a proxy."""
+    request = urllib.request.Request(
+        url,
+        data=None if payload is None else json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read()).get("detail")
+        except (ValueError, AttributeError):
+            detail = None
+        raise ApiError(str(detail or f"HTTP {exc.code}")) from exc
+    except (OSError, ValueError) as exc:
+        raise ApiError(str(exc)) from exc
+
+
+def length_problem(password: str) -> Optional[str]:
+    if len(password) < MIN_CHARACTERS:
+        return f"Please use at least {MIN_CHARACTERS} characters."
+    if len(password.encode()) > MAX_BYTES:
+        return "That password is too long."
+    return None
+
+
+def _ask(prompt: str, check: Callable[[str], Optional[str]]) -> str:
+    while True:
+        value = input(f"      {prompt}: ").strip()
+        problem = check(value)
+        if problem is None:
+            return value
+        warn(problem)
+
+
+def _ask_new_password() -> str:
+    while True:
+        first = getpass.getpass("      Password (not shown as you type): ")
+        problem = length_problem(first)
+        if problem:
+            warn(problem)
+        elif getpass.getpass("      Password again: ") != first:
+            warn("The two passwords did not match.")
+        else:
+            return first
+
+
+def email_problem(address: str) -> Optional[str]:
+    if _EMAIL_RE.match(address):
+        return None
+    return "That does not look like an email address."
+
+
+def ensure_owner(webui_url: str, api_url: str) -> int:
+    try:
+        config = _call(f"{webui_url}/api/config")
+    except ApiError as exc:
+        warn(f"Could not ask Open WebUI whether an owner account exists: {exc}")
+        return EXIT_FAILED
+
+    if not config.get("onboarding"):
+        if (config.get("features") or {}).get("enable_signup"):
+            warn("Chat signups are OPEN: anyone on your network can make an account.")
+            warn("To close them: chat, Admin Panel, Settings, General, New Sign Ups.")
+        return EXIT_OK
+
+    if not interactive():
+        return EXIT_NEEDS_OWNER
+
+    print()
+    print("      Create the owner account. It manages snflwr.ai and adds children.")
+    print("      Other devices stay blocked until it exists, so nobody else can")
+    print("      claim it first.")
+    print()
+    name = _ask("Your name", lambda v: None if v else "Please enter a name.")
+    email = _ask("Your email", email_problem)
+    password = _ask_new_password()
+
+    try:
+        account = _call(
+            f"{webui_url}/api/v1/auths/signup",
+            {"name": name, "email": email, "password": password},
+        )
+    except ApiError as exc:
+        warn(f"The owner account was not created: {exc}")
+        return EXIT_FAILED
+    if account.get("role") != "admin":
+        warn("Someone else created the first account while you were typing.")
+        warn("Do not let children use this install. Run ./deploy.sh --stop and ask")
+        warn("for help before continuing.")
+        return EXIT_FAILED
+    info(f"Owner account created for {email}.")
+
+    # Signing in to the admin dashboard once records the owner there too, which
+    # closes the dashboard's own first-run setup page.
+    try:
+        _call(f"{api_url}/api/admin/login", {"email": email, "password": password})
+    except ApiError as exc:
+        warn(f"Could not sign in to the admin dashboard yet: {exc}")
+        warn("Please sign in there yourself before adding children.")
+    return EXIT_OK
+
+
+# --- email -------------------------------------------------------------------
+
+
+class Provider(NamedTuple):
+    name: str
+    host: str
+    help_url: str
+
+
+_GMAIL = Provider(
+    "Gmail",
+    "smtp.gmail.com",
+    "https://myaccount.google.com/apppasswords (needs 2-Step Verification)",
+)
+_ICLOUD = Provider(
+    "iCloud Mail",
+    "smtp.mail.me.com",
+    "https://account.apple.com, Sign-In and Security, App-Specific Passwords",
+)
+_YAHOO = Provider(
+    "Yahoo Mail",
+    "smtp.mail.yahoo.com",
+    "https://login.yahoo.com/account/security, App passwords",
+)
+PROVIDERS = {
+    "gmail.com": _GMAIL,
+    "googlemail.com": _GMAIL,
+    "icloud.com": _ICLOUD,
+    "me.com": _ICLOUD,
+    "mac.com": _ICLOUD,
+    "yahoo.com": _YAHOO,
+    "ymail.com": _YAHOO,
+}
+# Microsoft turned password sign-in off for personal mailboxes in 2024, and
+# snflwr.ai cannot sign in any other way.
+UNSUPPORTED_DOMAINS = {"outlook.com", "hotmail.com", "live.com", "msn.com"}
+
+
+def _sender_problem(address: str) -> Optional[str]:
+    problem = email_problem(address)
+    if problem:
+        return problem
+    if address.rsplit("@", 1)[1].lower() in UNSUPPORTED_DOMAINS:
+        return (
+            "Microsoft no longer lets apps send from Outlook or Hotmail addresses "
+            "this way. Use another one, such as a free Gmail address."
+        )
+    return None
+
+
+def _port_problem(value: str) -> Optional[str]:
+    if value and not (value.isdigit() and 0 < int(value) < 65536):
+        return "Please enter a port number."
+    if value == "465":
+        return "snflwr.ai uses STARTTLS, which is normally port 587, not 465."
+    return None
+
+
+def send_test_email(settings: dict[str, str]) -> Optional[str]:
+    """Send a real message with these settings. Returns what went wrong."""
+    message = EmailMessage()
+    message["Subject"] = "snflwr.ai safety alerts are working"
+    message["From"] = settings["SMTP_FROM_EMAIL"]
+    message["To"] = settings["ADMIN_EMAIL"]
+    message.set_content(
+        "This is a test from the snflwr.ai computer in your home.\n\n"
+        "If something a child writes needs a parent's attention, an email like "
+        "this goes to the address on that parent's account.\n"
+    )
+    try:
+        with smtplib.SMTP(
+            settings["SMTP_HOST"], int(settings["SMTP_PORT"]), timeout=20
+        ) as server:
+            server.starttls(context=ssl.create_default_context())
+            server.login(settings["SMTP_USERNAME"], settings["SMTP_PASSWORD"])
+            server.send_message(message)
+    except smtplib.SMTPAuthenticationError:
+        return "the email provider did not accept that address and password"
+    except (OSError, smtplib.SMTPException) as exc:
+        return str(exc) or type(exc).__name__
+    return None
+
+
+def _ask_email_settings() -> dict[str, str]:
+    address = _ask("Email address to send alerts from", _sender_problem)
+    provider = PROVIDERS.get(address.rsplit("@", 1)[1].lower())
+    host, port, username = "", "587", address
+    if provider:
+        host = provider.host
+        print(f"      {provider.name} needs an app password, not your usual one.")
+        print(f"      Create one here: {provider.help_url}")
+    else:
+        host = _ask(
+            "Your email provider's SMTP server (for example smtp.example.com)",
+            lambda v: None if _valid_host(v.lower()) else "Please enter a server name.",
+        )
+        port = _ask("SMTP port [587]", _port_problem) or "587"
+        username = (
+            _ask(
+                f"SMTP user name [{address}]",
+                lambda v: "It cannot contain a quote." if "'" in v else None,
+            )
+            or address
+        )
+    while True:
+        password = getpass.getpass("      App password (not shown as you type): ")
+        password = password.strip()
+        if provider:
+            password = password.replace(" ", "")  # shown in groups of four
+        if not password:
+            warn("Please enter the app password.")
+        elif "'" in password or not password.isprintable():
+            warn("snflwr.ai cannot store a password containing a single quote.")
+        else:
+            break
+    return {
+        "SMTP_ENABLED": "true",
+        "SMTP_HOST": host,
+        "SMTP_PORT": port,
+        "SMTP_USERNAME": username,
+        "SMTP_PASSWORD": password,
+        "SMTP_FROM_EMAIL": address,
+        "ADMIN_EMAIL": address,
+    }
+
+
+def _yes(prompt: str) -> bool:
+    return input(f"      {prompt} [Y/n]: ").strip().lower() in ("", "y", "yes")
+
+
+def missing_email_settings(env: EnvFile) -> list[str]:
+    needed = ("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM_EMAIL")
+    return [key for key in needed if not env.get(key)]
+
+
+def configure_email(env: EnvFile, force: bool) -> int:
+    enabled = env.get("SMTP_ENABLED", "false").lower() == "true"
+    if enabled and not force:
+        missing = missing_email_settings(env)
+        if missing:
+            warn(f"Email alerts are on but {', '.join(missing)} is not set.")
+            warn("They cannot be delivered. Fix it: ./deploy.sh --setup-email")
+        else:
+            info("Email alerts are on.")
+        return EXIT_OK
+    if not interactive():
+        if force:
+            warn("--setup-email asks questions, so it needs a terminal.")
+            return EXIT_FAILED
+        return EXIT_OK  # deploy.sh ends with the warning
+
+    blocker = strict_mode_blocker(env)
+    if blocker:
+        warn(f"Email alerts cannot be turned on yet: {blocker}.")
+        return EXIT_FAILED if force else EXIT_OK
+
+    print()
+    print("      Email alerts tell a parent right away when a child may be at risk.")
+    print("      Without them, you only find out by opening the parent dashboard,")
+    print("      and children under 13 cannot chat at all, because a parent has to")
+    print("      confirm their consent by email first.")
+    print()
+    if not force and not _yes("Set up email alerts now? It takes about 3 minutes"):
+        return EXIT_OK
+
+    while True:
+        settings = _ask_email_settings()
+        info("Sending a test email...")
+        problem = send_test_email(settings)
+        if problem is None:
+            env.update(settings)
+            info(f"Sent to {settings['ADMIN_EMAIL']}. Email alerts are on.")
+            print("      Check that it arrived, and look in the spam folder too.")
+            return EXIT_OK
+        warn(f"The test email could not be sent: {problem}")
+        if not _yes("Try again?"):
+            warn("Nothing was changed.")
+            return EXIT_FAILED if force else EXIT_OK
+
+
+# --- command line ------------------------------------------------------------
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    network = commands.add_parser("network")
+    network.add_argument("--env-file", type=Path, required=True)
+    owner = commands.add_parser("owner")
+    owner.add_argument("--webui-url", required=True)
+    owner.add_argument("--api-url", required=True)
+    email = commands.add_parser("email")
+    email.add_argument("--env-file", type=Path, required=True)
+    email.add_argument("--force", action="store_true")
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "network":
+            return configure_network(EnvFile(args.env_file))
+        if args.command == "owner":
+            return ensure_owner(args.webui_url.rstrip("/"), args.api_url.rstrip("/"))
+        return configure_email(EnvFile(args.env_file), args.force)
+    except (EOFError, KeyboardInterrupt):
+        print()
+        warn("Skipped.")
+        if args.command == "owner":
+            return EXIT_NEEDS_OWNER
+        return EXIT_FAILED if getattr(args, "force", False) else EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())
