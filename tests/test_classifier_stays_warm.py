@@ -17,59 +17,101 @@ fallback path 35% of them get the child's homework done for them.
 When this was written the gate model was NOT resident, so the next child's turn
 would have taken the weak path. The exposure was live, not theoretical.
 
-Cheap because the classifier is CPU-pinned (`num_gpu 0`): it costs RAM, not the
-contended card, so it cannot evict the tutor.
+The server's OLLAMA_KEEP_ALIVE does this, and our own requests must not. Until
+2026-12-24 they carried ``keep_alive``, which hung every model load of one install
+in three on the reference PC. Ollama 0.30.9 unloads a busy model by setting its
+idle time to 0 and waiting until it is idle; a request that brings its own idle
+time in the meantime overwrites the 0, and the wait never ends.
+
+Staying loaded is cheap because the classifier is CPU-pinned (`num_gpu 0`): it
+costs RAM, not the contended card.
 """
 
-import inspect
+import json
 import re
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
+ROOT = Path(__file__).resolve().parent.parent
 
-@pytest.fixture(scope="module")
-def oneshot_src() -> str:
+
+async def test_a_pedagogy_check_leaves_the_idle_time_to_the_server():
     from api.routes.ollama_proxy import chat
 
-    return inspect.getsource(chat._pedagogy_oneshot)
+    reply = httpx.Response(200, json={"message": {"content": "ok"}})
+    with patch.object(
+        chat.transport, "_forward_request", AsyncMock(return_value=reply)
+    ) as send:
+        await chat._pedagogy_oneshot("p", "gemma4:e4b", {}, tutor_model="tutor")
+    assert "keep_alive" not in json.loads(send.call_args.kwargs["content"])
 
 
-def test_the_classifier_call_sets_keep_alive(oneshot_src):
-    assert "keep_alive" in oneshot_src, (
-        "the pedagogy classifier no longer stays warm; a cold load (29.9s vs a "
-        "6s timeout) drops the turn onto the 65%-dodge regex fallback"
+def test_the_ollama_client_leaves_the_idle_time_to_the_server():
+    from utils.ollama_client import OllamaClient
+
+    client = OllamaClient()
+    reply = MagicMock()
+    reply.json.return_value = {"message": {"content": "ok"}, "response": "ok"}
+    with patch.object(client, "_request_with_retry", return_value=reply) as request:
+        client.chat("m", [])
+        client.generate("m", "p")
+    for call in request.call_args_list:
+        assert "keep_alive" not in call.kwargs["json_data"]
+    with pytest.raises(TypeError):
+        client.generate("m", "p", keep_alive="30m")
+
+
+@pytest.mark.parametrize("sent, kept", [("5m", None), (-1, None), (0, 0), (None, None)])
+def test_an_idle_time_from_the_chat_page_is_dropped(sent, kept):
+    """0 stays: it asks for the model to be unloaded."""
+    from api.routes.ollama_proxy import transport
+
+    body = json.dumps({"model": "tutor", "keep_alive": sent}).encode()
+    assert json.loads(transport._as_we_send_it("/api/chat", body)).get(
+        "keep_alive"
+    ) == (kept)
+
+
+def test_nothing_that_runs_beside_the_tutor_sends_keep_alive():
+    """Any one process that does can hang the server for all of them."""
+    sends = re.compile(r"""["']keep_alive["']\s*:|\bkeep_alive\s*=""")
+    found = [
+        str(path.relative_to(ROOT))
+        for folder in ("api", "core", "safety", "scripts", "tasks", "utils")
+        for path in sorted((ROOT / folder).rglob("*.py"))
+        if sends.search(path.read_text(encoding="utf-8"))
+    ]
+    assert not found
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        "docker/compose/docker-compose.home.yml",
+        "docker/compose/docker-compose.yml",
+        "docker/compose/docker-compose.ollama-cluster.yml",
+        "enterprise/k8s/ollama-deployment.yaml",
+        "start_snflwr.ps1",
+        "start_snflwr.sh",
+    ],
+)
+def test_every_ollama_we_start_keeps_models_between_turns(config):
+    """Ollama's own idle time is 5 minutes."""
+    text = (ROOT / config).read_text(encoding="utf-8")
+    assert re.search(r"OLLAMA_KEEP_ALIVE\W+(value: \W*|\w*:-)?(30m|-1)", text) or (
+        "OLLAMA_KEEP_ALIVE:-30m" in text
     )
 
 
-def test_keep_alive_is_a_named_constant_not_a_literal(oneshot_src):
-    """So the value is findable and changeable in one place, and carries its
-    reasoning rather than sitting inline as a bare string."""
-    from api.routes.ollama_proxy import chat
-
-    assert hasattr(chat, "_CLASSIFIER_KEEP_ALIVE")
-    assert "_CLASSIFIER_KEEP_ALIVE" in oneshot_src
-
-
-def test_it_is_not_FOREVER(oneshot_src):
-    """`keep_alive: forever` is how the co-tenant on this box ended up pinning
-    17 GB of card indefinitely and starving the tutor. A bounded hold gets the
-    benefit without the failure mode."""
-    from api.routes.ollama_proxy import chat
-
-    v = str(chat._CLASSIFIER_KEEP_ALIVE).strip().lower()
-    assert v not in {"forever", "-1", "-1s"}, (
-        "an unbounded keep_alive on a classifier is how this box already "
-        "starved its own tutor once"
-    )
-    assert re.fullmatch(r"\d+(s|m|h)", v), f"unexpected keep_alive format: {v!r}"
-
-
-def test_the_classifier_is_still_CPU_pinned_so_warmth_is_cheap(oneshot_src):
+def test_the_classifier_is_still_CPU_pinned_so_warmth_is_cheap():
     """The whole cost argument depends on this.
 
     Holding a GPU-resident checker warm would compete with the 19 GB tutor on a
     23 GB card -- a much worse trade than the cold load it prevents. The pin is
-    what makes keep_alive free, so the two belong in one test.
+    what makes staying loaded free, so the two belong in one test.
     """
     from core.pedagogy import classifier_options
 

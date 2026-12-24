@@ -141,3 +141,46 @@ def test_the_confirm_never_inherits_the_GATE_model():
         "the smoke test resolves the confirm through the gate's model while "
         "production does not -- the two chains must not drift"
     )
+
+
+@pytest.mark.parametrize("confirm_model", ["", "gemma4:e4b"])
+def test_the_selftest_does_not_make_ollama_load_the_model_again(
+    monkeypatch, confirm_model
+):
+    """Ollama loads a model again when its window or its placement changes.
+
+    The self-test sent neither, so it reloaded the tutor at the end of every
+    install. That pushed out both safety models, and on the reference PC the
+    first message then took 89 s.
+    """
+    import json
+
+    import scripts.postdeploy_smoke as smoke
+    from api.routes.ollama_proxy import transport
+    from config import system_config
+    from core.pedagogy import classifier_options
+    from utils.ollama_client import ollama_client
+
+    tutor = "snflwr.ai-31b"
+    model = confirm_model or tutor
+    monkeypatch.setattr(system_config, "OLLAMA_DEFAULT_MODEL", tutor)
+    monkeypatch.setattr(
+        system_config, "GUIDANCE_ENFORCER_CONFIRM_MODEL", confirm_model
+    )
+    sent = []
+
+    def _generate(**kwargs):
+        sent.append(kwargs)
+        return True, '{"revealed": true}', None
+
+    monkeypatch.setattr(ollama_client, "generate", _generate)
+    smoke._check_confirm_actually_detects_a_reveal()
+
+    body = {"model": model, "options": classifier_options(model, tutor)}
+    production = json.loads(
+        transport._as_we_send_it("/api/chat", json.dumps(body).encode())
+    )
+    assert sent
+    for call in sent:
+        assert call["model"] == model
+        assert call["options"] == production["options"]

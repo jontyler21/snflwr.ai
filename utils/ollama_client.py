@@ -280,7 +280,6 @@ class OllamaClient:
         options: Optional[Dict] = None,
         stream: bool = False,
         system: Optional[str] = None,
-        keep_alive: Optional[str] = None,
         raw: bool = False,
     ) -> Tuple[bool, Optional[str], Optional[Dict]]:
         """
@@ -298,10 +297,15 @@ class OllamaClient:
                 without its persona. Required when calling the TUTOR as a
                 classifier: with the tutor persona in place the reveal confirm
                 scored 0/27 with every verdict unparseable.
-            keep_alive: How long the model stays loaded after this call, such as
-                "30m". None leaves it to the Ollama server.
             raw: Send the prompt as it is, without the model's own template. The
                 caller writes the role markers.
+
+        How long the model stays loaded is OLLAMA_KEEP_ALIVE's to say. Do not add
+        ``keep_alive`` to a request: when Ollama 0.30.9 waits for a model to go
+        idle so that it can load another, a request for that model with
+        ``keep_alive`` cancels the unload but not the wait. Nothing that is not
+        loaded yet can load after that. Measured 2026-12-24: the tutor's load
+        hung for 10 minutes, and a child got no answer.
 
         Returns:
             Tuple of (success, response or None, metadata or None)
@@ -311,9 +315,6 @@ class OllamaClient:
 
             if system:
                 request_data["system"] = system
-
-            if keep_alive is not None:
-                request_data["keep_alive"] = keep_alive
 
             if raw:
                 request_data["raw"] = True
@@ -381,7 +382,6 @@ class OllamaClient:
         options: Optional[Dict] = None,
         stream: bool = False,
         think: Optional[bool | str] = None,
-        keep_alive: Optional[str] = None,
     ) -> Tuple[bool, Optional[str], Optional[Dict]]:
         """
         Chat with model using message history
@@ -394,8 +394,6 @@ class OllamaClient:
             think: Enable/disable chain-of-thought thinking (backbones that support it).
                    Pass False to disable thinking mode (Gemma 4), or an effort string
                    such as "low" for reasoning-required backbones (Muse Glimmer 1.5).
-            keep_alive: How long the model stays loaded after this call, such as
-                   "30m". None leaves it to the Ollama server.
 
         Returns:
             Tuple of (success, response or None, metadata or None)
@@ -408,9 +406,6 @@ class OllamaClient:
 
             if think is not None:
                 request_data["think"] = think
-
-            if keep_alive is not None:
-                request_data["keep_alive"] = keep_alive
 
             start_time = time.time()
 

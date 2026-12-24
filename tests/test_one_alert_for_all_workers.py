@@ -96,9 +96,7 @@ def test_a_failing_mail_server_does_not_stop_the_check(shared, email):
 @pytest.fixture
 def healths(shared):
     record, alert = MagicMock(), MagicMock()
-    workers = [
-        DisclosureCheckHealth(recorder=record, alerter=alert) for _ in range(8)
-    ]
+    workers = [DisclosureCheckHealth(recorder=record, alerter=alert) for _ in range(8)]
     return workers, record, alert
 
 
@@ -108,7 +106,7 @@ def test_a_missing_disclosure_model_sends_one_email_from_all_workers(healths):
         w.model_missing("gemma4:e4b")
     assert alert.call_count == 1
     for w in workers:
-        w.model_present()
+        w.turn_checked()
     assert [c.args[0] for c in alert.call_args_list] == [
         "Disclosure check is missing messages",
         "Disclosure check is running again",

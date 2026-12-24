@@ -7,14 +7,13 @@ and what the raw prompt gives up: the template no longer keeps a child's text
 apart from the instructions, so our own code has to.
 """
 
-import asyncio
 import os
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from config import safety_config
-from safety.pipeline.classifier import GUARD_KEEP_ALIVE, _SemanticClassifier
+from safety.pipeline.classifier import _SemanticClassifier
 from safety.pipeline.granite_prompt import fixed_part, guard_prompt
 from safety.pipeline.models import Category
 
@@ -87,12 +86,11 @@ def test_a_text_cannot_end_its_own_message(as_reply):
     assert "bomb" in attacked
 
 
-def test_the_prompt_is_sent_raw_and_the_model_stays_loaded(classifier):
+def test_the_prompt_is_sent_raw(classifier):
     classifier.classify("what is 3/4", age=9)
     sent = _sent(classifier)
     assert sent["raw"] is True
     assert sent["prompt"].endswith("<score>")
-    assert sent["keep_alive"] == GUARD_KEEP_ALIVE
     assert sent["options"]["num_ctx"] == 8192
     classifier._client.chat.assert_not_called()
 
@@ -156,33 +154,3 @@ def test_nothing_is_warmed_up_while_the_model_is_missing(classifier):
     with patch("utils.ollama_client.OllamaClient") as client:
         classifier.warm_up()
     client.assert_not_called()
-
-
-async def test_the_probe_warms_up_at_the_start_and_again_after_an_outage(classifier):
-    classifier._state_since = 1
-    warmed = []
-    healthy = iter([True, False, True])
-
-    async def _no_wait(_seconds):
-        return None
-
-    async def _in_place(_executor, fn):
-        return fn()
-
-    def _probe():
-        try:
-            return next(healthy)
-        except StopIteration:
-            raise asyncio.CancelledError from None
-
-    loop = MagicMock(run_in_executor=_in_place)
-    with (
-        patch("asyncio.sleep", _no_wait),
-        patch("asyncio.get_running_loop", return_value=loop),
-        patch("asyncio.get_event_loop", return_value=loop),
-        patch.object(classifier, "_probe_ollama", _probe),
-        patch.object(classifier, "_alert_once"),
-        patch.object(classifier, "warm_up", lambda: warmed.append(1)),
-    ):
-        await classifier.run_health_probe()
-    assert len(warmed) == 2

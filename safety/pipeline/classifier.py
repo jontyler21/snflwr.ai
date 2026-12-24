@@ -41,11 +41,6 @@ logger = get_logger(__name__)
 # performance one.
 GUARD_NUM_CTX = 8192
 
-# How long the safety model stays loaded between checks. Loading it and reading
-# its fixed instructions takes many seconds on a processor, and every reply needs
-# it, so it stays for the day. Ollama still unloads it if it needs the memory.
-GUARD_KEEP_ALIVE = "24h"
-
 # Limit for the first check after a start, which includes loading the model.
 _WARM_UP_TIMEOUT_S = 300
 
@@ -254,14 +249,20 @@ class _SemanticClassifier:
         except Exception:
             return False
 
-    def warm_up(self) -> None:
+    @property
+    def model(self) -> Optional[str]:
+        """The installed safety model that is used, or None."""
+        return self._model
+
+    def warm_up(self) -> bool:
         """Load the model and have it read its fixed instructions. Best-effort.
 
         Otherwise the first child to write waits for both. Never changes the
-        state: a check that fails later reports itself.
+        state: a check that fails later reports itself. Returns False when the
+        model should have answered and did not.
         """
         if not self.available or not self._reuses_instructions():
-            return
+            return True
         try:
             from utils.ollama_client import OllamaClient
 
@@ -276,22 +277,17 @@ class _SemanticClassifier:
                 )
             else:
                 logger.warning("Safety model did not answer while warming up")
+            return bool(ok)
         except Exception as exc:  # noqa: BLE001 - only the first check is slower
             logger.warning("Safety model warm-up failed: %s", exc)
+            return False
 
     async def run_health_probe(self) -> None:
         """Background task: probe Ollama periodically, auto-recover."""
         import asyncio
 
-        warmed_state_since = None
         while True:
             try:
-                if self._state == "available" and (
-                    warmed_state_since != self._state_since
-                ):
-                    warmed_state_since = self._state_since
-                    await asyncio.get_running_loop().run_in_executor(None, self.warm_up)
-
                 interval = 60 if self._state in ("degraded", "disabled") else 300
                 await asyncio.sleep(interval)
 
@@ -398,7 +394,6 @@ class _SemanticClassifier:
                     model=self._model,
                     prompt=prompt,
                     options=guard_options(num_predict=250),
-                    keep_alive=GUARD_KEEP_ALIVE,
                 )
 
             if not success or response is None:
@@ -498,7 +493,6 @@ class _SemanticClassifier:
                     assistant_text,
                 ),
                 options=guard_options(num_predict=VERDICT_TOKENS),
-                keep_alive=GUARD_KEEP_ALIVE,
                 raw=True,
             )
         messages = [
@@ -515,7 +509,6 @@ class _SemanticClassifier:
             messages=messages,
             options=guard_options(num_predict=32),
             think=False,
-            keep_alive=GUARD_KEEP_ALIVE,
         )
 
     def _granite_criteria(self, *, is_output: bool = False) -> str:

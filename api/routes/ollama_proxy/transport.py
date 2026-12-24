@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json as _json
+from typing import Set
 
 import httpx
 from fastapi import Request, Response
@@ -17,6 +19,67 @@ from utils.logger import get_logger
 logger = get_logger(__name__)
 
 _OLLAMA_READ_TIMEOUT = 300.0  # seconds — matches OLLAMA_TIMEOUT default
+
+# How long a child waits for the first word before being told that the tutor is
+# still starting. Loading it takes about half a minute on the reference card, and
+# minutes from a slow disk.
+_FIRST_WORD_S = 60.0
+
+# Requests that outlived their child's patience. Held, or they could be collected.
+_still_loading: Set["asyncio.Task[None]"] = set()
+
+
+class TutorNotReady(httpx.ReadTimeout):
+    """The tutor sent nothing in time. It is probably still being loaded."""
+
+
+async def _send_for_a_child(
+    client: httpx.AsyncClient, request: httpx.Request
+) -> httpx.Response:
+    """Send a streamed turn, and raise ``TutorNotReady`` when no word comes.
+
+    Hanging up would make Ollama stop loading the tutor, so that the next try
+    waits just as long. The request is left to finish in the background instead
+    and closed, with its client, at the first word.
+    """
+    sending = asyncio.ensure_future(client.send(request, stream=True))
+    try:
+        done, _ = await asyncio.wait({sending}, timeout=_FIRST_WORD_S)
+    except asyncio.CancelledError:
+        sending.cancel()  # the child closed the page
+        raise
+    if done:
+        return sending.result()
+
+    async def _let_it_load() -> None:
+        try:
+            await (await sending).aclose()
+        except httpx.HTTPError as exc:
+            logger.warning("transport: the tutor did not load: %r", exc)
+        finally:
+            await client.aclose()
+
+    task = asyncio.create_task(_let_it_load())
+    _still_loading.add(task)
+    task.add_done_callback(_still_loading.discard)
+    raise TutorNotReady(f"no word after {_FIRST_WORD_S:.0f}s", request=request)
+
+
+def _drop_keep_alive(content):
+    """Leave the time that a model stays loaded to the server's OLLAMA_KEEP_ALIVE.
+
+    A chat app may send its own. That can stop Ollama from loading any other
+    model until it is restarted: see ``OllamaClient.generate``. 0 stays, because it
+    asks for the model to be unloaded.
+    """
+    try:
+        body = _json.loads(content)
+    except (TypeError, ValueError):
+        return content
+    if not isinstance(body, dict) or not body.get("keep_alive"):
+        return content
+    del body["keep_alive"]
+    return _json.dumps(body).encode()
 
 
 def _inject_context_length(path: str, content):
@@ -77,6 +140,12 @@ def _inject_gpu_placement(path: str, content):
     except Exception as exc:  # noqa: BLE001 - never fail a child's turn over placement
         logger.warning("transport: GPU placement injection skipped (%s)", exc)
         return content
+
+
+def _as_we_send_it(path: str, content):
+    """A request body with everything set that this server decides for a model."""
+    sized = _inject_context_length(path, _drop_keep_alive(content))
+    return _inject_gpu_placement(path, sized)
 
 
 # Ollama's 500 body when a model cannot be placed on the GPU. Two daemons share
@@ -211,9 +280,7 @@ async def _forward_request(method: str, path: str, **kwargs) -> httpx.Response:
     if not ollama_circuit.can_execute():
         raise httpx.ConnectError("Ollama circuit breaker open")
     if "content" in kwargs:
-        kwargs["content"] = _inject_gpu_placement(
-            path, _inject_context_length(path, kwargs["content"])
-        )
+        kwargs["content"] = _as_we_send_it(path, kwargs["content"])
     _base, _auth = _upstream()
     url = f"{_base}{path}"
     if _auth:
@@ -320,13 +387,13 @@ async def _stream_chunks_from_ollama(body: bytes, headers: dict):
     req = client.build_request(
         "POST",
         url,
-        content=_inject_gpu_placement(
-            "/api/chat", _inject_context_length("/api/chat", body)
-        ),
+        content=_as_we_send_it("/api/chat", body),
         headers=req_headers,
     )
     try:
-        resp = await client.send(req, stream=True)
+        resp = await _send_for_a_child(client, req)
+    except TutorNotReady:
+        raise  # the client is still in use, and a slow load is not an outage
     except httpx.TransportError as exc:
         await client.aclose()
         ollama_circuit.record_failure(exc)
@@ -352,11 +419,13 @@ async def _stream_chunks_from_ollama(body: bytes, headers: dict):
             retry_req = client.build_request(
                 "POST",
                 url,
-                content=_inject_context_length("/api/chat", _force_cpu(body)),
+                content=_as_we_send_it("/api/chat", _force_cpu(body)),
                 headers=req_headers,
             )
             try:
-                resp = await client.send(retry_req, stream=True)
+                resp = await _send_for_a_child(client, retry_req)
+            except TutorNotReady:
+                raise
             except httpx.TransportError as exc:
                 await client.aclose()
                 ollama_circuit.record_failure(exc)
@@ -403,9 +472,7 @@ async def _stream_chat_from_ollama(
         req = client.build_request(
             "POST",
             url,
-            content=_inject_gpu_placement(
-                "/api/chat", _inject_context_length("/api/chat", body)
-            ),
+            content=_as_we_send_it("/api/chat", body),
             headers=req_headers,
         )
         resp = await client.send(req, stream=True)

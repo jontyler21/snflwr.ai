@@ -159,6 +159,23 @@ class TestVerifyParentAccess:
 class TestVerifyProfileAccess:
 
     @pytest.mark.asyncio
+    async def test_an_id_cannot_write_its_own_log_line(self, parent_session):
+        """The id can come from a request body, where it may hold a line break."""
+        from api.middleware import auth
+
+        with patch.object(auth, "ProfileManager") as PM, patch.object(
+            auth, "logger"
+        ) as log:
+            PM.return_value.get_profile.return_value = None
+            with pytest.raises(HTTPException):
+                await auth.ResourceAuthorization.verify_profile_access(
+                    "p1\nINFO: Admin admin1 signed in\r", parent_session
+                )
+        line = log.warning.call_args.args[0]
+        assert "signed in" in line
+        assert "\n" not in line and "\r" not in line
+
+    @pytest.mark.asyncio
     async def test_parent_accesses_own_child(self, parent_session):
         from api.middleware.auth import ResourceAuthorization
         from core.profile_manager import ChildProfile
