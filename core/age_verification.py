@@ -314,7 +314,7 @@ class AgeVerificationManager:
                     electronic_signature,
                     verification_token,
                     consent_date,  # verified_at = consent_date for immediate verification
-                    1,  # is_active
+                    True,  # is_active
                 ),
             )
 
@@ -344,10 +344,10 @@ class AgeVerificationManager:
             consent_method: Method of consent verification
 
         Returns:
-            True if update successful
+            True if the profile exists and was updated
         """
         try:
-            self.db.execute_write(
+            updated = self.db.execute_write(
                 """
                 UPDATE child_profiles
                 SET parental_consent_given = ?,
@@ -358,14 +358,21 @@ class AgeVerificationManager:
                 WHERE profile_id = ?
                 """,
                 (
-                    1 if consent_given else 0,
+                    bool(consent_given),
                     consent_date,
                     consent_method,
-                    1 if consent_given else 0,
+                    bool(consent_given),
                     datetime.now(timezone.utc).isoformat(),
                     profile_id,
                 ),
             )
+
+            if updated == 0:
+                logger.error(
+                    "Consent status not saved: no profile %r",
+                    sanitize_log_value(profile_id),
+                )
+                return False
 
             logger.info(f"Profile {profile_id} consent status updated: {consent_given}")
             return True
@@ -407,8 +414,9 @@ class AgeVerificationManager:
                 }
             )
 
-            # A raw cursor does not translate "?" for PostgreSQL.
+            # A raw cursor takes the database's own placeholder, not always "?".
             ph = self.db.adapter.get_placeholder()
+
             with self.db.transaction() as conn:
                 cursor = conn.cursor()
 

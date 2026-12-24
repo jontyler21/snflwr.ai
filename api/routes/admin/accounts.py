@@ -194,7 +194,7 @@ async def update_account(
             if not request.is_active:
                 _refuse_for_administrators(db, [parent_id], "disabled here")
             updates.append("is_active = ?")
-            params.append(1 if request.is_active else 0)
+            params.append(request.is_active)
 
         if not updates:
             raise HTTPException(status_code=400, detail="No fields to update")

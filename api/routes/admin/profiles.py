@@ -9,7 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException
 import core.profile_manager.field_crypto as field_crypto
 from api.middleware.auth import require_admin
 from config import system_config
+from core.age_verification import AgeVerificationManager
 from core.authentication import AuthSession
+from storage.database import DatabaseManager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import mask_email, sanitize_log_value
 
@@ -113,6 +115,51 @@ async def create_profile(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _save_institutional_consent(
+    age_manager: AgeVerificationManager, profile_id: str, admin_id: str, now: str
+) -> None:
+    """Record the school's consent for a child under 13, then open the profile.
+
+    The record comes first: if anything fails, the child is still blocked. Raises
+    unless both were saved.
+    """
+    age_manager.log_parental_consent(
+        profile_id=profile_id,
+        parent_id=admin_id,
+        consent_method="institutional",
+        electronic_signature=f"Bulk import by admin {admin_id}",
+    )
+    if not age_manager.update_profile_consent_status(
+        profile_id=profile_id,
+        consent_given=True,
+        consent_date=now,
+        consent_method="institutional",
+    ):
+        raise RuntimeError("consent status was not updated")
+
+
+def _undo_import(db: DatabaseManager, profile_id: str) -> str:
+    """Remove a child whose consent was not saved. Returns what to tell the admin.
+
+    The chat login stays: it may be older than this import, it can't chat without
+    a profile, and importing the child again links it.
+    """
+    try:
+        db.execute_write(
+            "DELETE FROM child_profiles WHERE profile_id = ?", (profile_id,)
+        )
+    except Exception as e:
+        logger.error(f"Could not remove {profile_id} without consent: {e}")
+        return (
+            "Consent could not be saved, so this student cannot chat. "
+            "Delete the student and import them again."
+        )
+    return (
+        "Consent could not be saved, so this student was not added. "
+        "Import them again."
+    )
+
+
 @router.post("/students/import")
 async def bulk_import_students(
     request: BulkImportRequest, session: AuthSession = Depends(require_admin)
@@ -185,21 +232,13 @@ async def bulk_import_students(
         # COPPA consent for under-13 via institutional exception
         if s.age < 13:
             try:
-                age_manager.update_profile_consent_status(
-                    profile_id=profile_id,
-                    consent_given=True,
-                    consent_date=now,
-                    consent_method="institutional",
-                )
-                age_manager.log_parental_consent(
-                    profile_id=profile_id,
-                    parent_id=session.user_id,
-                    consent_method="institutional",
-                    electronic_signature=f"Bulk import by admin {session.user_id}",
+                _save_institutional_consent(
+                    age_manager, profile_id, session.user_id, now
                 )
             except Exception as e:
-                # COPPA log failure is non-fatal — profile is created, flag it
-                logger.error(f"COPPA consent log failed for {profile_id}: {e}")
+                logger.error(f"COPPA consent not saved for {profile_id}: {e}")
+                failed.append({"email": s.email, "error": _undo_import(db, profile_id)})
+                continue
 
         logger.info(
             f"Imported student {mask_email(s.email)} → profile {profile_id!r}, owui {owui_user_id!r}"
@@ -359,7 +398,7 @@ async def admin_update_profile(
             params.append(request.daily_time_limit_minutes)
         if request.is_active is not None:
             updates.append("is_active = ?")
-            params.append(1 if request.is_active else 0)
+            params.append(request.is_active)
 
         if not updates:
             raise HTTPException(status_code=400, detail="No fields to update")

@@ -1674,8 +1674,7 @@ class TestBulkImportStudents:
             mock_am.validate_session.return_value = (True, admin_session)
             MockDB.return_value.execute_write.return_value = None
             mock_avm = MockAVM.return_value
-            mock_avm.update_profile_consent_status.return_value = None
-            mock_avm.log_parental_consent.return_value = None
+            mock_avm.update_profile_consent_status.return_value = True
 
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 response = await client.post(
@@ -1689,7 +1688,9 @@ class TestBulkImportStudents:
                     },
                     headers=_auth_header()
                 )
-        assert response.status_code in (200, 403)
+        assert response.status_code == 200
+        assert response.json() == {"imported": 1, "failed": []}
+        mock_avm.log_parental_consent.assert_called_once()
 
 
 class TestListStudents:
