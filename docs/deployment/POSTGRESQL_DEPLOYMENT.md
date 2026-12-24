@@ -39,7 +39,7 @@ Based on load testing results:
 **PostgreSQL (Production Deployments):**
 - ✅ Excellent for 20+ concurrent users
 - ✅ Row-level locking (concurrent writes)
-- ✅ Connection pooling (2-20 connections)
+- ✅ Connection pooling (up to 10 connections for each process)
 - ✅ Expected: 300-500ms avg registration with 50+ users
 - ✅ Professional scalability and monitoring
 
@@ -164,8 +164,8 @@ POSTGRES_PORT=5432
 POSTGRES_DATABASE=snflwr_ai
 POSTGRES_USER=snflwr
 POSTGRES_PASSWORD=YOUR_SECURE_PASSWORD_HERE
-POSTGRES_MIN_CONNECTIONS=5
-POSTGRES_MAX_CONNECTIONS=20
+POSTGRES_MIN_CONNECTIONS=1
+POSTGRES_MAX_CONNECTIONS=10
 ```
 
 **Security Note:** Never commit `.env.production` to version control!
@@ -431,9 +431,17 @@ Connection pooling is automatically enabled via `psycopg2.pool.ThreadedConnectio
 
 **Pool Configuration** (in `.env.production`):
 ```bash
-POSTGRES_MIN_CONNECTIONS=5   # Kept warm, always available
-POSTGRES_MAX_CONNECTIONS=20  # Maximum under high load
+POSTGRES_MIN_CONNECTIONS=1   # Kept open while idle
+POSTGRES_MAX_CONNECTIONS=10  # Most that one process opens
 ```
+
+Every process has a pool of its own: each API worker, each Celery worker process and
+Celery beat. Keep the sum below PostgreSQL's `max_connections`, which is 100 unless
+you change it. With 4 API workers, 4 Celery processes and a limit of 10, plan for
+about 100 connections and raise `max_connections`.
+
+The school stack sets these limits in `docker/compose/docker-compose.yml`, together
+with a `max_connections` that covers them.
 
 ### Monitoring Queries
 
@@ -566,13 +574,18 @@ GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO snflwr;
 
 ### Connection Pool Exhausted
 
-**Error:** `PoolError: connection pool exhausted`
+**Error:** `Timed out after 30.0s waiting for PostgreSQL connection`
 
-**Solution:**
-Increase `POSTGRES_MAX_CONNECTIONS` in `.env.production`:
+One process has more work at the same moment than its pool allows. Raise
+`POSTGRES_MAX_CONNECTIONS` in `.env.production`:
 ```bash
-POSTGRES_MAX_CONNECTIONS=30  # Increase from 20
+POSTGRES_MAX_CONNECTIONS=15  # Increase from 10
 ```
+
+**Error:** `FATAL: sorry, too many clients already`
+
+All processes together have used up the server. Raise `max_connections` in
+PostgreSQL, or lower `POSTGRES_MAX_CONNECTIONS` or `API_WORKERS`.
 
 ### Slow Queries
 
