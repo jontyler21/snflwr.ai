@@ -14,6 +14,7 @@ Usage: python -m core.inference.model_install OUTPUT_DIR
 
 from __future__ import annotations
 
+import logging
 import re
 import sys
 from pathlib import Path
@@ -105,6 +106,16 @@ def write_plan(
 
 def _settings() -> Tuple[str, str, List[str]]:
     """(tutor, safety classifier, models of the other checks)."""
+    # Importing these starts the safety pipeline, which then reports a missing
+    # database, key and Ollama. None of them matters to this job.
+    logging.disable(logging.CRITICAL)
+    try:
+        return _read_settings()
+    finally:
+        logging.disable(logging.NOTSET)
+
+
+def _read_settings() -> Tuple[str, str, List[str]]:
     from config import safety_config, system_config  # noqa: PLC0415
     from safety.disclosure_semantic import DISCLOSURE_MODEL  # noqa: PLC0415
     from safety.speech_act_adjudicator import ADJUDICATOR_MODEL  # noqa: PLC0415

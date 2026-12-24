@@ -31,7 +31,7 @@ spec:
       initContainers:
       - name: plan
         image: ghcr.io/jontyler21/snflwr.ai-api
-        command: ["python", "-m", "core.inference.model_install", "/plan"]
+        command: ["python", "-W", "ignore", "-m", "core.inference.model_install", "/plan"]
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
