@@ -136,13 +136,30 @@ Then edit `enterprise/nginx/nginx.conf` and replace `snflwr.example.com` with yo
 nginx serves the student chat (Open WebUI) and the parent and admin dashboards
 (`/dashboard`, `/admin`) on that one domain. `/admin` is the snflwr.ai admin
 dashboard; reach Open WebUI's own admin panel from the user menu inside the chat.
-It allows 500 simultaneous connections per public IP address to those pages
-(`limit_conn pages`). A school usually shares one address and each open chat holds
-a connection, so raise it if more students than that are online at once.
 
-Sign-in is built for a class arriving together: one address can make 300 sign-ins at
-once, then one a second (`signin_limit`). Guessing is limited separately, to 5
-attempts a minute per account and 100 failed attempts in 15 minutes per address.
+**A whole school behind one address.** Schools usually share one public address, so
+nginx's limits per address fit a school and not a person. Opening the chat page takes
+173 requests. 165 of them fetch the page's own program files, which nginx keeps a copy
+of and does not limit. The rest is limited like this, for each address:
+
+| What | Limit | When it is reached |
+|---|---|---|
+| Requests to the student chat (`chat_limit`) | 100 a second, after the first 500 | They wait their turn. Above 10,000 waiting, nginx answers 429 |
+| Open chats (`open_chats`) | 3000 | 429 |
+| Other requests in progress (`in_progress`) | 1000 | 429 |
+| Requests to the dashboards' API (`api_limit`) | 50 a second, after the first 1000 | 429 |
+| Student and staff sign-ins (`signin_limit`) | 1000 at once, then one a second | 429 |
+
+In a test with Open WebUI 0.11.3 on 4 processor cores, 300 students opened the page,
+signed in and asked a question in the same moment. Nobody was refused. Half of them had
+signed in after 21 seconds, and the last one after 41, because Open WebUI checks one
+password after another. Raise the limits in `enterprise/nginx/nginx.conf` if more
+students than that arrive together.
+
+Guessing is limited separately. For staff and parents it is 5 attempts a minute per
+account and 100 failed attempts in 15 minutes per address. Open WebUI allows a student
+15 attempts in 3 minutes.
+
 These address limits need snflwr-api to know the visitor's address. It believes only
 nginx's fixed address, `172.20.255.10` by default. `SNFLWR_NETWORK_PREFIX` moves that
 address and the network together. If you edit the compose file instead,

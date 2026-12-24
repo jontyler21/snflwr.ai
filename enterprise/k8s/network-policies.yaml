@@ -47,6 +47,7 @@ spec:
     ports:
     - { protocol: TCP, port: 8000 }
     - { protocol: TCP, port: 8080 }
+    - { protocol: TCP, port: 8081 }  # the chat page's program files
 ---
 # While a certificate is issued, cert-manager runs a small web server here that
 # Let's Encrypt has to reach.

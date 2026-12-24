@@ -61,6 +61,32 @@ spec:
         volumeMounts:
         - name: data
           mountPath: /data
+      # For the program-files container below
+      - name: copy-program-files
+        image: ghcr.io/open-webui/open-webui:v0.11.3
+        command:
+        - sh
+        - -c
+        - |
+          set -eu
+          mkdir -p /files/_app
+          cp -R /app/build/_app/immutable /files/_app/
+          find /files -name '*.map' -delete
+          find /files \( -name '*.js' -o -name '*.css' -o -name '*.svg' \) -exec gzip -kf {} +
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "50m"
+          limits:
+            memory: "512Mi"
+            cpu: "1000m"
+        volumeMounts:
+        - name: program-files
+          mountPath: /files
       containers:
       - name: open-webui
         image: ghcr.io/open-webui/open-webui:v0.11.3
@@ -202,10 +228,101 @@ spec:
         volumeMounts:
         - name: data
           mountPath: /app/backend/data
+      # Hands out the chat page's program files: 165 of the 173 requests of a first
+      # visit. Open WebUI manages about 400 a second, so a few hundred students
+      # opening the page together overloaded it.
+      - name: program-files
+        image: nginx:1.27.4-alpine
+        command: ["nginx", "-c", "/config/nginx.conf", "-e", "/dev/stderr", "-g", "daemon off;"]
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 101
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        ports:
+        - containerPort: 8081
+        resources:
+          requests:
+            memory: "32Mi"
+            cpu: "50m"
+          limits:
+            memory: "128Mi"
+            cpu: "500m"
+        readinessProbe:
+          httpGet: { path: /healthz, port: 8081 }
+          periodSeconds: 5
+        livenessProbe:
+          httpGet: { path: /healthz, port: 8081 }
+          periodSeconds: 10
+          failureThreshold: 6
+        volumeMounts:
+        - name: program-files
+          mountPath: /files
+          readOnly: true
+        - name: program-files-config
+          mountPath: /config
+          readOnly: true
+        - name: program-files-tmp
+          mountPath: /tmp
       volumes:
+      - name: program-files
+        emptyDir:
+          sizeLimit: 512Mi
+      - name: program-files-tmp
+        emptyDir:
+          sizeLimit: 64Mi
+      - name: program-files-config
+        configMap:
+          name: open-webui-program-files
       - name: data
         persistentVolumeClaim:
           claimName: open-webui-data
+---
+# A change here reaches the running container only after
+# "kubectl -n snflwr-ai rollout restart deployment/open-webui".
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: open-webui-program-files
+  namespace: snflwr-ai
+data:
+  nginx.conf: |
+    worker_processes 1;
+    worker_rlimit_nofile 40000;
+    pid /tmp/nginx.pid;
+    events {
+        worker_connections 16384;
+    }
+    http {
+        include /etc/nginx/mime.types;
+        default_type application/octet-stream;
+        server_tokens off;
+        access_log off;
+        sendfile on;
+        client_body_temp_path /tmp/client_body;
+        proxy_temp_path /tmp/proxy;
+        fastcgi_temp_path /tmp/fastcgi;
+        uwsgi_temp_path /tmp/uwsgi;
+        scgi_temp_path /tmp/scgi;
+        server {
+            listen 8081;
+            # The names hold a hash of the content, so browsers may keep them
+            location /_app/immutable/ {
+                root /files;
+                gzip_static on;
+                gzip_vary on;
+                expires 365d;
+            }
+            location = /healthz {
+                return 200;
+            }
+            location / {
+                return 404;
+            }
+        }
+    }
 ---
 apiVersion: v1
 kind: Service
@@ -218,6 +335,10 @@ spec:
   selector:
     app: open-webui
   ports:
-  - port: 8080
+  - name: chat
+    port: 8080
     targetPort: 8080
+  - name: program-files
+    port: 8081
+    targetPort: 8081
   type: ClusterIP
