@@ -585,7 +585,15 @@ def vacuum_database(self) -> bool:
     return True
 
 
-@celery_app.task(name='tasks.background_tasks.backup_database')
+# The app-wide limits (4 min soft, 5 min hard) are shorter than a school-sized dump
+# plus its off-host copy, and the hard limit kills the process before it can report
+# the failure. Both stay under the broker's one-hour visibility timeout, after which
+# Redis would hand the same backup to a second worker.
+@celery_app.task(
+    name='tasks.background_tasks.backup_database',
+    soft_time_limit=3000,
+    time_limit=3300,
+)
 def backup_database() -> bool:
     """
     Run a full database backup (local + opt-in off-host / Open WebUI volume).

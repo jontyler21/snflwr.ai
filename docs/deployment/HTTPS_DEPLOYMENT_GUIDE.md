@@ -41,34 +41,14 @@ Internet → Nginx (443/HTTPS) → FastAPI (8000/HTTP)
 
 ## Development Setup (Self-Signed Certificates)
 
-### Option 1: Quick Start Script
+Run these from the root of the repository. The rest of the setup is in [enterprise/README.md](../../enterprise/README.md).
 
 ```bash
-# Generate self-signed certificate
-./nginx/ssl/generate-self-signed.sh
+# Generate a self-signed certificate in enterprise/nginx/ssl/
+enterprise/nginx/ssl/generate-self-signed.sh
 
-# Copy development nginx config
-cp nginx/conf.d/snflwr-dev.conf.example nginx/conf.d/snflwr.conf
-
-# Start with docker compose (nginx is included in the main compose file)
-docker compose -f docker/compose/docker-compose.yml up -d
-```
-
-### Option 2: Manual Generation
-
-```bash
-# Create SSL directory
-mkdir -p nginx/ssl
-
-# Generate certificate (valid for 365 days)
-openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
-  -keyout nginx/ssl/self-signed.key \
-  -out nginx/ssl/self-signed.crt \
-  -subj "/C=US/ST=State/L=City/O=snflwr.ai/OU=Development/CN=localhost"
-
-# Set permissions
-chmod 600 nginx/ssl/self-signed.key
-chmod 644 nginx/ssl/self-signed.crt
+# Start the stack; nginx is part of it
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d --wait
 ```
 
 ### Access Your Site
@@ -90,7 +70,7 @@ chmod 644 nginx/ssl/self-signed.crt
 
 ```bash
 # Run Let's Encrypt setup script
-sudo ./scripts/setup-letsencrypt.sh
+sudo enterprise/setup-letsencrypt.sh
 
 # Follow the prompts:
 # - Enter your domain (e.g., snflwr.ai)
@@ -112,7 +92,7 @@ sudo yum install certbot
 #### Step 2: Obtain Certificate
 ```bash
 # Stop nginx if running
-docker-compose down nginx
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml stop nginx
 
 # Get certificate (standalone mode)
 sudo certbot certonly --standalone \
@@ -128,45 +108,30 @@ sudo certbot certonly --standalone \
 #### Step 3: Copy Certificates
 ```bash
 # Copy to nginx ssl directory
-sudo cp /etc/letsencrypt/live/snflwr.ai/fullchain.pem nginx/ssl/
-sudo cp /etc/letsencrypt/live/snflwr.ai/privkey.pem nginx/ssl/
-sudo cp /etc/letsencrypt/live/snflwr.ai/chain.pem nginx/ssl/
+sudo cp /etc/letsencrypt/live/snflwr.ai/fullchain.pem enterprise/nginx/ssl/
+sudo cp /etc/letsencrypt/live/snflwr.ai/privkey.pem enterprise/nginx/ssl/
+sudo cp /etc/letsencrypt/live/snflwr.ai/chain.pem enterprise/nginx/ssl/
 
 # Set permissions
-sudo chmod 644 nginx/ssl/fullchain.pem
-sudo chmod 600 nginx/ssl/privkey.pem
-sudo chmod 644 nginx/ssl/chain.pem
+sudo chmod 644 enterprise/nginx/ssl/fullchain.pem
+sudo chmod 600 enterprise/nginx/ssl/privkey.pem
+sudo chmod 644 enterprise/nginx/ssl/chain.pem
 ```
 
 #### Step 4: Update Nginx Config
 ```bash
-# Edit nginx/conf.d/snflwr.conf
-# Replace 'snflwr.ai' with your actual domain
-sed -i 's/snflwr.ai/your-domain.com/g' nginx/conf.d/snflwr.conf
+# Replace the example domain with yours
+sed -i 's/snflwr.example.com/your-domain.com/g' enterprise/nginx/nginx.conf
 ```
 
 #### Step 5: Start Services
 ```bash
-docker compose -f docker/compose/docker-compose.yml up -d
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d --wait
 ```
 
 ### Auto-Renewal
 
-Certificates expire every 90 days. Set up automatic renewal:
-
-```bash
-# Add cron job for renewal
-sudo crontab -e
-
-# Add this line:
-0 0 * * * certbot renew --quiet --deploy-hook "docker compose -f /path/to/snflwr.ai/docker/compose/docker-compose.yml restart nginx"
-```
-
-Or use the certbot docker service (included in docker-compose.yml):
-```bash
-# Run with production profile
-docker compose --profile production -f docker/compose/docker-compose.yml up -d
-```
+Certificates expire every 90 days. The automated script (Option 1) installs `/etc/cron.daily/certbot-renew`, which stops nginx for the renewal, copies the renewed files into `enterprise/nginx/ssl/`, and starts nginx again. After a manual setup, do the same three things in your own job: nginx reads the copies, so `certbot renew` alone leaves the old certificate in use.
 
 ---
 
@@ -174,34 +139,25 @@ docker compose --profile production -f docker/compose/docker-compose.yml up -d
 
 ### Start All Services
 ```bash
-# Development (HTTP + HTTPS with self-signed)
-docker compose -f docker/compose/docker-compose.yml up -d
-
-# Production (with Let's Encrypt auto-renewal)
-docker compose --profile production -f docker/compose/docker-compose.yml up -d
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d --wait
 ```
 
 ### Start Only Nginx
 ```bash
-docker compose -f docker/compose/docker-compose.yml up -d nginx
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d nginx
 ```
 
 ### View Logs
 ```bash
-# Nginx access logs
-docker-compose logs -f nginx
-
-# Or view raw logs
-tail -f nginx/logs/snflwr_access.log
-tail -f nginx/logs/snflwr_error.log
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml logs -f nginx
 ```
 
 ### Restart Nginx (after config changes)
 ```bash
-docker-compose restart nginx
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml restart nginx
 
 # Or reload without downtime
-docker-compose exec nginx nginx -s reload
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml exec nginx nginx -s reload
 ```
 
 ---
@@ -251,7 +207,7 @@ sslscan your-domain.com
 **Problem:** "Certificate not found" error
 ```bash
 # Check certificate files exist
-ls -la nginx/ssl/
+ls -la enterprise/nginx/ssl/
 
 # Verify permissions
 # fullchain.pem: 644
@@ -261,8 +217,8 @@ ls -la nginx/ssl/
 **Solution:**
 ```bash
 # Re-run certificate generation script
-./nginx/ssl/generate-self-signed.sh  # Development
-sudo ./scripts/setup-letsencrypt.sh  # Production
+enterprise/nginx/ssl/generate-self-signed.sh  # Development
+sudo enterprise/setup-letsencrypt.sh  # Production
 ```
 
 ### Connection Refused
@@ -271,19 +227,19 @@ sudo ./scripts/setup-letsencrypt.sh  # Production
 
 ```bash
 # Check if nginx is running
-docker-compose ps nginx
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml ps nginx
 
 # Check nginx logs
-docker-compose logs nginx
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml logs nginx
 
 # Test nginx config
-docker-compose exec nginx nginx -t
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml exec nginx nginx -t
 ```
 
 **Solution:**
 ```bash
 # Restart nginx
-docker-compose restart nginx
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml restart nginx
 
 # Check firewall
 sudo ufw status
@@ -296,7 +252,7 @@ sudo ufw allow 443/tcp
 
 **Solution:**
 ```bash
-# Check rate limit in nginx/conf.d/snflwr.conf
+# Check rate limit in enterprise/nginx/nginx.conf
 # Adjust these values:
 limit_req zone=api_limit burst=200 nodelay;   # API endpoints
 limit_req zone=auth_limit burst=10 nodelay;   # Auth endpoints
@@ -308,7 +264,7 @@ limit_req zone=auth_limit burst=10 nodelay;   # Auth endpoints
 
 **Solution:**
 ```bash
-# Verify WebSocket configuration in nginx/conf.d/snflwr.conf
+# Verify WebSocket configuration in enterprise/nginx/nginx.conf
 # Should have:
 proxy_http_version 1.1;
 proxy_set_header Upgrade $http_upgrade;
@@ -359,10 +315,10 @@ sudo ufw enable
 ### 6. Monitoring
 ```bash
 # Check SSL certificate expiration
-openssl x509 -in nginx/ssl/fullchain.pem -noout -dates
+openssl x509 -in enterprise/nginx/ssl/fullchain.pem -noout -dates
 
 # Monitor nginx logs
-tail -f nginx/logs/snflwr_access.log | grep -E "429|401|403|500"
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml logs -f nginx | grep -E "429|401|403|500"
 ```
 
 ---
@@ -371,24 +327,17 @@ tail -f nginx/logs/snflwr_access.log | grep -E "429|401|403|500"
 
 ```
 snflwr.ai/
-├── nginx/
-│   ├── nginx.conf                    # Main nginx config
-│   ├── conf.d/
-│   │   ├── snflwr.conf           # Production HTTPS config
-│   │   └── snflwr-dev.conf.example  # Development config
-│   ├── ssl/
-│   │   ├── generate-self-signed.sh  # Dev certificate script
-│   │   ├── fullchain.pem            # SSL certificate (production)
-│   │   ├── privkey.pem              # Private key (production)
-│   │   ├── chain.pem                # Certificate chain
-│   │   ├── self-signed.crt          # Self-signed cert (dev)
-│   │   └── self-signed.key          # Self-signed key (dev)
-│   ├── logs/                        # Nginx logs
-│   └── certbot/                     # Let's Encrypt challenges
-├── scripts/
-│   └── setup-letsencrypt.sh         # Production cert setup
-├── docker/compose/docker-compose.yml # Unified docker config (includes nginx)
-└── HTTPS_DEPLOYMENT_GUIDE.md        # This file
+├── .env.production                      # Written by scripts/setup_production.py
+├── enterprise/
+│   ├── setup-letsencrypt.sh             # Production certificate setup
+│   └── nginx/
+│       ├── nginx.conf                   # nginx config: put your domain here
+│       └── ssl/
+│           ├── generate-self-signed.sh  # Test certificate script
+│           ├── fullchain.pem            # Certificate
+│           ├── privkey.pem              # Private key
+│           └── chain.pem                # Certificate chain
+└── docker/compose/docker-compose.yml    # The whole stack, including nginx
 ```
 
 ---
@@ -399,22 +348,21 @@ snflwr.ai/
 
 ```bash
 # Development
-./nginx/ssl/generate-self-signed.sh
-docker compose -f docker/compose/docker-compose.yml up -d
+enterprise/nginx/ssl/generate-self-signed.sh
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 
 # Production
-sudo ./scripts/setup-letsencrypt.sh
-docker compose --profile production -f docker/compose/docker-compose.yml up -d
+sudo enterprise/setup-letsencrypt.sh
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 
 # Maintenance
-docker-compose logs -f nginx          # View logs
-docker-compose restart nginx          # Restart nginx
-docker-compose exec nginx nginx -t    # Test config
-docker-compose exec nginx nginx -s reload  # Reload config
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml logs -f nginx          # View logs
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml restart nginx          # Restart nginx
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml exec nginx nginx -t    # Test config
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml exec nginx nginx -s reload  # Reload config
 
 # Certificate Renewal (manual)
-sudo certbot renew
-docker-compose restart nginx
+sudo /etc/cron.daily/certbot-renew
 ```
 
 ### Important URLs
@@ -429,8 +377,8 @@ docker-compose restart nginx
 
 For issues or questions:
 1. Check the [Troubleshooting](#troubleshooting) section
-2. Review nginx error logs: `nginx/logs/snflwr_error.log`
-3. Test configuration: `docker-compose exec nginx nginx -t`
+2. Review the nginx logs: `docker compose --env-file .env.production -f docker/compose/docker-compose.yml logs nginx`
+3. Test configuration: `docker compose --env-file .env.production -f docker/compose/docker-compose.yml exec nginx nginx -t`
 
 ---
 

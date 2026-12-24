@@ -8,30 +8,43 @@ For family/home use, see the [root README](../README.md#5-minute-setup) instead.
 
 ## Prerequisites
 
-- **Server:** Linux recommended (Ubuntu 22.04+ or similar)
-- **RAM:** 16 GB+ (8 GB minimum)
-- **Docker & Docker Compose:** v2.20+
+- **Server:** Linux (Ubuntu 22.04+ or similar)
+- **GPU:** NVIDIA with 22 GB+ VRAM and the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). The certified tutor needs it, and the app keeps tutoring switched off for any other tutor.
+- **RAM:** 24 GB+ (the two safety models stay in memory and use about 15 GB)
+- **Disk:** 110 GB+ free (the models alone are about 35 GB, and the build needs room for copies)
+- **Docker Engine and Docker Compose:** Compose v2.20+
+- **Python 3.10+** with the `cryptography` package, for the setup wizard (`sudo apt install python3-cryptography`)
 - **Domain name** with DNS pointing to your server (for HTTPS)
 - **SMTP credentials** for email notifications (SendGrid, Mailgun, etc.)
 
 ## Quick Start
 
-```bash
-# 1. Generate production secrets and .env
-python scripts/setup_production.py
+Run every command from the root of the repository.
 
-# 2. Build Docker images (10-20 min, pulls AI models)
+```bash
+# 1. Generate secrets and write .env.production
+python3 scripts/setup_production.py
+
+# 2. Build the Docker images (downloads the AI models)
 enterprise/build.sh
 
-# 3. Start the stack
-docker compose -f docker/compose/docker-compose.yml up -d
+# 3. Get an HTTPS certificate, then put your domain in enterprise/nginx/nginx.conf
+sudo enterprise/setup-letsencrypt.sh
+
+# 4. Start the stack (leave out the gpu.yml line on a server without a GPU)
+docker compose --env-file .env.production \
+  -f docker/compose/docker-compose.yml \
+  -f docker/compose/docker-compose.gpu.yml \
+  up -d --wait
+
+# 5. Create the first admin account straight away
+docker exec -it -u snflwr snflwr-api python scripts/bootstrap_admin.py
 ```
 
-Then open `https://your-domain.com` and create the first admin account:
+Then open `https://your-domain.com`.
 
-```bash
-python scripts/bootstrap_admin.py
-```
+> **Create the admin account before you share the address.** Until the first
+> account exists, the first-run setup page lets any visitor create it.
 
 ---
 
@@ -39,19 +52,21 @@ python scripts/bootstrap_admin.py
 
 ### 1. Generate Secrets
 
-The setup wizard generates all credentials and writes `.env.production`:
+The setup wizard generates all credentials and writes `.env.production`, readable only by you:
 
 ```bash
-python scripts/setup_production.py
+python3 scripts/setup_production.py
 ```
 
-Choose **production** mode. It will prompt for:
-- Domain name
-- Database (SQLite or PostgreSQL — PostgreSQL recommended)
+Choose the **school** setup. It asks for:
+- Domain name and admin email
+- Database. Keep PostgreSQL and the copy included in the stack, unless you run your own.
 - SMTP provider (SendGrid, Mailgun, or custom)
-- Redis (recommended for rate limiting)
+- Redis. Keep the copy included in the stack, unless you run your own. The app does not start in production without Redis.
 
 All secrets are auto-generated with cryptographically secure randomness.
+
+If you edit `.env.production` by hand, put single quotes around any value that contains `$`, `#` or spaces. Docker Compose changes such values otherwise.
 
 ### 2. Build Docker Images
 
@@ -59,35 +74,54 @@ All secrets are auto-generated with cryptographically secure randomness.
 enterprise/build.sh
 ```
 
-The build script detects your server hardware and prompts you to select:
-- **Chat model** — `gemma4:e4b` default backbone, sized on **VRAM when a GPU is present** (~6 GB VRAM is enough; the tutor is only ~3.3 GB resident) and on RAM otherwise (~15 GB); servers below the minimum are unsupported and the build refuses; `gemma4:31b` is an opt-in for stronger multi-step reasoning/math reliability)
-- **Safety classifier** (IBM Granite Guardian, Apache 2.0) — `granite4.1-guardian:8b-q4_K_M` default, `granite3-guardian:2b` small-hardware fallback
-
-> **Sizing note.** The safety classifier can be CPU-pinned
-> (`granite4.1-guardian-cpu:latest`, `num_gpu 0`), so it is NOT co-resident with
-> the tutor and takes no VRAM. The tutor requirement is its own measured footprint
-> plus a reserve — ask `python3 scripts/certified_tutor.py`. `snflwr.ai-31b` is
-> the certified tutor and runs on a 23 GB card in production today.
-
-The LLM safety classifier is **mandatory** for enterprise deployments and cannot be disabled. It runs on every message alongside the deterministic pattern-matching pipeline.
-
-For non-interactive builds (CI/CD):
-```bash
-enterprise/build.sh --model gemma4:e4b --safety granite4.1-guardian:8b-q4_K_M
-enterprise/build.sh --auto    # auto-select based on server RAM
-```
-
 This builds:
 - **snflwr-api** — FastAPI backend with safety pipeline
-- **snflwr-ollama** — Ollama with chat model + IBM Granite Guardian safety classifier + custom tutor models
-- Pulls nginx, PostgreSQL, and Redis images
+- **snflwr-ollama** — Ollama with the tutor, the safety classifier and the disclosure model baked in
+
+It also pulls the nginx, Open WebUI, PostgreSQL, Redis and study vault images.
+
+**Tutor.** You do not choose it. Only a model with a sealed tutoring run may tutor students, and the app refuses to serve any other. The script reads the certified registry (`core/serving_plan.py`), picks the tutor that fits your GPU, and writes `OLLAMA_DEFAULT_MODEL` and `CHAT_MODEL` to `.env.production`. Today that is `snflwr.ai-31b`, built on `gemma4:31b`. If no certified tutor fits, the script stops and says what is needed.
+
+**Safety classifier** (IBM Granite Guardian, Apache 2.0). The script asks which one to use: `granite4.1-guardian:8b-q4_K_M` by default, or `granite3-guardian:2b` for servers with little RAM. It is **mandatory** for enterprise deployments and cannot be disabled. It runs on every message alongside the deterministic pattern-matching pipeline.
+
+**Disclosure model.** `gemma4:e4b` reads messages for signs of abuse, grooming or self-harm that the word lists miss. The script builds it into the image and writes `DISCLOSURE_MODEL` to `.env.production`. The build fails if the model cannot be downloaded, because without it the app skips this check and only logs an error.
+
+**Speed and graphics memory.** The tutor uses the GPU, and both safety models run on the CPU, so that all three stay loaded together. These settings in `.env.production` change that, for a server with more graphics memory:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `SAFETY_MODEL_NUM_GPU` | `0` | Layers of the safety classifier to put on the GPU |
+| `OLLAMA_MAX_LOADED_MODELS` | `3` | Models that Ollama keeps loaded at once |
+| `OLLAMA_KEEP_ALIVE` | `30m` | How long an unused model stays loaded |
+| `LLAMA_ARG_MMPROJ_OFFLOAD` | `false` | Puts the tutor's image reader on the GPU. On a 24 GB card this runs out of memory |
+
+For non-interactive builds:
+
+```bash
+enterprise/build.sh --auto                # picks the safety classifier from server RAM
+enterprise/build.sh --model gemma4:31b \
+  --safety granite4.1-guardian:8b-q4_K_M  # builds the certified tutor on a machine without the GPU
+```
+
+`--model` with an uncertified base still gives a stack that starts, for example for a trial on a small machine. The app keeps tutoring switched off in it.
+
+**Rebuilding with other models.** Ollama keeps its models in the `ollama-data` volume, which is filled from the image only once. After you rebuild `snflwr-ollama` with different models, replace the volume. It holds nothing but models:
+
+```bash
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml rm -sf ollama
+docker volume rm compose_ollama-data
+```
+
+Then start the stack again.
 
 ### 3. Configure SSL
 
-**Option A: Let's Encrypt (recommended)**
+nginx does not start without a certificate in `enterprise/nginx/ssl/`.
+
+**Option A: Let's Encrypt (recommended).** Port 80 must be free and reachable from the internet. The script also sets up renewal.
 
 ```bash
-enterprise/setup-letsencrypt.sh
+sudo enterprise/setup-letsencrypt.sh
 ```
 
 **Option B: Self-signed (testing only)**
@@ -96,7 +130,7 @@ enterprise/setup-letsencrypt.sh
 enterprise/nginx/ssl/generate-self-signed.sh
 ```
 
-Edit `enterprise/nginx/nginx.conf` and replace `snflwr.example.com` with your domain.
+Then edit `enterprise/nginx/nginx.conf` and replace `snflwr.example.com` with your domain.
 
 nginx serves the student chat (Open WebUI) and the parent and admin dashboards
 (`/dashboard`, `/admin`) on that one domain. `/admin` is the snflwr.ai admin
@@ -109,34 +143,50 @@ Sign-in is built for a class arriving together: one address can make 300 sign-in
 once, then one a second (`signin_limit`). Guessing is limited separately, to 5
 attempts a minute per account and 100 failed attempts in 15 minutes per address.
 These address limits need snflwr-api to know the visitor's address. It believes only
-nginx's fixed address, `172.20.255.10`; if you change the Docker subnet, change both
-`ipv4_address` and `FORWARDED_ALLOW_IPS` in the compose file.
+nginx's fixed address, `172.20.255.10` by default. If you change it in the compose
+file, `ipv4_address` and `FORWARDED_ALLOW_IPS` must match, and the address must be
+inside the network's `subnet`.
 
 ### 4. Start the Stack
 
 ```bash
-docker compose -f docker/compose/docker-compose.yml up -d
+docker compose --env-file .env.production \
+  -f docker/compose/docker-compose.yml \
+  -f docker/compose/docker-compose.gpu.yml \
+  up -d --wait
 ```
 
-This starts: nginx, Open WebUI, Snflwr API, Ollama, PostgreSQL, Redis, Celery worker, and Celery beat.
+Leave out the `docker-compose.gpu.yml` line on a server without a GPU.
 
-Verify everything is healthy:
+> **Pass `--env-file .env.production` to every Compose command**, including `ps`,
+> `logs` and `down`. Compose does not read that file by itself, and stops with
+> "required variable ... is missing" without it.
+
+This starts nginx, Open WebUI, Snflwr API, Ollama, PostgreSQL, Redis, Celery worker, Celery beat, and the study vault. `--wait` returns when all of them are healthy. To look again later:
 
 ```bash
-docker compose -f docker/compose/docker-compose.yml ps
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml ps -a
 ```
+
+Every service reads `healthy`, except `snflwr-db-tls`, which reads `Exited (0)`. That one makes the database certificate and stops.
+
+**Database encryption in transit.** PostgreSQL uses a self-signed certificate that `snflwr-db-tls` makes on first start and renews before it expires. The API, the Celery services and Open WebUI refuse an unencrypted connection to it (`POSTGRES_SSLMODE=require`). To use your own PostgreSQL server, turn on TLS there.
 
 ### 5. Create Admin Account
 
 ```bash
-python scripts/bootstrap_admin.py
+docker exec -it -u snflwr snflwr-api python scripts/bootstrap_admin.py
 ```
+
+Do this as soon as the stack is up. The script runs inside the API container, because the database is not reachable from the server itself.
 
 ### 6. Validate
 
 ```bash
-python scripts/validate_env.py --env production
+docker exec -u snflwr snflwr-api python scripts/validate_env.py --env production
 ```
+
+It passes with one warning about `API_HOST=0.0.0.0`. That is expected: the address is inside the Docker network, and only nginx is published.
 
 ---
 
@@ -147,7 +197,7 @@ python scripts/validate_env.py --env production
 For automatic failover with 3 Sentinel nodes:
 
 ```bash
-docker compose \
+docker compose --env-file .env.production \
   -f docker/compose/docker-compose.yml \
   -f docker/compose/docker-compose.redis-sentinel.yml \
   up -d
@@ -158,7 +208,7 @@ docker compose \
 Elasticsearch + Logstash + Kibana for log aggregation:
 
 ```bash
-docker compose \
+docker compose --env-file .env.production \
   -f docker/compose/docker-compose.yml \
   -f docker/compose/docker-compose.elk.yml \
   up -d
@@ -169,7 +219,7 @@ docker compose \
 Load-balanced Ollama across multiple GPUs:
 
 ```bash
-docker compose \
+docker compose --env-file .env.production \
   -f docker/compose/docker-compose.yml \
   -f docker/compose/docker-compose.ollama-cluster.yml \
   up -d
@@ -202,13 +252,10 @@ See [docs/deployment/SCALING_GUIDE.md](../docs/deployment/SCALING_GUIDE.md) for 
 
 ## Backups
 
-```bash
-# Manual backup
-python scripts/backup_database.py backup
-
-# Restore
-python scripts/backup_database.py restore --file backups/latest.sql
-```
+The Compose `celery-worker` backs up both databases every day. See
+[docs/guides/DR_RUNBOOK.md](../docs/guides/DR_RUNBOOK.md) for running one by hand,
+restoring, the off-host copy, and saving the encryption key that backups do not
+contain.
 
 ## Further Reading
 

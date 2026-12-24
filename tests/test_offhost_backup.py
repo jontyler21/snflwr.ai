@@ -677,6 +677,18 @@ class TestBackupVerifyAndAlert:
         ok, detail = DatabaseBackup().verify_backup()
         assert not ok and "no SQLite backups" in detail
 
+    def test_verify_after_a_full_run_opens_the_backup(self, offhost_env, monkeypatch):
+        """run_backup() also writes <name>.db.json, which sorts after <name>.db.gz.
+        `verify` picked that metadata file and failed after every real run."""
+        from scripts.backup_database import DatabaseBackup
+
+        _seed_db(offhost_env["db_path"])
+        monkeypatch.setenv("OFFHOST_BACKUP_ENABLED", "false")
+        backup = DatabaseBackup()
+        assert backup.run_backup()
+        ok, detail = backup.verify_backup()
+        assert ok, detail
+
     def test_failure_alerts_operator(self, offhost_env, monkeypatch):
         from scripts.backup_database import DatabaseBackup
         import core.email_service as es

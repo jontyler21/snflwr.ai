@@ -8,6 +8,7 @@ account by its attempts, and snflwr-api sees the visitor's own address.
 """
 
 import asyncio
+import re
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -190,7 +191,9 @@ def _address_seen_by_api(trusted, peer, forwarded_for):
 
 @pytest.fixture(scope="module")
 def compose():
-    services = yaml.safe_load(COMPOSE.read_text())["services"]
+    # Compose fills in ${NAME:-default}; use the defaults it ships with.
+    text = re.sub(r"\$\{\w+:-([^}]*)\}", r"\1", COMPOSE.read_text())
+    services = yaml.safe_load(text)["services"]
     api = dict(e.split("=", 1) for e in services["snflwr-api"]["environment"])
     return {
         "nginx": services["nginx"]["networks"]["snflwr-net"]["ipv4_address"],
