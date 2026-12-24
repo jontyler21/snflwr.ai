@@ -242,6 +242,9 @@ jobs:
     - name: Install the server's version of pg_dump/pg_restore for the DR test
       run: bash scripts/ci/install_postgres_client.sh
 
+    - name: Install nginx (tests/test_nginx_gateway.py runs the shipped config)
+      run: sudo apt-get install -y -qq nginx
+
     - name: Run unit tests with coverage
       env:
         REDIS_ENABLED: 'true'

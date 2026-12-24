@@ -12,7 +12,6 @@ services:
     volumes:
       - ../../enterprise/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ../../enterprise/nginx/ssl:/etc/nginx/ssl:ro
-      - nginx-cache:/var/cache/nginx
     depends_on:
       - open-webui
       - snflwr-api
@@ -34,6 +33,10 @@ services:
       # OWU talks to snflwr-api's Ollama proxy — NOT directly to Ollama.
       # Safety pipeline is enforced at the proxy layer.
       - OLLAMA_BASE_URL=http://snflwr-api:8000
+      # ...and it is the only model provider. Open WebUI otherwise enables an
+      # OpenAI connection by default, which would not pass through the proxy.
+      - ENABLE_OPENAI_API=false
+      - ENABLE_DIRECT_CONNECTIONS=false
       - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
       # Forward user identity headers so the proxy can identify students
       - ENABLE_FORWARD_USER_INFO_HEADERS=true
@@ -435,6 +438,8 @@ services:
     restart: unless-stopped
     # A stopping worker finishes the jobs it has started. The limit for one job is
     # 5 minutes (task_time_limit); a job killed earlier only runs again an hour later.
+    # Only the backup may take longer. Cutting it off leaves no file that looks like a
+    # finished backup, so it is not worth holding up every restart for.
     stop_grace_period: 5m30s
     volumes:
       - snflwr-logs:/app/logs
@@ -522,8 +527,6 @@ volumes:
   snflwr-logs:
     driver: local
   snflwr-backups:
-    driver: local
-  nginx-cache:
     driver: local
 
 networks:

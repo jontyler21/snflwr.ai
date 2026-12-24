@@ -944,15 +944,9 @@ maintenance_work_mem = 64MB
 
 ### Nginx Caching
 
-```nginx
-# Add to nginx.conf
-proxy_cache_path /var/cache/nginx levels=1:2 keys_zone=cache:10m max_size=1g;
-
-location /static/ {
-    proxy_cache cache;
-    proxy_cache_valid 200 1d;
-}
-```
+Leave response caching off in `enterprise/nginx/nginx.conf`. Replies are specific
+to the signed-in person, and a shared cache can serve one person's reply to
+another. See [HTTP Caching](PERFORMANCE_OPTIMIZATION.md#3-http-caching-nginx).
 
 ---
 

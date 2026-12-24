@@ -98,6 +98,13 @@ enterprise/nginx/ssl/generate-self-signed.sh
 
 Edit `enterprise/nginx/nginx.conf` and replace `snflwr.example.com` with your domain.
 
+nginx serves the student chat (Open WebUI) and the parent and admin dashboards
+(`/dashboard`, `/admin`) on that one domain. `/admin` is the snflwr.ai admin
+dashboard; reach Open WebUI's own admin panel from the user menu inside the chat.
+It allows 500 simultaneous connections per public IP address to those pages
+(`limit_conn pages`). A school usually shares one address and each open chat holds
+a connection, so raise it if more students than that are online at once.
+
 ### 4. Start the Stack
 
 ```bash
