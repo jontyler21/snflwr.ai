@@ -373,6 +373,11 @@ class _SystemConfig:
     # Admin email for audit failure alerts
     ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "")
 
+    # The family's or school's time zone (IANA name, e.g. America/New_York). A
+    # child's daily time limit starts again at midnight there. Empty: this
+    # machine's own zone, which is UTC inside a container. See core/local_day.py.
+    HOUSEHOLD_TIMEZONE: str = os.getenv("SNFLWR_TIMEZONE", "")
+
     # JWT Authentication
     # CRITICAL: Must be set to a secure random value in production
     JWT_SECRET_KEY: str = field(default_factory=lambda: _SystemConfig._get_jwt_secret())

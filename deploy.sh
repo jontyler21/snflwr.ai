@@ -518,6 +518,30 @@ else
     info "Using existing $ENV_FILE"
 fi
 
+# --- Time zone ---------------------------------------------------------------
+# A child's daily limit starts again at midnight, and containers run on UTC, so
+# tell them this computer's zone. A zone already in the file is left alone.
+host_timezone() {
+    local link
+    link=$(readlink /etc/localtime 2>/dev/null || true)
+    if [[ "$link" == *zoneinfo/* ]]; then
+        echo "${link##*zoneinfo/}"
+    elif [[ -s /etc/timezone ]]; then
+        head -1 /etc/timezone
+    fi
+}
+if ! grep -Eq '^SNFLWR_TIMEZONE=.' "$ENV_FILE"; then
+    HOST_TZ=$(host_timezone)
+    if [[ -n "$HOST_TZ" ]]; then
+        sed -i.bak '/^SNFLWR_TIMEZONE=$/d' "$ENV_FILE" && rm -f "$ENV_FILE.bak"
+        printf "\n# Your time zone. Children's daily limits start again at midnight here.\nSNFLWR_TIMEZONE=%s\n" "$HOST_TZ" >> "$ENV_FILE"
+        info "Daily limits will start again at midnight, $HOST_TZ time."
+    else
+        warn "Could not tell this computer's time zone, so daily limits will start again at"
+        warn "midnight UTC. Set SNFLWR_TIMEZONE in $ENV_FILE, e.g. America/New_York."
+    fi
+fi
+
 # Export env vars for compose
 set -a
 # shellcheck source=/dev/null

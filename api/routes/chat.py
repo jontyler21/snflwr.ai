@@ -26,8 +26,10 @@ from core.coppa_gate import coppa_consent_block_reason
 from core.inference import client as inference_client
 from core.inference.base import EngineOverloaded
 from core.profile_manager import ProfileManager
+from core.proxy_messages import DAILY_LIMIT_MESSAGE
 from core.serving_plan import CERTIFIED_BACKBONES
 from core.session_manager import SessionError, SessionLimitError, session_manager
+from safety.disclosure_detector import detect_disclosure
 from safety.incident_logger import incident_logger
 from safety.pipeline import safety_pipeline
 from safety.safety_monitor import safety_monitor
@@ -317,30 +319,6 @@ async def send_chat_message(
                         status_code=500, detail="Failed to create session"
                     )
 
-        # Enforce parent-configured daily time limit (for student turns)
-        if not skip_safety and not is_admin_test:
-            try:
-                limit_res = session_manager.check_daily_time_limit(request.profile_id)
-                if (
-                    isinstance(limit_res, tuple)
-                    and len(limit_res) == 2
-                    and limit_res[0] is False
-                ):
-                    return ChatResponse(
-                        message=(
-                            "You've reached your daily tutoring time limit for today. "
-                            "Take a break, and ask a parent if you need extra study time."
-                        ),
-                        blocked=True,
-                        block_reason="daily_time_limit_reached",
-                        block_category="time_limit",
-                        model=request.model,
-                        timestamp=datetime.now(timezone.utc).isoformat(),
-                        session_id=session.session_id,
-                    )
-            except Exception as limit_exc:
-                logger.debug("Daily time limit check skipped: %s", limit_exc)
-
         # Load prior conversation messages for multi-turn context (skipped for admin test)
         history_messages = []
         if not is_admin_test:
@@ -352,7 +330,9 @@ async def send_chat_message(
                 history_messages = [
                     {"role": m.role, "content": m.content}
                     for m in prior_messages
-                    if not m.safety_filtered
+                    # "system" rows are the chat page's own requests; sent to the
+                    # tutor they would replace its instructions.
+                    if not m.safety_filtered and m.role != "system"
                 ]
                 # Keep only the most recent messages to stay within num_ctx budget.
                 # Each turn is ~2 messages; 20 messages ≈ 10 turns of context.
@@ -446,6 +426,27 @@ async def send_chat_message(
                 timestamp=datetime.now(timezone.utc).isoformat(),
                 session_id=session.session_id,
             )
+
+        # The parent's daily time limit. After the safety checks, so that a child in
+        # trouble is answered whatever the time.
+        if not skip_safety and not is_admin_test:
+            try:
+                allowed, _ = session_manager.check_daily_time_limit(request.profile_id)
+            except Exception as limit_exc:  # noqa: BLE001 - must not close the tutor
+                logger.warning(
+                    "Could not check the daily time limit, allowing: %s", limit_exc
+                )
+                allowed = True
+            if not allowed and detect_disclosure(request.message) is None:
+                return ChatResponse(
+                    message=DAILY_LIMIT_MESSAGE,
+                    blocked=True,
+                    block_reason="daily_time_limit_reached",
+                    block_category="time_limit",
+                    model=request.model,
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                    session_id=session.session_id,
+                )
 
         # LAYER 3: Generate AI response using Ollama
         model_name = request.model

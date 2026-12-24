@@ -6,6 +6,7 @@ import asyncio
 import json as _json
 import os
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -36,6 +37,7 @@ from core.chat_pipeline import (
     strip_system_messages,
     usage_from,
 )
+from core.chat_recorder import ChatTurn, chat_key, chat_recorder, turn_key
 from core.coppa_gate import coppa_consent_block_reason
 from core.inference import client as inference_client
 from core.inference.base import EngineOverloaded
@@ -45,8 +47,10 @@ from core.pedagogy import sycophancy_check as _sycophancy_check_mod
 from core.pedagogy import trigger as _pedagogy_trigger_mod
 from core.profile_gate import no_profile_block_reason
 from core.proxy_messages import BUSY_MESSAGE as _BUSY_MESSAGE
+from core.proxy_messages import DAILY_LIMIT_MESSAGE
 from core.proxy_messages import TIMEOUT_MESSAGE as _TIMEOUT_MESSAGE
 from core.proxy_messages import UNSUPPORTED_MESSAGE as _UNSUPPORTED_MESSAGE
+from core.session_manager import session_manager
 from safety import disclosure_detector as _disclosure_detector_mod
 from safety import disclosure_queue as _disclosure_queue_mod
 from safety import disclosure_response
@@ -408,6 +412,14 @@ class _StudentTurn:
     disclosure: Any = None
     disclosure_alerted: bool = False
     disclosure_verdict: Any = None
+    # Which chat and turn this is, from the messages as the page sent them.
+    chat_key: str = ""
+    turn_key: str = ""
+    asked_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    # True keeps the turn, and the rest of its chat, from the child's parent. Already
+    # True here if an earlier turn of the chat was withheld. Set it before returning
+    # a reply or, for the queued check, before settling ``disclosure_verdict``.
+    withhold_from_parent: bool = False
     extra_fields: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -465,6 +477,7 @@ async def _prepare_student_turn(
     """Run admission/profile/COPPA gates and build an initialized ``_StudentTurn``."""
     model: str = body.get("model", "")
     messages: List[Any] = body.get("messages", [])
+    sent_messages = messages
     dirty = False
 
     # Suppress extended thinking on the student path: gemma4 can burn its whole
@@ -575,7 +588,17 @@ async def _prepare_student_turn(
         user_question=blocks._extract_last_user_message(messages),
         text=blocks._all_user_messages_text(messages),
         tracer=tracer,
+        chat_key=chat_key(
+            profile_id, request.headers.get("X-OpenWebUI-Chat-Id"), sent_messages
+        ),
+        turn_key=turn_key(sent_messages),
     )
+    try:
+        ctx.withhold_from_parent = await asyncio.to_thread(
+            chat_recorder.is_withheld, ctx.chat_key
+        )
+    except Exception as exc:  # noqa: BLE001 - checked again before anything is saved
+        logger.warning("Could not look up whether a chat is withheld: %s", exc)
     return ctx, None
 
 
@@ -1404,6 +1427,105 @@ async def _finalize_buffered_response(
     )
 
 
+def _saved_question_text(message: Any) -> str:
+    """The child's latest message as their parent will read it."""
+    if not isinstance(message, dict):
+        return ""
+    text = blocks._message_text(message)
+    content = message.get("content")
+    pictures = message.get("images") or [
+        part
+        for part in (content if isinstance(content, list) else [])
+        if isinstance(part, dict) and part.get("type") != "text"
+    ]
+    # The picture itself is not kept: it is more of a child's data than a parent
+    # needs to follow the conversation.
+    return f"{text}\n[Picture attached]".lstrip() if pictures else text
+
+
+def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
+    if ctx.withhold_from_parent:
+        chat_recorder.withhold_chat(ctx.profile_id, ctx.chat_key)
+        return
+    blocked_at = (ctx.tracer.data.get("safety") or {}).get("blocked_layer")
+    chat_recorder.save_turn(
+        ChatTurn(
+            profile_id=ctx.profile_id,
+            chat_key=ctx.chat_key,
+            turn_key=ctx.turn_key,
+            question=_saved_question_text(ctx.messages[-1] if ctx.messages else None),
+            reply=blocks._extract_text_from_ndjson_chunks(chunks),
+            model=ctx.model,
+            reply_tokens=(ctx.tracer.data.get("tokens") or {}).get("output"),
+            question_filtered=blocked_at == "input",
+            reply_filtered=blocked_at in ("input", "output"),
+            counts=blocked_at != "daily_limit",
+            asked_at=ctx.asked_at,
+        )
+    )
+
+
+def _save_when_checked(ctx: _StudentTurn, chunks: List[bytes]) -> None:
+    """Save the turn, once it is known whether the parent may see it.
+
+    The queued disclosure check can finish after the reply. Not awaited: when the
+    child closes the page this task is being cancelled, and an await would be
+    cancelled with it.
+    """
+    loop = asyncio.get_running_loop()
+
+    def _save(_verdict: Any = None) -> None:
+        loop.run_in_executor(None, _store_turn, ctx, chunks)
+
+    verdict = ctx.disclosure_verdict
+    if verdict is None or verdict.done():
+        _save()
+    else:
+        verdict.add_done_callback(_save)
+
+
+def _save_with_reply(ctx: _StudentTurn, response: Response) -> Response:
+    """Save the turn for the parent (core/chat_recorder.py).
+
+    The reply is taken from ``response`` itself, so the parent reads what the child
+    saw, whichever stage produced it and however much had arrived.
+    """
+    if not isinstance(response, StreamingResponse):
+        _save_when_checked(ctx, [bytes(response.body)])
+        return response
+
+    stream = response.body_iterator
+
+    async def _saved_stream():
+        sent: List[bytes] = []
+        try:
+            async for chunk in stream:
+                sent.append(chunk.encode() if isinstance(chunk, str) else bytes(chunk))
+                yield chunk
+        finally:
+            _save_when_checked(ctx, sent)
+            close = getattr(stream, "aclose", None)
+            if close is not None:
+                await close()  # releases the tutor slot now, not at collection
+
+    response.body_iterator = _saved_stream()
+    return response
+
+
+async def _daily_limit_reached(ctx: _StudentTurn) -> bool:
+    """True if the child has used the minutes their parent allows for today."""
+    if ctx.disclosure is not None or ctx.withhold_from_parent:
+        return False  # a child telling us about harm is answered, whatever the time
+    try:
+        allowed, _ = await asyncio.to_thread(
+            session_manager.check_daily_time_limit, ctx.profile_id
+        )
+        return not allowed
+    except Exception as exc:  # noqa: BLE001 - a fault must not close the tutor
+        logger.warning("Could not check the daily time limit, allowing: %s", exc)
+        return False
+
+
 @router.post("/chat")
 async def proxy_chat(
     request: Request,
@@ -1443,7 +1565,15 @@ async def proxy_chat(
 
     safety_response = await _run_input_safety(ctx)
     if safety_response is not None:
-        return safety_response
+        return _save_with_reply(ctx, safety_response)
+
+    if await _daily_limit_reached(ctx):
+        logger.info("Daily time limit reached for profile %s", ctx.profile_id)
+        ctx.tracer.data["safety"] = {"blocked_layer": "daily_limit"}
+        _emit_turn_trace(ctx)
+        return _save_with_reply(
+            ctx, _gate_block(ctx.model, DAILY_LIMIT_MESSAGE, stream=ctx.stream)
+        )
 
     # Annotate a fresh copy of `messages` with the student's age-range hint and
     # optional deterministic arithmetic check (never mutates `ctx.messages[-1]`
@@ -1503,11 +1633,14 @@ async def proxy_chat(
         await turn.__aenter__()
     except EngineOverloaded:
         logger.warning("inference busy: turn rejected before tutor generation")
+        _save_with_reply(ctx, _gate_block(ctx.model, _BUSY_MESSAGE, stream=ctx.stream))
         raise admission.InferenceBusy(model=ctx.model, stream=ctx.stream) from None
 
     if ctx.stream and system_config.CHAT_STREAMING_ENABLED and not buffer_for_enforcer:
         try:
-            return _build_holdback_stream_response(ctx, slot_cm=turn)
+            return _save_with_reply(
+                ctx, _build_holdback_stream_response(ctx, slot_cm=turn)
+            )
         except BaseException:
             await turn.__aexit__(None, None, None)
             raise
@@ -1515,8 +1648,10 @@ async def proxy_chat(
     try:
         upstream, upstream_json, fetch_error = await _fetch_buffered_upstream(ctx)
         if fetch_error is not None:
-            return fetch_error
+            return _save_with_reply(ctx, fetch_error)
 
-        return await _finalize_buffered_response(ctx, upstream, upstream_json)
+        return _save_with_reply(
+            ctx, await _finalize_buffered_response(ctx, upstream, upstream_json)
+        )
     finally:
         await turn.__aexit__(None, None, None)

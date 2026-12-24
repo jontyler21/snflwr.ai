@@ -99,11 +99,11 @@ class TestCleanupAuditLogs:
 
 
 class TestCleanupSessions:
-    def test_only_deletes_ended_sessions(self, retention, mock_db):
+    def test_deletes_by_when_a_session_was_last_used(self, retention, mock_db):
         mock_db.execute_query.return_value = [{"count": 7}]
         retention.cleanup_sessions()
         delete_sql = mock_db.execute_write.call_args_list[0][0][0]
-        assert "ended_at IS NOT NULL" in delete_sql
+        assert "COALESCE(ended_at, last_activity, started_at)" in delete_sql
 
     def test_logs_to_audit_trail(self, retention, mock_db):
         mock_db.execute_query.return_value = [{"count": 2}]

@@ -1,0 +1,279 @@
+"""Saves a child's chats for their parent to read.
+
+The proxy that Open WebUI talks to (api/routes/ollama_proxy/chat.py) hands over
+each turn once the child has their reply. This module picks the child's session,
+keeps one conversation per session, and writes through ConversationStore, which
+encrypts the text and indexes it for search. Retention and deletion act on those
+same tables. The caller checks consent first: nothing here runs for a child whose
+parent has not agreed.
+
+CHATS THE PARENT MUST NOT SEE. A child who reports harm by someone at home could be
+put in danger if that person read it. Such a turn is not saved, what was saved
+earlier in the same chat is removed (the lead-in gives it away), and the rest of
+that chat is never saved. The caller decides which turns these are.
+
+WHEN SAVING FAILS the child still gets the answer, because a crisis reply must not
+depend on a database write. The save is tried once more, then logged and recorded
+for the operator, who is alerted at once if a safety check had acted on the turn.
+Safety incidents are written separately (safety/incident_logger).
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, List, Optional
+
+from core.session_manager import Session, session_manager
+from storage.conversation_store import conversation_store
+from utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+# Open WebUI sends its own requests (chat titles, search terms) under the child's
+# name. Its templates all start like this.
+_PAGE_REQUEST_PREFIX = "### Task:"
+
+
+@dataclass(frozen=True)
+class ChatTurn:
+    """What the child wrote and what they were then shown."""
+
+    profile_id: str
+    chat_key: str  # from chat_key()
+    turn_key: str  # from turn_key()
+    question: str
+    reply: str
+    model: Optional[str] = None
+    reply_tokens: Optional[int] = None
+    question_filtered: bool = False  # a safety check stopped the message
+    reply_filtered: bool = False  # a safety check replaced the reply
+    # False for a turn refused by the daily limit, which uses no tutoring time.
+    counts: bool = True
+    asked_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    reply_id: str = field(default_factory=lambda: secrets.token_hex(16))
+
+    @property
+    def is_page_request(self) -> bool:
+        return self.question.startswith(_PAGE_REQUEST_PREFIX)
+
+
+def chat_key(profile_id: str, chat_id: Optional[str], messages: List[Any]) -> str:
+    """Identify one chat on the page. Without the page's own id for it, the child's
+    first message stands in, which every later request in that chat repeats."""
+    name = chat_id or json.dumps(_written(messages)[:1], default=str)
+    return _hash(f"{profile_id}\0{name}")
+
+
+def turn_key(messages: List[Any]) -> str:
+    """Identify a turn by everything the child has written in the chat.
+
+    Asking for another answer resends exactly the same messages, so the question is
+    stored once. Typing the same words again adds one.
+    """
+    return _hash(json.dumps(_written(messages), default=str))
+
+
+def _written(messages: List[Any]) -> List[Any]:
+    return [
+        [m.get("content"), m.get("images")]
+        for m in messages
+        if isinstance(m, dict) and m.get("role") == "user"
+    ]
+
+
+def _hash(text: str) -> str:
+    return conversation_store.encryption.hmac_token(text)[:32]
+
+
+class ChatRecorder:
+    # -- public API --------------------------------------------------------
+
+    def save_turn(self, turn: ChatTurn) -> bool:
+        """Save a turn. Never raises. Returns False if it could not be saved."""
+        return self._attempt(
+            lambda: self._store(turn),
+            alert=turn.question_filtered or turn.reply_filtered,
+        )
+
+    def withhold_chat(self, profile_id: str, key: str) -> bool:
+        """Remove a chat from what the parent can see, for good. Never raises."""
+        # Reported like any other failed save: at home the operator is the parent.
+        return self._attempt(lambda: self._withhold(profile_id, key), alert=False)
+
+    def is_withheld(self, key: str) -> bool:
+        """Raises if the database cannot be read."""
+        return bool(
+            conversation_store.db.execute_query(
+                "SELECT 1 FROM withheld_chats WHERE chat_key = ?", (key,)
+            )
+        )
+
+    # -- storage -----------------------------------------------------------
+
+    def _store(self, turn: ChatTurn) -> None:
+        if self.is_withheld(turn.chat_key):
+            return
+        profile = self._profiles().get_profile(turn.profile_id)
+        if profile is None:
+            return  # deleted while the tutor was answering: keep nothing
+        session = self._session(turn, profile.parent_id)
+        conversation_id = self._conversation(session, turn.profile_id)
+
+        stored = conversation_store.add_message(
+            conversation_id=conversation_id,
+            # Kept, so that nobody can hide a message by writing it like one of the
+            # page's requests, but not presented as the child's question.
+            role="system" if turn.is_page_request else "user",
+            content=turn.question,
+            safety_filtered=turn.question_filtered,
+            message_id=f"{turn.chat_key}-{turn.turn_key}",
+            timestamp=turn.asked_at,
+        )
+        if stored is not None and not turn.is_page_request:
+            self._count_questions(session.session_id, turn.profile_id, 1)
+        if turn.reply:
+            conversation_store.add_message(
+                conversation_id=conversation_id,
+                role="assistant",
+                content=turn.reply,
+                model_used=turn.model,
+                tokens_used=turn.reply_tokens,
+                safety_filtered=turn.reply_filtered,
+                message_id=f"{turn.chat_key}-{turn.reply_id}",
+            )
+        if turn.counts:
+            session_manager.record_activity(session)
+        if self.is_withheld(turn.chat_key):
+            # Withheld by another turn of the same chat while this one was saving.
+            self._remove(turn.profile_id, turn.chat_key)
+
+    def _session(self, turn: ChatTurn, parent_id: Optional[str]) -> Session:
+        session = session_manager.get_active_session(turn.profile_id)
+        if not turn.counts:
+            # Refused by the daily limit: belongs with today's tutoring, and must
+            # not start a session of its own.
+            recent = session_manager.get_profile_sessions(turn.profile_id, limit=1)
+            session = session or (recent[0] if recent else None)
+        elif session and session_manager.end_if_timed_out(session.session_id):
+            session = None
+        if session:
+            return session
+        session = session_manager.create_session(
+            profile_id=turn.profile_id,
+            parent_id=parent_id,
+            session_type="student",
+            # That count would hide chats from parents, not limit them. The daily
+            # time limit is what stops a child.
+            enforce_daily_count=False,
+        )
+        self._profiles().increment_session_count(turn.profile_id)
+        return session
+
+    @staticmethod
+    def _conversation(session: Session, profile_id: str) -> str:
+        rows = conversation_store.db.execute_query(
+            "SELECT conversation_id FROM conversations WHERE session_id = ? "
+            "ORDER BY created_at DESC LIMIT 1",
+            (session.session_id,),
+        )
+        if rows:
+            return rows[0]["conversation_id"]
+        return conversation_store.create_conversation(
+            session_id=session.session_id, profile_id=profile_id
+        ).conversation_id
+
+    def _count_questions(self, session_id: str, profile_id: str, change: int) -> None:
+        conversation_store.db.execute_write(
+            "UPDATE sessions SET questions_asked = COALESCE(questions_asked, 0) + ? "
+            "WHERE session_id = ?",
+            (change, session_id),
+        )
+        self._profiles().increment_question_count(profile_id, change)
+
+    def _withhold(self, profile_id: str, key: str) -> None:
+        conversation_store.db.execute_write(
+            "INSERT INTO withheld_chats (chat_key, profile_id) VALUES (?, ?) "
+            "ON CONFLICT (chat_key) DO NOTHING",
+            (key, profile_id),
+        )
+        self._remove(profile_id, key)
+
+    def _remove(self, profile_id: str, key: str) -> None:
+        """Delete a chat's messages and every trace of them in the counts."""
+        db = conversation_store.db
+        rows = db.execute_query(
+            "SELECT m.message_id, m.role, c.conversation_id, c.session_id "
+            "FROM messages m JOIN conversations c "
+            "ON c.conversation_id = m.conversation_id "
+            "WHERE c.profile_id = ? AND m.message_id LIKE ?",
+            (profile_id, f"{key}-%"),
+        )
+        conversations = {r["conversation_id"]: r["session_id"] for r in rows}
+        for row in rows:
+            # The search index goes with the message (ON DELETE CASCADE).
+            db.execute_write(
+                "DELETE FROM messages WHERE message_id = ?", (row["message_id"],)
+            )
+            if row["role"] == "user":
+                self._count_questions(row["session_id"], profile_id, -1)
+        for conversation_id, session_id in conversations.items():
+            (left,) = db.execute_query(
+                "SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ?",
+                (conversation_id,),
+            )
+            if left["n"]:
+                db.execute_write(
+                    "UPDATE conversations SET message_count = ? "
+                    "WHERE conversation_id = ?",
+                    (left["n"], conversation_id),
+                )
+            else:
+                # The empty conversation goes with its session.
+                db.execute_write(
+                    "DELETE FROM sessions WHERE session_id = ?", (session_id,)
+                )
+                self._profiles().increment_session_count(profile_id, -1)
+
+    @staticmethod
+    def _profiles():
+        from core.authentication import auth_manager
+        from core.profile_manager import ProfileManager
+
+        return ProfileManager(auth_manager.db)
+
+    # -- failures ----------------------------------------------------------
+
+    def _attempt(self, action, *, alert: bool) -> bool:
+        try:
+            action()
+            return True
+        except Exception as exc:  # noqa: BLE001 - a dropped connection, a busy file
+            logger.warning("Could not save a chat turn, trying again: %s", type(exc))
+        try:
+            action()
+            return True
+        except Exception as exc:  # noqa: BLE001 - the child has the answer
+            self._report(exc, alert=alert)
+            return False
+
+    @staticmethod
+    def _report(exc: Exception, *, alert: bool) -> None:
+        """Tell the operator. Never includes what the child wrote."""
+        logger.error("A chat turn could not be saved for the parent: %s", exc)
+        try:
+            from utils.error_tracking import error_tracker
+
+            # "critical" alerts on the first occurrence, "error" on repetition.
+            error_tracker.capture_exception(
+                exc,
+                severity="critical" if alert else "error",
+                context={"operation": "save_chat_turn"},
+            )
+        except Exception as report_exc:  # noqa: BLE001
+            logger.error("Could not record the failed chat save: %s", report_exc)
+
+
+chat_recorder = ChatRecorder()

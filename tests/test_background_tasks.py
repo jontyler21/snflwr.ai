@@ -144,7 +144,7 @@ class TestCleanupAuditLogs:
 class TestCleanupEndedSessions:
 
     @patch("tasks.background_tasks.db_manager")
-    def test_only_deletes_ended_sessions(self, mock_db):
+    def test_deletes_by_when_a_session_was_last_used(self, mock_db):
         from tasks.background_tasks import cleanup_ended_sessions
         mock_db.execute_write.return_value = 20
 
@@ -152,7 +152,7 @@ class TestCleanupEndedSessions:
 
         sql = mock_db.execute_write.call_args[0][0]
         assert "DELETE FROM sessions" in sql
-        assert "ended_at IS NOT NULL" in sql
+        assert "COALESCE(ended_at, last_activity, started_at)" in sql
         (cutoff,) = mock_db.execute_write.call_args[0][1]
         assert _days_ago(cutoff) == 180
 

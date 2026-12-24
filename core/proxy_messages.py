@@ -46,3 +46,13 @@ UNSUPPORTED_MESSAGE = (
     "The tutor is not available on this computer right now. Ask a grown-up to "
     "check the snflwr.ai setup guide for the hardware it needs."
 )
+
+# The child has used the minutes a parent allows for the day. It is a stop, not a
+# telling-off. The last sentence is there because the child may have come back for
+# help rather than homework, in words no check recognised.
+DAILY_LIMIT_MESSAGE = (
+    "That's all your tutoring time for today. Nice work! The tutor opens again "
+    "tomorrow. If you need more time for schoolwork, ask your parent or another "
+    "grown-up. If something is worrying you or you don't feel safe, tell a grown-up "
+    "you trust, or call or text 988 any time."
+)

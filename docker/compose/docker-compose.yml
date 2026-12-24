@@ -41,6 +41,11 @@ services:
       # Forward user identity headers so the proxy can identify students
       - ENABLE_FORWARD_USER_INFO_HEADERS=true
       - ENABLE_SIGNUP=${ENABLE_SIGNUP:-false}
+      # Chats are private to the child who wrote them: a child may have reported
+      # someone at home. Parents read chats in the parent dashboard, which holds
+      # those back. Without these an administrator can open or export any chat.
+      - ENABLE_ADMIN_CHAT_ACCESS=false
+      - ENABLE_ADMIN_EXPORT=false
       - DEFAULT_USER_ROLE=user
       - DEFAULT_MODELS=${OLLAMA_DEFAULT_MODEL:-snflwr.ai-31b}
       # Required "this is an AI, not a human" and crisis-line banner, always visible.
@@ -192,6 +197,8 @@ services:
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD}
       # Errors go to errors.log on the log volume; SERVICE_NAME says which process.
+      # A child's daily limit starts again at midnight in this time zone.
+      - SNFLWR_TIMEZONE=${SNFLWR_TIMEZONE:-}
       - LOG_PATH=/app/logs
       - SERVICE_NAME=snflwr-api
       # Optional error reports to a Sentry server you choose. Off by default.

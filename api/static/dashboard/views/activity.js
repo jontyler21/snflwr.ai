@@ -121,11 +121,13 @@ function showTranscriptModal(session) {
       const list = el('div', { class: 'transcript-list' });
       messages.forEach((m) => {
         const role = String(m.role || 'user').toLowerCase();
+        // "system" messages were sent by the chat page itself, not typed by the child.
+        const author = { assistant: 'snflwr.ai Tutor', system: 'Chat page (automatic)' }[role] || 'Student';
         const item = el('div', {
           class: 'transcript-msg transcript-msg--' + (role === 'assistant' ? 'assistant' : 'user'),
         });
         const meta = el('div', { class: 'transcript-msg__meta' }, [
-          el('strong', { text: role === 'assistant' ? 'snflwr.ai Tutor' : 'Student' }),
+          el('strong', { text: author }),
           el('span', { text: formatTime(m.timestamp) }),
         ]);
         if (m.safety_filtered) {

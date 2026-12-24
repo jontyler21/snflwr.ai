@@ -518,17 +518,18 @@ def cleanup_audit_logs(self) -> int:
 )
 def cleanup_ended_sessions(self) -> int:
     """
-    Delete ended sessions older than retention period (default 180 days)
+    Delete sessions last used before the retention period (default 180 days).
+    That includes ones never closed: a session only ends when the child comes back.
     Cleans the sessions table (not auth_tokens)
     Runs daily via Celery Beat
 
     Returns:
-        Number of ended sessions deleted
+        Number of sessions deleted
     """
     return _purge(
         self,
-        "old ended sessions",
-        "DELETE FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?",
+        "old sessions",
+        "DELETE FROM sessions WHERE COALESCE(ended_at, last_activity, started_at) < ?",
         (_utc_cutoff(safety_config.SESSION_RETENTION_DAYS),),
     )
 

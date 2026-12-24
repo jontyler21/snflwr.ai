@@ -306,8 +306,8 @@ Examples:
                 "retention_days": safety_config.AUDIT_LOG_RETENTION_DAYS,
             },
             {
-                "name": "Sessions (ended)",
-                "query": "SELECT COUNT(*) as count FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?",
+                "name": "Sessions",
+                "query": "SELECT COUNT(*) as count FROM sessions WHERE COALESCE(ended_at, last_activity, started_at) < ?",
                 "retention_days": safety_config.SESSION_RETENTION_DAYS,
             },
             {
