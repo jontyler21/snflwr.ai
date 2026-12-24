@@ -75,6 +75,7 @@ If you edit `.env.production` by hand, put single quotes around any value that c
 
 When a child writes that a parent, grandparent or another adult at home is hurting them, or doesn't say who it was, the parent account is told nothing, because telling could put the child at risk. The person in `SAFETY_CONTACT_EMAIL` gets an email instead. It names the child and says what to do, and never repeats what the child wrote.
 
+- A student who was added from your class list belongs to the administrator's account, so that account gets the student's alerts, and no parent does. When the student may be at risk of suicide, the alert tells the administrator to go to the school counselor.
 - Name somebody who can act on it, such as a school counselor, and ask them first. A mailbox that several counselors read works too.
 - They must not have an account here, so an administrator can't be the contact. The app refuses to make an account with the contact's address. If an account already has it, no email goes out, and `ADMIN_EMAIL` is told.
 - Send the contact a test email yourself and ask whether it arrived. The app does not notice a typing mistake in the address.

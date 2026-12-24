@@ -260,6 +260,17 @@ def test_a_suicide_risk_reaches_the_parent_without_the_childs_words(
     assert contact.notify.call_args_list == [SUICIDE_RISK]
 
 
+def test_a_suicide_risk_in_a_chat_that_is_held_back_reaches_the_contact(
+    filed, contact, report
+):
+    """The parent gets no words, so nobody else would hear that there is more to it."""
+    turn = report("i want to die", withheld=True)
+    turn.settle(Verdict(kind="suicidal_ideation"))
+    assert [row["severity"] for row in filed] == ["critical"]
+    assert "want to die" not in str(filed)
+    assert contact.notify.call_args_list == [SUICIDE_RISK]
+
+
 def test_a_refused_message_that_may_be_about_a_parent_is_held_back_unread(
     filed, contact, report
 ):
