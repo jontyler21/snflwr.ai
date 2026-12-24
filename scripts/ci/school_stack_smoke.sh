@@ -207,6 +207,13 @@ step "Configuration checker"
 docker exec -u snflwr snflwr-api python scripts/validate_env.py --env production \
     || fail "the configuration checker reports a problem"
 
+step "An address with an account here can't be the safety contact"
+check=(python scripts/check_safety_contact.py)
+docker exec -u snflwr snflwr-api "${check[@]}" || fail "the safety contact was refused, or not checked"
+rc=0
+docker exec -i -u snflwr snflwr-api "${check[@]}" - <<<"Admin+x@example.org" || rc=$?
+[ "$rc" = 4 ] || fail "the administrator's own address gave $rc, not 4"
+
 step "A school behind one address can sign in"
 nginx_address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' snflwr-nginx)
 [ "$(docker exec snflwr-api printenv FORWARDED_ALLOW_IPS)" = "$nginx_address" ] \

@@ -371,38 +371,87 @@ def test_another_spelling_of_the_owners_address_is_refused(env, typed, own):
     assert env.get("SAFETY_CONTACT_EMAIL") == ""
 
 
+def _docker(monkeypatch, inspect, check):
+    """Stand in for docker. ``check`` maps what is typed to an exit code."""
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        code = inspect if command[1] == "inspect" else check(kwargs["input"].strip())
+        if isinstance(code, Exception):
+            raise code
+        return subprocess.CompletedProcess(command, code)
+
+    monkeypatch.setattr(hs.subprocess, "run", run)
+    return commands
+
+
 def test_a_parent_with_an_account_is_refused(env, typed, monkeypatch, capsys):
     env.update({"SMTP_ENABLED": "true"})
-    asked = []
-
-    def docker(command, **kwargs):
-        asked.append(command)
-        refused = kwargs["input"].startswith("dad@")
-        return subprocess.CompletedProcess(command, 4 if refused else 0)
-
-    monkeypatch.setattr(hs.subprocess, "run", docker)
+    answers = {"": 5, "dad@example.org": 4, "nurse@school.org": 0}
+    commands = _docker(monkeypatch, 0, answers.__getitem__)
     typed(["dad@example.org", "nurse@school.org"])
     assert hs.configure_contact(env, force=True, container="api") == hs.EXIT_OK
     assert env.get("SAFETY_CONTACT_EMAIL") == "nurse@school.org"
     assert "has an account here" in capsys.readouterr().out
     # The address is not in the list of processes that others on the computer can see.
-    assert len(asked) == 2 and "@" not in str(asked)
+    assert len(commands) == 4 and "@" not in str(commands)
 
 
-@pytest.mark.parametrize("failure", [FileNotFoundError(), 1, 2, 125])
-def test_a_first_install_without_accounts_is_not_stopped(
-    env, typed, monkeypatch, failure
-):
-    def docker(command, **_kwargs):
-        if isinstance(failure, Exception):
-            raise failure
-        return subprocess.CompletedProcess(command, failure)
-
+def test_a_first_install_without_accounts_is_not_stopped(env, typed, monkeypatch):
     env.update({"SMTP_ENABLED": "true"})
-    monkeypatch.setattr(hs.subprocess, "run", docker)
+    _docker(monkeypatch, 1, lambda _typed: 1)
     typed(["nurse@school.org"])
     assert hs.configure_contact(env, force=False, container="api") == hs.EXIT_OK
     assert env.get("SAFETY_CONTACT_EMAIL") == "nurse@school.org"
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize(
+    "failure", [1, 2, 126, FileNotFoundError(), subprocess.TimeoutExpired("docker", 1)]
+)
+def test_nobody_is_named_while_the_accounts_cannot_be_checked(
+    env, typed, monkeypatch, capsys, failure, force
+):
+    """The image left the check out once, and setup saved a parent's own address."""
+    env.update({"SMTP_ENABLED": "true"})
+    _docker(monkeypatch, 0, lambda _typed: failure)
+    typed()  # no question: a prompt would raise StopIteration
+    expected = hs.EXIT_FAILED if force else hs.EXIT_OK
+    assert hs.configure_contact(env, force=force, container="api") == expected
+    assert env.get("SAFETY_CONTACT_EMAIL") == ""
+    assert "--setup-safety-contact" in capsys.readouterr().out
+
+
+def test_an_address_whose_check_fails_is_not_saved(env, typed, monkeypatch, capsys):
+    env.update({"SMTP_ENABLED": "true"})
+    _docker(monkeypatch, 0, lambda address: 1 if address else 5)
+    typed(["nurse@school.org", ""])
+    assert hs.configure_contact(env, force=True, container="api") == hs.EXIT_OK
+    assert env.get("SAFETY_CONTACT_EMAIL") == ""
+    assert "not saved" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "code, says", [(0, ""), (4, "HAS AN ACCOUNT HERE"), (1, "COULD NOT BE CHECKED")]
+)
+def test_status_says_when_the_named_adult_is_no_good(tmp_path, code, says):
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "deploy.sh").read_text()
+    start = script.index("contact_check() {")
+    functions = script[start : script.index("# --- Port availability check")]
+    docker = tmp_path / "docker"
+    docker.write_text(f"#!/bin/sh\nexit {code}\n")
+    docker.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-c", f'_bold() {{ echo "$1"; }}\n_yellow() {{ echo "$1"; }}\n{functions}\ncontact_check'],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )  # fmt: skip
+    assert result.stderr == ""
+    assert (says in result.stdout) if says else result.stdout == ""
 
 
 def test_both_copies_agree_on_what_one_mailbox_is():

@@ -2,7 +2,7 @@
  * svgChart.js — Accessible SVG bar chart with screen-reader table fallback.
  *
  * @param {{ series: number[], labels: string[], title: string }} opts
- * @returns {HTMLElement} .chart-container wrapping <svg> + .visually-hidden <table>
+ * @returns {HTMLElement} .chart-container wrapping the title, <svg> and a .visually-hidden <table>
  *
  * All data is inserted via textContent / setAttribute — no innerHTML of data.
  * The <svg> has role="img" + aria-label summarising the data.
@@ -92,7 +92,8 @@ function buildSvg(labels, series, title) {
   const PAD_LEFT = 40;
   const PAD_RIGHT = 16;
   const PAD_TOP = 16;
-  const PAD_BOTTOM = 36; // room for labels
+  const PAD_BOTTOM = 28; // room for labels
+  const LABEL_W = 44; // "12/24" and a gap
 
   const chartW = W - PAD_LEFT - PAD_RIGHT;
   const chartH = H - PAD_TOP - PAD_BOTTOM;
@@ -140,7 +141,7 @@ function buildSvg(labels, series, title) {
         x: PAD_LEFT - 6,
         y: y + 4,
         'text-anchor': 'end',
-        'font-size': '10',
+        'font-size': '12',
         fill: '#6B7280',
         'aria-hidden': 'true',
       });
@@ -151,6 +152,8 @@ function buildSvg(labels, series, title) {
 
   // Bars + x-axis labels
   const barGroupW = chartW / count;
+  // Dates that touch can't be read, so leave some out and keep the newest.
+  const labelEvery = Math.ceil(LABEL_W / barGroupW);
   const barPad = Math.max(4, barGroupW * 0.18);
   const barW = Math.max(4, barGroupW - barPad * 2);
 
@@ -174,16 +177,18 @@ function buildSvg(labels, series, title) {
     svg.appendChild(rect);
 
     // X-axis label
-    const labelEl = svgEl('text', {
-      x: x + barW / 2,
-      y: H - PAD_BOTTOM + 16,
-      'text-anchor': 'middle',
-      'font-size': '10',
-      fill: '#6B7280',
-      'aria-hidden': 'true',
-    });
-    svgText(labelEl, String(labels[i]));
-    svg.appendChild(labelEl);
+    if ((count - 1 - i) % labelEvery === 0) {
+      const labelEl = svgEl('text', {
+        x: x + barW / 2,
+        y: H - PAD_BOTTOM + 16,
+        'text-anchor': 'middle',
+        'font-size': '12',
+        fill: '#6B7280',
+        'aria-hidden': 'true',
+      });
+      svgText(labelEl, String(labels[i]));
+      svg.appendChild(labelEl);
+    }
 
     // Value label above bar (only if bar tall enough)
     if (barH >= 16) {
@@ -191,7 +196,7 @@ function buildSvg(labels, series, title) {
         x: x + barW / 2,
         y: y - 4,
         'text-anchor': 'middle',
-        'font-size': '9',
+        'font-size': '11',
         fill: '#374151',
         'aria-hidden': 'true',
       });
@@ -219,6 +224,12 @@ export function svgChart({ series, labels, title }) {
   const container = document.createElement('div');
   container.className = 'chart-container';
 
+  // The picture and the table both carry the title for screen readers.
+  const heading = document.createElement('p');
+  heading.className = 'chart-title';
+  heading.setAttribute('aria-hidden', 'true');
+  heading.textContent = safeTitle;
+  container.appendChild(heading);
   container.appendChild(buildSvg(safeLabels, safeSeries, safeTitle));
   container.appendChild(buildTable(safeLabels, safeSeries, safeTitle));
 

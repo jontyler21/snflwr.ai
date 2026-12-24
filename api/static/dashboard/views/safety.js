@@ -6,6 +6,7 @@ import { deriveSafetyState, formatAlertFields, formatIncidentTypeLabel } from '.
 import { el } from '../core/dom.js';
 import { renderBanner } from '../components/banner.js';
 import { skeleton } from '../components/skeleton.js';
+import { dataTable } from '../components/dataTable.js';
 import { emptyState } from '../components/emptyState.js';
 import { showToast } from '../components/toast.js';
 
@@ -169,43 +170,12 @@ function renderIncidents(container, profileId, profileName) {
       return;
     }
 
-    const tableWrap = el('div', { class: 'table-wrap' });
-    const table = document.createElement('table');
-    const thead = document.createElement('thead');
-    const headerRow = document.createElement('tr');
-    ['Time', 'Type', 'Severity', 'Content', 'Status', 'Actions'].forEach((h) => {
-      const th = document.createElement('th');
-      th.textContent = h;
-      headerRow.appendChild(th);
-    });
-    thead.appendChild(headerRow);
-    table.appendChild(thead);
-
-    const tbody = document.createElement('tbody');
-    filtered.forEach((inc) => {
-      const tr = document.createElement('tr');
+    const rows = filtered.map((inc) => {
       const severity = String(inc.severity || 'medium').toLowerCase();
       const isResolved = Boolean(inc.resolved || inc.is_resolved || inc.resolved_at);
       const snippet = inc.content_snippet || inc.content || '—';
       const incType = formatIncidentTypeLabel(inc.incident_type || inc.type);
 
-      const tdTime = document.createElement('td');
-      tdTime.textContent = formatTime(inc.created_at || inc.timestamp);
-      const tdType = document.createElement('td');
-      tdType.textContent = incType;
-      const tdSev = document.createElement('td');
-      tdSev.appendChild(el('span', { class: 'badge badge-severity-' + severity, text: severity }));
-      const tdContent = document.createElement('td');
-      tdContent.textContent = snippet;
-      const tdStatus = document.createElement('td');
-      tdStatus.appendChild(
-        el('span', {
-          class: isResolved ? 'badge badge-active' : 'badge badge-severity-major',
-          text: isResolved ? 'Resolved' : 'Open',
-        })
-      );
-
-      const tdActions = document.createElement('td');
       const actRow = el('div', { class: 'table-actions' });
 
       if (!isResolved && inc.incident_id != null) {
@@ -261,19 +231,19 @@ function renderIncidents(container, profileId, profileName) {
       });
       actRow.appendChild(fpBtn);
 
-      tdActions.appendChild(actRow);
-      tr.appendChild(tdTime);
-      tr.appendChild(tdType);
-      tr.appendChild(tdSev);
-      tr.appendChild(tdContent);
-      tr.appendChild(tdStatus);
-      tr.appendChild(tdActions);
-      tbody.appendChild(tr);
+      return [
+        formatTime(inc.created_at || inc.timestamp),
+        incType,
+        el('span', { class: 'badge badge-severity-' + severity, text: severity }),
+        snippet,
+        el('span', {
+          class: isResolved ? 'badge badge-active' : 'badge badge-severity-major',
+          text: isResolved ? 'Resolved' : 'Open',
+        }),
+        actRow,
+      ];
     });
-
-    table.appendChild(tbody);
-    tableWrap.appendChild(table);
-    bodyArea.appendChild(tableWrap);
+    bodyArea.appendChild(dataTable(['Time', 'Type', 'Severity', 'Content', 'Status', 'Actions'], rows));
   }
 
   function fetchIncidents() {

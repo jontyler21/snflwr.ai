@@ -11,6 +11,7 @@ import { formatDuration, minutesPerDay } from '../core/format.js';
 import { el, freshPane } from '../core/dom.js';
 import { statCard } from '../components/card.js';
 import { skeleton } from '../components/skeleton.js';
+import { dataTable } from '../components/dataTable.js';
 import { svgChart } from '../components/svgChart.js';
 import { attachModalA11y } from '../components/modal.js';
 import { emptyState } from '../components/emptyState.js';
@@ -188,65 +189,30 @@ async function loadActivityData(host, profileId, days) {
   }
 
   if (sessions.length > 0) {
-    const tableWrap = el('div', { class: 'table-wrap' });
-    const table = document.createElement('table');
-    const thead = document.createElement('thead');
-    const headerRow = document.createElement('tr');
-    ['Started', 'Duration', 'Questions', 'Status', 'Transcript'].forEach((h) => {
-      const th = document.createElement('th');
-      th.textContent = h;
-      headerRow.appendChild(th);
-    });
-    thead.appendChild(headerRow);
-    table.appendChild(thead);
-
-    const tbody = document.createElement('tbody');
-    sessions.forEach((s) => {
-      const tr = document.createElement('tr');
-      const duration = s.duration_minutes != null ? formatDuration(s.duration_minutes) : '—';
+    const rows = sessions.map((s) => {
       const questions = s.questions_asked ?? s.message_count ?? s.total_messages;
-      const statusLabel = s.status || s.session_status || (s.is_active ? 'Active' : 'Completed');
-
-      const tdStart = document.createElement('td');
-      tdStart.textContent = formatTime(s.started_at || s.created_at);
-      const tdDur = document.createElement('td');
-      tdDur.textContent = duration;
-      const tdMsg = document.createElement('td');
-      tdMsg.textContent = questions != null ? String(questions) : '0';
-      const tdStatus = document.createElement('td');
-      tdStatus.appendChild(
-        el('span', {
-          class: s.is_active ? 'badge badge-active' : 'badge badge-severity-minor',
-          text: statusLabel,
-        })
-      );
-      const tdTranscript = document.createElement('td');
+      const status = el('span', {
+        class: s.is_active ? 'badge badge-active' : 'badge badge-severity-minor',
+        text: s.status || s.session_status || (s.is_active ? 'Active' : 'Completed'),
+      });
+      let transcript = '—';
       if (s.session_id) {
-        const viewBtn = el('button', {
-          class: 'btn btn-sm btn-outline',
-          type: 'button',
-          text: 'View',
-        });
-        viewBtn.addEventListener('click', () => showTranscriptModal(s));
-        tdTranscript.appendChild(viewBtn);
-      } else {
-        tdTranscript.textContent = '—';
+        transcript = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'View' });
+        transcript.addEventListener('click', () => showTranscriptModal(s));
       }
-
-      tr.appendChild(tdStart);
-      tr.appendChild(tdDur);
-      tr.appendChild(tdMsg);
-      tr.appendChild(tdStatus);
-      tr.appendChild(tdTranscript);
-      tbody.appendChild(tr);
+      return [
+        formatTime(s.started_at || s.created_at),
+        s.duration_minutes != null ? formatDuration(s.duration_minutes) : '—',
+        questions != null ? String(questions) : '0',
+        status,
+        transcript,
+      ];
     });
-    table.appendChild(tbody);
-    tableWrap.appendChild(table);
 
     const sessionCard = document.createElement('div');
     sessionCard.className = 'card';
     sessionCard.appendChild(el('div', { class: 'card-header' }, [el('h3', { text: 'Recent Sessions' })]));
-    sessionCard.appendChild(tableWrap);
+    sessionCard.appendChild(dataTable(['Started', 'Duration', 'Questions', 'Status', 'Transcript'], rows));
     pane.appendChild(sessionCard);
   } else if (!loadError) {
     pane.appendChild(el('div', { class: 'msg-info', text: 'No session activity in this period.' }));
