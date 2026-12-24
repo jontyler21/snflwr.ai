@@ -19,9 +19,10 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
+from resource_detection import recommend_num_gpu
+
 from core.inference.modelfile import DEFAULT_MODELFILE
 from core.serving_plan import CERTIFIED_BACKBONES, GPU_RESERVE_GB, _detect_vram_gb
-from resource_detection import recommend_num_gpu
 
 # "<name>-cpu" is not a published model. It is the public model with `num_gpu 0`,
 # built locally so that the tutor can never evict the classifier from the GPU.
