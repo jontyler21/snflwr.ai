@@ -29,9 +29,9 @@ const factSheet: { term: string; value: string }[] = [
   { term: 'Safety Architecture', value: 'Backend-enforced, fail-closed 5-stage FastAPI proxy between Open WebUI and Ollama. Students cannot switch it off from the browser; admin accounts chat unfiltered for testing, so students should never be given one.' },
   { term: 'Default Local AI Stack', value: 'US-origin open-weight models via Ollama: Google Gemma 4 (tutor) + IBM Granite Guardian (safety classifier).' },
   { term: 'Included Student Tools', value: 'Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki .apkg export), Pyodide browser WASM Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, Speaches local voice, allowlisted SearXNG search.' },
-  { term: 'Encryption & Auth', value: 'SQLCipher AES-256 database encryption at rest for home installs, field-level encryption on every install, Argon2id password hashing, Caddy automatic HTTPS / TLS 1.3, encrypted transcripts, child names and birthdates.' },
+  { term: 'Encryption & Auth', value: 'SQLCipher AES-256 database encryption at rest for home installs, field-level encryption on every install, covering child names, birthdates and emails; Argon2id password hashing; Caddy automatic HTTPS / TLS 1.3. The chat page (Open WebUI) keeps its own copy of chats on the same machine, which is not encrypted, so turn on disk encryption there.' },
   { term: 'Privacy Controls', value: 'Built with COPPA, FERPA, and GDPR in mind: parental consent gates, one-click data export, cascading hard-delete including Study Vaults, and audit trails.' },
-  { term: 'Minimum Hardware', value: '8 GB+ RAM recommended, 10 GB+ free disk space, macOS / Windows / Linux (Docker Desktop or native launchers; GPU auto-detected).' },
+  { term: 'Minimum Hardware', value: 'For tutoring: Linux or Windows with an NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk. On a smaller machine, or a Mac, the tutor stays off.' },
   { term: 'Automated Verification', value: '5,650+ automated tests (Python 3.11/3.12, Dashboard JS, Playwright E2E, PostgreSQL + Redis integration) plus CodeQL, Bandit, Trivy, and pip-audit CI gates.' },
   { term: 'Source & Docs', value: 'https://github.com/jontyler21/snflwr.ai' },
 ]
@@ -54,12 +54,12 @@ const comparisonRows = [
   },
   {
     dimension: 'Crisis & disclosure handling',
-    snflwr: 'Detects self-harm, abuse, bullying, and predatory contact; displays help resources and alerts parents immediately',
+    snflwr: 'Detects self-harm, abuse, bullying, and predatory contact; shows help lines, and sends most safety alerts to parents on the dashboard and by email',
     cloud: 'No real-time parent dashboard or local family alerting workflow',
   },
   {
     dimension: 'Parental oversight & COPPA delete',
-    snflwr: 'Real-time Parent Dashboard, encrypted transcript review, daily time limits, one-click export & cascading hard-delete',
+    snflwr: 'Parent Dashboard with safety alerts, consent, one-click export & cascading hard-delete',
     cloud: 'Limited or absent parent visibility and local data deletion guarantees',
   },
   {
@@ -72,7 +72,7 @@ const comparisonRows = [
 const pipelineStages = [
   {
     stage: '1. Input Validation & Policy Gates',
-    detail: 'Verifies active child profile, COPPA parental consent, payload bounds, and active daily time limits before allocating inference resources.',
+    detail: 'Verifies active child profile, COPPA parental consent, and payload bounds before allocating inference resources.',
   },
   {
     stage: '2. Unicode & Obfuscation Normalization',
@@ -80,7 +80,7 @@ const pipelineStages = [
   },
   {
     stage: '3. Deterministic Pattern & Crisis Disclosure Detection',
-    detail: 'Detects prohibited categories plus sensitive child disclosures (self-harm, physical abuse, bullying, predatory contact, disordered eating), triggering immediate safe help resources and real-time parent alerts.',
+    detail: 'Detects prohibited categories plus sensitive child disclosures (self-harm, physical abuse, bullying, predatory contact, disordered eating). When it recognizes one, the child sees a fixed message with help lines instead of a model reply. Most safety alerts also reach parents.',
   },
   {
     stage: '4. Local Neural Safety Classification',
@@ -103,11 +103,11 @@ const faqs = [
   },
   {
     q: 'How does snflwr.ai stop students from bypassing safety filters?',
-    a: 'All safety filtering is enforced server-side in the FastAPI backend proxy sitting between Open WebUI and Ollama. Students never talk directly to the model, and every prompt and response passes through all 5 pipeline stages. Editing browser state cannot disable filtering, and any stage error fails closed. No filter catches everything, which is why parents can review conversations. Admin accounts chat unfiltered for testing, so students should never be given one.',
+    a: 'All safety filtering is enforced server-side in the FastAPI backend proxy sitting between Open WebUI and Ollama. Students never talk directly to the model, and every prompt and response passes through all 5 pipeline stages. Editing browser state cannot disable filtering, and any stage error fails closed. No filter catches everything, so stay involved in how your child uses it. Admin accounts chat unfiltered for testing, so students should never be given one.',
   },
   {
     q: 'Which local AI models does snflwr.ai use?',
-    a: 'snflwr.ai defaults to a US-origin open-weight local stack running on Ollama: Google Gemma 4 (auto-sized to the machine’s RAM/VRAM) as the tutor, paired with IBM Granite Guardian as the dedicated safety classifier.',
+    a: 'snflwr.ai defaults to a US-origin open-weight local stack running on Ollama: Google Gemma 4 31B as the tutor, paired with IBM Granite Guardian as the dedicated safety classifier.',
   },
   {
     q: 'Can students safely run Python code with snflwr.ai?',
@@ -119,11 +119,11 @@ const faqs = [
   },
   {
     q: 'Which privacy controls does snflwr.ai have for COPPA and FERPA?',
-    a: 'snflwr.ai encrypts names, birthdates, emails and chats, encrypts the whole home database with SQLCipher AES-256, requires a parent’s emailed consent before an under-13 profile can chat, sends no third-party telemetry, keeps audit logs, and gives parents and admins one-click data export and permanent cascading hard-delete across database records, Open WebUI accounts, and Study Vault files. These are product features, not a legal certification.',
+    a: 'snflwr.ai encrypts names, birthdates and emails, encrypts the whole home database with SQLCipher AES-256, requires a parent’s emailed consent before an under-13 profile can chat, sends no third-party telemetry, keeps audit logs, and gives parents and admins one-click data export and permanent cascading hard-delete across database records, Open WebUI accounts, and Study Vault files. The chat page (Open WebUI) keeps its own copy of chats on the same machine, which is not encrypted, so turn on disk encryption there. These are product features, not a legal certification.',
   },
   {
     q: 'What hardware is required to run snflwr.ai?',
-    a: 'For home use, snflwr.ai recommends 8 GB+ RAM and 10 GB+ free disk space on macOS, Windows, or Linux via Docker Desktop or native launchers, with automatic GPU detection when available. School districts can scale horizontally with PostgreSQL, Redis Sentinel, Celery, Prometheus, and Grafana.',
+    a: 'Tutoring needs an NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk space, on Linux or Windows. There is one tutor model, because the smaller ones taught wrong content too often in our tests. On a smaller machine, or a Mac, the tutor stays off. School districts can scale horizontally with PostgreSQL, Redis Sentinel, Celery, Prometheus, and Grafana.',
   },
 ]
 
@@ -147,7 +147,7 @@ const articleJsonLd = {
   description:
     'Structured reference covering snflwr.ai architecture, 5-stage fail-closed safety pipeline, local US-origin models, Study Vault, sandboxed student tools, and parental consent, export and deletion controls.',
   url: 'https://snflwr.ai/ai-summary/',
-  dateModified: '2026-12-23',
+  dateModified: '2026-12-24',
   author: {
     '@type': 'Organization',
     name: 'snflwr.ai',
@@ -264,7 +264,9 @@ export default function AiSummaryPage() {
             <p className="text-sm text-white/75 leading-relaxed">
               Every student message and generated model reply passes through a server-side FastAPI
               proxy between Open WebUI and Ollama. If any safety stage or neural classifier errors or
-              times out, the request is blocked rather than passed through.
+              times out, the request is blocked rather than passed through. A separate check looks for
+              signs that a child is being harmed. It does not block, so if it cannot run, chat goes on and the
+              operator is told by email.
             </p>
             <ol className="space-y-3">
               {pipelineStages.map((item) => (

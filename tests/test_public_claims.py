@@ -39,6 +39,26 @@ FALSE_CLAIMS = {
     "no bypass": re.compile(
         r"zero\s+bypass|no\s+(path|way)\s+around\s+it", re.IGNORECASE
     ),
+    # The only certified tutor needs a 24 GB graphics card, and the two safety
+    # models use about 14 GB of memory (core/serving_plan.py).
+    "small hardware": re.compile(
+        r"\b[48]\s?GB\+?\s+RAM\s+(is\s+)?recommended"
+        r"|recommend(s|ed)?(\s+minimum)?:?\s+[48]\s?GB",
+        re.IGNORECASE,
+    ),
+    # Some reports go to somebody else first, and email has to be set up.
+    "every alert reaches parents at once": re.compile(
+        r"(immediately|always|instantly)\s+(alert|notif)\w*\s+parents"
+        r"|(alert|notif)\w*\s+parents\s+(immediately|instantly|in\s+real\s+time)"
+        r"|real-time\s+parent\s+alerts",
+        re.IGNORECASE,
+    ),
+    # Open WebUI keeps the chat page's messages in its own, ordinary database.
+    "all chats encrypted": re.compile(
+        r"emails,?\s+and\s+chats\s+(are\s+)?encrypted"
+        r"|encrypts\s+names,\s+birthdates,\s+emails\s+and\s+chats",
+        re.IGNORECASE,
+    ),
     # No lawyer has reviewed the product and its legal documents are drafts.
     "legally compliant": re.compile(
         r"(COPPA|FERPA|GDPR|S9051-?B)(\s+(and|&|&amp;)\s+(COPPA|FERPA))?"
@@ -79,6 +99,10 @@ def test_claim_is_not_published(claim):
 
 def test_the_real_exception_is_stated_where_the_privacy_claim_is_made():
     """Saying what does leave is the point, not just dropping the slogan."""
-    for name in ("README.md", "website/public/llms-full.txt", "website/public/llms.txt"):
+    for name in (
+        "README.md",
+        "website/public/llms-full.txt",
+        "website/public/llms.txt",
+    ):
         text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
         assert "child's name" in text, f"{name} must say alert email names the child"

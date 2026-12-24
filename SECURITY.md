@@ -68,13 +68,14 @@ snflwr.ai is designed for K-12 educational environments and follows these compli
 ### Data Protection
 - SQLCipher AES-256 database encryption at rest (home, SQLite). PostgreSQL deployments rely on field-level encryption plus the operator's disk encryption
 - Email addresses stored encrypted with separate hash for lookups
-- Student conversations encrypted at rest
+- Conversations that snflwr.ai stores are encrypted at rest. Open WebUI keeps its own copy in its own database, which is not: use disk encryption
 - All secrets generated at install time via `secrets.token_hex()`
 - No hardcoded credentials in application code
 
 ### Content Safety
 - 5-stage safety pipeline: input validation, normalization, pattern matching, semantic classification, age gate
 - **Fail-closed design** - if any stage errors, content is blocked
+- A separate check for signs of harm to the child does not block. If it cannot run, chat goes on and the operator is told by email and in `/health`
 - Real-time safety incident logging with severity classification
 - Parental alert system for safety events
 
