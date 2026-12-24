@@ -33,6 +33,19 @@ class _PasswordMixin:
             )
         return True, None
 
+    def is_password(self, user_id: str, password: str) -> bool:
+        """Whether this is the account's password. Raises on a database error."""
+        rows = self.db.execute_query(
+            "SELECT password_hash FROM accounts WHERE parent_id = ?", (user_id,)
+        )
+        if not rows:
+            return False
+        try:
+            return bool(self.ph.verify(rows[0]["password_hash"], password))
+        except Exception as e:  # Intentional catch-all: argon2 raises for a mismatch
+            logger.debug(f"Password verification failed: {type(e).__name__}")
+            return False
+
     def change_password(
         self, user_id: str, current_password: str, new_password: str
     ) -> Tuple[bool, Optional[str]]:

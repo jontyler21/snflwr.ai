@@ -7,6 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
+### Upgrade notes
+- Follow `docs/guides/UPGRADING.md`.
+- **Back up first. The first cleanup deletes overdue data for good:** safety records resolved more than 90 days ago, alerts left over from deleted records and children, reports of wrongly blocked messages older than 180 days, errors older than 90 days and log files older than 30 days. `python -m utils.data_retention_cli cleanup --dry-run` shows the numbers.
+- **School: the tutor stays closed after the upgrade until you type a code** on the Overview page of `/admin`. The adult in `SAFETY_CONTACT_EMAIL` gets it by email when the new version starts. Tell that person before you upgrade.
+- **School: the adult in `SAFETY_CONTACT_EMAIL` is now the only one who is told when a student from your class list may be at risk of suicide.** The administrator can't see that chat, and gets an alert about it, without the student's words, only if the safety contact can't be reached. Make sure that somebody reads that mailbox every school day, for example by using one that several counselors share, and tell your administrator.
+- **Children under 13 without a saved consent record are deleted 30 days after a warning**, with their chats. Children who were added before 1.2.0 may have none. Look for **COPPA Pending** in the parent dashboard and record consent. That needs email.
+- **Installs that start with `start_snflwr` clean up for the first time, five minutes after the start.** That also deletes messages and sessions older than 180 days, statistics older than 730 days, audit log entries older than 365 days, and children's chats on the chat page that were last used more than 180 days ago. Run `python scripts/backup_database.py backup` before the first start. These installs still make no backup by themselves, and now send the daily digest to parents who asked for it.
+- `SAFETY_LOG_RETENTION_DAYS`, `AUDIT_LOG_RETENTION_DAYS` and `SESSION_RETENTION_DAYS` had no effect before and count now. Check your settings file. A value out of range stops the start and is named.
+- A new email address for an account needs email to be on, because it is confirmed with a code.
+- **snflwr.ai no longer runs from a USB stick.** An image made with 1.2.0 never started. If you made one, install snflwr.ai on a computer. If your data is on a stick, it stays there and keeps working. Read `docs/deployment/USB_DEPLOYMENT_GUIDE.md`: study notes on the stick are plain text files, so encrypt the whole stick.
+- An install without Docker needs Python 3.11 or later. With 3.10 the packages couldn't be installed, and the scripts now say so at once.
+- **Schools and families that used the "Age 16 Policy" page or its notice to parents should replace it.** It said that all questions about sex and health are blocked under 16. Sexual content is blocked, but a question such as "What is contraception?" can get an answer at every age.
+
+### Added
+- **The tutor says that it is an AI and not a human** at the top of the first reply of every stretch of chat, including a reopened chat, and whenever a student asks. Before the 50-minute reminder, the only notice was a banner, which Open WebUI draws only on a new, empty chat.
+- **The adult outside the family confirms their address with a code.** A mistyped address used to go unnoticed. At home, type it with `./deploy.sh --confirm-safety-contact`.
+- **The crisis protocol is published** on the website (`/crisis-protocol/`) and in every install (`/dashboard/crisis-protocol`). A school's page shows last year's number of referrals to 988.
+- **Every kind of data about children has an end date.** Unresolved safety records, reports of wrongly blocked messages, study notes, errors, log files and profiles without consent had none. Each period is a setting, listed in `docs/guides/DATA_RETENTION.md`.
+- Parents are warned 30 days before an unresolved safety record, a study note or a profile without consent is deleted, on the dashboard and by email.
+- The Safety page can show a child's incidents of all dates.
+- Installs without Docker run the nightly cleanup while snflwr.ai is running.
+
+### Changed
+- **A reply that asks a student to keep secrets, or talks them out of getting help** from family, friends or a counselor, is refused. This no longer depends on the safety model alone.
+- The check for flattery, claimed feelings, opinions and similar phrases knows many more wordings, and curly apostrophes no longer get past it.
+- A new email address for an account is used only after the code that was sent to it is typed. The old address is told.
+- School: the safety contact is told of every risk of suicide of a student from the class list, instead of the administrator. Parents with an account of their own are still alerted.
+- The consent email says how long each kind of data is kept, that backups expire later, and that a profile without consent is deleted after 30 days.
+- `scripts/crisis_referral_report.py` lists every kind of referral that its total counts.
+- The hardware guide and the setup guide describe the models that are used today.
+
+### Fixed
+- **A child who was told that the family won't see what they wrote is no longer shown to the parent later.** This happened when a message about self-harm also reported somebody from outside the home.
+- **"Delete All Data", and deleting a child or a family as an administrator, also delete the alerts to the parent**, the record of when the child was online and exported files. Names no longer stay in the free space of the SQLite file.
+- When a chat is held back from the parent and the child may be at risk of suicide, the safety contact is always told.
+- Replies to children no longer call texting a help line free. Phone plans may charge for texts.
+- A home without email is told that no adult outside the home can hear of a report about home.
+- When study notes can't be deleted from the disk, the parent and the operator are told, and it is tried again every day.
+- Resolved safety records are kept 90 days from when they were resolved. Two cleanups disagreed about it.
+- **After an update, chats could fail for up to five minutes**, because the chat page still used the old address of snflwr.ai.
+- **A child who writes about suicide, abuse or another danger gets help, and the right adult is told, also when the tutor can't answer:** without a license, on a computer that is too small, during a break after an error, or after messages that came too fast.
+- A child without a profile, or under 13 without a parent's consent, gets help lines too.
+- A safety incident that arrives while the server is shutting down is recorded without an error.
+- The sign-in page works for a whole school behind one internet address. It was refused after 5 openings an hour.
+- **Installing without Docker works on Windows and on Macs with Apple silicon.** It stopped at a missing encryption package, in 1.2.0 too. Macs with Intel chips still can't install. On a Mac the tutor stays off, as before.
+- On Windows without Docker the app starts and limits its key file to your account, the tutor's instructions can be read, `start_snflwr.ps1` starts, and a user name with an accent no longer spoils the path of the data folder.
+- The installer keeps the data on the computer unless you ask for a USB drive, and tells you to keep a copy of `.env`, which holds the key.
+- "New Passwords" explains why the chat page's oldest account can't get one, and the other students still get theirs.
+- The email that asks parents for consent said that learning activity is kept for 730 days. It is kept for 180 days, or what `SESSION_RETENTION_DAYS` says. Only the total numbers of sessions and questions stay as long as the child's profile.
+- The guides no longer say that parents can delete their own account. They ask an administrator, whose own account can't be deleted in the app.
+
+### Security
+- Upgrading the chat page no longer leaves copies of children's chats in `/tmp`. `./deploy.sh` lists the copies that earlier upgrades left.
+- The audit log no longer keeps the titles of study notes or the reason that a parent typed when withdrawing consent.
+
+### Known limits
+- Nobody is told about a child without a profile, or under 13 without a parent's consent. The reply says so.
+- A danger that only the meaning gives away is not reported when no safety model can read the message. The same is true for messages after the first 60 a minute over the limit.
+- snflwr.ai can't notice that an email to the safety contact stays unread.
+- Installing on Windows and Mac without Docker was tried only on GitHub's test machines, without the tutor.
+
+### Removed
+- Building a USB image. `scripts/build_usb_image.py` says why instead.
+- A compliance audit page that claimed more than is true. `SECURITY.md` and the compliance pages are corrected.
+- Scores and "production-ready" labels that we had given ourselves.
+
 ## [1.2.0] - 2026-12-24
 
 ### Upgrade notes

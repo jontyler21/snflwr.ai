@@ -1,10 +1,11 @@
 // views/settings.js — Account settings view
-// Account info, notification-email management, password change, billing, logout.
+// Account info, notification-email management, password change, billing, logout, deletion.
 
 import { getEmail, getParentId } from '../core/session.js';
 import { apiRequest } from '../core/api.js';
 import { el } from '../core/dom.js';
 import { card } from '../components/card.js';
+import { deleteAccountSection } from '../components/deleteAccount.js';
 import { renderDisclosuresBody } from '../components/disclosures.js';
 import { showToast } from '../components/toast.js';
 
@@ -330,6 +331,11 @@ export async function render(container) {
   });
   signOutBody.appendChild(logoutBtn);
   container.appendChild(card({ title: 'Sign Out', body: signOutBody }));
+
+  // --- Delete account card ---
+  container.appendChild(
+    card({ title: 'Delete Account', body: deleteAccountSection(account, parentId) })
+  );
 
   logoutBtn.addEventListener('click', () => {
     logoutBtn.dispatchEvent(new CustomEvent('sf:logout', { bubbles: true }));

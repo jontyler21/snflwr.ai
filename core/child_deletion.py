@@ -81,10 +81,15 @@ def delete_children(
     return _delete(db, children, [], audit, only_without_consent)
 
 
-def delete_families(db: Any, parent_ids: Iterable[str]) -> Deletion:
-    """Delete these parents' accounts, with their children."""
+def delete_families(
+    db: Any, parent_ids: Iterable[str], *, audit: Optional[AuditEntry] = None
+) -> Deletion:
+    """Delete these parents' accounts, with their children.
+
+    Raises when the database refuses. Then nothing was deleted.
+    """
     parents = list(dict.fromkeys(parent_ids))
-    return _delete(db, _children(db, "parent_id", parents), parents, None, False)
+    return _delete(db, _children(db, "parent_id", parents), parents, audit, False)
 
 
 def _children(db: Any, column: str, ids: Iterable[str]) -> List[Dict[str, Any]]:
@@ -130,10 +135,12 @@ def _delete(
         )
     try:
         with db.all_or_nothing():
+            if audit is not None:
+                for child in children:
+                    _record(db, audit, now, child["parent_id"], child["profile_id"])
+                for parent_id in parent_ids:
+                    _record(db, audit, now, parent_id)
             if children:
-                if audit is not None:
-                    for child in children:
-                        _record(db, audit, child, now)
                 _delete_rows(db, profile_ids, only_without_consent)
             if parent_ids:
                 _delete_accounts(db, parent_ids)
@@ -157,7 +164,14 @@ def _delete(
     return Deletion(profile_ids, chat_accounts, notes_removed)
 
 
-def _record(db: Any, audit: AuditEntry, child: Dict[str, Any], now: str) -> None:
+def _record(
+    db: Any,
+    audit: AuditEntry,
+    now: str,
+    parent_id: str,
+    profile_id: Optional[str] = None,
+) -> None:
+    """Without a profile, the entry is about the parent's account."""
     db.execute_write(
         "INSERT INTO audit_log (timestamp, event_type, user_id, user_type, action, "
         "details, success) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -169,8 +183,8 @@ def _record(db: Any, audit: AuditEntry, child: Dict[str, Any], now: str) -> None
             "cascade_delete",
             json.dumps(
                 {
-                    "profile_id": child["profile_id"],
-                    "parent_id": child["parent_id"],
+                    "profile_id": profile_id,
+                    "parent_id": parent_id,
                     "reason": audit.reason,
                     "deleted_at": now,
                 }

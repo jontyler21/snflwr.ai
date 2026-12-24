@@ -115,11 +115,16 @@ FALSE_CLAIMS = {
         r"|keys?\s+(are\s+)?rotated?\s+automatically",
         re.IGNORECASE,
     ),
-    # Only an administrator can delete an account, and not an administrator's
-    # (api/routes/admin/accounts.py).
-    "parents delete their own account": re.compile(
-        r"parents?\s+can\s+delete\s+(it|their\s+(own\s+)?accounts?)\b"
-        r"|delete\s+your\s+(own\s+)?(parent\s+)?account\b",
+    # Parents delete their own account in Settings (api/routes/account_deletion.py).
+    "only administrators delete accounts": re.compile(
+        r"parents?\s+can('|’|no)t\s+delete\s+their\s+(own\s+)?accounts?\b"
+        r"|only\s+(an\s+)?administrators?\s+can\s+delete\s+(an?\s+)?(\w+('s)?\s+)?accounts?",
+        re.IGNORECASE,
+    ),
+    # Nobody could run snflwr.ai afterwards.
+    "administrators delete their own account": re.compile(
+        r"(any(one|body)|every(one|body)|administrators?)\s+can\s+delete\s+"
+        r"their\s+(own\s+)?accounts?\b",
         re.IGNORECASE,
     ),
     # Nothing writes to learning_analytics; what parents see comes from sessions.
@@ -231,13 +236,20 @@ def test_the_page_on_sex_and_dating_matches_the_rules(message):
     assert blocked == EXAMPLES[message]
 
 
-def test_only_administrators_can_delete_accounts():
-    """DATA_RETENTION.md says so. Change it with the first route that differs."""
+def test_these_are_the_only_ways_to_delete_an_account():
+    """DATA_RETENTION.md names them. Change it with the first route that differs."""
     from api.server import app
 
     deletes = {
         path
         for path, methods in app.openapi()["paths"].items()
-        if "delete" in methods and ("account" in path or "/auth" in path)
+        if "delete-account" in path
+        or ("delete" in methods and ("account" in path or "/auth" in path))
     }
-    assert deletes and all(path.startswith("/api/admin/") for path in deletes)
+    parents = {"/api/auth/delete-account"}
+    assert parents < deletes
+    assert all(path.startswith("/api/admin/") for path in deletes - parents)
+
+    guide = (ROOT / "docs/guides/DATA_RETENTION.md").read_text(encoding="utf-8")
+    assert "**Settings > Delete\nAccount**" in guide
+    assert "can't delete their own account" in guide

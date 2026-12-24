@@ -1803,6 +1803,9 @@ WAYS_TO_DELETE = {
         "/api/parental-consent/revoke",
         {"profile_id": child, "reason": f"{CHILD} goes to another school"},
     ),
+    "the parent deletes the account": lambda parent, admin, child: parent(
+        "POST", "/api/auth/delete-account", {"password": PASSWORD}
+    ),
     "an admin deletes the student": lambda parent, admin, child: admin(
         "DELETE", f"/api/admin/profiles/{child}"
     ),

@@ -1180,3 +1180,122 @@ def test_the_dates_under_the_chart_do_not_overlap(phone):
     )
     assert len(boxes) > 2
     assert all(a[1] < b[0] for a, b in zip(boxes, boxes[1:]))
+
+
+# ---------------------------------------------------------------------------
+# A parent deletes the account
+# ---------------------------------------------------------------------------
+
+
+def test_the_owner_is_told_why_the_account_stays(parent_page):
+    page = parent_page
+    refused = page.locator("#delete-account-refused")
+    expect(refused).to_contain_text("This account runs snflwr.ai")
+    expect(refused).to_contain_text("Delete All Data")
+    expect(page.locator("#delete-account-btn")).to_have_count(0)
+
+
+@pytest.fixture
+def second_parent(live_stack, browser_instance, parent_context):
+    """A parent with two children, on a phone, who is not the owner."""
+    ctx = browser_instance.new_context(
+        viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True
+    )
+    page = ctx.new_page()
+    page.set_default_timeout(10000)
+    email = f"parent-{uuid.uuid4().hex[:8]}@snflwr.test"
+    page.goto(f"{live_stack['url']}/dashboard", wait_until="networkidle")
+    page.tap("#show-register")
+    page.fill("#reg-email", email)
+    page.fill("#reg-password", "StrongPass123!")
+    page.fill("#reg-password-confirm", "StrongPass123!")
+    page.tap('#register-form button[type="submit"]')
+    page.wait_for_selector("text=Account created!")
+    page.fill("#email", email)
+    page.fill("#password", "StrongPass123!")
+    page.tap("#login-btn")
+    page.wait_for_selector("text=Welcome Back")
+    for name in ("Robin", "Kim"):
+        status = page.evaluate(
+            """async (name) => {
+              const { apiRequest } = await import('/dashboard/static/core/api.js');
+              const { getParentId } = await import('/dashboard/static/core/session.js');
+              const child = await apiRequest('POST', '/api/profiles/', {
+                parent_id: getParentId(), name, age: 14, grade_level: '9th',
+              });
+              return child.name;
+            }""",
+            name,
+        )
+        assert status == name
+    yield page
+    ctx.close()
+
+
+def test_a_parent_deletes_the_account(live_stack, second_parent):
+    page = second_parent
+    page_errors: list[str] = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+    parent_id = page.evaluate(
+        "import('/dashboard/static/core/session.js').then(m => m.getParentId())"
+    )
+    assert parent_id
+    page.evaluate("location.hash = '#/settings'")
+    page.tap("#delete-account-btn")
+
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("everything about")
+    expect(dialog).to_contain_text("Backup copies, for up to 30 days")
+    for name in ("Robin", "Kim"):
+        expect(dialog.locator("#delete-account-who")).to_contain_text(name)
+    for width in (320, 390, 768):
+        page.set_viewport_size({"width": width, "height": 844})
+        found = page.evaluate(_UNUSABLE, width)
+        assert [f for f in found if "zooms" in f or "too wide" in f] == [], width
+        for control in dialog.locator("button, input").all():
+            box = control.bounding_box()
+            assert box["height"] >= 44 and box["x"] >= 0, control
+            assert box["x"] + box["width"] <= width, control
+    page.set_viewport_size({"width": 390, "height": 844})
+
+    with page.expect_download() as download:
+        dialog.get_by_label("Export Kim's data").tap()
+    assert json.loads(download.value.path().read_text())["profile"]["name"] == "Kim"
+
+    delete = dialog.get_by_role("button", name="Delete account permanently")
+    delete.tap()
+    expect(dialog.get_by_role("alert")).to_contain_text("Type your password")
+    page.fill("#delete-account-password", "Wrong-Pass1!")
+    delete.tap()
+    expect(dialog.get_by_role("alert")).to_contain_text("Nothing was deleted")
+    page.fill("#delete-account-password", "StrongPass123!")
+    delete.tap()
+
+    title = page.get_by_role("heading", name="Your account is deleted")
+    expect(title).to_be_focused()
+    expect(page.locator(".account-deleted")).to_contain_text("could not send")
+    page.reload()
+    page.wait_for_selector("#login-form")
+
+    conn = sqlite3.connect(str(live_stack["db_path"]))
+    left = [
+        conn.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE parent_id = ?", (parent_id,)
+        ).fetchone()[0]
+        for table in ("accounts", "child_profiles")
+    ]
+    conn.close()
+    assert left == [0, 0]
+    assert page_errors == []
+
+
+def test_a_session_that_ended_asks_once_and_shows_the_sign_in(second_parent):
+    """Signing out used to be refused, which signed the parent out again, for ever."""
+    page = second_parent
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if "/logout" in r.url else None)
+    page.evaluate("sessionStorage.setItem('sf_token', 'x'.repeat(64))")
+    page.evaluate("location.hash = '#/children'")
+    page.wait_for_selector("#login-form")
+    page.wait_for_timeout(500)
+    assert len(asked) <= 1

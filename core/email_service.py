@@ -1021,6 +1021,88 @@ class EmailService:
             html_content=html_body,
         )
 
+    def send_account_deleted(
+        self, to_email: str, *, chats_removed: bool, notes_removed: bool
+    ) -> bool:
+        """
+        Tell a parent that their account is deleted. It is the last email to them.
+
+        It names no child, because an email stays in the mailbox for good, and it is
+        the same for everybody: it must not show that a report was held back.
+
+        Args:
+            to_email: The address the account had
+            chats_removed: False while the chat page still has a copy of the chats
+            notes_removed: False while study notes are still on the disk
+
+        Returns:
+            True only if the message was handed to the mail server
+        """
+        waiting = ""
+        if not chats_removed:
+            waiting += (
+                "<li>The chat page still has a copy of the chats, which will be deleted "
+                "as soon as it can be reached.</li>"
+            )
+        if not notes_removed:
+            waiting += (
+                "<li>Some study notes could not be deleted yet. This is tried again "
+                "every day.</li>"
+            )
+        if waiting:
+            waiting = f"""
+    <h2 style="font-size: 18px;">Not finished yet</h2>
+    <ul style="font-size: 16px;">{waiting}</ul>
+    <p style="font-size: 16px;">
+        snflwr.ai finishes this by itself. If you want to know when it is done, ask whoever
+        runs snflwr.ai for you.
+    </p>
+"""
+        html_body = f"""
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Your account was deleted</title>
+</head>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+    <h1 style="font-size: 24px;">Your snflwr.ai account was deleted</h1>
+    <p style="font-size: 16px;">
+        Somebody signed in to your parent dashboard, typed your password, and deleted the
+        account with everything about the children in it: their profiles, chats, study notes,
+        safety records, alerts, consent records and chat logins. This can't be undone.
+    </p>
+{waiting}
+    <h2 style="font-size: 18px;">What is left for a while</h2>
+    <ul style="font-size: 16px;">
+        <li>A log of who did what, which holds identification numbers and no names, for up to
+            {safety_config.AUDIT_LOG_RETENTION_DAYS} days.</li>
+        <li>Log files, for about {safety_config.LOG_FILE_RETENTION_DAYS} days.</li>
+        <li>Backup copies, for up to {system_config.BACKUP_RETENTION_DAYS} days.</li>
+    </ul>
+
+    <h2 style="font-size: 18px;">If this was not you</h2>
+    <p style="font-size: 16px;">
+        If you did not do this, somebody knows your password. Change it wherever else you use
+        it, and tell whoever runs snflwr.ai for you.
+    </p>
+
+    <p style="font-size: 12px; color: #666; margin-top: 30px;">
+        snflwr.ai - K-12 AI tutor. This is the last email to this address. It was deleted
+        with your account.
+    </p>
+</body>
+</html>
+"""
+        sent, error = self.send_email(
+            to_email=to_email,
+            subject="Your snflwr.ai account was deleted",
+            html_content=html_body,
+        )
+        if not sent:
+            logger.warning(f"A parent was not told that the account is gone: {error}")
+        return sent
+
     def _get_parent_email(self, parent_id: str) -> Optional[tuple[str, str, bool]]:
         """
         Get parent email address from database

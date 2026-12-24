@@ -65,8 +65,11 @@ def hash_session_token(token: str) -> str:
 # role Open WebUI gives it. An adult may have a profile of their own: that one is
 # theirs, so it does not count.
 NOT_A_CHILDS_ACCOUNT = (
-    "NOT EXISTS (SELECT 1 FROM child_profiles WHERE owui_user_id = {account} "
-    "AND child_profiles.parent_id <> {account})"
+    "(NOT EXISTS (SELECT 1 FROM child_profiles WHERE owui_user_id = {account} "
+    "AND child_profiles.parent_id <> {account}) "
+    # The profile is deleted, and the chat page still has the login.
+    "AND NOT EXISTS (SELECT 1 FROM chat_page_deletions "
+    "WHERE owui_user_id = {account} AND chats_only = FALSE))"
 )
 
 
@@ -219,6 +222,12 @@ class AuthenticationManager(
                 "SELECT 1 FROM child_profiles "
                 "WHERE owui_user_id = ? AND parent_id NOT IN (?, ?)",
                 (chat_user_id, chat_user_id, account_id),
+            )
+            # The profile is deleted, and the chat page still has the login.
+            or self.db.execute_query(
+                "SELECT 1 FROM chat_page_deletions "
+                "WHERE owui_user_id = ? AND chats_only = FALSE",
+                (chat_user_id,),
             )
         )
 

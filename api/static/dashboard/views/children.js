@@ -6,7 +6,7 @@
 //   PATCH  /api/profiles/{profileId}
 //   POST   /api/profiles/{profileId}/reactivate
 //   DELETE /api/profiles/{profileId}
-//   GET    /api/profiles/{profileId}/export
+//   GET    /api/profiles/{profileId}/export (components/exportProfile.js)
 //   POST   /api/profiles/{profileId}/chat-login (components/chatLogin.js)
 //   POST   /api/parental-consent/revoke
 
@@ -17,7 +17,7 @@ import { showSafetySetup } from '../components/safetySetup.js';
 import { consentDeadline, deletedText } from '../components/deletionNotice.js';
 import { showChatLogin } from '../components/chatLogin.js';
 import { attachModalA11y } from '../components/modal.js';
-import { saveFile } from '../components/saveFile.js';
+import { exportProfile } from '../components/exportProfile.js';
 import { skeleton } from '../components/skeleton.js';
 import { showToast } from '../components/toast.js';
 import { confirmDialog } from '../components/confirm.js';
@@ -90,29 +90,6 @@ function gradeSelectGroup(labelText, id, selected) {
 function showFormError(container, message) {
   container.textContent = '';
   container.appendChild(el('div', { class: 'msg-error', role: 'alert', text: message }));
-}
-
-function exportProfile(profileId, name) {
-  const token = sessionStorage.getItem('sf_token');
-  fetch('/api/profiles/' + encodeURIComponent(profileId) + '/export', {
-    headers: { 'Authorization': 'Bearer ' + (token || '') },
-  })
-    .then((r) => {
-      if (!r.ok) throw new Error('Export failed');
-      return r.blob();
-    })
-    .then((blob) => {
-      const slug = String(name || 'export')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '_')
-        .replace(/^_+|_+$/g, '') || 'export';
-      const date = new Date().toISOString().slice(0, 10);
-      saveFile(blob, 'child_data_' + slug + '_' + date + '.json');
-      showToast('Export downloaded', 'success');
-    })
-    .catch((err) => {
-      showToast('Export failed: ' + err.message, 'error');
-    });
 }
 
 function showCreateProfileModal(parentId, onSuccess) {

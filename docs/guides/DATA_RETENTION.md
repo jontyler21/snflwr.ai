@@ -46,9 +46,7 @@ in any case.
 Safety records that belong to no child any more are announced to the operator instead.
 
 Profiles that a school imported with its own consent record are not deleted this way.
-The parent's account always stays. Parents can't delete their own account in snflwr.ai:
-they ask an administrator, who deletes it with its children in the admin dashboard. An
-administrator's own account can't be deleted in snflwr.ai.
+The parent's account stays until somebody deletes it (see below).
 
 ## Deleting a child at once
 
@@ -57,11 +55,27 @@ dashboard, remove the profile, chats, notes, safety records, alerts, statistics 
 child's account on the chat page. If the chat page or the notes folder can't be reached,
 snflwr.ai tries again until it works.
 
-This is left afterwards:
+## Deleting a parent's account
+
+Parents delete their own account in the parent dashboard, under **Settings > Delete
+Account**. It asks for the password, names every child in the account, and offers each
+child's data as a download first. Then the account and everything about its children go
+at once, as described above, and all devices are signed out. When email is on, the parent
+gets a confirmation. An administrator can do the same in the admin dashboard.
+
+- **Administrators** can't delete their own account in snflwr.ai, because nobody could run
+  it afterwards. At home, that includes the parent who installed it. They can still use
+  **Delete All Data** for each child.
+- **Students that a school imported for itself** belong to the school's administrator. They
+  stay when a parent leaves.
+- **A child who is an administrator of the chat page** stops the deletion, because the chat
+  page may refuse to remove that child. Nothing is deleted until the operator changes it.
+
+## What is left after a deletion
 
 - the log of who did what, which holds identification numbers and no names, for up to a year
 - log files, for up to about 30 days
-- backups, until they expire. Restoring one brings the child's data back: delete the child again
+- backups, until they expire. Restoring one brings the data back: delete it again
 
 ## What is not deleted by age
 

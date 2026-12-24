@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from api.middleware.auth import audit_log, get_current_session, is_genuine_admin
 from api.middleware.csrf_protection import set_csrf_cookie
 from api.middleware.login_throttle import login_rate_limit
-from config import system_config
+from config import safety_config, system_config
 from core.authentication import (
     AccountLockedError,
     AuthenticationError,
@@ -313,6 +313,15 @@ def get_account(session: AuthSession = Depends(get_current_session)):
 
         contact_problem = safety_contact.problem()
         return {
+            # An administrator's account runs the install (account_deletion.py).
+            "can_delete": info.get("role") == "parent",
+            # What the screen for deleting the account has to say.
+            "at_a_school": system_config.is_school(),
+            "kept_days_after_deletion": {
+                "log": safety_config.AUDIT_LOG_RETENTION_DAYS,
+                "log_files": safety_config.LOG_FILE_RETENTION_DAYS,
+                "backups": system_config.BACKUP_RETENTION_DAYS,
+            },
             "sign_in_email": info.get("username"),
             "notification_email": info.get("email"),
             "created_at": info.get("created_at"),
@@ -336,7 +345,7 @@ def get_account(session: AuthSession = Depends(get_current_session)):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-def _limit_per_account(session: AuthSession, what: str, per_hour: int) -> None:
+def limit_per_account(session: AuthSession, what: str, per_hour: int) -> None:
     """Counts for the account, because a school shares one address on the network."""
     allowed, info = rate_limiter.check_rate_limit(
         identifier=f"{what}:{session.user_id}",
@@ -377,7 +386,7 @@ def change_email(
                 detail="Email is not set up on this server, so a new address can't be "
                 "confirmed. Ask whoever runs snflwr.ai to turn email on.",
             )
-        _limit_per_account(session, "email-change", per_hour=5)
+        limit_per_account(session, "email-change", per_hour=5)
 
         new_email = request.new_email.strip()
         code = auth_manager.start_email_change(session.user_id, new_email)
@@ -412,7 +421,7 @@ def confirm_email_change(
     [LOCKED] SECURED: Acts only on the authenticated session's own account.
     """
     try:
-        _limit_per_account(session, "email-change-code", per_hour=10)
+        limit_per_account(session, "email-change-code", per_hour=10)
 
         before = auth_manager.get_user_info(session.user_id) or {}
         new_email = request.new_email.strip().lower()
