@@ -127,8 +127,11 @@ async function handleRoute() {
 
   if (!mainEl) return;
 
-  mainEl.textContent = '';
-  mainEl.appendChild(
+  // Each visit gets its own pane. A view that is still loading when the parent
+  // moves on finishes into its own detached pane, not over the page now shown.
+  const pane = el('div');
+  mainEl.replaceChildren(pane);
+  pane.appendChild(
     el('div', { class: 'loading' }, [
       el('span', { class: 'spinner' }),
       document.createTextNode(' Loading...'),
@@ -138,10 +141,10 @@ async function handleRoute() {
   const viewFn = VIEW_MAP[view] || renderOverview;
 
   try {
-    await viewFn(mainEl, params);
+    await viewFn(pane, params);
   } catch (err) {
-    mainEl.textContent = '';
-    mainEl.appendChild(
+    pane.textContent = '';
+    pane.appendChild(
       el('div', {
         class: 'msg-error',
         role: 'alert',

@@ -43,7 +43,8 @@ CONSENT_METHOD = "email_plus"
 
 EMAIL_NOT_SET_UP = (
     "Email is not set up on the computer that runs snflwr.ai, so the consent email "
-    "cannot be sent. Set up email there, restart snflwr.ai, then try again."
+    "cannot be sent. Set up email there (on a home server, run "
+    "./deploy.sh --setup-email), then try again."
 )
 
 

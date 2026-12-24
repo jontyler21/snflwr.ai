@@ -12,7 +12,6 @@ services:
     volumes:
       - ../../enterprise/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ../../enterprise/nginx/ssl:/etc/nginx/ssl:ro
-      - nginx-cache:/var/cache/nginx
     depends_on:
       - open-webui
       - snflwr-api
@@ -34,6 +33,10 @@ services:
       # OWU talks to snflwr-api's Ollama proxy — NOT directly to Ollama.
       # Safety pipeline is enforced at the proxy layer.
       - OLLAMA_BASE_URL=http://snflwr-api:8000
+      # ...and it is the only model provider. Open WebUI otherwise enables an
+      # OpenAI connection by default, which would not pass through the proxy.
+      - ENABLE_OPENAI_API=false
+      - ENABLE_DIRECT_CONNECTIONS=false
       - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
       # Forward user identity headers so the proxy can identify students
       - ENABLE_FORWARD_USER_INFO_HEADERS=true
@@ -505,8 +508,6 @@ volumes:
   snflwr-vault-data:
     driver: local
   snflwr-logs:
-    driver: local
-  nginx-cache:
     driver: local
 
 networks:
