@@ -222,6 +222,8 @@ services:
       # bridge, profile sync, family provisioning). OWUI is reachable on the
       # compose network at snflwr-frontend:8080; OPEN_WEBUI_URL stays browser-facing.
       - OPEN_WEBUI_INTERNAL_URL=${OPEN_WEBUI_INTERNAL_URL:-http://snflwr-frontend:8080}
+      # To delete a child's chats there without an administrator being signed in.
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:?Set WEBUI_SECRET_KEY in .env.production}
       # Where a child opens the chat page, shown to parents with the child's login.
       # nginx serves it at the same address as the dashboard.
       - OPEN_WEBUI_URL=${OPEN_WEBUI_URL:-${BASE_URL:-http://localhost:3000}}
@@ -569,6 +571,9 @@ services:
       # For each of the --concurrency processes above. Each runs one task at a time.
       - POSTGRES_MIN_CONNECTIONS=1
       - POSTGRES_MAX_CONNECTIONS=3
+      # Deletes old chats, and those of deleted children, from the chat page's own copy.
+      - OPEN_WEBUI_INTERNAL_URL=${OPEN_WEBUI_INTERNAL_URL:-http://snflwr-frontend:8080}
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:?Set WEBUI_SECRET_KEY in .env.production}
       - OLLAMA_BASE_URL=http://ollama:11434
       - INTERNAL_API_KEY=${INTERNAL_API_KEY}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}

@@ -19,6 +19,7 @@ import pytest
 from fastapi import HTTPException
 
 from core.authentication import AuthSession
+from core.chat_recorder import EXPORT_NOTE
 from core.profile_manager import ChildProfile
 
 
@@ -315,8 +316,13 @@ class TestExportProfileData:
             assert "safety_incidents" in export
             assert "usage_statistics" in export
             assert "export_metadata" in export
-            assert export["export_metadata"]["compliance"]["coppa_compliant"] is True
-            assert export["export_metadata"]["compliance"]["ferpa_compliant"] is True
+            # The same words in every export: said only where a chat was left out, they
+            # would tell the parent that there is one.
+            assert export["note"] == EXPORT_NOTE
+            assert "may leave out a chat" in EXPORT_NOTE
+            assert "every export" in EXPORT_NOTE
+            # Nothing in the file claims to be complete or to satisfy a law.
+            assert "compliance" not in export["export_metadata"]
 
     def test_export_not_found_returns_404(self, parent_session, mock_deps):
         """Non-existent profile returns 404."""

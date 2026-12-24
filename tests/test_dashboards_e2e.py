@@ -754,6 +754,59 @@ def test_slow_admin_page_never_replaces_the_next_one(admin_page):
     assert page.is_visible('button:has-text("Provision Family")')
 
 
+def test_admin_sees_and_retries_unfinished_chat_deletions(admin_page):
+    page = admin_page
+    reason = "The chat page did not answer."
+    state = {"unfinished": 2, "since": "2026-12-01T15:00:00+00:00", "reason": reason}
+    _answer(page, "**/api/admin/chat-deletions", state)
+    _answer(page, "**/api/admin/chat-deletions/retry", {**state, "unfinished": 1})
+
+    page.click('[data-v="audit"]')
+    page.click('[data-v="overview"]')
+    banner = page.locator("#main .msg-warning")
+    expect(banner).to_contain_text("The chats of 2 deleted children are still")
+    expect(banner).to_contain_text(reason)
+
+    banner.locator('button:text-is("Try again")').click()
+    expect(banner).to_contain_text("The chats of 1 deleted child are still")
+
+    done = {"unfinished": 0, "since": None, "reason": None}
+    _answer(page, "**/api/admin/chat-deletions/retry", done)
+    banner.locator('button:text-is("Try again")').click()
+    expect(banner).to_have_count(0)
+
+
+def test_admin_is_told_when_unfinished_deletions_cannot_be_checked(admin_page):
+    page = admin_page
+    page.route(
+        "**/api/admin/chat-deletions",
+        lambda route: route.fulfill(status=503, json={"detail": "Try later"}),
+    )
+    page.click('[data-v="audit"]')
+    page.click('[data-v="overview"]')
+    banner = page.locator("#main .msg-warning")
+    expect(banner).to_contain_text("Could not check")
+
+    done = {"unfinished": 0, "since": None, "reason": None}
+    _answer(page, "**/api/admin/chat-deletions", done)
+    banner.locator('button:text-is("Check again")').click()
+    expect(banner).to_have_count(0)
+
+
+def test_admin_is_told_when_a_deleted_childs_chats_remain(admin_page):
+    page = admin_page
+    child = {"profile_id": "child-a", "name": "Ann", "age": 9, "is_active": True}
+    _answer(page, "**/api/admin/profiles/all*", {"profiles": [child], "total": 1})
+    page.route(
+        "**/api/admin/profiles/child-a",
+        lambda route: route.fulfill(json={"success": True, "chats_removed": False}),
+    )
+    page.click('[data-v="students"]')
+    page.locator('#main tbody button:text-is("Delete")').click()
+    page.locator('[role="dialog"] button:text-is("Delete")').click()
+    expect(page.locator(".toast-error").last).to_contain_text("still has the chats")
+
+
 def test_menu_shows_how_many_safety_alerts_are_waiting(parent_page):
     page = parent_page
     alerts = [

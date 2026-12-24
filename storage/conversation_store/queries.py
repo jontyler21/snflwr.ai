@@ -15,6 +15,9 @@ logger = get_logger(__name__)
 
 from storage.conversation_store.models import Conversation, Message
 
+# Largest LIMIT that SQLite and PostgreSQL both accept
+_NO_LIMIT = 2**63 - 1
+
 
 class _ConversationQueryMixin:
     """Read-side methods for ConversationStore (composed in __init__.py)."""
@@ -99,14 +102,14 @@ class _ConversationQueryMixin:
             return None
 
     def get_profile_conversations(
-        self, profile_id: str, limit: int = 50, offset: int = 0
+        self, profile_id: str, limit: Optional[int] = None, offset: int = 0
     ) -> List[Conversation]:
         """
-        Get conversations for a profile
+        Get conversations for a profile, the latest first
 
         Args:
             profile_id: Profile identifier
-            limit: Maximum conversations to return
+            limit: Maximum conversations to return; None returns all, for exports
             offset: Offset for pagination
 
         Returns:
@@ -122,10 +125,10 @@ class _ConversationQueryMixin:
                        subject_area, is_flagged, flag_reason
                 FROM conversations
                 WHERE profile_id = ?
-                ORDER BY updated_at DESC
+                ORDER BY updated_at DESC, conversation_id
                 LIMIT ? OFFSET ?
                 """,
-                (profile_id, limit, offset),
+                (profile_id, _NO_LIMIT if limit is None else limit, offset),
             )
 
             conversations = []

@@ -60,6 +60,7 @@ def export_profile_data(profile_id, session):
 **Export Format:**
 ```json
 {
+  "note": "This file has the chats that snflwr.ai saved for you. It may not be complete. ...",
   "profile": {...},
   "conversations": [...],
   "total_conversations": 42,
@@ -68,14 +69,9 @@ def export_profile_data(profile_id, session):
   "usage_statistics": {...},
   "export_metadata": {
     "export_date": "2025-12-27T10:30:00Z",
-    "export_format_version": "1.0",
+    "export_format_version": "1.1",
     "exported_by": "parent_id_123",
-    "data_types_included": ["profile", "conversations", "safety_incidents", "usage_statistics"],
-    "compliance": {
-      "coppa_compliant": true,
-      "ferpa_compliant": true,
-      "right_to_portability": true
-    }
+    "data_types_included": ["profile", "conversations", "safety_incidents", "usage_statistics"]
   }
 }
 ```

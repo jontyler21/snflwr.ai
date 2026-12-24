@@ -3,7 +3,7 @@
 import { apiJson, session } from '../core/api.js';
 import { clear, el, emptyStateEl, fmtTime, formatGrade, loadingEl, timeAgo } from '../core/dom.js';
 import { confirmDialog, mkGradeSelect, mkInput, openModal, paginationBar, showErr } from '../components/modal.js';
-import { toast } from '../components/toast.js';
+import { toast, toastDeleted } from '../components/toast.js';
 import { formatIncidentTypeLabel } from '/dashboard/static/core/safety.js';
 
 const PAGE_SIZE = 50;
@@ -612,8 +612,8 @@ export async function renderStudents(main) {
           });
           if (!ok) return;
           try {
-            await apiJson('DELETE', '/api/admin/profiles/' + encodeURIComponent(p.profile_id));
-            toast('Student profile deleted', 'success');
+            const res = await apiJson('DELETE', '/api/admin/profiles/' + encodeURIComponent(p.profile_id));
+            toastDeleted(res, 'Student profile deleted');
             loadPage();
           } catch (err) {
             toast(err.message || 'Delete failed', 'error');
@@ -669,8 +669,8 @@ export async function renderStudents(main) {
       });
       if (!ok) return;
       try {
-        await apiJson('DELETE', '/api/admin/profiles', ids);
-        toast(`Deleted ${ids.length} student(s)`, 'success');
+        const res = await apiJson('DELETE', '/api/admin/profiles', ids);
+        toastDeleted(res, `Deleted ${ids.length} student(s)`);
         loadPage();
       } catch (err) {
         toast(err.message || 'Batch delete failed', 'error');

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 import core.profile_manager.field_crypto as field_crypto
 from api.middleware.auth import require_admin
 from config import system_config
+from core import chat_page_copy
 from core.age_verification import AgeVerificationManager
 from core.authentication import AuthSession
 from storage.database import DatabaseManager
@@ -20,10 +21,11 @@ from ._common import (
     BulkImportRequest,
     CreateProfileRequest,
     UpdateProfileAdminRequest,
+    _delete_chat_accounts,
     _pkg,
+    _refuse_to_leave_chat_logins,
     _require_chat_administrator,
     _to_dict,
-    _token_to_delete_children,
     logger,
 )
 
@@ -445,9 +447,9 @@ async def delete_profile(
         )
         if not existing:
             raise HTTPException(status_code=404, detail="Profile not found")
-        owui_token = _token_to_delete_children(db, session, [profile_id])
-        owui_user_id = (
-            existing[0]["owui_user_id"] if existing[0]["owui_user_id"] else None
+        _refuse_to_leave_chat_logins(db, session, [profile_id])
+        chat_accounts = chat_page_copy.request_deletion(
+            db, [existing[0]["owui_user_id"]]
         )
         db.execute_write(
             "DELETE FROM child_profiles WHERE profile_id = ?", (profile_id,)
@@ -463,12 +465,9 @@ async def delete_profile(
                 sanitize_log_value(profile_id),
                 vault_exc,
             )
-        # Best-effort: remove the corresponding Open WebUI account too.
-        if owui_user_id:
-            open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
-            _pkg()._owui_delete_user(open_webui_url, owui_token, owui_user_id)
+        chats_removed = await _delete_chat_accounts(db, chat_accounts)
         _pkg().audit_log("delete", "profile", profile_id, session)
-        return {"success": True, "deleted": profile_id}
+        return {"success": True, "deleted": profile_id, "chats_removed": chats_removed}
     except HTTPException:
         raise
     except DB_ERRORS as e:
@@ -492,14 +491,15 @@ async def batch_delete_profiles(
         raise HTTPException(status_code=400, detail="No IDs provided")
     try:
         db = _pkg().DatabaseManager()
-        owui_token = _token_to_delete_children(db, session, ids)
+        _refuse_to_leave_chat_logins(db, session, ids)
         placeholders = ",".join("?" * len(ids))
-        # Collect OWU user IDs before deleting.
         rows = db.execute_query(
             f"SELECT owui_user_id FROM child_profiles WHERE profile_id IN ({placeholders})",
             tuple(ids),
         )
-        owui_ids = [r["owui_user_id"] for r in rows if r["owui_user_id"]]
+        chat_accounts = chat_page_copy.request_deletion(
+            db, [r["owui_user_id"] for r in rows]
+        )
         db.execute_write(
             f"DELETE FROM child_profiles WHERE profile_id IN ({placeholders})",
             tuple(ids),
@@ -515,13 +515,9 @@ async def batch_delete_profiles(
                 "Study Vault wipe failed after admin batch profile delete: %s",
                 vault_exc,
             )
-        # Best-effort: remove corresponding Open WebUI accounts.
-        if owui_ids:
-            open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
-            for oid in owui_ids:
-                _pkg()._owui_delete_user(open_webui_url, owui_token, oid)
+        chats_removed = await _delete_chat_accounts(db, chat_accounts)
         _pkg().audit_log("delete", "profiles_batch", f"count={len(ids)}", session)
-        return {"success": True, "deleted": len(ids)}
+        return {"success": True, "deleted": len(ids), "chats_removed": chats_removed}
     except HTTPException:
         raise
     except DB_ERRORS as e:

@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 import core.profile_manager.field_crypto as field_crypto
+from core import chat_page_copy
 from storage.db_adapters import DB_ERRORS
 from utils.cache import cached
 from utils.logger import get_logger, sanitize_log_value
@@ -391,6 +392,17 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
             ProfileError: If deletion fails
         """
         try:
+            # A scheduled job then deletes the chat page's own copy of the chats.
+            chat_page_copy.request_deletion(
+                self.db,
+                [
+                    row["owui_user_id"]
+                    for row in self.db.execute_query(
+                        "SELECT owui_user_id FROM child_profiles WHERE profile_id = ?",
+                        (profile_id,),
+                    )
+                ],
+            )
             self.db.execute_write(
                 "DELETE FROM child_profiles WHERE profile_id = ?", (profile_id,)
             )
