@@ -1,9 +1,5 @@
+from core.profile_gate import NO_PROFILE_MESSAGE as MSG
 from core.profile_gate import no_profile_block_reason
-
-MSG = (
-    "No learning profile is set up yet — please ask your parent or teacher "
-    "to create one in Settings before chatting."
-)
 
 
 def test_synthetic_and_missing_ids_block():

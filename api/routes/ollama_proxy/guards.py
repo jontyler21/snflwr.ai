@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Optional
 
 from config import system_config
+from core.proxy_messages import LICENSE_MESSAGE
 from utils.circuit_breaker import ollama_circuit
 from utils.logger import get_logger
 from utils.rate_limiter import rate_limiter
@@ -72,9 +73,5 @@ def license_block_reason(user_id: Optional[str]) -> Optional[str]:
     lic = licensing.current_state(int(_time.time()))
     if not lic.allowed:
         logger.info("License gate blocked student %s (state=%s)", user_id, lic.state)
-        msg = (
-            "A snflwr.ai subscription is needed to use the tutor. "
-            "Open Settings → Billing to subscribe or sign in."
-        )
-        return msg
+        return LICENSE_MESSAGE
     return None
