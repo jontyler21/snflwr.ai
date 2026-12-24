@@ -92,6 +92,9 @@ _BETWEEN_TRIES_S = 20.0
 _CLAIM = "model_warm_up"
 _CLAIM_S = 60.0
 
+# Set while the claim only marks the pause after a failure, and nobody is loading.
+_PAUSED = "model_warm_up_paused"
+
 # How many attempts have failed in a row, for all processes together. Each would
 # otherwise start again from the shortest wait.
 _FAILURES = "model_warm_up_failures"
@@ -195,6 +198,17 @@ async def _hold_claim() -> None:
         await asyncio.to_thread(once.renew, _CLAIM, _CLAIM_S)
 
 
+def _claim(cut_pause_short: bool = False) -> bool:
+    """Whether this process may load now. Nobody else does until it lets go."""
+    store = shared_state.widest_store()
+    if cut_pause_short and store.get(_PAUSED):
+        once.release(_CLAIM)
+    if not once.claim(_CLAIM, _CLAIM_S):
+        return False
+    store.delete(_PAUSED)
+    return True
+
+
 @asynccontextmanager
 async def _claim_held() -> AsyncIterator[None]:
     """Keep a claim that was just won for as long as the loading takes."""
@@ -216,7 +230,9 @@ def _pause_after(failed: bool) -> None:
         return
     failures = int(store.get(_FAILURES) or 0)
     store.set(_FAILURES, failures + 1, int(3 * _RETRY_AT_MOST_EVERY_S))
-    once.claim(_CLAIM, min(_RETRY_AFTER_S * 2**failures, _RETRY_AT_MOST_EVERY_S))
+    pause_s = min(_RETRY_AFTER_S * 2**failures, _RETRY_AT_MOST_EVERY_S)
+    if once.claim(_CLAIM, pause_s):
+        store.set(_PAUSED, 1, int(pause_s))
 
 
 class ModelKeeper:
@@ -276,7 +292,7 @@ class ModelKeeper:
             return  # an install that is still downloading: the tutor goes first
         if installed.isdisjoint(missing):
             return
-        if not await asyncio.to_thread(once.claim, _CLAIM, _CLAIM_S):
+        if not await asyncio.to_thread(_claim):
             return
         self._looks_without_any = 0
         failed = False
@@ -362,7 +378,7 @@ async def _ask_all(
         for model in silent.keys() - installed:
             del silent[model]
         on_step("the models")  # an API process may be loading them
-        while not await asyncio.to_thread(once.claim, _CLAIM, _CLAIM_S):
+        while not await asyncio.to_thread(_claim, cut_pause_short=True):
             await asyncio.sleep(1)
         async with _claim_held():
             # All of them again, the tutor first: loading it pushes out the others.

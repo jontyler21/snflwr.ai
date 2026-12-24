@@ -584,6 +584,24 @@ async def test_an_install_waits_for_the_process_that_is_loading(ollama):
     assert ollama.loaded == ALL
 
 
+async def test_an_install_does_not_sit_out_the_pause_after_a_failure(ollama):
+    """Up to ten minutes for a family that waits, with nothing going on."""
+    load = ollama.guard.warm_up.side_effect
+    ollama.guard.warm_up.side_effect = lambda: False
+    await warm_up.ModelKeeper().look()
+    assert not once.claim(warm_up._CLAIM, 1)
+    ollama.guard.warm_up.side_effect = load
+    assert await warm_up.load_all(2) == {}
+
+
+async def test_a_load_after_a_pause_is_not_taken_for_the_pause(ollama):
+    """Another process may load again before the mark of its pause has run out."""
+    warm_up._pause_after(failed=True)
+    once.release(warm_up._CLAIM)  # Ollama was restarted
+    assert warm_up._claim()
+    assert not warm_up._claim(cut_pause_short=True)
+
+
 async def test_a_disk_that_is_too_slow_is_reported_at_the_limit(ollama, monkeypatch):
     async def _slow(_model):
         await asyncio.Event().wait()
