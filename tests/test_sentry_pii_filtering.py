@@ -49,7 +49,7 @@ def _full_event():
         "platform": "python",
         "level": "error",
         "logger": "snflwr.core.x",
-        "release": "snflwr-ai@1.2.0",
+        "release": "snflwr-ai@1.3.0",
         "environment": "production",
         "server_name": CHILD,
         "transaction": f"/api/profiles/{CHILD}",
