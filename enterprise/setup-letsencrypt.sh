@@ -18,7 +18,7 @@ echo ""
 # Check if running as root
 if [[ $EUID -ne 0 ]]; then
    echo -e "${RED}Error: This script must be run as root${NC}"
-   echo "Usage: sudo ./scripts/setup-letsencrypt.sh"
+   echo "Usage: sudo enterprise/setup-letsencrypt.sh"
    exit 1
 fi
 
@@ -106,12 +106,18 @@ echo ""
 echo -e "${YELLOW}Setting up automatic renewal...${NC}"
 
 # Create renewal script
-COMPOSE_FILE="$SCRIPT_DIR/../docker/compose/docker-compose.yml"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+COMPOSE_CMD="docker compose --env-file $REPO_ROOT/.env.production -f $REPO_ROOT/docker/compose/docker-compose.yml"
 cat > /etc/cron.daily/certbot-renew << EOF
 #!/bin/bash
 # Renew Let's Encrypt certificates
 
-certbot renew --quiet --pre-hook "docker compose -f $COMPOSE_FILE stop nginx" --post-hook "docker compose -f $COMPOSE_FILE start nginx"
+# nginx reads copies in $SSL_DIR, so a renewed certificate is copied there
+# before nginx starts again.
+certbot renew --quiet \\
+    --pre-hook "$COMPOSE_CMD stop nginx" \\
+    --deploy-hook "install -m 644 $CERT_PATH/fullchain.pem $CERT_PATH/chain.pem $SSL_DIR/ && install -m 600 $CERT_PATH/privkey.pem $SSL_DIR/" \\
+    --post-hook "$COMPOSE_CMD start nginx"
 EOF
 
 chmod +x /etc/cron.daily/certbot-renew
@@ -128,13 +134,13 @@ echo "  Valid for: 90 days"
 echo "  Auto-renewal: Enabled (daily check)"
 echo ""
 echo "Next Steps:"
-echo "  1. Update nginx/conf.d/snflwr.conf with your domain"
-echo "  2. Restart nginx: docker-compose restart nginx"
+echo "  1. Replace snflwr.example.com with $DOMAIN in enterprise/nginx/nginx.conf"
+echo "  2. Start the stack, or restart nginx if it is already running:"
+echo "       $COMPOSE_CMD up -d"
+echo "       $COMPOSE_CMD restart nginx"
 echo "  3. Test your site: https://$DOMAIN"
 echo ""
 echo "Certificate Locations:"
 echo "  Fullchain: $SSL_DIR/fullchain.pem"
 echo "  Private Key: $SSL_DIR/privkey.pem"
 echo "  Chain: $SSL_DIR/chain.pem"
-echo ""
-echo -e "${YELLOW}[WARN]  Important: Update the cron job path in /etc/cron.daily/certbot-renew${NC}"

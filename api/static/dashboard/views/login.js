@@ -67,6 +67,9 @@ export function render(container) {
   page.appendChild(loginCard);
   container.appendChild(page);
 
+  // Until the server says otherwise. The server enforces it either way.
+  let registrationOpen = true;
+
   function setSubtitle(text) {
     const sub = document.getElementById('login-subtitle');
     if (sub) sub.textContent = text;
@@ -111,10 +114,12 @@ export function render(container) {
     const registerBtn = el('button', {
       type: 'button',
       class: 'btn-link',
+      id: 'show-register',
       text: 'Create parent account',
     });
     forgotBtn.addEventListener('click', showForgotPassword);
     registerBtn.addEventListener('click', showRegister);
+    registerBtn.hidden = !registrationOpen;
     links.appendChild(forgotBtn);
     links.appendChild(registerBtn);
 
@@ -443,6 +448,11 @@ export function render(container) {
   fetch('/api/system/setup-status')
     .then((r) => (r.ok ? r.json() : null))
     .then((status) => {
+      if (status && status.registration_open === false) {
+        registrationOpen = false;
+        const registerBtn = document.getElementById('show-register');
+        if (registerBtn) registerBtn.hidden = true;
+      }
       if (status && (status.setup_required || status.needs_setup)) {
         showFirstRunSetup();
       }

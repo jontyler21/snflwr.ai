@@ -158,6 +158,19 @@ class TestSetupEndpoints:
         assert data["initialized"] is True
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("is_open", [True, False])
+    async def test_setup_status_reports_open_registration(self, app, is_open):
+        """The sign-in page hides "Create parent account" when it is closed."""
+        with patch("storage.database.db_manager") as mock_db, \
+             patch("api.routes.system.system_config") as mock_config:
+            mock_db.execute_query.return_value = [{"count": 1}]
+            mock_config.PARENT_REGISTRATION_ENABLED = is_open
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                response = await client.get("/api/system/setup-status")
+        assert response.status_code == 200
+        assert response.json()["registration_open"] is is_open
+
+    @pytest.mark.asyncio
     async def test_setup_status_db_error(self, app):
         import sqlite3
         with patch("storage.database.db_manager") as mock_db:
@@ -651,6 +664,24 @@ class TestNeedsFirstRunSetup:
         with patch.dict(os.environ, {"ENVIRONMENT": "development", "JWT_SECRET_KEY": "a-good-secret"}):
             result = _needs_first_run_setup()
             assert result is False
+
+    @pytest.mark.parametrize(
+        "jwt, expected",
+        [
+            ("a-real-secret-from-the-environment", False),
+            ("change-this-secret-key-in-production", True),
+            ("", True),
+        ],
+    )
+    def test_production_without_the_env_file(self, jwt, expected):
+        """A container gets its settings from the environment, never the file.
+
+        Only a missing or placeholder secret means that setup was not done."""
+        from api.server import _needs_first_run_setup
+
+        env = {"ENVIRONMENT": "production", "JWT_SECRET_KEY": jwt}
+        with patch.dict("os.environ", env), patch("pathlib.Path.exists", return_value=False):
+            assert _needs_first_run_setup() is expected
 
 
 class TestFaviconEndpoint:

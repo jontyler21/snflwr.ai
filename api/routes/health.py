@@ -15,6 +15,7 @@ imported lazily inside the handlers exactly as before, so importing this
 module stays cheap and free of import cycles.
 """
 
+import asyncio
 import os
 from typing import Any, Dict
 
@@ -61,7 +62,8 @@ async def health_check():
     try:
         from safety.disclosure_health import disclosure_check_health
 
-        disclosure_state = disclosure_check_health.status()["state"]
+        status = await asyncio.to_thread(disclosure_check_health.status)
+        disclosure_state = status["state"]
     except Exception:
         pass
 
@@ -259,7 +261,7 @@ async def health_check_detailed(session=Depends(require_admin)):
     try:
         from safety.disclosure_health import UNAVAILABLE, disclosure_check_health
 
-        disclosure = disclosure_check_health.status()
+        disclosure = await asyncio.to_thread(disclosure_check_health.status)
         down = disclosure["state"] == UNAVAILABLE
         health["checks"]["disclosure_check"] = {
             "status": "unhealthy" if down else "healthy",

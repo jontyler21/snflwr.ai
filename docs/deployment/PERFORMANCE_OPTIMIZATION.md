@@ -165,22 +165,12 @@ def get_safety_patterns():
 
 ### 3. HTTP Caching (nginx)
 
-**Already Configured in `enterprise/nginx/nginx.conf`:**
-```nginx
-# Cache read-only API responses
-location /api/ {
-    proxy_cache api_cache;
-    proxy_cache_methods GET HEAD;
-    proxy_cache_valid 200 5m;
-    proxy_cache_key "$scheme$request_method$host$request_uri";
-    add_header X-Cache-Status $upstream_cache_status;
-}
-```
-
-**Cache Hit Rates:**
-- Target: >80% for GET requests
-- Monitor via `X-Cache-Status` header
-- Adjust TTL based on data freshness needs
+**Off on purpose.** `enterprise/nginx/nginx.conf` does not cache responses, and
+snflwr-api sends `Cache-Control: no-store` on every `/api/` reply. Nearly all of
+them describe one child or one parent, and a shared cache can hand one person's
+reply to the next. Do not add `proxy_cache` to the gateway;
+`tests/test_nginx_gateway.py` fails if it comes back. Cache inside the
+application instead (sections 2 and 4), after the caller has been authorized.
 
 ### 4. Application-Level Caching
 
@@ -292,7 +282,7 @@ LOCK_STORAGE = "redis://redis:6379/3"
 **Start Celery Workers:**
 ```bash
 # Start all services (Celery workers are included in the main compose file)
-docker compose -f docker/compose/docker-compose.yml up -d
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 
 # Or manually:
 celery -A utils.celery_config worker --loglevel=info --concurrency=4

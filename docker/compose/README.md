@@ -3,18 +3,22 @@
 ## Main Stack
 
 ```bash
-docker compose -f docker/compose/docker-compose.yml up -d
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 ```
 
-`docker-compose.yml` runs the full production stack: nginx, Open WebUI, Snflwr API, Ollama, PostgreSQL, Redis, Celery worker, and Celery beat.
+`docker-compose.yml` runs the full production stack: nginx, Open WebUI, Snflwr API, Ollama, PostgreSQL, Redis, Celery worker, Celery beat, and the study vault. `snflwr-db-tls` makes the database certificate and then exits, which is normal.
+
+Compose does not read `.env.production` by itself, so pass `--env-file .env.production` to **every** command (`ps`, `logs` and `down` too). First-time setup is in [enterprise/README.md](../../enterprise/README.md).
 
 ## Home Stack (Single-Box Family / Classroom Appliance)
 
 ```bash
-docker compose -f docker/compose/docker-compose.home.yml up -d
+./deploy.sh
 ```
 
-`docker-compose.home.yml` runs SQLite/SQLCipher, Ollama, Snflwr API (safety proxy + Parent/Admin Dashboards), Open WebUI, automated encrypted backups, and the **SilverBullet (MIT) Academic Study Vault**.
+Use `deploy.sh` rather than `docker compose up`: it creates the keys in `.env.home`, has you create the owner account before other devices can connect, and works out the HTTPS addresses. See [Using snflwr.ai from other devices at home](../../docs/guides/HOME_NETWORK_ACCESS.md).
+
+`docker-compose.home.yml` runs SQLite/SQLCipher, Ollama, Snflwr API (safety proxy + Parent/Admin Dashboards), Open WebUI, automated encrypted backups, the **SilverBullet (MIT) Academic Study Vault**, and a Caddy HTTPS gateway for the other devices in the home.
 
 ## Add-on Files
 
@@ -54,7 +58,7 @@ docker compose \
 Example — Enterprise stack with Redis HA:
 
 ```bash
-docker compose \
+docker compose --env-file .env.production \
   -f docker/compose/docker-compose.yml \
   -f docker/compose/docker-compose.redis-sentinel.yml \
   up -d

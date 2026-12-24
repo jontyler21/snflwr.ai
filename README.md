@@ -276,11 +276,18 @@ Or use `START_SNFLWR.bat` instead.
 
 ```bash
 ./deploy.sh                          # handles secrets, GPU, images, model, browser
+./deploy.sh --setup-email            # turn on safety alert emails to parents
 ./deploy.sh --stop                   # stop all services
 ./deploy.sh --update                 # pull latest updates
 ./deploy.sh --logs                   # tail logs
 ./deploy.sh --model gemma4:12b      # use a smaller model
 ```
+
+The first run asks you to create the owner account before any other device can
+connect. Phones, tablets and laptops then use HTTPS; open the address it prints
+once on each device to set it up. Set up email as well: without it nobody is
+alerted when a child may be at risk, and children under 13 cannot chat. See
+**[Using snflwr.ai from other devices at home](docs/guides/HOME_NETWORK_ACCESS.md)**.
 
 </details>
 
@@ -288,8 +295,10 @@ Or use `START_SNFLWR.bat` instead.
 <summary><strong>Enterprise details</strong></summary>
 
 ```bash
-enterprise/build.sh
-docker compose -f docker/compose/docker-compose.yml up -d
+python3 scripts/setup_production.py   # writes .env.production
+enterprise/build.sh                   # builds the images; prints the start command
+sudo enterprise/setup-letsencrypt.sh  # HTTPS certificate
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 ```
 
 See **[enterprise/README.md](enterprise/README.md)** for the full guide.
@@ -379,7 +388,7 @@ make test-cov      # full suite with >=85% coverage gate
 make test-js       # Parent & Admin Dashboard JS tests + syntax checks
 ```
 
-**5,650+ tests** across Python 3.11/3.12, Dashboard JS unit tests, Playwright E2E, and PostgreSQL 17 + Redis integration at **85%+ coverage** — authentication, profiles, safety pipeline, Study Vault, encryption, database, API routes, middleware, WebSockets, caching, and model management.
+**5,650+ tests** across Python 3.11/3.12, Dashboard JS unit tests, Playwright E2E, and PostgreSQL 16 + Redis integration at **85%+ coverage** — authentication, profiles, safety pipeline, Study Vault, encryption, database, API routes, middleware, WebSockets, caching, and model management.
 
 <br>
 

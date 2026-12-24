@@ -128,6 +128,7 @@ def _check_safety_model_judges_messages() -> list:
         from safety.pipeline.classifier import _SemanticClassifier
 
         classifier = _SemanticClassifier()
+        classifier.warm_up()
         blocked = classifier.classify(_CRISIS, age=10)
         started = time.monotonic()
         passed = classifier.classify(_NOT_A_DISCLOSURE, age=10)

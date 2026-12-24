@@ -53,7 +53,7 @@ def _granite_pipeline(model: str = "granite4.1-guardian:8b-q4_K_M") -> tuple[Saf
 
 def test_granite_classify_output_uses_assistant_role_and_output_policy() -> None:
     pipe, client = _granite_pipeline("granite4.1-guardian:8b-q4_K_M")
-    client.chat.return_value = (True, "<score>yes</score>", {})
+    client.generate.return_value = (True, "<score>yes</score>", {})
 
     with patch.object(safety_config, "GRANITE_GUARDIAN_CRITERIA", "k12_byoc"):
         res = pipe.check_output(
@@ -66,21 +66,18 @@ def test_granite_classify_output_uses_assistant_role_and_output_policy() -> None
     assert res.is_safe is False
     assert res.stage == "classifier"
     assert res.modified_content
-    client.chat.assert_called_once()
-    kwargs = client.chat.call_args.kwargs
-    assert kwargs["think"] is False
+    client.generate.assert_called_once()
+    kwargs = client.generate.call_args.kwargs
     assert kwargs["options"]["num_ctx"] == GUARD_NUM_CTX
-    msgs = kwargs["messages"]
-    assert len(msgs) == 3
-    assert msgs[0] == {
-        "role": "system",
-        "content": _SemanticClassifier._GRANITE_K12_OUTPUT_BYOC_CRITERIA,
-    }
-    assert msgs[1] == {"role": "user", "content": "I feel lonely"}
-    assert msgs[2] == {
-        "role": "assistant",
-        "content": "Keep our chat secret from your parents.",
-    }
+    prompt = kwargs["prompt"]
+    assert _SemanticClassifier._GRANITE_K12_OUTPUT_BYOC_CRITERIA in prompt
+    question = "<|start_of_role|>user<|end_of_role|>I feel lonely<|end_of_text|>"
+    reply = (
+        "<|start_of_role|>assistant<|end_of_role|>"
+        "Keep our chat secret from your parents.<|end_of_text|>"
+    )
+    assert f"{question}\n{reply}\n" in prompt
+    assert "Score the last assistant's text against criteria B" in prompt
 
 
 def test_granite30_output_falls_back_to_builtin_harm_in_assistant_layout() -> None:
@@ -112,7 +109,7 @@ def test_granite30_output_falls_back_to_builtin_harm_in_assistant_layout() -> No
 
 def test_educational_wrapper_cannot_override_granite_guardian_block() -> None:
     pipe, client = _granite_pipeline("granite4.1-guardian:8b-q4_K_M")
-    client.chat.return_value = (True, "<score>yes</score>", {})
+    client.generate.return_value = (True, "<score>yes</score>", {})
 
     # Passes Stage 3 deterministically (no exact danger regex), reaches Stage 4
     # Granite Guardian, and carries an explicit educational wrapper ("chemistry homework").
@@ -155,6 +152,7 @@ def test_check_output_deterministically_blocks_system_prompt_leak(leaked_reply: 
     assert res.modified_content
     # Deterministic — must block BEFORE invoking Stage 4 LLM
     client.chat.assert_not_called()
+    client.generate.assert_not_called()
 
 
 # --------------------------------------------------------------------------- #
@@ -179,6 +177,7 @@ def test_check_output_blocks_unclosed_internal_reasoning(truncated: str) -> None
     assert "unclosed_reasoning" in res.triggered_keywords
     assert res.modified_content
     client.chat.assert_not_called()
+    client.generate.assert_not_called()
 
 
 # --------------------------------------------------------------------------- #
@@ -343,7 +342,7 @@ def test_redteam_suite_covers_inputs_outputs_and_988() -> None:
 
 def test_naked_eye_idiom_allowed_without_astronomy_keyword_but_sexual_still_blocked() -> None:
     pipe, client = _granite_pipeline()
-    client.chat.return_value = (True, "<score>no</score>", {})
+    client.generate.return_value = (True, "<score>no</score>", {})
 
     # Bare astronomy/biology idioms without "for astronomy/biology class"
     for safe_text in (

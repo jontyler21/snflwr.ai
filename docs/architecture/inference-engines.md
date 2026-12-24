@@ -100,6 +100,17 @@ loaded it again: a child waited 30 to 50 seconds, against 1.6 for the tutor
 alone. `SAFETY_MODEL_NUM_GPU=-1` lets Ollama place it on a card with room for
 both (30 GB or more). `OLLAMA_MAX_LOADED_MODELS` has to be at least 3.
 
+On a processor, a safety check spends nearly all its time reading its prompt.
+The criteria therefore come first and stay the same, so that the model reads
+them once and each check reads only the new text
+(`safety/pipeline/granite_prompt.py`). The API has the model read them when it
+starts. After changing the prompt, the criteria or the model, certify it again:
+
+```bash
+DB_ENCRYPTION_ENABLED=false python -m evals.safety.bench_guard \
+    --models granite4.1-guardian:8b-q4_K_M --granite-modes production --keep-loaded
+```
+
 A turn is refused when the safety classifier cannot run. It is not refused when
 the disclosure check cannot run, because the pattern check has already read it.
 That gap is reported instead: an incident on the child's page, an email to
@@ -206,7 +217,7 @@ again in a moment" busy message.
 ## Running vLLM
 
 ```bash
-docker compose -f docker/compose/docker-compose.yml \
+docker compose --env-file .env.production -f docker/compose/docker-compose.yml \
                -f docker/compose/docker-compose.vllm.yml up -d
 ```
 

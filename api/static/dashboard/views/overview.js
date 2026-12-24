@@ -10,6 +10,7 @@ import { statCard } from '../components/card.js';
 import { skeleton } from '../components/skeleton.js';
 import { emptyState } from '../components/emptyState.js';
 import { showSafetySetup } from '../components/safetySetup.js';
+import { emailAlertsNotice, emailAlertsOff } from '../components/emailAlertsNotice.js';
 
 function timeAgo(iso) {
   if (!iso) return 'Never';
@@ -46,6 +47,10 @@ export async function render(container) {
 
   const parentId = getParentId();
 
+  // Loaded alongside the rest so it adds no wait. The notice is shown only when
+  // the server says email is off, so a failure here just means no notice.
+  const accountLoad = apiRequest('GET', '/api/auth/account').catch(() => null);
+
   let profiles = [];
   let allAlerts = [];
   let allIncidents = [];
@@ -81,6 +86,8 @@ export async function render(container) {
     });
   }
 
+  const account = await accountLoad;
+
   // Sync sidebar badge count when alerts loaded cleanly
   if (!alertsError) {
     window.dispatchEvent(new CustomEvent('sf:alerts-count', { detail: { count: allAlerts.length } }));
@@ -98,6 +105,8 @@ export async function render(container) {
     const safetyState = deriveSafetyState(allAlerts, allIncidents);
     container.appendChild(renderBanner(safetyState));
   }
+
+  if (emailAlertsOff(account)) container.appendChild(emailAlertsNotice());
 
   if (profilesError) {
     container.appendChild(

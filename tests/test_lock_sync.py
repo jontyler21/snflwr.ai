@@ -162,3 +162,37 @@ def test_requirements_txt_is_non_trivial():
     reqs = cls.parse_requirements((root / "requirements.txt").read_text())
     assert len(reqs) > 20, f"parser found only {len(reqs)} pins — parser bug?"
     assert "fastapi" in reqs and "langfuse" in reqs
+
+
+# ---------------------------------------------------------------------------
+# the Celery broker transport can actually load
+# ---------------------------------------------------------------------------
+
+
+def test_locked_redis_satisfies_the_kombu_redis_transport():
+    """kombu declares redis-py only under its optional `redis` extra.
+
+    Nothing installs that extra, so neither pip nor pip-compile sees a conflict:
+    kombu 5.7.0 was locked beside redis 5.3.1, the image built, and every Celery
+    worker and beat then crash-looped at startup with "Redis transport requires
+    redis-py versions 6.1.0 or later". No scheduled job ran, backups included.
+    """
+    from importlib.metadata import requires
+    from pathlib import Path
+
+    from packaging.requirements import Requirement
+
+    declared = [
+        req
+        for req in map(Requirement, requires("kombu") or [])
+        if req.name == "redis" and req.marker and req.marker.evaluate({"extra": "redis"})
+    ]
+    assert declared, "kombu no longer declares a redis requirement — update this test"
+
+    root = Path(__file__).resolve().parents[1]
+    locked = cls.parse_lock((root / "requirements.lock").read_text())["redis"]
+    for req in declared:
+        assert req.specifier.contains(locked), (
+            f"requirements.lock has redis {locked}, but kombu needs {req.specifier}: "
+            "the Celery worker cannot start"
+        )

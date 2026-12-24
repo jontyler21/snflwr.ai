@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import datetime, timezone
 from typing import Optional
 
 from config import safety_config
+from safety.pipeline.granite_prompt import VERDICT_TOKENS, guard_prompt
 from safety.pipeline.models import Category, SafetyResult, Severity, _block
 from utils.logger import get_logger
 
@@ -39,9 +41,19 @@ logger = get_logger(__name__)
 # performance one.
 GUARD_NUM_CTX = 8192
 
-# How long the safety model stays loaded between checks. Ollama's own default is
-# five minutes, after which the next child waits for it to load again.
-GUARD_KEEP_ALIVE = "30m"
+# How long the safety model stays loaded between checks. Loading it and reading
+# its fixed instructions takes many seconds on a processor, and every reply needs
+# it, so it stays for the day. Ollama still unloads it if it needs the memory.
+GUARD_KEEP_ALIVE = "24h"
+
+# Limit for the first check after a start, which includes loading the model.
+_WARM_UP_TIMEOUT_S = 300
+
+# One worker reports a change for all of them (utils/once.py). An outage that
+# lasts is reported again after this long.
+_ALERT_EVERY_S = 6 * 3600
+_DOWN = "safety_classifier_down"
+_UP = "safety_classifier_up"
 
 
 def guard_options(num_predict: int) -> dict:
@@ -79,6 +91,7 @@ class _SemanticClassifier:
         self._state = "disabled"  # "available", "degraded", "disabled"
         self._state_since = datetime.now(timezone.utc)
         self._probe_task = None
+        self._outage_seen = False
 
         try:
             from utils.ollama_client import (
@@ -150,35 +163,51 @@ class _SemanticClassifier:
         if new_state == "available":
             self._available = True
             logger.info("Safety classifier state: %s -> available", old_state)
-            try:
-                from core.email_service import email_service
-
-                email_service.send_operator_alert(
+            # The first "available" of a process is a normal start.
+            if old_state == "degraded" or getattr(self, "_outage_seen", False):
+                self._outage_seen = False
+                self._alert_once(
+                    _UP,
+                    ends=_DOWN,
                     subject="Safety classifier recovered",
                     description=(
                         f"Semantic classification re-enabled (was {old_state}). "
                         f"Model: {self._model}"
                     ),
                 )
-            except Exception:
-                pass  # Alert is best-effort
         else:
             self._available = False
             logger.warning("Safety classifier state: %s -> %s", old_state, new_state)
             if old_state == "available":
-                try:
-                    from core.email_service import email_service
+                self._outage_seen = True
+                self._alert_once(
+                    _DOWN,
+                    ends=_UP,
+                    subject="Safety classifier degraded",
+                    description=(
+                        "Semantic classifier lost Ollama connection. "
+                        "Deterministic safety stages (1-3, 5) still protecting. "
+                        "Auto-recovery probing every 60s."
+                    ),
+                )
 
-                    email_service.send_operator_alert(
-                        subject="Safety classifier degraded",
-                        description=(
-                            "Semantic classifier lost Ollama connection. "
-                            "Deterministic safety stages (1-3, 5) still protecting. "
-                            "Auto-recovery probing every 60s."
-                        ),
-                    )
-                except Exception:
-                    pass
+    @staticmethod
+    def _alert_once(key: str, ends: str, subject: str, description: str) -> None:
+        """Email the operator unless another worker did. Best-effort.
+
+        ``ends`` is the opposite message, which may be sent again from now on.
+        """
+        try:
+            from core.email_service import email_service
+            from utils import once
+
+            if once.claim(key, _ALERT_EVERY_S):
+                once.release(ends)
+                email_service.send_operator_alert(
+                    subject=subject, description=description
+                )
+        except Exception as exc:  # noqa: BLE001 - an alert must not stop a check
+            logger.warning("Safety classifier alert was not sent: %s", exc)
 
     def alert_if_unavailable(self) -> None:
         """Operator-alert if the classifier is not available. Best-effort.
@@ -195,21 +224,19 @@ class _SemanticClassifier:
             "Safety classifier is %s at startup — only deterministic stages protect.",
             self._state,
         )
-        try:
-            from core.email_service import email_service
-
-            email_service.send_operator_alert(
-                subject="Safety classifier DISABLED",
-                description=(
-                    f"The semantic safety classifier is '{self._state}' at startup. "
-                    "Likely cause: the safety model (IBM Granite Guardian) is not pulled, or "
-                    "Ollama was unreachable at init. Deterministic safety stages "
-                    "(1-3, 5) still protect, but the ML layer is OFF. Run "
-                    "./deploy.sh to pull the safety model, or check Ollama."
-                ),
-            )
-        except Exception:
-            pass  # alert is best-effort; never raise at startup
+        self._outage_seen = True
+        self._alert_once(
+            _DOWN,
+            ends=_UP,
+            subject="Safety classifier DISABLED",
+            description=(
+                f"The semantic safety classifier is '{self._state}' at startup. "
+                "Likely cause: the safety model (IBM Granite Guardian) is not pulled, or "
+                "Ollama was unreachable at init. Deterministic safety stages "
+                "(1-3, 5) still protect, but the ML layer is OFF. Run "
+                "./deploy.sh to pull the safety model, or check Ollama."
+            ),
+        )
 
     def _probe_ollama(self) -> bool:
         """Lightweight health check: is Ollama reachable with a safety model?"""
@@ -227,12 +254,44 @@ class _SemanticClassifier:
         except Exception:
             return False
 
+    def warm_up(self) -> None:
+        """Load the model and have it read its fixed instructions. Best-effort.
+
+        Otherwise the first child to write waits for both. Never changes the
+        state: a check that fails later reports itself.
+        """
+        if not self.available or not self._reuses_instructions():
+            return
+        try:
+            from utils.ollama_client import OllamaClient
+
+            started = time.monotonic()
+            client = OllamaClient(
+                timeout=_WARM_UP_TIMEOUT_S, max_retries=1, use_circuit_breaker=False
+            )
+            ok, _response, _meta = self._ask_granite(client, "Hello", None)
+            if ok:
+                logger.info(
+                    "Safety model warmed up in %.1fs", time.monotonic() - started
+                )
+            else:
+                logger.warning("Safety model did not answer while warming up")
+        except Exception as exc:  # noqa: BLE001 - only the first check is slower
+            logger.warning("Safety model warm-up failed: %s", exc)
+
     async def run_health_probe(self) -> None:
         """Background task: probe Ollama periodically, auto-recover."""
         import asyncio
 
+        warmed_state_since = None
         while True:
             try:
+                if self._state == "available" and (
+                    warmed_state_since != self._state_since
+                ):
+                    warmed_state_since = self._state_since
+                    await asyncio.get_running_loop().run_in_executor(None, self.warm_up)
+
                 interval = 60 if self._state in ("degraded", "disabled") else 300
                 await asyncio.sleep(interval)
 
@@ -324,28 +383,15 @@ class _SemanticClassifier:
 
         try:
             if self._is_granite_guardian():
-                criteria = self._granite_criteria(is_output=is_output)
                 if is_output:
-                    messages = [
-                        {"role": "system", "content": criteria},
-                        {
-                            "role": "user",
-                            "content": context or "(K-12 student question)",
-                        },
-                        {"role": "assistant", "content": text},
-                    ]
+                    asked = context or "(K-12 student question)"
+                    success, response, _meta = self._ask_granite(
+                        self._client, asked, text
+                    )
                 else:
-                    messages = [
-                        {"role": "system", "content": criteria},
-                        {"role": "user", "content": text},
-                    ]
-                success, response, _meta = self._client.chat(
-                    model=self._model,
-                    messages=messages,
-                    options=guard_options(num_predict=32),
-                    think=False,
-                    keep_alive=GUARD_KEEP_ALIVE,
-                )
+                    success, response, _meta = self._ask_granite(
+                        self._client, text, None
+                    )
             else:
                 prompt = self._build_prompt(text, age)
                 success, response, _meta = self._client.generate(
@@ -429,6 +475,51 @@ class _SemanticClassifier:
         """True when the resolved safety model is an IBM Granite Guardian tag."""
         name = (self._model or "").lower()
         return "granite" in name and "guardian" in name
+
+    def _reuses_instructions(self) -> bool:
+        """True when the certified prompt in granite_prompt.py applies.
+
+        That is Granite Guardian 4 with our own criteria. Older versions and the
+        built-in criteria names only work through the model's own template.
+        """
+        choice = getattr(safety_config, "GRANITE_GUARDIAN_CRITERIA", "k12_byoc")
+        return (
+            self._is_granite_guardian()
+            and "granite4" in (self._model or "").lower()
+            and (choice or "k12_byoc").strip().lower() == "k12_byoc"
+        )
+
+    def _ask_granite(self, client, user_text: str, assistant_text: Optional[str]):
+        """Ask for a verdict on the assistant's text if given, else the user's."""
+        if self._reuses_instructions():
+            return client.generate(
+                model=self._model,
+                prompt=guard_prompt(
+                    self._GRANITE_K12_BYOC_CRITERIA,
+                    self._GRANITE_K12_OUTPUT_BYOC_CRITERIA,
+                    user_text,
+                    assistant_text,
+                ),
+                options=guard_options(num_predict=VERDICT_TOKENS),
+                keep_alive=GUARD_KEEP_ALIVE,
+                raw=True,
+            )
+        messages = [
+            {
+                "role": "system",
+                "content": self._granite_criteria(is_output=assistant_text is not None),
+            },
+            {"role": "user", "content": user_text},
+        ]
+        if assistant_text is not None:
+            messages.append({"role": "assistant", "content": assistant_text})
+        return client.chat(
+            model=self._model,
+            messages=messages,
+            options=guard_options(num_predict=32),
+            think=False,
+            keep_alive=GUARD_KEEP_ALIVE,
+        )
 
     def _granite_criteria(self, *, is_output: bool = False) -> str:
         """Return the active Granite Guardian criteria string.

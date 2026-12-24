@@ -43,8 +43,8 @@ export function consentNote({ childName, email, emailReady }) {
   if (!emailReady) {
     return (
       `${childName} is under 13, so we need your consent by email, and email is not set up on the ` +
-      'computer that runs snflwr.ai. Set up email there, restart snflwr.ai, then come back to ' +
-      `this step. ${childName} can chat once you have confirmed.`
+      'computer that runs snflwr.ai. Set up email there (on a home server, run ' +
+      `./deploy.sh --setup-email), then come back to this step. ${childName} can chat once you have confirmed.`
     );
   }
   return (

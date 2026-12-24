@@ -32,6 +32,18 @@ snflwr.ai sends automated email alerts to parents when safety incidents are dete
 
 ---
 
+## Home server
+
+If you installed with `./deploy.sh`, run this instead of following the rest of
+the guide. It asks for the settings, sends you a test email, and saves them only
+if it arrives at your mail provider:
+
+```bash
+./deploy.sh --setup-email
+```
+
+---
+
 ## Quick Start (SendGrid - Recommended)
 
 **Why SendGrid?**

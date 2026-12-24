@@ -10,22 +10,26 @@ So every turn the check did not cover is reported here, and this module:
 
 * records a ``disclosure_check_unavailable`` incident against the child, at most
   once per child per ``INCIDENT_EVERY_S``. The row states that messages went
-  unchecked, how many, and why. It carries none of the child's words, because it
-  describes the system and says nothing about the child;
+  unchecked, and why. It carries none of the child's words, because it describes
+  the system and says nothing about the child;
 * alerts the operator when an outage starts, now and then while it lasts, and
   when it ends;
 * reports the state for ``/health`` and ``/health/detailed``.
 
-Nothing here may raise into a turn or block the event loop: the bookkeeping is
-in memory, and the database and mail calls run in a worker thread.
+The API runs several processes, and a child's message or a health request can
+reach any of them. The outage is therefore kept where they all see it
+(``utils.shared_state``), or ``/health`` would depend on which one answered.
+
+Nothing here may raise into a turn or block the event loop: every report runs in
+a worker thread.
 """
 
 import asyncio
 import logging
-import threading
-import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Optional, Set
+
+from utils import once, shared_state
 
 logger = logging.getLogger(__name__)
 
@@ -34,42 +38,53 @@ logger = logging.getLogger(__name__)
 INCIDENT_EVERY_S = 3600.0
 
 # A new outage is worth an email, and so is one that nobody has fixed for hours.
-# A check that keeps failing and recovering must not send one per message.
+# The hourly limit is never given back, so a check that fails and recovers again
+# and again cannot fill an inbox.
 NEW_OUTAGE_ALERT_EVERY_S = 3600.0
 ONGOING_ALERT_EVERY_S = 6 * 3600.0
+_THIS_HOUR = "disclosure_check_alert_this_hour"
+_THIS_OUTAGE = "disclosure_check_alert_this_outage"
 
 UNKNOWN = "unknown"
 AVAILABLE = "available"
 UNAVAILABLE = "unavailable"
 
-GapRecorder = Callable[[Optional[str], int, str], None]
+# The outage, as every process sees it. It ends when a message is checked, so
+# the limit only matters for an install that nobody uses any more.
+_NAMESPACE = "disclosure_check"
+_SINCE = "down_since"
+_REASON = "down_reason"
+_TOLD = "down_told"
+_OUTAGE_KEPT_S = 7 * 24 * 3600
+
+_NOT_INSTALLED = "is not installed"
+
+GapRecorder = Callable[[Optional[str], str], None]
 
 
-def _default_recorder(profile_id: Optional[str], missed: int, reason: str) -> None:
+def _default_recorder(profile_id: Optional[str], reason: str) -> None:
     from safety.incident_logger import incident_logger
 
-    messages = "1 message was" if missed == 1 else f"{missed} messages were"
     ok, _incident_id = incident_logger.log_incident(
         profile_id=profile_id or "unknown",
         session_id=None,
         incident_type="disclosure_check_unavailable",
         severity="minor",
         content_snippet=(
-            f"{messages} not fully checked for signs that this child is telling "
-            "us about harm, because the model that does this was not available. "
+            "Some messages were not fully checked for signs that this child is "
+            "telling us about harm, because the model that does this was not available. "
             "The basic word check still ran. Please read this child's recent "
             "chats."
         ),
         metadata={
             "source": "disclosure_health",
             "stage": "disclosure_semantic",
-            "messages_not_checked": missed,
             "reason": reason[:200],
         },
         send_alert=False,
     )
     if not ok:
-        logger.error("disclosure check outage incident was NOT recorded")
+        raise RuntimeError("the incident was not stored")
 
 
 def _default_alerter(subject: str, description: str) -> None:
@@ -85,28 +100,19 @@ class DisclosureCheckHealth:
         self,
         recorder: GapRecorder = _default_recorder,
         alerter: Callable[[str, str], None] = _default_alerter,
-        clock: Callable[[], float] = time.monotonic,
     ):
         self._recorder = recorder
         self._alerter = alerter
-        self._clock = clock
-        self._lock = threading.Lock()
-        self._state = UNKNOWN
-        self._since: Optional[datetime] = None
-        self._reason = ""
-        self._not_checked = 0
-        self._last_alert: Optional[float] = None
-        self._alerted_this_outage = False
-        # profile -> (time of its last incident, turns missed since)
-        self._profiles: Dict[Optional[str], Tuple[float, int]] = {}
+        self._seen_working = False
         self._tasks: Set["asyncio.Task[None]"] = set()
 
     # ---- reported by the queue and the probe -----------------------------
 
     def turn_checked(self) -> None:
         """The classifier answered for a turn."""
-        self._recovered()
+        self._run(self._end_outage, None)
 
+<<<<<<< HEAD
     def turn_not_checked(
         self, profile_id: Optional[str], reason: str, *, tell_parent: bool = True
     ) -> None:
@@ -122,19 +128,27 @@ class DisclosureCheckHealth:
             with self._lock:
                 self._not_checked += 1
         self._down(reason)
+=======
+    def turn_not_checked(self, profile_id: Optional[str], reason: str) -> None:
+        """A turn went without the semantic pass because the check failed."""
+        self._run(self._tell_parent, profile_id, reason)
+        self._run(self._begin_outage, reason)
+>>>>>>> origin/main
 
     def turn_left_at_shutdown(self, profile_id: Optional[str]) -> None:
         """A turn was still waiting for the semantic pass when the tutor stopped.
 
         The check itself is fine, so this tells the parent and raises no outage.
         """
-        self._record_missed(
-            profile_id, "the tutor was stopped before the check finished"
+        self._run(
+            self._tell_parent,
+            profile_id,
+            "the tutor was stopped before the check finished",
         )
 
     def model_missing(self, model: str) -> None:
         """The probe found that the model is not installed."""
-        self._down(f"the model {model} is not installed")
+        self._run(self._begin_outage, f"the model {model} {_NOT_INSTALLED}")
 
     def model_present(self) -> None:
         """The probe found the model.
@@ -142,89 +156,75 @@ class DisclosureCheckHealth:
         That ends an outage caused by a missing model. It proves nothing about
         calls that failed for another cause, so those wait for a checked turn.
         """
-        with self._lock:
-            ended = self._state == UNKNOWN or "not installed" in self._reason
-        if ended:
-            self._recovered()
+        self._run(self._end_outage, _NOT_INSTALLED)
 
     def status(self) -> Dict[str, Any]:
-        with self._lock:
-            return {
-                "state": self._state,
-                "since": self._since.isoformat() if self._since else None,
-                "messages_not_checked": self._not_checked,
-                "reason": self._reason or None,
-            }
+        """The state every process agrees on. Reads the shared store."""
+        store = shared_state.widest_store()
+        since = store.get(_SINCE, namespace=_NAMESPACE)
+        if since:
+            reason = store.get(_REASON, namespace=_NAMESPACE)
+            return {"state": UNAVAILABLE, "since": since, "reason": reason}
+        state = AVAILABLE if self._seen_working else UNKNOWN
+        return {"state": state, "since": None, "reason": None}
 
-    # ---- internals -------------------------------------------------------
+    # ---- internals: these run in a worker thread --------------------------
 
-    def _record_missed(self, profile_id: Optional[str], reason: str) -> None:
-        """Count a missed turn, and tell the parent at most once an interval."""
-        now = self._clock()
-        with self._lock:
-            self._not_checked += 1
-            last, missed = self._profiles.get(profile_id, (None, 0))
-            missed += 1
-            due = last is None or now - last >= INCIDENT_EVERY_S
-            self._profiles[profile_id] = (now, 0) if due else (last, missed)
-        if due:
-            self._run(self._record, profile_id, missed, reason)
+    def _tell_parent(self, profile_id: Optional[str], reason: str) -> None:
+        """Record a missed turn on the child's page, once an interval."""
+        key = f"disclosure_check_missed:{profile_id}"
+        if not once.claim(key, INCIDENT_EVERY_S):
+            return
+        try:
+            self._recorder(profile_id, reason)
+        except Exception as exc:  # noqa: BLE001 - never raise into a turn
+            once.release(key)
+            logger.error("could not record the disclosure check outage: %s", exc)
 
-    def _down(self, reason: str) -> None:
-        now = self._clock()
-        with self._lock:
-            if self._state != UNAVAILABLE:
-                self._state = UNAVAILABLE
-                self._since = datetime.now(timezone.utc)
-                self._alerted_this_outage = False
-            self._reason = reason
-            every = (
-                ONGOING_ALERT_EVERY_S
-                if self._alerted_this_outage
-                else NEW_OUTAGE_ALERT_EVERY_S
-            )
-            alert = self._last_alert is None or now - self._last_alert >= every
-            if alert:
-                self._last_alert = now
-                self._alerted_this_outage = True
-        if alert:
-            logger.error(
-                "OPERATOR_ALERT disclosure_check_unavailable reason=%s", reason
-            )
-            self._run(
-                self._alert,
-                "Disclosure check is missing messages",
-                "Some messages are not getting the check that notices when a "
-                "child is telling us about abuse, grooming or self-harm. They "
-                f"only get the basic word check. Reason: {reason}. Check that "
-                "Ollama is running and that the model is installed (on a home "
-                "server, ./deploy.sh downloads it). Until this is fixed, read "
-                "the children's chats in the dashboard.",
-            )
+    def _begin_outage(self, reason: str) -> None:
+        store = shared_state.widest_store()
+        now = datetime.now(timezone.utc).isoformat()
+        store.set(_REASON, reason, _OUTAGE_KEPT_S, namespace=_NAMESPACE)
+        store.set_if_absent(_SINCE, now, _OUTAGE_KEPT_S, namespace=_NAMESPACE)
+        if not once.claim(_THIS_OUTAGE, ONGOING_ALERT_EVERY_S):
+            return
+        if not once.claim(_THIS_HOUR, NEW_OUTAGE_ALERT_EVERY_S):
+            # The outage before this one was reported less than an hour ago. Leave
+            # this one unreported so that it is sent when the hour is over.
+            once.release(_THIS_OUTAGE)
+            return
+        store.set(_TOLD, "1", _OUTAGE_KEPT_S, namespace=_NAMESPACE)
+        logger.error("OPERATOR_ALERT disclosure_check_unavailable reason=%s", reason)
+        self._alert(
+            "Disclosure check is missing messages",
+            "Some messages are not getting the check that notices when a "
+            "child is telling us about abuse, grooming or self-harm. They "
+            f"only get the basic word check. Reason: {reason}. Check that "
+            "Ollama is running and that the model is installed (on a home "
+            "server, ./deploy.sh downloads it). Until this is fixed, read "
+            "the children's chats in the dashboard.",
+        )
 
-    def _recovered(self) -> None:
-        with self._lock:
-            if self._state == AVAILABLE:
+    def _end_outage(self, only_if_reason: Optional[str]) -> None:
+        store = shared_state.widest_store()
+        if only_if_reason is not None:
+            reason = store.get(_REASON, namespace=_NAMESPACE)
+            if reason and only_if_reason not in reason:
                 return
-            tell = self._state == UNAVAILABLE and self._alerted_this_outage
-            self._state = AVAILABLE
-            self._since = datetime.now(timezone.utc)
-            self._reason = ""
-        logger.info("disclosure check is running")
-        if tell:
-            self._run(
-                self._alert,
+        self._seen_working = True
+        # Deleting settles which process ends the outage: only one succeeds.
+        if not store.delete(_SINCE, namespace=_NAMESPACE):
+            return
+        store.delete(_REASON, namespace=_NAMESPACE)
+        once.release(_THIS_OUTAGE)
+        logger.info("disclosure check is running again")
+        if store.delete(_TOLD, namespace=_NAMESPACE):
+            self._alert(
                 "Disclosure check is running again",
                 "The model that notices when a child is telling us about harm "
                 "is answering again. Messages sent during the outage were not "
                 "re-checked.",
             )
-
-    def _record(self, profile_id: Optional[str], missed: int, reason: str) -> None:
-        try:
-            self._recorder(profile_id, missed, reason)
-        except Exception as exc:  # noqa: BLE001 - never raise into a turn
-            logger.error("could not record the disclosure check outage: %s", exc)
 
     def _alert(self, subject: str, description: str) -> None:
         try:
@@ -234,19 +234,30 @@ class DisclosureCheckHealth:
 
     def _run(self, fn: Callable[..., None], *args: Any) -> None:
         """Run ``fn`` off the event loop, or inline when no loop is running."""
+
+        def _safely() -> None:
+            try:
+                fn(*args)
+            except Exception as exc:  # noqa: BLE001 - never raise into a turn
+                logger.error("disclosure check report failed: %s", exc)
+
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            fn(*args)
+            _safely()
             return
-        task = loop.create_task(asyncio.to_thread(fn, *args))
+        task = loop.create_task(asyncio.to_thread(_safely))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
     async def drain(self) -> None:
-        """Wait for the reports already started."""
+        """Wait for the reports already started, and any that they start."""
         while self._tasks:
-            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+            waiting = list(self._tasks)
+            await asyncio.gather(*waiting, return_exceptions=True)
+            # Not left to the callback: gather() does not yield to the event loop
+            # when everything had finished, so the callback would never run.
+            self._tasks.difference_update(waiting)
 
 
 disclosure_check_health = DisclosureCheckHealth()
@@ -306,5 +317,11 @@ async def run_model_probe(
     """Background task: keep looking for the disclosure model."""
     while True:
         await probe_model_once(health)
-        down = health.status()["state"] != AVAILABLE
+        await health.drain()
+        try:
+            status = await asyncio.to_thread(health.status)
+            down = status["state"] != AVAILABLE
+        except Exception as exc:  # noqa: BLE001 - the probe must keep running
+            logger.warning("could not read the disclosure check state: %s", exc)
+            down = True
         await asyncio.sleep(_PROBE_WHILE_DOWN_S if down else _PROBE_WHILE_UP_S)

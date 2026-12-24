@@ -169,7 +169,8 @@ class _SystemConfig:
     API_WORKERS: int = _resources.api_workers
     # How long a stopping API waits for requests in progress. Up to 8 seconds of
     # cleanup follow, so the container's grace period must be at least 10 seconds
-    # longer than this (Kubernetes allows 30 in all by default).
+    # longer than this. The default fits the 30 seconds that Kubernetes allows; a
+    # tutor's reply can take longer, so Compose raises both.
     API_SHUTDOWN_TIMEOUT_SECONDS: int = int(
         os.getenv("API_SHUTDOWN_TIMEOUT_SECONDS") or "20"
     )
@@ -430,6 +431,13 @@ class _SystemConfig:
     # requires the consent email to link it; the email omits the link (and logs
     # a warning) while this is unset, because the policy is not yet published.
     PRIVACY_POLICY_URL: str = os.getenv("PRIVACY_POLICY_URL", "")
+
+    # Whether anyone who can open the dashboard may create a parent account. The
+    # home stack turns this off: there the family's admin adds parents, and an
+    # open form would let a child register as one.
+    PARENT_REGISTRATION_ENABLED: bool = (
+        os.getenv("PARENT_REGISTRATION_ENABLED", "true").lower() == "true"
+    )
 
     # Open WebUI URL (for admin auth bridge — proxy login through Open WebUI)
     OPEN_WEBUI_URL: str = os.getenv(

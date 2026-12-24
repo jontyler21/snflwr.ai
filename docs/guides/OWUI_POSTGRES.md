@@ -21,7 +21,7 @@ first boot.
 2. `bash scripts/migrate_owui_to_postgres.sh`
 3. Confirm the `user` row counts match — the script prints
    `row-count check — user: sqlite=N postgres=M` to stdout near the end.
-4. `docker compose -f docker/compose/docker-compose.yml up -d open-webui`
+4. `docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d open-webui`
 5. Verify login + chat history, then delete the `./webui_migrate_<ts>.db` safety copy.
 
 The script never mutates the source `webui.db`; to roll back, remove `DATABASE_URL`
@@ -33,12 +33,12 @@ still on the volume.
   the `openwebui` database, joining the off-host + retention flow. The artifact is
   `snflwr_owui_postgres_<ts>.sql` (or `….sql.gz` when `COMPRESS_BACKUPS=true`).
   Note: despite the `.sql` extension it is **pg_dump custom format** (`-F c`), so
-  it must be restored with `pg_restore` — not piped through `psql`. Restore with:
-  `restore_postgresql(backup_file, db_name='openwebui', user='openwebui', password=os.getenv('OWUI_DB_PASSWORD'))`
-  (the same parameterized `restore_postgresql` in scripts/backup_database.py — it
-  invokes `pg_restore` — with the openwebui credentials).
-- The OWUI volume backup (`OWUI_BACKUP_ENABLED`) still covers `vector_db/` +
-  `uploads/`.
+  it must be restored with `pg_restore` — not piped through `psql`.
+  `python scripts/backup_database.py restore --file <artifact>` does that, and
+  picks the openwebui database and role from the file name. See DR_RUNBOOK.md.
+- `vector_db/` + `uploads/` are covered only by the OWUI volume backup
+  (`OWUI_BACKUP_ENABLED`), which needs docker access and so runs on the Docker
+  host, not in the Compose worker.
 
 ## Rollback of the whole feature
 Drop `DATABASE_URL` from `open-webui` and restart. Optionally

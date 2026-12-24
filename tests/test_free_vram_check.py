@@ -117,3 +117,11 @@ def test_the_image_reader_stays_off_the_card(name):
     """It never fits on a 24 GB card, and students cannot send images."""
     text = (ROOT / name).read_text()
     assert "LLAMA_ARG_MMPROJ_OFFLOAD:-false" in text
+
+
+def test_importing_the_script_leaves_logging_on():
+    """The script silences its own log lines, which callers would read as output."""
+    import logging
+
+    assert certified_tutor.__name__ != "__main__"
+    assert logging.root.manager.disable == logging.NOTSET

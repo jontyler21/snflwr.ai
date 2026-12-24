@@ -21,6 +21,7 @@ COMPOSE = [
     "docker/compose/docker-compose.sentinel-ci.yml",
 ]
 PASSWORD = "ci_redis_pw"
+SENTINELS = ("sentinel-1", "sentinel-2", "sentinel-3")
 
 
 def _run(env, *args):
@@ -46,12 +47,13 @@ def _master_connected_slaves(env):
     return 0
 
 
-def _sentinel_num_slaves(env):
+def _sentinel_count(env, sentinel, field):
+    """A counter from one sentinel's own view of the master, 0 if absent."""
     out = _run(
         env,
         "exec",
         "-T",
-        "sentinel-1",
+        sentinel,
         "redis-cli",
         "-p",
         "26379",
@@ -63,7 +65,7 @@ def _sentinel_num_slaves(env):
         "mymaster",
     )
     toks = out.stdout.split()
-    return int(toks[toks.index("num-slaves") + 1]) if "num-slaves" in toks else 0
+    return int(toks[toks.index(field) + 1]) if field in toks else 0
 
 
 def _wait_until(fn, target, what, timeout=90):
@@ -111,11 +113,21 @@ def sentinel_stack():
             time.sleep(2)
         else:
             raise RuntimeError("Sentinels never reported a master")
-        # Wait until replicas have attached AND sentinels have discovered them.
-        # Without this gate, killing the master before replicas are known to
-        # Sentinel produces "No master found for 'mymaster'" with no recovery.
+        # Wait until replicas have attached AND every sentinel has discovered
+        # them and its two peers. Each sentinel learns the replicas from its own
+        # INFO poll of the master, every 10 seconds, so one can know them while
+        # the others do not. If the master dies in that window, the others can
+        # win the failover election with no replica to promote, and the client
+        # sees "No master found for 'mymaster'" until it gives up.
         _wait_until(lambda: _master_connected_slaves(env), 2, "master connected_slaves")
-        _wait_until(lambda: _sentinel_num_slaves(env), 2, "sentinel-known slaves")
+        for field in ("num-slaves", "num-other-sentinels"):
+            _wait_until(
+                lambda field=field: min(
+                    _sentinel_count(env, name, field) for name in SENTINELS
+                ),
+                2,
+                f"{field} on every sentinel",
+            )
         yield env
     finally:
         subprocess.run([*COMPOSE, "down", "-v"], env=env)
