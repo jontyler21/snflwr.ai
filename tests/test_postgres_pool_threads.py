@@ -91,3 +91,17 @@ def test_the_readiness_probe_does_not_keep_a_connection(manager, monkeypatch):
     monkeypatch.setattr(storage.database, "db_manager", manager)
     assert asyncio.run(readiness_check()) == {"status": "ready"}
     assert _free_places(manager) == MAX_CONNECTIONS
+
+
+def test_an_explicit_transaction_uses_one_connection_from_the_start(manager):
+    """A read before the first write must belong to the transaction as well."""
+
+    def transaction_id():
+        return manager.execute_query("SELECT pg_backend_pid() AS pid, now() AS t")[0]
+
+    manager.begin_transaction()
+    first = transaction_id()
+    manager.execute_write("CREATE TEMP TABLE IF NOT EXISTS started (id INT)")
+    assert transaction_id() == first
+    manager.commit_transaction()
+    assert transaction_id()["t"] != first["t"]

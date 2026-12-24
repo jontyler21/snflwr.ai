@@ -156,6 +156,10 @@ class DatabaseManager:
         if self._local.in_transaction:
             raise RuntimeError("Transaction already in progress")
 
+        if self.db_type == "postgresql":
+            # Hold one connection until the end, so that reads belong to it as well
+            self._get_adapter().connect()
+
         # Just mark that we're in a transaction - SQLite will auto-begin on first DML
         self._local.in_transaction = True
 
