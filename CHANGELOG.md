@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Upgrade notes
-- **Replies take longer, because the check for homework answers given away is now on**, also after an upgrade. To turn it off, set `GUIDANCE_ENFORCEMENT_ENABLED=false` in `.env.home`, `.env.production` or the Kubernetes config map and start the API again. A settings file that already has this line keeps its choice.
+- **Replies take longer, because the check for homework answers given away is now on**, also after an upgrade. On our test PC it was typically 20 seconds instead of 11 for homework, and 11 instead of 7 for other questions. To turn it off, set `GUIDANCE_ENFORCEMENT_ENABLED=false` in `.env.home`, `.env.production` or the Kubernetes config map and start the API again. A settings file that already has this line keeps its choice.
 - **Schools:** the first administrator now comes only from `scripts/bootstrap_admin.py`. An installation that already has one needs nothing. `WEB_SETUP_ENABLED=true` turns the web wizard on again. The database moves from PostgreSQL 16.8 to 16.16 by itself, and going back works too.
 - **Alert emails go only to a mail server with a valid certificate.** The other emails already needed one. If yours has a self-signed, expired or wrong certificate, alerts stop until that is fixed, and the dashboard and the admin page say so.
 - **If you made a separate chat page for students from the old "Admin Setup" or "Model Restriction" guide, stop it.** Those guides connected it straight to Ollama, so its chats skip the safety checks and no parent sees them. Both guides are gone. One chat page is enough: snflwr.ai decides which models a child sees.
@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A link can open the chat page but no longer write or send a message in it. **Schools** that keep their own copy of `nginx.conf` need the new `map $writes_in_the_chat` and the `if` that uses it. On Kubernetes, apply `ingress.yaml` again.
 
 ### Added
-- A check reads the tutor's replies to homework questions a second time and has it rewrite those that give the answer away. @@NUMBERS@@ `docs/safety/SAFETY_LIMITATIONS.md` says what it misses. The tutor also decides what is homework. `GUIDANCE_GATE_MODEL=none` leaves that to word patterns.
+- A check reads the tutor's replies to homework questions a second time and has it rewrite those that give the answer away. In our test, 26 of 60 children who asked for the finished answer got it without the check, and 1 with it. Eleven more replies came close. `docs/safety/SAFETY_LIMITATIONS.md` says what it misses. The tutor also decides what is homework. `GUIDANCE_GATE_MODEL=none` leaves that to word patterns.
 - **The dashboard and the admin page say when no emails can go out**, and why: the certificate, the sign-in or the connection. snflwr.ai tries the mail server every 15 minutes without sending an email.
 
 ### Changed

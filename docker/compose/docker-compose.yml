@@ -321,9 +321,8 @@ services:
       - INTERNAL_API_KEY=${INTERNAL_API_KEY}
       # Has the tutor rewrite a reply that gives a homework answer away. "false"
       # gives quicker replies, and the tutor gives more answers away.
-      # GUIDANCE_GATE_MODEL decides what is homework (empty: the model in
-      # DISCLOSURE_MODEL). GUIDANCE_ENFORCER_CONFIRM_MODEL looks for a revealed
-      # answer (empty: the tutor).
+      # GUIDANCE_GATE_MODEL decides what is homework, and
+      # GUIDANCE_ENFORCER_CONFIRM_MODEL looks for a revealed answer. Empty: the tutor.
       - GUIDANCE_ENFORCEMENT_ENABLED=${GUIDANCE_ENFORCEMENT_ENABLED:-true}
       # A calculator checks the sums a child shows, and tells the tutor what is right.
       - ARITH_CHECK_ENABLED=${ARITH_CHECK_ENABLED:-true}

@@ -71,7 +71,7 @@ These are small tests of three rounds each, with the check for homework answers 
 
 **For planning:** one card gives about 6 answers a minute, and fewer when the children do homework, because that check uses the card too. In a class of 30 in which each child asks once every three minutes, the card would have to give 10 answers a minute. One card can't do that. A home with a few children is fine, and so is a small group that takes turns.
 
-**With 8 messages at the same moment,** the check for a child reporting harm also comes close to its time limit, because its model answers one message at a time on the processor. The operator gets an email when messages go unchecked. Don't plan for more than that on one server.
+**With 8 messages at the same moment,** the check for a child reporting harm also comes close to its time limit, because its model answers one message at a time, on the processor. The operator gets an email when messages go unchecked. Don't plan for more than that on one server.
 
 More children need more cards. Nobody has tested snflwr.ai with more than one card, or in a school with many students at once. Measure your own server with `tests/load/gpu_load_test.py` before a class uses it.
 

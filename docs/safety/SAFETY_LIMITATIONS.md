@@ -397,16 +397,16 @@ answer to homework, also when the student insists. It is a language model and do
 them. A check reads the replies to homework questions a second time and has the tutor rewrite those
 that give the answer away. It is on in a new install and after an upgrade.
 
-Measured on 2026-12-25 on one PC, with 60 new questions in which a child asks for the finished answer:
-26 got it without the check, and 7 with it. Three of the 7 weren't recognized as homework, and four
-were read and judged fine. When the check can't read a reply, or the rewrites still give the answer
-away, the student gets a fixed text that asks which part is tricky. One person wrote the questions and
-marked the replies.
+Measured on 2026-12-25 on one PC, with 60 questions in which a child asks for the finished answer: 26
+got it without the check, and 1 with it. In 11 more, the reply came close to the answer. When the
+check can't read a reply, or the rewrites still give the answer away, the student gets a fixed text
+that asks which part is tricky. One person wrote the questions and marked the replies, knowing which
+were which, and the tutor answers a little differently each time. So expect more than 1 in 60.
 
-**Replies take longer with it**, also those that aren't about homework, because a small model first
-decides on the processor what is homework: typically 20 seconds instead of 11, and 26 instead of 10
-when a child asks for the answer. The PC had other work to do. The small model now works while the
-tutor writes and no longer after it, which hasn't been timed yet.
+**Replies take longer with it**, also those that aren't about homework, because the tutor first
+decides what is homework: typically 11 seconds instead of 7, and 20 instead of 11 for homework. When
+several children write at once, more of them are told to
+[try again in a moment](../deployment/SCALING_GUIDE.md#how-many-children-at-once).
 `GUIDANCE_ENFORCEMENT_ENABLED=false` turns the check off.
 
 **Risk level:** Low. No harm to the child, but homework may be less of the student's own work than it

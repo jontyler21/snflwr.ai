@@ -80,8 +80,10 @@ guide instead. It is **not** a safety gate. If the check can't read a reply, or 
 rewrite still gives the answer away, the student gets a fixed text that asks which part
 is tricky.
 
-Whether a turn is homework is decided by a small model (`GUIDANCE_GATE_MODEL`), which is
-asked while the tutor writes, or by word patterns when it can't answer.
+The tutor also decides whether a turn is homework, in a short question of its own after its
+reply. Another model can do it (`GUIDANCE_GATE_MODEL`), but never the one that looks for a child
+reporting harm: that model answers one question at a time and must not wait for homework. Word
+patterns decide when no model answers.
 
 Flow (homework turns only; every other turn is a byte-identical no-op): an LLM
 confirm asks "did this response state the final answer?" (it runs on every

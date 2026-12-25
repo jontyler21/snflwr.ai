@@ -230,10 +230,9 @@ class _SystemConfig:
 
     # ---- Guidance-enforcement post-processor (pedagogy, fail-OPEN) ------------
     # Regenerate a homework-integrity response once if it revealed the final
-    # answer. ON by default. Measured 2026-12-25 on snflwr.ai-31b with 60 new
-    # questions that ask for the finished answer: 26 given away without it, 7 with
-    # it. A reply takes longer (median 9.9 s -> 25.6 s for those questions,
-    # 11.3 s -> 20.2 s for others, on a PC with other work).
+    # answer. ON by default. Measured 2026-12-25 on snflwr.ai-31b with 60 questions
+    # that ask for the finished answer: 26 given away without it, 1 with it. A reply
+    # takes longer (median 11.4 s -> 20.3 s for homework, 7.1 s -> 10.5 s for others).
     GUIDANCE_ENFORCEMENT_ENABLED: bool = os.getenv(
         "GUIDANCE_ENFORCEMENT_ENABLED", "true"
     ).lower() in ("1", "true", "yes")
