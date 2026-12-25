@@ -331,6 +331,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Email alert worker could not start: {e}")
 
+    # Notes to parents go out an hour after the question
+    try:
+        from safety.topic_notes import keep_sending
+
+        background["Notes to parents"] = asyncio.create_task(keep_sending())
+    except Exception as exc:
+        logger.error("Notes to parents can't be sent: %s", exc)
+
     # Delete old logs, and run the nightly jobs where nothing else does
     upkeep = None
     try:

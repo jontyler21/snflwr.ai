@@ -820,13 +820,15 @@ async def send_chat_message(
             )
 
             if not response_filter.is_safe:
+                told = None
                 if support is not None:
-                    support.report.output_blocked(response_filter, response_text)
+                    told = support.output_blocked(response_filter, response_text)
 
                 # Use safe alternative from pipeline (pass student's message so
                 # crisis referrals don't depend on output label alone).
                 response_text = (
-                    response_filter.modified_content
+                    told
+                    or response_filter.modified_content
                     or safety_pipeline.get_safe_response(
                         response_filter, request.message
                     )

@@ -370,8 +370,14 @@ such as "What is contraception?", which the model let pass.
   pregnancy, who the child is, or something that happens between the child and somebody else ("my
   boyfriend checks my phone"), and nobody is told that it was left out.
 - **A note could still go out about a child who was trying to tell us something**, if neither the
-  words nor the semantic check notices it. The note names the topic only. The reply has a
-  help line in every case.
+  words nor the semantic check notices it. The note names the topic only and waits an hour. The
+  reply has a help line in every case, and says that writing "not safe" stops the note.
+- **How a child says that the note wouldn't be safe is read from a list of phrases**
+  (`safety/topic_notes.py`), and by the semantic check. An unusual wording or another language can
+  get past both, and then the note goes out. "Please don't tell my mom" alone doesn't stop it: the
+  child is told what to write if they could be hurt.
+- **A child can stop a note without being in danger.** The adult named as the safety contact then
+  hears that something may be wrong at home. Without such an adult nobody does.
 - **Words that say who a child is, or whom they like, are found by a list** (`safety/private_words.py`)
   and left out of everything a parent can open. An unusual wording, a misspelling or another language
   can get past it. Then the words are in the saved chat, and on the safety page if the tutor sent the

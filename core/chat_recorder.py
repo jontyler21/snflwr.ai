@@ -29,6 +29,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from core.session_manager import Session, session_manager
+from safety import topic_notes
 from storage.conversation_store import conversation_store
 from utils.logger import get_logger
 from utils.page_requests import is_page_request
@@ -286,6 +287,8 @@ class ChatRecorder:
             "ON CONFLICT (chat_key) DO NOTHING",
             (key, profile_id),
         )
+        # Nor does a note about something that this child asked go out now.
+        topic_notes.stop(conversation_store.db, profile_id)
         # Committed before the chat is removed: a turn that is being saved meanwhile
         # looks for it at the end, and then removes itself.
         self._remove(profile_id, key, session_id)
@@ -423,9 +426,11 @@ class ChatNotSaved(Exception):
 
 
 def _reason(exc: Exception) -> str:
-    """The type and the first line, without the table that only a removal writes to."""
-    first_line = (str(exc).splitlines() or [""])[0]
-    return f"{type(exc).__name__}: {first_line}".replace("withheld_chats", "chats")
+    """The type and the first line, without the tables that a removal writes to."""
+    reason = f"{type(exc).__name__}: {(str(exc).splitlines() or [''])[0]}"
+    for table in ("withheld_chats", "planned_topic_notes"):
+        reason = reason.replace(table, "chats")
+    return reason
 
 
 chat_recorder = ChatRecorder()

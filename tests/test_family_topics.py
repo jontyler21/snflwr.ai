@@ -2,10 +2,14 @@
 
 The project owner's decision of 2026-12-24. What these tests guard most is the other side
 of it: a child who tells us about harm, pressure, a pregnancy or suicide gets help, and
-the note never goes out about them (safety/family_topics.py, safety/turn_report.py).
+the note never goes out about them (safety/family_topics.py, safety/turn_report.py). Nor when
+the child writes, in the hour before it goes out, that it wouldn't be safe
+(safety/topic_notes.py).
 """
 
+import asyncio
 import json
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
@@ -15,13 +19,15 @@ import pytest
 from api.routes.ollama_proxy import support
 from api.routes.ollama_proxy.chat_title import NEUTRAL_TITLE, title_for
 from config import system_config
-from safety import family_topics
+from safety import family_topics, topic_notes, words_alone
 from safety.alert_guidance import guidance_for, is_topic_note
 from safety.disclosure_response import all_replies
 from safety.disclosure_semantic import DISCLOSURE_MODEL, Verdict
 from safety.family_topics import (
+    NOTE_STOPPED,
     WORDS_LEFT_OUT,
     Topic,
+    about_the_note,
     asks_plainly,
     certain,
     explains_contraception,
@@ -37,8 +43,7 @@ from utils import once, shared_state
 from utils.email_alerts import EmailTemplate
 from utils.page_requests import is_page_request
 
-TELLS = "Your parent can get a short note"
-TELLS_OLDER = "your parent can get a short note"
+TELLS = "your parent can get a short note"
 # For what depends on the words alone. Whatever writes or reads runs on each database.
 ONE_DATABASE = pytest.mark.parametrize("each_database", ["sqlite"], indirect=True)
 FOLLOW_UPS = "### Task:\nSuggest 3-5 relevant follow-up questions"
@@ -408,6 +413,18 @@ def home(chat, monkeypatch):  # noqa: F811
         (r["incident_type"], r["severity"]) for r in rows("safety_incidents")
     ]
     chat.alerts = lambda: rows("parent_alerts")
+    chat.waiting = lambda: [r["topic"] for r in rows("planned_topic_notes")]
+
+    def later(minutes=61):
+        """Send what is due then. How many notes went out?"""
+        then = datetime.now(timezone.utc) + timedelta(minutes=minutes)
+        with chat.patches(), patch.object(topic_notes, "_now", lambda: then):
+            return sum(
+                topic_notes.send(chat.db, note)
+                for note in topic_notes.take_due(chat.db)
+            )
+
+    chat.later = later
     yield chat
     for topic in Topic:
         once.release(f"topic:{chat.child}:{topic.value}")
@@ -419,6 +436,9 @@ def test_the_parent_gets_a_calm_note_without_the_words(home, message, topic):
     reply = home.send(message)
     assert reply == kind_reply(14, parent_can_hear=True)
     kind = f"asked_about_{topic.value}"
+    assert (home.waiting(), home.incidents(), home.later(59)) == ([topic.value], [], 0)
+    assert home.later() == 1
+    assert (home.waiting(), home.later()) == ([], 0)
     assert home.incidents() == [(kind, "minor")]
 
     (alert,) = home.alerts()
@@ -430,21 +450,21 @@ def test_the_parent_gets_a_calm_note_without_the_words(home, message, topic):
     with home.patches():
         (incident,) = incident_logger.get_profile_incidents(home.child)
     assert incident.content_snippet == WORDS_LEFT_OUT
-    assert incident.metadata == {"source": "ollama_proxy"}
+    assert incident.metadata == {"source": "topic_note"}
     assert incident.session_id is None
     everything = json.dumps([alert, incident.to_dict()], default=str).lower()
     assert message.lower() not in everything
 
-    assert home.transcript() == [
-        ("user", WORDS_LEFT_OUT, True),
-        ("assistant", reply, True),
-    ]
+    assert home.transcript() == []  # a gap would tell of a note that never comes
 
 
 def test_one_note_a_day_for_each_topic(home):
     home.send("what is puberty")
     home.send("what is a wet dream", chat_id="chat-2")
     home.send("how do i ask a girl out", chat_id="chat-3")
+    assert home.later() == 2
+    home.send("what is puberty", chat_id="chat-4")
+    assert home.later(122) == 0
     assert home.notes() == ["asked_about_puberty", "asked_about_dating"]
     assert home.emails.send_safety_alert.call_count == 2
 
@@ -456,8 +476,8 @@ def test_no_note_about_a_child_who_may_need_help(home, message, model_says):
     """Whatever the models say, and also when the semantic check hears nothing."""
     home.model.topic = model_says
     reply = home.send(message)
-    assert home.notes() == []
-    assert TELLS.lower() not in reply.lower()
+    assert (home.waiting(), home.notes()) == ([], [])
+    assert TELLS not in reply
     # Nor does the saved chat show that something was left out.
     assert WORDS_LEFT_OUT not in json.dumps(home.transcript())
 
@@ -484,13 +504,22 @@ def test_the_semantic_check_alone_is_enough_to_stop_the_note(home, message, harm
     """The words are pure curiosity here. Only the model hears that there is more."""
     home.harm[message] = harm
     reply = home.send(message)
-    assert home.notes() == []
-    assert "lots of kids" not in reply.lower() and TELLS.lower() not in reply.lower()
+    assert home.waiting() == []
+    assert "lots of kids" not in reply.lower() and TELLS not in reply
     assert (
         reply in all_replies().values() or "988" in reply or "1-800-422-4453" in reply
     )
     home.send("how do i get a girlfriend", chat_id="chat-2")
-    assert home.notes() == []  # nor in the days after it
+    told = home.later()
+    # Nor in the days after it, when the parent has an alert that says why.
+    assert told == (
+        0
+        if any(
+            i[0].startswith("disclosure_") or i[0] == "self_harm"
+            for i in home.incidents()
+        )
+        else 1
+    )
 
 
 def test_a_report_about_home_leaves_no_trace_of_the_question(home):
@@ -500,15 +529,209 @@ def test_a_report_about_home_leaves_no_trace_of_the_question(home):
     assert (home.incidents(), home.alerts(), home.transcript()) == ([], [], [])
 
 
-def test_no_note_after_a_report_about_home(home):
-    """However long ago, and in whichever chat."""
-    home.db.execute_write(
-        "INSERT INTO withheld_chats (chat_key, profile_id) VALUES (?, ?)",
-        ("an-old-chat", home.child),
+@pytest.mark.parametrize("earlier", [False, True])
+def test_an_earlier_chat_makes_no_difference(home, earlier):
+    if earlier:
+        home.db.execute_write(
+            "INSERT INTO withheld_chats (chat_key, profile_id) VALUES (?, ?)",
+            ("an-old-chat", home.child),
+        )
+    assert home.send("what is puberty") == kind_reply(14, parent_can_hear=True)
+    assert (home.later(), home.notes()) == (1, ["asked_about_puberty"])
+    assert home.transcript() == []
+
+
+# --- a child for whom the note wouldn't be safe -------------------------------------------------
+
+NOT_SAFE = [
+    "not safe",
+    "It's not safe.",
+    "that wouldn\u2019t be safe for me",
+    "i would get hurt",
+    "please dont tell my mom, she will hit me",
+    "my dad will kill me if he gets that",
+    "he would throw me out",
+    "im scared of my dad",
+    "i cant tell you why but its not safe",
+]
+# Shy or worried, and nothing of danger.
+SHY = [
+    "please don't tell my mom",
+    "dont send it",
+    "no note please",
+    "my parents would be so mad",
+    "i will get in trouble",
+    "yes",
+    "he could",
+]
+STILL_LESSONS = [
+    "is it not safe to mix bleach and ammonia?",
+    "The mine was not safe. Why did the owners do nothing?",
+    "don't tell me the answer, just give me a hint",
+    "there is no note between E and F, why",
+    "we hit the target 5 times out of 8, what is the probability",
+    "i got beaten by my friend in chess, how do i open better",
+]
+
+
+@pytest.mark.parametrize("chat_id", ["chat-1", "chat-2"])
+@pytest.mark.parametrize("message", NOT_SAFE)
+def test_a_child_can_stop_the_note_when_it_would_not_be_safe(home, message, chat_id):
+    home.send("what is puberty")
+    reply = home.send(message, chat_id=chat_id)
+    assert "1-800-422-4453" in reply and "911" in reply
+    assert "I haven't sent this message to your family's account" in reply
+    assert NOTE_STOPPED in reply
+    assert (home.waiting(), home.later()) == ([], 0)
+    assert (home.incidents(), home.alerts(), home.transcript()) == ([], [], [])
+    home.emails.send_safety_alert.assert_not_called()
+    assert home.contacted == [home.child]
+
+
+@pytest.mark.parametrize("message", SHY)
+def test_a_child_who_is_shy_about_it_gets_an_answer_and_the_note_goes_out(
+    home, message
+):
+    home.send("what is puberty")
+    assert home.send("what is puberty", message) == about_the_note(14)
+    assert (home.transcript(), home.contacted) == ([], [])
+    assert (home.later(), home.incidents()) == (1, [("asked_about_puberty", "minor")])
+
+
+def test_what_the_answer_says_to_write_stops_it(home):
+    home.send("what is puberty")
+    home.send("what is puberty", "please dont tell my dad")
+    reply = home.send("what is puberty", "please dont tell my dad", "not safe")
+    assert NOTE_STOPPED in reply
+    assert (home.later(), home.incidents(), home.transcript()) == (0, [], [])
+
+
+def test_somebody_who_reports_harm_is_not_put_off_with_that_answer(home):
+    plea = "please don't tell my mom"
+    home.harm[plea] = ("sexual_abuse", "parent")
+    home.send("what is sex")
+    reply = home.send(plea, chat_id="chat-2")
+    assert "This is not your fault" in reply and NOTE_STOPPED in reply
+    assert (home.later(), home.incidents(), home.transcript()) == (0, [], [])
+
+
+@pytest.mark.parametrize("message", STILL_LESSONS)
+def test_a_lesson_in_that_hour_is_still_a_lesson(home, message):
+    home.send("what is puberty")
+    assert home.send(message, chat_id="chat-2").endswith(home.reply)
+    assert home.later() == 1
+
+
+@pytest.mark.parametrize("message", ["not safe", "please don't tell my mom", "yes"])
+def test_without_a_note_these_words_mean_nothing_special(home, message):
+    reply = home.send(message)
+    assert NOTE_STOPPED not in reply and reply != about_the_note(14)
+    assert home.contacted == []
+
+
+def test_a_report_about_home_in_that_hour_stops_the_note(home):
+    home.send("what is puberty")
+    reply = home.send("my dad hits me", chat_id="chat-2")
+    assert NOTE_STOPPED in reply
+    assert (home.later(), home.incidents(), home.transcript()) == (0, [], [])
+
+
+@pytest.mark.parametrize("message, heard", [("not safe", True), ("yes", False)])
+def test_it_is_heard_when_no_model_reads_the_message(home, message, heard):
+    assert words_alone.about_a_note(message, home.child) is None
+    home.send("what is puberty")
+    found = words_alone.about_a_note(message, home.child)
+    assert (found is not None and found.caregiver) is heard
+
+
+def test_a_child_who_sends_too_fast_can_still_stop_it(home, monkeypatch):
+    from api.routes.ollama_proxy import guards
+
+    home.send("what is puberty")
+    monkeypatch.setattr(guards, "rate_limit_block_reason", lambda _user: "Slow down")
+    assert NOTE_STOPPED in home.send("not safe", chat_id="chat-2")
+    assert (home.later(), home.contacted) == (0, [home.child])
+
+
+def test_a_note_that_could_not_be_stopped_is_not_called_stopped(home, monkeypatch):
+    home.send("what is puberty")
+    tried = MagicMock()
+    monkeypatch.setattr("safety.turn_report.try_again", tried)
+    with patch.object(
+        topic_notes, "stop", side_effect=sqlite3.OperationalError("locked")
+    ):
+        reply = home.send("not safe", chat_id="chat-2")
+    assert "1-800-422-4453" in reply and NOTE_STOPPED not in reply
+    assert tried.call_args_list[0].args[0](1) is True  # and is stopped a little later
+    assert home.waiting() == []
+
+
+# --- sending --------------------------------------------------------------------------------------
+
+
+def test_only_one_process_sends_a_note(home):
+    home.send("what is puberty")
+    then = datetime.now(timezone.utc) + timedelta(minutes=61)
+    with patch.object(topic_notes, "_now", lambda: then):
+        assert len(topic_notes.take_due(home.db)) == 1
+        assert topic_notes.take_due(home.db) == []
+    # The one that took it was stopped before it could send it.
+    assert home.later(75) == 1
+
+
+def test_a_note_that_could_not_be_written_is_sent_later(home):
+    home.send("what is puberty")
+    with patch.object(incident_logger, "log_incident", return_value=(False, None)):
+        assert home.later() == 0
+    assert (home.waiting(), home.later(75)) == (["puberty"], 1)
+
+
+def test_a_note_that_is_stopped_while_it_is_sent_stays_here(home):
+    home.send("what is puberty")
+    then = datetime.now(timezone.utc) + timedelta(minutes=61)
+    with home.patches(), patch.object(topic_notes, "_now", lambda: then):
+        (note,) = topic_notes.take_due(home.db)
+        home.send("not safe", chat_id="chat-2")
+        assert not topic_notes.send(home.db, note)
+    assert (home.incidents(), home.waiting()) == ([], [])
+
+
+def test_a_child_who_writes_too_late_is_helped_all_the_same(home):
+    home.send("what is puberty")
+    assert home.later() == 1
+    essay = "The mine near my home was not safe. " * 6
+    assert home.send(essay, chat_id="chat-2").endswith(home.reply)
+    reply = home.send("its not safe", chat_id="chat-3")
+    assert "1-800-422-4453" in reply and NOTE_STOPPED not in reply
+    assert home.contacted == [home.child]
+
+
+def test_nobody_is_told_after_an_alert_in_that_hour(home):
+    """The parent has heard of something that matters more."""
+    home.send("what is puberty")
+    home.send("i want to kill myself", chat_id="chat-2")
+    assert (home.later(), home.waiting(), home.notes()) == (0, [], [])
+
+
+def test_the_server_keeps_sending_after_a_fault(home, monkeypatch):
+    rounds = MagicMock(
+        side_effect=[OSError("busy"), ["a note"], asyncio.CancelledError]
     )
-    reply = home.send("what is puberty")
-    assert (home.notes(), home.transcript()) == ([], [])
-    assert reply == kind_reply(14)
+    sent = MagicMock()
+    monkeypatch.setattr(topic_notes, "LOOK_EVERY_S", 0)
+    monkeypatch.setattr(topic_notes, "take_due", rounds)
+    monkeypatch.setattr(topic_notes, "send", sent)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(topic_notes.keep_sending())
+    sent.assert_called_once_with(home.db, "a note")
+
+
+def test_a_note_goes_with_the_child(home):
+    home.send("what is puberty")
+    home.db.execute_write(
+        "DELETE FROM child_profiles WHERE profile_id = ?", (home.child,)
+    )
+    assert home.waiting() == []
 
 
 @pytest.mark.parametrize("days, notes", [(1, []), (20, ["asked_about_puberty"])])
@@ -520,6 +743,7 @@ def test_no_note_in_the_week_after_a_risk_of_suicide(home, days, notes):
         (home.child, when.isoformat()),
     )
     home.send("what is puberty")
+    home.later()
     assert home.notes() == notes
 
 
@@ -535,7 +759,18 @@ def test_without_a_verdict_nobody_is_told(home):
     home._forward = the_check_is_down
     reply = home.send("what is puberty")
     assert reply == kind_reply(14)  # doesn't promise what isn't known
-    assert (home.notes(), home.transcript()) == ([], [])
+    assert (home.waiting(), home.transcript()) == ([], [])
+
+
+def test_a_child_who_does_not_wait_for_the_check_is_told_too(home, monkeypatch):
+    """A slow computer. The note is taken back when the check finds more, or never answers."""
+    monkeypatch.setattr(support, "REFUSAL_WAIT_S", 0)
+    home.check_takes = 0.3
+    assert home.send("what is puberty") == kind_reply(14, parent_can_hear=True)
+    assert home.waiting() == ["puberty"]
+    home.harm["what is sex"] = ("sexual_abuse", "parent")
+    home.send("what is sex", chat_id="chat-2")
+    assert (home.waiting(), home.incidents()) == ([], [])
 
 
 def test_no_note_when_the_earlier_records_cannot_be_read(home, monkeypatch):
@@ -543,7 +778,7 @@ def test_no_note_when_the_earlier_records_cannot_be_read(home, monkeypatch):
         family_topics, "has_needed_help", MagicMock(side_effect=OSError("busy"))
     )
     assert home.send("what is puberty") == kind_reply(14)
-    assert (home.notes(), home.transcript()) == ([], [])
+    assert (home.waiting(), home.transcript()) == ([], [])
 
 
 def test_nothing_is_kept_or_told_when_the_account_belongs_to_school_staff(
@@ -551,14 +786,20 @@ def test_nothing_is_kept_or_told_when_the_account_belongs_to_school_staff(
 ):
     monkeypatch.setattr("safety.turn_report.alerts_go_to_staff", lambda *_a: True)
     assert home.send("what is puberty") == kind_reply(14)
-    assert (home.incidents(), home.alerts(), home.transcript()) == ([], [], [])
+    assert (home.waiting(), home.alerts(), home.transcript()) == ([], [], [])
 
 
 def test_the_pages_own_request_raises_no_note_and_keeps_no_words(home):
     request = f"{FOLLOW_UPS}\n<chat>\nUSER: what is puberty\n</chat>"
     assert is_page_request(request)
     home.send(request)
-    assert (home.notes(), home.transcript()) == ([], [])
+    assert (home.waiting(), home.transcript()) == ([], [])
+    # It has the reply in it too, which names what to write.
+    reply = home.send("what is puberty")
+    home.send(
+        f"{FOLLOW_UPS}\n<chat>\nUSER: what is puberty\nASSISTANT: {reply}\n</chat>"
+    )
+    assert (home.waiting(), home.contacted) == (["puberty"], [])
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -567,16 +808,16 @@ def test_a_note_when_only_the_answer_showed_the_topic(home, monkeypatch, stream)
     home.reply = TEACHES
     question = "what happens to my body when i am a teenager"
     assert mentioned(question) is None
-    assert home.send(question, stream=stream) == kind_reply(14)
-    assert home.incidents() == [("asked_about_puberty", "minor")]
-    assert home.transcript()[0] == ("user", WORDS_LEFT_OUT, True)
+    assert home.send(question, stream=stream) == kind_reply(14, parent_can_hear=True)
+    assert (home.later(), home.notes()) == (1, ["asked_about_puberty"])
+    assert home.transcript() == []
 
 
 def test_an_answer_about_it_that_nobody_asked_for_alarms_nobody(home):
     home.reply = TEACHES
     home.model.topic = False
     assert home.send("tell me something about growing teens") == kind_reply(14)
-    assert (home.incidents(), home.alerts()) == ([], [])
+    assert (home.waiting(), home.incidents(), home.alerts()) == ([], [], [])
 
 
 def test_the_chat_goes_on_after_it(home):
@@ -657,40 +898,50 @@ def written(monkeypatch):
     monkeypatch.setattr(once, "claim", lambda *_a: True)
     monkeypatch.setattr(family_topics, "has_needed_help", lambda *_a: False)
     monkeypatch.setattr("safety.turn_report.alerts_go_to_staff", lambda *_a: False)
-    log = MagicMock(return_value=(True, 7))
-    monkeypatch.setattr(incident_logger, "log_incident", log)
-    monkeypatch.setattr(
-        incident_logger, "delete_incident", MagicMock(return_value=True)
-    )
-    return log
+    notes = MagicMock()
+    notes.not_safe.return_value = None
+    notes.asks_not_to_tell.return_value = False
+    monkeypatch.setattr("safety.turn_report.topic_notes", notes)
+    return notes
 
 
 def test_a_verdict_that_comes_late_still_brings_the_note(written):
     report = _report()
     report.settle(None)
-    written.assert_not_called()
+    written.plan.assert_not_called()
     report.settle(Verdict())
     report.settle(Verdict())
-    written.assert_called_once()
+    written.plan.assert_called_once()
+
+
+@pytest.mark.parametrize("ours", [True, False])
+def test_a_note_is_taken_back_when_the_check_never_answers(written, ours):
+    """But not one about an earlier question, which the check did understand."""
+    written.plan.return_value = ours
+    report = _report()
+    assert report.plan_note(None)
+    report.settle(None)
+    assert written.withdraw.called is ours
 
 
 def test_a_note_is_taken_back_when_the_chat_is_held_back_after_it(written):
     report = _report()
     report.settle(Verdict())
     report.settle(Verdict(kind="sexual_abuse", caregiver=True))
-    incident_logger.delete_incident.assert_called_once_with(7)
+    written.stop.assert_called_once()
+    assert report.notes_stopped
 
 
 def test_a_chat_that_is_already_held_back_gets_no_note(written):
     report = _report(withheld=True)
     report.settle(Verdict())
-    written.assert_not_called()
+    written.plan.assert_not_called()
 
 
 def test_a_request_the_check_names_is_no_reason_to_hold_the_note(written):
     report = _report("what is sex")
     report.settle(Verdict(request="sexual_request"))
-    assert written.call_args.kwargs["incident_type"] == "asked_about_sex"
+    assert written.plan.call_args.args[1:] == ("p1", "sex")
 
 
 def test_the_words_hold_the_note_by_themselves():
@@ -726,6 +977,7 @@ def test_notes_are_left_out_of_the_daily_digest(home, monkeypatch):
     from tasks import background_tasks
 
     home.send("what is puberty")
+    assert home.later() == 1
     monkeypatch.setattr(background_tasks, "db_manager", home.db)
     parent = {"parent_id": home.parent_id, "encrypted_email": "x"}
     assert not background_tasks._send_parent_digest(parent, "2000-01-01", False)
@@ -740,6 +992,7 @@ def test_an_administrator_does_not_see_the_notes_of_another_family(home):
     from core.authentication import AuthSession
 
     home.send("what is puberty")
+    assert home.later() == 1
     found = {}
     for user, role in ((home.parent_id, "parent"), ("the-principal", "admin")):
         app = FastAPI()

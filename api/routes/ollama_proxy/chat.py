@@ -604,14 +604,19 @@ def _traced_category(result: Any) -> str:
     return str(result.category)
 
 
-def _report_output_block(ctx: _StudentTurn, out_result: Any, draft: str) -> None:
+def _report_output_block(
+    ctx: _StudentTurn, out_result: Any, draft: str
+) -> Optional[str]:
+    """Report a stopped answer. The reply to give instead, when the report decides it."""
+    reply = None
     if ctx.support is not None:
-        ctx.support.report.output_blocked(out_result, draft)
+        reply = ctx.support.output_blocked(out_result, draft)
     ctx.tracer.data["safety"] = {
         "category": _traced_category(out_result),
         "severity": str(out_result.severity),
         "blocked_layer": "output",
     }
+    return reply
 
 
 def _report_tutor_refusal(
@@ -881,8 +886,8 @@ def _build_holdback_stream_response(
                     return
                 res = await _vet(visible_partial)
                 if not res.is_safe:
-                    _report_output_block(ctx, res, visible_partial)
-                    yield _whole_reply(_fallback_for(res))
+                    told = _report_output_block(ctx, res, visible_partial)
+                    yield _whole_reply(told or _fallback_for(res))
                     return
                 collected = blocks._strip_age_scaffolding_from_ndjson_chunks(collected)
                 notice = _leading_notice(ctx)
@@ -904,9 +909,9 @@ def _build_holdback_stream_response(
                 return
             res = await _vet(full)
             if not res.is_safe:
-                _report_output_block(ctx, res, full)
+                told = _report_output_block(ctx, res, full)
                 yield _whole_reply(
-                    supportive or _fallback_for(res), begun=checkpoint_done
+                    supportive or told or _fallback_for(res), begun=checkpoint_done
                 )
                 return
 
@@ -1253,12 +1258,13 @@ async def _finalize_buffered_response(
             return _fixed_reply(ctx, "I'm unable to process that request right now.")
 
         if not out_result.is_safe:
+            told = _report_output_block(ctx, out_result, assistant_text)
             block_msg = (
-                out_result.modified_content
+                told
+                or out_result.modified_content
                 or safety_pipeline.get_safe_response(out_result, user_question)
                 or "I'm not able to share that. Let's try something else!"
             )
-            _report_output_block(ctx, out_result, assistant_text)
             return _fixed_reply(ctx, block_msg)
 
         if await _run_pedagogy_and_sycophancy(ctx, upstream_json, assistant_text):

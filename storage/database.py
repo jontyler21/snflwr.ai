@@ -51,9 +51,9 @@ def _redact_sensitive_params(params: Tuple) -> str:
 
 
 def _log_failed_query(query: str, params: Tuple) -> None:
-    if "withheld_chats" in query:
-        # Only written after a child reported harm at home. The parent of a home server
-        # reads this log.
+    if "withheld_chats" in query or "planned_topic_notes" in query:
+        # Written when a child reported harm at home, or asked about a private topic. The
+        # parent of a home server reads this log.
         return
     logger.error(f"Query: {_redact_sensitive_sql(query)!r}")
     logger.error(f"Params: {sanitize_log_value(_redact_sensitive_params(params))!r}")

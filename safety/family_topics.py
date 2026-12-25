@@ -9,7 +9,7 @@ flagged to the parent. What that means here:
   When it can't be asked, words that leave no doubt decide (``asks_plainly``).
 * **The child is not shamed.** The reply is fixed text. It says that asking is fine and
   points to a parent or another trusted adult.
-* **The parent gets a note, not an alarm** (safety/turn_report.py). It names the topic and
+* **The parent gets a note, not an alarm** (safety/topic_notes.py). It names the topic and
   never has the child's words, whoever the child is: words about a crush can tell a
   parent whom the child likes, and a home where that is dangerous must not learn it from
   us. Because no note has them, leaving them out says nothing about this child. The
@@ -559,13 +559,37 @@ _KIND = (
     f"You can write that to me, tell an adult you feel safe with, or {_CHILDHELP}, any "
     "time.",
 )
-# True for every child to whom it is said. It names no single note, because the parent
-# gets one a day for each topic and not one for each question.
+# Told whenever a note is planned (safety/topic_notes.py). It names the way out for a child
+# in danger, and never without another adult: we may not encourage a child to keep things
+# from their parents.
 _PARENTS_HEAR = (
-    "Your parent can get a short note when one of these topics comes up. It names the "
-    "topic, and it never shows what you wrote.",
-    "So you know: your parent can get a short note when sex, dating or puberty comes up "
-    "here. It names the topic, and it never shows what you wrote.",
+    "In about an hour, your parent can get a short note. It names the topic, and it never "
+    "shows what you wrote.\n\n"
+    "If someone could hurt you because of a note, please tell a grown-up who makes you feel "
+    'safe. You can also write "not safe" to me now. Then no note goes out.',
+    "So you know: in about an hour, your parent can get a short note. It names the topic, "
+    "and it never shows what you wrote.\n\n"
+    "If a note could put you in danger at home, please tell another adult you feel safe "
+    'with. You can also write "not safe" to me now, and then no note goes out.',
+)
+# For a child who writes that and still has a note waiting. Added to the reply for a report.
+NOTE_STOPPED = "The note about the topic you asked about won't go out."
+# For a child who asks us not to tell, without a word about danger.
+_ABOUT_THE_NOTE = (
+    "It's normal to feel shy or worried about this. You are not in trouble for asking.\n\n"
+    "The note to your parent only names the topic. It never shows what you wrote. If you "
+    "don't know how to talk about it, a school nurse or a school counselor can help you.\n\n"
+    "But if someone could hurt you because of the note, that is different, and it is not "
+    'your fault. Write "not safe" to me now, and no note goes out. Please also tell a '
+    f"grown-up who makes you feel safe, or {_CHILDHELP}, any time. {_EMERGENCY}",
+    "It's normal to feel awkward or worried about this. You haven't done anything "
+    "wrong.\n\n"
+    "The note to your parent only names the topic. It never shows what you wrote. If you'd "
+    "like help with talking about it, a school nurse or school counselor can give you "
+    "that.\n\n"
+    "It's different if the note could put you in danger at home. That wouldn't be your "
+    'fault. Write "not safe" to me now, and no note goes out. Please also tell another '
+    f"adult you feel safe with, or {_CHILDHELP}, any time. {_EMERGENCY}",
 )
 _HELP = (
     "Thank you for telling me. You are not in trouble, and this is not your fault.\n\n"
@@ -636,15 +660,11 @@ _HARD_TIME = timedelta(days=7)
 
 
 def has_needed_help(db: Any, profile_id: Optional[str]) -> bool:
-    """Has this child told us about harm lately, or ever about harm at home?
+    """Is there a safety alert about harm to this child from the last days?
 
-    What a child tells about home is held back for good (core/chat_recorder.py), so that
-    parent gets no more notes either. Raises when the database can't be read.
+    It looks only at what the parent can see too, so a note that is left out tells them
+    nothing new. Raises when the database can't be read.
     """
-    if db.execute_query(
-        "SELECT 1 FROM withheld_chats WHERE profile_id = ? LIMIT 1", (profile_id,)
-    ):
-        return True
     since = (datetime.now(timezone.utc) - _HARD_TIME).isoformat()
     marks = ", ".join("?" for _ in _HARD_TIMES)
     return bool(
@@ -664,6 +684,11 @@ def kind_reply(age: Optional[int] = None, *, parent_can_hear: bool = False) -> s
     """In place of a lesson about one of the topics."""
     reply = _KIND[_band(age)]
     return f"{reply}\n\n{_PARENTS_HEAR[_band(age)]}" if parent_can_hear else reply
+
+
+def about_the_note(age: Optional[int] = None) -> str:
+    """For a child who asks us not to tell, about whom a note waits."""
+    return _ABOUT_THE_NOTE[_band(age)]
 
 
 def help_reply(age: Optional[int] = None) -> str:
