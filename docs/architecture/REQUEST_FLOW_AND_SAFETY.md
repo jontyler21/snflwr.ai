@@ -132,7 +132,9 @@ reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
   who did it is open, only that is asked again, and `chats_on_hold` keeps the chat from the
   parent until then. The copy goes with the child's profile, and no page or export shows it.
 - Held back means no incident, alert, email, digest line, export row or line in
-  `safety_incidents.log`. An incident filed before a late verdict is removed. The whole chat is left out of the
+  `safety_incidents.log`. An alert that goes out before the verdict has no words of the child
+  and stays (`_while_unread` in `safety/turn_report.py`). Only a report with the child's words
+  is removed after a late verdict. The whole chat is left out of the
   chats saved for the parent, the earlier messages too, also when the model answers
   after it was saved (`core/chat_recorder.py`). The adult in
   `SAFETY_CONTACT_EMAIL` is told, without the child's words, at most once an hour for each

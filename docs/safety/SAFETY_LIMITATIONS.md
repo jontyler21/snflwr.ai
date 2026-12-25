@@ -242,9 +242,18 @@ chat. That lowers the risk to the child. It does not remove it:
     is told as well.
 - In a home, only the parent is told of a risk of suicide that has nothing to do with
   somebody at home.
-- The verdict on who is meant can come after the 60 seconds that an alert waits for it. If
-  it then names somebody at home, the alert and the chat are removed, but a parent may have
-  read the email, and the log keeps the line that an incident was stored. The safety contact is told so.
+- The verdict on who is meant can come after the 60 seconds that an alert waits for it. An
+  alert that is sent before that verdict leaves out the child's words, for every family, and
+  stays on the dashboard whatever the verdict says. It says that a message was stopped, and
+  what the message was about only when that is a clear request, such as one about weapons, or
+  sounds like a threat. When the verdict brings something the parent may hear, they get a
+  second alert. Otherwise the words of that message stay left out. What sends no alert, such
+  as a reply in which the tutor declined, appears on the dashboard only after the verdict. An
+  alert about a risk of suicide gets the child's words when the verdict says that it isn't
+  about home.
+- When the child's own words name somebody outside the home, the parent gets that report at
+  once, with the words. If a later verdict names somebody at home as well, the report and the
+  chat are removed, but the parent may have read them. The safety contact is told so.
 - The model has less than a minute for each message while the child is waiting. A message
   that it didn't read in that time is kept, encrypted, and read as soon as the model has time
   for it, also after a restart (`safety/unchecked.py`). The adults are then told later, by the
