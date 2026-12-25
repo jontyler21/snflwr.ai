@@ -600,3 +600,41 @@ def test_chat_key_without_a_database_key_is_random(env):
     first = _chat_key(env)
     env.update({"CHAT_DB_ENCRYPTION_KEY": ""})
     assert _chat_key(env) != first and len(first) == 64
+
+
+# --- notes editor ------------------------------------------------------------
+
+
+def _notes_login(env):
+    assert hs.main(["notes-key", "--env-file", str(env.path)]) == 0
+    return env.get("VAULT_AUTH_USER")
+
+
+def test_the_notes_editor_gets_a_password_once(env, capsys):
+    env.path.write_text(env.path.read_text() + "VAULT_AUTH_USER=\n")
+    login = _notes_login(env)
+    assert hs.re.fullmatch(r"parent:([a-z2-9]{4}-){3}[a-z2-9]{4}", login)
+    said = capsys.readouterr().out
+    assert "VAULT_AUTH_USER" in said and login.split(":")[1] not in said
+    assert _notes_login(env) == login
+    assert env.path.read_text().count("VAULT_AUTH_USER") == 1
+
+
+def test_two_homes_get_different_passwords_for_the_notes_editor(env):
+    first = _notes_login(env)
+    env.update({"VAULT_AUTH_USER": ""})
+    assert _notes_login(env) != first
+
+
+@pytest.mark.parametrize("login", ["ana:my own words", "ana"])
+def test_a_sign_in_that_somebody_chose_stays(env, capsys, login):
+    env.update({"VAULT_AUTH_USER": login})
+    assert _notes_login(env) == login
+    assert ("has to be name:password" in capsys.readouterr().out) == (":" not in login)
+
+
+def test_deploy_makes_the_password_before_anything_starts_and_says_where_it_is():
+    script = (Path(__file__).resolve().parents[1] / "deploy.sh").read_text()
+    made = script.index('home_setup.py" notes-key')
+    assert made < script.index("# Export env vars for compose")
+    assert "Name and password: VAULT_AUTH_USER in" in script[made:]

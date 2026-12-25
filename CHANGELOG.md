@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The tutor no longer answers questions about sex, dating or puberty, at any age, and a parent can get a short note that a child asked.** Tell parents and children before you upgrade. A health class can't use snflwr.ai for these topics, and there is no setting that turns the rule off. The rule is in `docs/compliance/AGE_16_POLICY.md`. A notice to parents that describes the old behavior needs the new text.
 - **Children's ages now go up by themselves.** Check each child's age once after the upgrade. Until now nothing raised it, so it may be too low. The year counts from the first day of the new version.
 
+### Security
+- **This upgrade is important for security. Install it soon.**
+- The Study Vault's notes editor (SilverBullet) asks for a name and a password. At home `./deploy.sh` makes them and puts them into `.env.home`. At a school the editor stays closed until `VAULT_AUTH_USER` is set. Its version is now fixed at 2.12.1, and `SILVERBULLET_IMAGE_TAG` has no effect any more.
+- The school version's web server is updated from nginx 1.27.4 to 1.30.9, which has the security fixes that nginx published in 2026. Its settings stay the same. Home installs don't use nginx.
+
 ### Added
 - **A parent gets a short note when their child asks about sex, dating or puberty**, on the dashboard and by email, at most once a day for each topic. It names the topic and never shows what the child wrote, and neither does the chat that snflwr.ai saves. No note goes out when the message could be about harm, a pregnancy or who the child is.
 - The notice above a new chat tells children that a parent may hear when one of these topics comes up.

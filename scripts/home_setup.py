@@ -6,6 +6,7 @@ subcommand is safe to run on every deploy and changes nothing that is already
 set up:
 
     chat-key  make sure there is a key for the chat page's encrypted database
+    notes-key make sure that the Study Vault's notes editor asks for a password
     network   find the address other devices use and point the HTTPS gateway,
               and the links in emails, at it
     owner     make sure the owner account exists before the network is let in
@@ -173,6 +174,31 @@ def ensure_chat_key(env: EnvFile) -> int:
         chat_key = secrets.token_hex(32)
     env.update({"CHAT_DB_ENCRYPTION_KEY": chat_key})
     info(f"Added the key for the encrypted chat database to {env.path.name}.")
+    return EXIT_OK
+
+
+# --- notes editor -------------------------------------------------------------
+
+_NOTES_USER = "parent"
+# Without letters and digits that look alike: a parent types it from this file.
+_EASY_TO_READ = "abcdefghjkmnpqrstuvwxyz23456789"
+
+
+def ensure_notes_login(env: EnvFile) -> int:
+    """Add a sign-in for the notes editor once. One that is there is never replaced."""
+    login = env.get("VAULT_AUTH_USER")
+    if login:
+        name, _, password = login.partition(":")
+        if not (name and password):
+            warn(f"VAULT_AUTH_USER in {env.path.name} has to be name:password.")
+            warn("Until then nobody can open the notes editor.")
+        return EXIT_OK
+    password = "-".join(
+        "".join(secrets.choice(_EASY_TO_READ) for _ in range(4)) for _ in range(4)
+    )
+    env.update({"VAULT_AUTH_USER": f"{_NOTES_USER}:{password}"})
+    info(f"The notes editor has a password now. It is in {env.path.name}, in the line")
+    info(f"VAULT_AUTH_USER={_NOTES_USER}:<password>.")
     return EXIT_OK
 
 
@@ -758,6 +784,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     chat_key = commands.add_parser("chat-key")
     chat_key.add_argument("--env-file", type=Path, required=True)
+    notes_key = commands.add_parser("notes-key")
+    notes_key.add_argument("--env-file", type=Path, required=True)
     network = commands.add_parser("network")
     network.add_argument("--env-file", type=Path, required=True)
     owner = commands.add_parser("owner")
@@ -777,6 +805,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         if args.command == "chat-key":
             return ensure_chat_key(EnvFile(args.env_file))
+        if args.command == "notes-key":
+            return ensure_notes_login(EnvFile(args.env_file))
         if args.command == "network":
             return configure_network(EnvFile(args.env_file))
         if args.command == "owner":
