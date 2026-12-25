@@ -10,11 +10,13 @@ database error and carry on, so each test also fails if any statement was refuse
 """
 
 import asyncio
+import json
 import re
 import threading
 from collections.abc import MutableMapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -27,6 +29,7 @@ from scripts import bootstrap_admin
 
 import core.authentication as authentication
 import core.retention as retention
+from api.routes.metrics import PrometheusMetrics
 from api.server import app
 from config import system_config
 from core.coppa_gate import coppa_consent_block_reason
@@ -129,9 +132,7 @@ class _Roles(MutableMapping):
         self._app.add(f"{user_id}@school.example.com", role)["id"] = user_id
 
     def __delitem__(self, user_id):
-        self._app.users.remove(
-            next(u for u in self._app.users if u["id"] == user_id)
-        )
+        self._app.users.remove(next(u for u in self._app.users if u["id"] == user_id))
 
     def __iter__(self):
         return iter([u["id"] for u in self._app.users])
@@ -339,9 +340,7 @@ def test_an_address_changes_only_with_the_code_that_was_sent_there(parent, post,
     assert NEW_EMAIL not in post[1][2]
 
 
-def test_a_code_is_good_for_one_address_one_account_and_one_use(
-    parent, stranger, post
-):
+def test_a_code_is_good_for_one_address_one_account_and_one_use(parent, stranger, post):
     post.clear()
     _ask_for(parent, NEW_EMAIL)
     code = _code(post[0])
@@ -440,9 +439,7 @@ def test_a_code_that_could_not_be_sent_is_not_called_sent(parent, monkeypatch):
     _ask_for(parent, NEW_EMAIL, expect=503)
 
 
-def test_codes_can_be_neither_guessed_nor_sent_without_end(
-    parent, post, monkeypatch
-):
+def test_codes_can_be_neither_guessed_nor_sent_without_end(parent, post, monkeypatch):
     seen = []
 
     def full(identifier, max_requests, window_seconds, limit_type, **_):
@@ -1303,6 +1300,68 @@ def test_admin_reviews_activity_and_alerts(db, admin):
     admin("DELETE", "/api/admin/profiles/none", expect=404)
 
 
+def _topic_note(db, child):
+    """The note that a parent gets when the child asks about puberty."""
+    with patch("safety.incident_logger.escalation.get_email_system", return_value=None):
+        incident_logger.log_incident(
+            profile_id=child,
+            session_id=None,
+            incident_type="asked_about_puberty",
+            severity="minor",
+            content_snippet="left out",
+        )
+
+
+def test_another_familys_topic_notes_are_nowhere_for_an_administrator(
+    db, admin, chat_app
+):
+    """That a child asked about puberty is for the parent of the child alone."""
+    (ana, _), (hers, _) = _families(db, admin, chat_app)
+    before = admin("GET", "/api/admin/stats")
+    _topic_note(db, hers)
+    assert _count(db, "parent_alerts") == 1
+
+    for path in (
+        "/api/admin/alerts/all",
+        "/api/admin/alerts/all?include_acknowledged=true",
+        f"/api/safety/alerts/{ana}",
+        f"/api/safety/incidents/{hers}",
+        f"/api/profiles/{hers}/export",
+        "/api/admin/activity",
+        "/api/admin/audit-log",
+    ):
+        assert "puberty" not in json.dumps(admin("GET", path)), path
+    # Nor may a number say that there is something which the list doesn't show.
+    assert admin("GET", "/api/admin/stats") == before
+    numbers = "\n".join(PrometheusMetrics().get_safety_metrics())
+    assert "snflwr_safety_incidents_24h 0" in numbers
+    assert "snflwr_alerts_unacknowledged 0" in numbers
+
+
+def test_an_administrator_still_gets_alerts_and_the_notes_about_their_own_child(
+    db, admin, chat_app
+):
+    """At home the parent who set the program up is its administrator."""
+    (ana, _), (hers, mine) = _families(db, admin, chat_app)
+    db.execute_write(
+        "UPDATE child_profiles SET parent_id = ? WHERE profile_id = ?",
+        (admin.id, mine),
+    )
+    _topic_note(db, mine)
+    _topic_note(db, hers)
+    (own,) = admin("GET", "/api/admin/alerts/all")["alerts"]
+    assert own["profile_id"] == mine and "puberty" in own["message"]
+
+    db.execute_write(
+        "INSERT INTO parent_alerts (parent_id, alert_type, severity, message, "
+        "timestamp) VALUES (?, 'language', 'major', 'x', ?)",
+        (ana, datetime.now(timezone.utc).isoformat()),
+    )
+    alerts = admin("GET", "/api/admin/alerts/all")["alerts"]
+    assert {a["parent_id"] for a in alerts} == {admin.id, ana}
+    assert admin("GET", "/api/admin/stats")["pending_alerts"] == 2
+
+
 # ---------------------------------------------------------------------------
 # A parent adds a child, gives consent, and takes it back
 # ---------------------------------------------------------------------------
@@ -1762,7 +1821,9 @@ def marigold(db, parent, admin, tmp_path, monkeypatch):
     session = session_manager.create_session(child, parent.id).session_id
     chat = conversation_store.create_conversation(session, child).conversation_id
     conversation_store.add_message(chat, "user", "I am scared of the dark")
-    incident_logger.log_incident(child, "bullying", "major", "they push me", {}, session)
+    incident_logger.log_incident(
+        child, "bullying", "major", "they push me", {}, session
+    )
     parent(
         "POST",
         "/api/safety/false-positive",
