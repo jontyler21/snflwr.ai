@@ -1016,97 +1016,7 @@ success, incident_id = incident_logger.log_incident(
 
 ## Load Testing
 
-### Features
-
-- ✅ Simulate 50+ concurrent users
-- ✅ Realistic user behavior patterns
-- ✅ Performance metrics (response time, throughput)
-- ✅ Stress testing with gradual load increase
-- ✅ Detailed results reporting
-
-### Running Load Tests
-
-**File:** `tests/load_testing.py`
-
-#### Quick Test (50 users, 10 messages each)
-
-```bash
-python tests/load_testing.py
-```
-
-#### Full Stress Test (0-100 users)
-
-```bash
-python tests/load_testing.py stress
-```
-
-#### Programmatic Usage
-
-```python
-from tests.load_testing import LoadTester
-
-tester = LoadTester()
-
-# Standard load test
-results = tester.run_load_test(
-    num_users=50,
-    messages_per_user=10,
-    ramp_up_seconds=10,
-    include_unsafe_content=True  # Test safety filters
-)
-
-# Print results
-tester.print_results(results)
-
-# Export to JSON
-tester.export_results(results, 'load_test_results.json')
-```
-
-### Metrics Collected
-
-- **Total Requests**: Number of operations performed
-- **Success Rate**: Percentage of successful requests
-- **Response Times:**
-  - Average, Min, Max
-  - P50 (median), P95, P99 percentiles
-- **Throughput**: Requests per second
-- **Error Count**: Failed operations
-- **Concurrent Users**: Simulated users
-
-### Sample Output
-
-```
-================================================================================
-LOAD TEST RESULTS: Load Test - 50 users x 10 messages
-================================================================================
-Duration: 45.23s
-Concurrent Users: 50
-Total Requests: 500
-Successful: 498 (99.6%)
-Failed: 2 (0.4%)
-
-Response Times (ms):
-  Average: 12.45
-  Min: 2.10
-  Max: 156.30
-  P50: 10.20
-  P95: 24.50
-  P99: 45.80
-
-Throughput: 11.05 requests/second
-================================================================================
-```
-
-### Performance Benchmarks
-
-**Expected Performance (single server):**
-
-| Concurrent Users | Avg Response Time | P95 Response Time | Throughput | Success Rate |
-|-----------------|-------------------|-------------------|------------|--------------|
-| 10              | < 10ms            | < 20ms            | > 50 rps   | > 99.5%      |
-| 25              | < 15ms            | < 30ms            | > 100 rps  | > 99%        |
-| 50              | < 20ms            | < 40ms            | > 150 rps  | > 98%        |
-| 100             | < 30ms            | < 60ms            | > 200 rps  | > 95%        |
+The tests and how to run them are in [tests/load/README.md](../../tests/load/README.md). `gpu_load_test.py` measures how many children your graphics card can serve. What one card did in our test is in the [Scaling Guide](SCALING_GUIDE.md#how-many-children-at-once).
 
 ---
 
@@ -1263,31 +1173,11 @@ success = email_alert_system.test_connection()
 email_alert_system.stop_worker()
 ```
 
-### Load Testing
-
-```python
-from tests.load_testing import LoadTester
-
-tester = LoadTester()
-
-# Run load test
-results = tester.run_load_test(num_users, messages_per_user, ramp_up_seconds)
-
-# Run stress test
-all_results = tester.run_stress_test(max_users, step_size)
-
-# Print results
-tester.print_results(results)
-
-# Export results
-tester.export_results(results, filename)
-```
-
 ### References (Error Tracking / Email / Load Testing)
 
 - **Error Tracking:** `utils/error_tracking.py`
 - **Email Alerts:** `utils/email_alerts.py`
-- **Load Testing:** `tests/load_testing.py`
+- **Load Testing:** `tests/load/`
 - **Database Schema:** `storage/database.py` (error_tracking table)
 - **Incident Logger:** `safety/incident_logger.py` (email integration)
 

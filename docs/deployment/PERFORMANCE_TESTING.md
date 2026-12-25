@@ -13,14 +13,10 @@
 
 ## Executive Summary
 
-The snflwr.ai platform has been tested under various concurrent user loads. The system is **functionally stable** with 0% error rate across all operations. Performance degrades predictably under high concurrent load due to SQLite's locking behavior, but remains acceptable for target deployment scenarios (schools with moderate concurrent usage).
+These tests measured sign-up, sign-in and profiles on SQLite, with a stand-in for the tutor. **They say nothing about how many children can chat at once.** The graphics card sets that limit, and it is low: see the [Scaling Guide](SCALING_GUIDE.md#how-many-children-at-once).
 
-**Key Findings:**
-- ✅ System is functionally stable (0% error rate)
-- ✅ Handles 10 concurrent users with excellent performance
-- ✅ Handles 50 concurrent users with acceptable performance
-- ⚠️ Performance degrades 5-10x under high concurrent write load
-- ⚠️ Consider PostgreSQL for deployments expecting >50 concurrent users
+- No request failed with 10 and with 50 users at once.
+- Sign-up slowed from 0.3 to 2.2 seconds, because SQLite writes one thing at a time.
 
 ---
 
@@ -41,15 +37,13 @@ The snflwr.ai platform has been tested under various concurrent user loads. The 
 | Login | 10 | 100% | 206ms | 267ms | 267ms |
 | Create Profile | 10 | 100% | 10ms | 47ms | 47ms |
 | Get Profile | 10 | 100% | 2ms | 4ms | 4ms |
-| Chat Message | 30 | 100% | 11ms | 11ms | 11ms |
+| Chat Message (no tutor) | 30 | 100% | 11ms | 11ms | 11ms |
 
 **Assessment:**
 - ✅ **EXCELLENT** - All operations fast and reliable
 - ✅ Error Rate: 0.00%
 - ✅ Test Duration: 1.67s
 - ✅ Memory Usage: +3 MB
-
-**Recommendation:** System performs excellently for small deployments (single classroom, small school).
 
 ---
 
@@ -67,15 +61,13 @@ The snflwr.ai platform has been tested under various concurrent user loads. The 
 | Login | 50 | 100% | 984ms | 2971ms | 3287ms | **4.8x slower** |
 | Create Profile | 50 | 100% | 78ms | 655ms | 1038ms | 7.8x slower |
 | Get Profile | 50 | 100% | 9ms | 48ms | 67ms | 4.5x slower |
-| Chat Message | 150 | 100% | 11ms | 11ms | 15ms | **No degradation** |
+| Chat Message (no tutor) | 150 | 100% | 11ms | 11ms | 15ms | **No degradation** |
 
 **Assessment:**
 - ✅ **STABLE** - 0% error rate, all operations successful
 - ⚠️ **ACCEPTABLE** - Response times degraded but still usable
 - ✅ Test Duration: 4.88s
 - ✅ Memory Usage: +20 MB
-
-**Recommendation:** System handles 50 concurrent users acceptably. Registration/login slowdown is acceptable for one-time operations.
 
 ---
 
@@ -102,7 +94,7 @@ The snflwr.ai platform has been tested under various concurrent user loads. The 
 
 ### Operations That Scale Well
 
-1. **Chat Messages** (11ms avg, no degradation)
+1. **Storing chat messages, without the tutor** (11ms avg, no degradation)
    - Read-heavy operation
    - SQLite handles concurrent reads excellently
    - No password hashing required
@@ -114,43 +106,6 @@ The snflwr.ai platform has been tested under various concurrent user loads. The 
 3. **Profile Creation** (78ms avg, acceptable degradation)
    - Lighter write operation
    - No password hashing involved
-
----
-
-## Deployment Recommendations
-
-### Small Deployments (1-20 concurrent users)
-**Target:** Single classroom, small school, pilot program
-
-- **Database:** SQLite ✅
-- **Expected Performance:** Excellent (< 500ms for all operations)
-- **Hardware:** Basic VPS (1 CPU, 1GB RAM) sufficient
-- **Recommendation:** **Deploy as-is, no changes needed**
-
-### Medium Deployments (20-50 concurrent users)
-**Target:** Medium school, multiple classrooms
-
-- **Database:** SQLite acceptable, PostgreSQL recommended
-- **Expected Performance:** Good (< 2s for registration, < 1s for login)
-- **Hardware:** 2 CPU, 2GB RAM recommended
-- **Considerations:**
-  - SQLite will work but with noticeable slowdown during peak usage
-  - Consider PostgreSQL migration if performance becomes issue
-  - Registration/login slowdown is one-time, acceptable for users
-- **Recommendation:** **Start with SQLite, monitor performance, migrate to PostgreSQL if needed**
-
-### Large Deployments (50+ concurrent users)
-**Target:** Large school, district-wide deployment
-
-- **Database:** PostgreSQL **strongly recommended**
-- **Expected Performance:** Excellent with PostgreSQL (< 500ms for all operations)
-- **Hardware:** 4 CPU, 4GB RAM minimum
-- **Why PostgreSQL:**
-  - Supports concurrent writes without database-level locking
-  - Row-level locking allows parallel operations
-  - Better query optimization
-  - Professional scaling characteristics
-- **Recommendation:** **Migrate to PostgreSQL before deployment**
 
 ---
 
@@ -193,27 +148,6 @@ The snflwr.ai platform has been tested under various concurrent user loads. The 
    - Requires PostgreSQL (not SQLite)
    - Expected gain: Linear scaling with server count
    - Effort: High
-   - **Recommendation:** Only for massive deployments (500+ users)
-
----
-
-## Stress Testing (100+ Concurrent Users)
-
-**Status:** Not yet tested
-
-**Expected Results with SQLite:**
-- Significant performance degradation expected
-- Registration/login may exceed 5-10 seconds
-- High risk of timeout errors
-- **Not recommended for production**
-
-**Expected Results with PostgreSQL:**
-- Performance degradation expected but manageable
-- Registration/login should remain under 2 seconds
-- No timeout errors expected
-- **Recommended for production at this scale**
-
-**Recommendation:** Run stress tests before any deployment expecting 100+ concurrent users.
 
 ---
 
@@ -224,7 +158,6 @@ The snflwr.ai platform has been tested under various concurrent user loads. The 
 1. **Response Times**
    - Registration: Target < 3s (P95)
    - Login: Target < 2s (P95)
-   - Chat: Target < 200ms (P95)
    - Profile operations: Target < 500ms (P95)
 
 2. **Error Rates**

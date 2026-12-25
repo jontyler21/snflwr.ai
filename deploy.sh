@@ -1106,17 +1106,17 @@ if [[ "${TOTAL_RAM_GB:-0}" -gt 0 && "$TOTAL_RAM_GB" -lt 20 ]]; then
     warn "about 14 GB of it, so replies may be slow or refused. 24 GB or more is better."
 fi
 
-# Pull the homework-GATE model. Nothing used to fetch this, so a fresh box with
-# GUIDANCE_GATE_MODEL set had no such model: the gate could not answer, fell back
-# to the regex, and the measured 96.9% recall quietly became the regex's 65-74%.
-# A small model belongs here -- it runs on EVERY turn.
-if [[ -n "${GUIDANCE_GATE_MODEL:-}" ]]; then
+# Pull the homework-gate model, if one is named. Without it, word patterns decide
+# what is homework, and they miss more. "tutor" and "none" are not models.
+GATE_TO_PULL="${GUIDANCE_GATE_MODEL:-}"
+case "$GATE_TO_PULL" in [Tt]utor | [Nn]one) GATE_TO_PULL="" ;; esac
+if [[ -n "$GATE_TO_PULL" ]]; then
     if docker exec snflwr-ollama ollama list 2>/dev/null \
-            | awk 'NR>1 {print $1}' | grep -Fxq "$GUIDANCE_GATE_MODEL"; then
-        info "Homework-gate model '$GUIDANCE_GATE_MODEL' already present."
+            | awk 'NR>1 {print $1}' | grep -Fxq "$GATE_TO_PULL"; then
+        info "Homework-gate model '$GATE_TO_PULL' already present."
     else
-        info "Downloading homework-gate model '$GUIDANCE_GATE_MODEL'..."
-        if docker exec snflwr-ollama ollama pull "$GUIDANCE_GATE_MODEL"; then
+        info "Downloading homework-gate model '$GATE_TO_PULL'..."
+        if docker exec snflwr-ollama ollama pull "$GATE_TO_PULL"; then
             info "Homework-gate model ready."
         else
             warn "Gate model pull failed — the homework gate will fall back to the regex,"

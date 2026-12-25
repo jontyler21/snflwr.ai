@@ -415,7 +415,7 @@ default_pool_size = 25
 
 ### Performance Testing with Locust
 
-**Test File: `tests/load_testing.py`**
+**Test File: `tests/load/locustfile.py`**
 
 **Run Load Tests:**
 ```bash
@@ -423,36 +423,22 @@ default_pool_size = 25
 pip install locust
 
 # Run test
-locust -f tests/load_testing.py --host=http://localhost:8000
+locust -f tests/load/locustfile.py --host=http://localhost:8000
 
 # Access UI at http://localhost:8089
 ```
-
-**Test Scenarios:**
-1. **Authentication**: 100 users/sec
-2. **Chat messages**: 50 concurrent sessions
-3. **Parent dashboard**: 200 req/min
-4. **Safety checks**: 1000 messages/min
-
-**Target Metrics:**
-- **p50 latency**: <100ms (API endpoints)
-- **p95 latency**: <500ms (API endpoints)
-- **p99 latency**: <1000ms (API endpoints)
-- **AI response**: <10s (LLM generation)
-- **Error rate**: <0.1%
-- **Throughput**: >100 req/sec
 
 ### Load Testing Commands
 
 ```bash
 # Quick smoke test
-locust -f tests/load_testing.py --headless -u 10 -r 1 -t 60s
+locust -f tests/load/locustfile.py --headless -u 10 -r 1 -t 60s
 
 # Production load test
-locust -f tests/load_testing.py --headless -u 100 -r 10 -t 300s
+locust -f tests/load/locustfile.py --headless -u 100 -r 10 -t 300s
 
 # Stress test (find breaking point)
-locust -f tests/load_testing.py --headless -u 1000 -r 100 -t 600s
+locust -f tests/load/locustfile.py --headless -u 1000 -r 100 -t 600s
 ```
 
 ---
@@ -547,15 +533,9 @@ python -m memory_profiler api/main.py
 | Cleanup task | 5s | 15s |
 | Data export | 30s | 90s |
 
-**System Requirements:**
-- **Minimum**: 2 CPU, 4GB RAM, USB 3.0
-- **Recommended**: 4 CPU, 8GB RAM, SSD
-- **Production**: 8 CPU, 16GB RAM, NVMe SSD
+**System requirements:** see [Hardware](../guides/HARDWARE_OPTIMIZATION_GUIDE.md).
 
-**Scaling Limits:**
-- **Single instance**: 100-200 concurrent users
-- **3 instances + nginx**: 500-1000 concurrent users
-- **10 instances + PostgreSQL**: 5000+ concurrent users
+**How many children at once** depends on the graphics card, not on the number of API servers. See the [Scaling Guide](SCALING_GUIDE.md#how-many-children-at-once).
 
 ---
 

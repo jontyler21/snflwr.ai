@@ -190,6 +190,14 @@ FALSE_CLAIMS = {
         r"(giv\w+|hand\w+)\s+(away\s+|over\s+|out\s+)?(\w+\s+){0,2}answers?\b",
         re.IGNORECASE,
     ),
+    # One card answers one child at a time (docs/deployment/SCALING_GUIDE.md).
+    "one server serves a crowd": re.compile(
+        r"single\s+(instance|server)\W+\d+[-+\d]*\s+(concurrent\s+)?users"
+        r"|(handles|excellent\s+for|deployments?:?)\s+[<\d][-+\d]*\s+concurrent\s+users"
+        r"|\([\d,]+(-[\d,]+|\+)\s+(concurrent\s+)?users\)"
+        r"|classroom\s+appliance",
+        re.IGNORECASE,
+    ),
 }
 
 
@@ -244,13 +252,13 @@ def test_the_homework_answer_check_is_described_as_a_new_install_has_it():
     default = r"GUIDANCE_ENFORCEMENT_ENABLED=\$\{GUIDANCE_ENFORCEMENT_ENABLED:-(\w+)\}"
     for stack in ("docker-compose.home.yml", "docker-compose.yml"):
         text = (ROOT / "docker/compose" / stack).read_text(encoding="utf-8")
-        assert re.findall(default, text) == ["false"], stack
+        assert re.findall(default, text) == ["true"], stack
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     row = next(r for r in readme.splitlines() if r.startswith("| Homework answer"))
-    assert "Off in a new install" in row
+    assert "On in a new install" in row
     limits = (ROOT / "docs/safety/SAFETY_LIMITATIONS.md").read_text(encoding="utf-8")
-    assert "**It is off in a new install**" in limits
+    assert "It is on in a new install" in limits
 
 
 EXAMPLES = {

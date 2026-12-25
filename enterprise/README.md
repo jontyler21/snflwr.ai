@@ -319,10 +319,11 @@ For a cluster of several servers, follow [enterprise/k8s/README.md](k8s/README.m
 
 ## Scaling
 
+- **Children at once:** one graphics card answers one child at a time. With 4 messages at the same moment, some children were told to try again. See the [Scaling Guide](../docs/deployment/SCALING_GUIDE.md#how-many-children-at-once) before you buy hardware. More API servers don't change this.
 - **Horizontal API scaling:** Adjust `replicas` in compose or use the Kubernetes HPA
 - **More API processes:** Set `API_WORKERS` in `.env.production` (4 by default). Each one opens up to 8 database connections, and the stack's PostgreSQL has room for 16 processes.
 - **Database:** PostgreSQL with connection pooling (PgBouncer recommended for 100+ users)
-- **AI inference:** Use the Ollama cluster compose for multi-GPU setups
+- **AI inference:** the Ollama cluster compose is for several cards. It hasn't been tested on real ones
 
 See [docs/deployment/SCALING_GUIDE.md](../docs/deployment/SCALING_GUIDE.md) for details.
 

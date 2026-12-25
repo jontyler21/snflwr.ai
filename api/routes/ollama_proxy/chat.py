@@ -27,7 +27,7 @@ from api.routes.ollama_proxy import (
     transport,
 )
 from api.routes.ollama_proxy.support import TurnSupport, check_input
-from config import safety_config, system_config
+from config import GATE_BY_TUTOR, safety_config, system_config
 from core import pedagogy as _pedagogy_mod
 from core import response_scaffolding as _scaffolding_mod
 from core import topic_gate
@@ -1127,7 +1127,10 @@ async def _run_pedagogy_and_sycophancy(
                 )
 
             gate_generate = None
-            if system_config.GUIDANCE_GATE_MODEL:
+            gate_model = system_config.GUIDANCE_GATE_MODEL
+            if gate_model == GATE_BY_TUTOR:
+                gate_model = model
+            if gate_model:
 
                 async def _gate_generate(prompt: str) -> str:
                     # A child is waiting. While this model is being loaded, the
@@ -1135,8 +1138,12 @@ async def _run_pedagogy_and_sycophancy(
                     return await asyncio.wait_for(
                         _pedagogy_oneshot(
                             prompt,
-                            system_config.GUIDANCE_GATE_MODEL,
+                            gate_model,
                             ctx.fwd_headers,
+                            system=(
+                                _CLASSIFIER_SYSTEM if gate_model == model else None
+                            ),
+                            tutor_model=model,
                         ),
                         timeout=transport._FIRST_WORD_S,
                     )

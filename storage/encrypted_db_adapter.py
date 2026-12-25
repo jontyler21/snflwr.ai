@@ -157,27 +157,9 @@ class EncryptedSQLiteAdapter(SQLiteAdapter):
                     "PRAGMA cipher_kdf_algorithm = PBKDF2_HMAC_SHA512"
                 )
 
-                # WAL + busy_timeout must come after PRAGMA key (SQLCipher
-                # requirement). A wrong key raises the clear ValueError below
-                # instead of leaking a raw sqlcipher3 error.
-                try:
-                    self.connection.execute("PRAGMA journal_mode = WAL")
-                    self.connection.execute("PRAGMA busy_timeout = 5000")
-                except DB_ERRORS as e:
-                    logger.error(
-                        f"Failed to access encrypted database. "
-                        f"Incorrect encryption key or corrupted database: {e}"
-                    )
-                    try:
-                        self.connection.close()
-                    except Exception:
-                        pass
-                    self.connection = None
-                    raise ValueError(
-                        "Unable to decrypt database. "
-                        "Check DB_ENCRYPTION_KEY environment variable."
-                    ) from e
-
+                # Another process may be writing: wait for it.
+                self.connection.execute("PRAGMA busy_timeout = 5000")
+                self._refuse_a_wrong_key()
                 logger.info(
                     f"Encrypted database connection established: {self.db_path}"
                 )
@@ -209,30 +191,27 @@ class EncryptedSQLiteAdapter(SQLiteAdapter):
             self.connection.execute("PRAGMA temp_store = MEMORY")
             self.connection.execute("PRAGMA busy_timeout = 5000")  # 5s wait for locks
 
-            # Verify encryption is working
-            if SQLCIPHER_AVAILABLE:
-                try:
-                    # Try to read from database (will fail if key is wrong)
-                    cursor = self.connection.cursor()
-                    cursor.execute("SELECT name FROM sqlite_master LIMIT 1")
-                    cursor.close()
-                    logger.debug("Encryption key verification successful")
-                except DB_ERRORS as e:
-                    logger.error(
-                        f"Failed to access encrypted database. "
-                        f"Incorrect encryption key or corrupted database: {e}"
-                    )
-                    try:
-                        self.connection.close()
-                    except Exception:
-                        pass
-                    self.connection = None
-                    raise ValueError(
-                        "Unable to decrypt database. "
-                        "Check DB_ENCRYPTION_KEY environment variable."
-                    ) from e
-
         return self.connection
+
+    def _refuse_a_wrong_key(self) -> None:
+        """Read from the database, which only the right key can."""
+        try:
+            self.connection.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
+        except DB_ERRORS as e:
+            try:
+                self.connection.close()
+            except DB_ERRORS as closing:
+                logger.debug(f"Failed to close connection (non-critical): {closing}")
+            self.connection = None
+            if "locked" in str(e):
+                raise  # The key may be right. Only the wait was too long.
+            logger.error(
+                f"Failed to access encrypted database. "
+                f"Incorrect encryption key or corrupted database: {e}"
+            )
+            raise ValueError(
+                "Unable to decrypt database. Check DB_ENCRYPTION_KEY environment variable."
+            ) from e
 
     def is_database_encrypted(self) -> bool:
         """

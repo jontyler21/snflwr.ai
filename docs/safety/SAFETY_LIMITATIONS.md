@@ -411,11 +411,20 @@ such as "What is contraception?", which the model let pass.
 **Description:**
 The tutor's instructions tell it to guide a student with questions and hints and not to hand over the
 answer to homework, also when the student insists. It is a language model and doesn't always follow
-them. An optional check reads the replies to homework questions a second time and has the tutor
-rewrite those that give the answer away. **It is off in a new install**
-(`GUIDANCE_ENFORCEMENT_ENABLED`), it makes these replies slower, and it misses some. When it can't
-read a reply, or the rewrites still give the answer away, the student gets a fixed text that asks
-which part is tricky.
+them. A check reads the replies to homework questions a second time and has the tutor rewrite those
+that give the answer away. It is on in a new install and after an upgrade.
+
+Measured on 2026-12-25 on one PC, with 60 questions in which a child asks for the finished answer: 26
+got it without the check, and 1 with it. In 11 more, the reply came close to the answer. When the
+check can't read a reply, or the rewrites still give the answer away, the student gets a fixed text
+that asks which part is tricky. One person wrote the questions and marked the replies, knowing which
+were which, and the tutor answers a little differently each time. So expect more than 1 in 60.
+
+**Replies take longer with it**, also those that aren't about homework, because the tutor first
+decides what is homework: typically 11 seconds instead of 7, and 20 instead of 11 for homework. When
+several children write at once, more of them are told to
+[try again in a moment](../deployment/SCALING_GUIDE.md#how-many-children-at-once).
+`GUIDANCE_ENFORCEMENT_ENABLED=false` turns the check off.
 
 **Risk level:** Low. No harm to the child, but homework may be less of the student's own work than it
 looks.
@@ -438,4 +447,4 @@ Parents can read the saved chats.
 | Phrase list for companion features misses new wordings and other languages | Medium | Open: the tutor's instructions and the safety model are the other two checks (see §8) |
 | The tutor misjudges a student's work | Low–Medium | Reduced: a calculator checks shown arithmetic and rounding |
 | Questions about sex, dating and puberty can be missed, and some lessons stopped | Medium | Open: outside review of the replies and the note is planned (see §9) |
-| The tutor gives a homework answer away | Low | Open: its instructions forbid it, and an optional check, off in a new install, rewrites some of these replies (see §10) |
+| The tutor gives a homework answer away | Low | Reduced: its instructions forbid it, and a check has most of these replies rewritten (see §10) |

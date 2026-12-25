@@ -50,7 +50,7 @@ def test_api_service_receives_every_key_variable(compose):
 # Homework-integrity configuration must reach the API too (2026-09-20)
 # ---------------------------------------------------------------------------
 # The enterprise compose passed SAFETY_MODEL and nothing else, and the k8s
-# manifests pass none of it. GUIDANCE_ENFORCEMENT_ENABLED defaults to "false",
+# manifests pass none of it. GUIDANCE_ENFORCEMENT_ENABLED defaulted to "false",
 # so the enforcer was OFF on the stack aimed at schools -- and could not be
 # switched on, because the variable never reached the container. Same class as
 # the INTERNAL_API_KEY_PREVIOUS hole above, with a child-facing consequence.
@@ -65,9 +65,9 @@ def _guidance_vars() -> set:
 def test_the_source_reads_guidance_configuration():
     """Guard the guard."""
     found = _guidance_vars()
-    assert "GUIDANCE_ENFORCEMENT_ENABLED" in found or "GUIDANCE_GATE_MODEL" in found, (
-        "no GUIDANCE_* reads found in config.py — the regex is stale"
-    )
+    assert (
+        "GUIDANCE_ENFORCEMENT_ENABLED" in found or "GUIDANCE_GATE_MODEL" in found
+    ), "no GUIDANCE_* reads found in config.py — the regex is stale"
 
 
 @pytest.mark.parametrize("compose", _COMPOSE_FILES, ids=lambda p: p.name)
@@ -84,6 +84,5 @@ def test_api_service_receives_guidance_configuration(compose):
     missing = sorted(v for v in _guidance_vars() if v not in names)
     assert not missing, (
         f"{compose.name} snflwr-api does not pass {missing}. With "
-        "GUIDANCE_ENFORCEMENT_ENABLED absent the enforcer defaults OFF and cannot "
-        "be enabled from the env file."
+        "it absent, the env file can't change the setting."
     )

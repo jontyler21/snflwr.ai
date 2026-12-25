@@ -46,9 +46,9 @@ The tutor was tested with a window of 16384 tokens, and later with 24576. The in
 
 ## How many children at once
 
-One card answers one question at a time. Measured on a 24 GB card on 2026-09-17, it gave about 6 answers a minute, no matter how many children asked. With three children asking at the same moment, nine of ten answers came within 29 seconds. With more, they wait longer.
+One card answers one question at a time. Measured on a 24 GB card on 2026-09-17, it gave about 6 answers a minute, no matter how many children asked. With three children asking at the same moment, nine of ten answers came within 29 seconds. With more, they wait longer, and some are told to try again in a moment: 4 of 9 with four messages at the same moment, and 15 of 21 with eight. The check for homework answers given away uses the card too, so a class that does homework gets fewer answers a minute.
 
-More children at once need more cards, not a faster processor. See the [Scaling Guide](../deployment/SCALING_GUIDE.md) for a school with several.
+More children at once need more cards, not a faster processor. Read [How Many Children at Once](../deployment/SCALING_GUIDE.md#how-many-children-at-once) before you choose hardware for a class.
 
 To measure your own machine, run `tests/load/gpu_load_test.py` against it. Its first lines explain how.
 
@@ -62,6 +62,7 @@ To measure your own machine, run `tests/load/gpu_load_test.py` against it. Its f
 
 2. If the tutor runs on the CPU, the container has lost the card, for example after a driver update. Restart it with `docker restart snflwr-ollama`. The first question after that takes about a minute, because the model is loaded again. `scripts/install_gpu_watchdog.sh` adds a check every two minutes that restarts it for you; `./deploy.sh` does that by itself.
 3. If the card is full, `nvidia-smi` lists what uses it. Close games, other AI models and browser windows.
+4. The check for homework answers given away adds a wait to every answer. In our test it was about 4 seconds, and about 10 for homework. `GUIDANCE_ENFORCEMENT_ENABLED=false` in the settings file turns it off, and then the tutor [gives more answers away](../safety/SAFETY_LIMITATIONS.md#10-the-tutor-sometimes-gives-a-homework-answer-away).
 
 The two safety models show `100% CPU`. That is how it should be.
 

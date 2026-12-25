@@ -319,17 +319,11 @@ services:
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-30}
       - OFFHOST_RETENTION_DAYS=${OFFHOST_RETENTION_DAYS:-}
       - INTERNAL_API_KEY=${INTERNAL_API_KEY}
-      # Homework-integrity enforcement. NONE of these reached this stack until
-      # 2026-09-20, and the consequence was not a degraded feature but an absent
-      # one: GUIDANCE_ENFORCEMENT_ENABLED defaults to "false" (config.py), so the
-      # enforcer was OFF on the deployment aimed at schools, and could not be
-      # turned on -- the variable never reached the container.
-      #
-      # GUIDANCE_GATE_MODEL matters for a second reason: the confirm resolves
-      # CONFIRM_MODEL -> GATE_MODEL -> tutor, and running it on the tutor scored
-      # 0/27 with every verdict unparseable (fail-open) until the persona
-      # override landed. Name a small base model here, not the tutor.
-      - GUIDANCE_ENFORCEMENT_ENABLED=${GUIDANCE_ENFORCEMENT_ENABLED:-false}
+      # Has the tutor rewrite a reply that gives a homework answer away. "false"
+      # gives quicker replies, and the tutor gives more answers away.
+      # GUIDANCE_GATE_MODEL decides what is homework, and
+      # GUIDANCE_ENFORCER_CONFIRM_MODEL looks for a revealed answer. Empty: the tutor.
+      - GUIDANCE_ENFORCEMENT_ENABLED=${GUIDANCE_ENFORCEMENT_ENABLED:-true}
       # A calculator checks the sums a child shows, and tells the tutor what is right.
       - ARITH_CHECK_ENABLED=${ARITH_CHECK_ENABLED:-true}
       - GUIDANCE_GATE_MODEL=${GUIDANCE_GATE_MODEL:-}

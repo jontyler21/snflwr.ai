@@ -86,6 +86,9 @@ data:
   # leaves no room for it. With 32 GB or more, use granite4.1-guardian:8b-q4_K_M,
   # which answers faster.
   SAFETY_MODEL: "granite4.1-guardian-cpu:latest"
+  # Has the tutor rewrite a reply that gives a homework answer away. "false" gives
+  # quicker replies, and the tutor gives more answers away.
+  GUIDANCE_ENFORCEMENT_ENABLED: "true"
   # Tutoring turns at the same time: one per GPU. Counted in Redis, because the
   # API pods share the GPU but not a disk.
   INFERENCE_MAX_CONCURRENT: "1"

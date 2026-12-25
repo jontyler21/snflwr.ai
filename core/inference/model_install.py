@@ -116,7 +116,11 @@ def _settings() -> Tuple[str, str, List[str]]:
 
 
 def _read_settings() -> Tuple[str, str, List[str]]:
-    from config import safety_config, system_config  # noqa: PLC0415
+    from config import (  # noqa: PLC0415
+        GATE_BY_TUTOR,
+        safety_config,
+        system_config,
+    )
     from safety.disclosure_semantic import DISCLOSURE_MODEL  # noqa: PLC0415
     from safety.speech_act_adjudicator import ADJUDICATOR_MODEL  # noqa: PLC0415
 
@@ -127,7 +131,10 @@ def _read_settings() -> Tuple[str, str, List[str]]:
         system_config.GUIDANCE_ENFORCER_CONFIRM_MODEL,
         system_config.TOPIC_GATE_MODEL,
     ]
-    return system_config.OLLAMA_DEFAULT_MODEL, safety_config.SAFETY_MODEL, checkers
+    tutor = system_config.OLLAMA_DEFAULT_MODEL
+    # The tutor is built here and can't be downloaded.
+    checkers = [model for model in checkers if model not in (tutor, GATE_BY_TUTOR)]
+    return tutor, safety_config.SAFETY_MODEL, checkers
 
 
 def main(argv: Optional[List[str]] = None) -> int:

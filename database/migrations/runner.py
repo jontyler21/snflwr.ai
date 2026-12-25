@@ -7,9 +7,11 @@ schema_migrations table. No SQLAlchemy / Alembic.
 
 import importlib
 import re
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
+from utils.file_lock import file_lock
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -85,6 +87,7 @@ def _now():
 
 
 _LOCK_ID = 1  # matches the pg_advisory lock id used by the legacy startup path
+_LOCK_WAIT_SECONDS = 600
 
 
 def core_tables_exist(cursor, dialect):
@@ -100,38 +103,36 @@ def core_tables_exist(cursor, dialect):
         return False
 
 
-def _acquire_lock(conn, cursor, dialect, db_path=None):
-    if dialect == "postgresql":
-        cursor.execute("SELECT pg_advisory_lock(%s)", (_LOCK_ID,))
-        return None
+@contextmanager
+def _one_process_at_a_time(manager, dialect):
+    """Open the database for changes that only one process may make at a time.
+
+    The API's processes start together, and each one asks for the newest schema.
+    """
+    db_path = getattr(manager, "db_path", None)
+    # PostgreSQL has a lock of its own, below. For SQLite the lock comes before the
+    # database is opened, because opening it can need it for itself.
+    turn: AbstractContextManager[None] = nullcontext()
     if dialect == "sqlite" and db_path and str(db_path) != ":memory:":
+        turn = file_lock(Path(f"{db_path}.migrate.lock"), _LOCK_WAIT_SECONDS)
+
+    with turn:
+        conn = manager.adapter.connect()
+        cur = conn.cursor()
         try:
-            import fcntl
-
-            lock_path = f"{db_path}.migrate.lock"
-            fh = open(lock_path, "a+", encoding="utf-8")
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-            return fh
-        except (ImportError, OSError) as exc:
-            logger.debug("SQLite migration flock skipped: %s", exc)
-    return None
-
-
-def _release_lock(conn, cursor, dialect, lock_handle=None):
-    if dialect == "postgresql":
-        cursor.execute("SELECT pg_advisory_unlock(%s)", (_LOCK_ID,))
-    elif lock_handle is not None:
-        try:
-            import fcntl
-
-            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
-        except (ImportError, OSError):
-            pass
+            if dialect == "postgresql":
+                cur.execute("SELECT pg_advisory_lock(%s)", (_LOCK_ID,))
+            yield conn, cur
+        except Exception:
+            conn.rollback()
+            raise
         finally:
-            try:
-                lock_handle.close()
-            except OSError:
-                pass
+            if dialect == "postgresql":
+                try:
+                    cur.execute("SELECT pg_advisory_unlock(%s)", (_LOCK_ID,))
+                    conn.commit()
+                except Exception as exc:  # A lost connection has ended its lock.
+                    logger.debug("Could not release the migration lock: %s", exc)
 
 
 def _insert_version(cursor, dialect, rev, name):
@@ -163,13 +164,8 @@ def upgrade(target="head", *, manager=None, migrations=None):
     migrations = migrations if migrations is not None else discover()
     dialect = dialect_for(manager.db_type)
 
-    conn = manager.adapter.connect()
-    cur = conn.cursor()
     newly_applied = []
-    lock_handle = None
-    db_path = getattr(manager, "db_path", None)
-    try:
-        lock_handle = _acquire_lock(conn, cur, dialect, db_path=db_path)
+    with _one_process_at_a_time(manager, dialect) as (conn, cur):
         ensure_version_table(cur, dialect)
         conn.commit()
 
@@ -192,15 +188,7 @@ def upgrade(target="head", *, manager=None, migrations=None):
             _insert_version(cur, dialect, mod.revision, mod.name)
             conn.commit()
             newly_applied.append(mod.revision)
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        try:
-            _release_lock(conn, cur, dialect, lock_handle=lock_handle)
-            conn.commit()
-        except Exception:
-            pass
+        conn.commit()  # Ends the transaction that reading began.
     return newly_applied
 
 
@@ -212,13 +200,8 @@ def downgrade(target, *, manager=None, migrations=None):
     dialect = dialect_for(manager.db_type)
     placeholder = "%s" if dialect == "postgresql" else "?"
 
-    conn = manager.adapter.connect()
-    cur = conn.cursor()
     reverted = []
-    lock_handle = None
-    db_path = getattr(manager, "db_path", None)
-    try:
-        lock_handle = _acquire_lock(conn, cur, dialect, db_path=db_path)
+    with _one_process_at_a_time(manager, dialect) as (conn, cur):
         ensure_version_table(cur, dialect)
         already = applied_versions(cur)
         # Highest revision first.
@@ -235,15 +218,7 @@ def downgrade(target, *, manager=None, migrations=None):
             )
             conn.commit()
             reverted.append(mod.revision)
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        try:
-            _release_lock(conn, cur, dialect, lock_handle=lock_handle)
-            conn.commit()
-        except Exception:
-            pass
+        conn.commit()  # Ends the transaction that reading began.
     return reverted
 
 
