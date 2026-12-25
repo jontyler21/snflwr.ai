@@ -17,6 +17,14 @@ case "${SB_USER:-}" in
 esac
 
 # As the owner of the folder, so that the API can change and delete what is written here.
+# On a new install Docker makes the folder for root, and the API takes it over a moment
+# after its own start. Notes that root writes until then could not be saved again from
+# the dashboard.
+waited=0
+while [ "$(stat -c %u /space)" = 0 ] && [ "$waited" -lt 60 ]; do
+    sleep 1
+    waited=$((waited + 1))
+done
 uid=$(stat -c %u /space)
 gid=$(stat -c %g /space)
 if [ "$uid" = 0 ]; then
