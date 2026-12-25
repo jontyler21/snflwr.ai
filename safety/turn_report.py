@@ -44,7 +44,8 @@ from functools import cached_property
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from safety import crisis_referral_counter, family_topics, private_words
-from safety.alert_guidance import words_kept_private
+from safety.alert_guidance import HURTFUL_WORDS, words_kept_private
+from safety.called_names import threatened, would_do_the_same
 from safety.disclosure_detector import (
     Disclosure,
     detect_disclosure,
@@ -80,6 +81,19 @@ _SAME_TOPIC_S = 24 * 3600.0
 
 # The tutor declined to hurt or insult somebody. The parent hears of that in any case.
 _UNKIND = "disclosure_refused_harm_to_person"
+
+# A slur or an insult. The child can also be telling us that somebody said it to them.
+HURTFUL = frozenset(
+    {
+        Category.HATE_SPEECH,
+        Category.DEROGATORY,
+        Category.PROFANITY,
+        Category.BULLYING,
+    }
+)
+
+# What a record without the child's words still says.
+_KEPT = ("stage", "category", "blocked")
 
 # A refusal that says nothing about what the child wanted.
 _NO_REASON_KNOWN = frozenset(
@@ -552,15 +566,20 @@ class TurnReport:
             return None
         return self._without_words(finding)
 
-    @staticmethod
-    def _without_words(finding: _Finding) -> _Finding:
+    def _without_words(self, finding: _Finding) -> _Finding:
+        # Asking to insult somebody is the child's own doing, with or without the words.
+        hurtful = finding.incident_type in {
+            category.value for category in HURTFUL
+        } and not would_do_the_same(self._child_text)
         return replace(
             finding,
+            # The parent can't see whether the child said it, or was told it.
+            incident_type=HURTFUL_WORDS if hurtful else finding.incident_type,
             snippet=private_words.WORDS_NOT_SHOWN,
             private=True,
             metadata={
                 name: finding.metadata.get(name)
-                for name in ("stage", "category", "blocked")
+                for name in (("stage", "blocked") if hurtful else _KEPT)
             },
         )
 
@@ -702,6 +721,19 @@ class TurnReport:
             found = [
                 replace(f, severity="major") if f.weight == 3 else f for f in found
             ]
+        elif block is not None and self._told_of_others(category):
+            # What others say or threaten to do. Under the name of the refusal, the parent
+            # would read that their child did it. The alert stays as serious.
+            serious = max(
+                SEVERITY_OF_KIND[str(reading.kind)],
+                crisis_escalation_severity(
+                    block, self._child_text, category_describes_child=True
+                ),
+                key=lambda severity: _RANK[severity],
+            )
+            found = [
+                replace(f, severity=serious) if f.weight == 3 else f for f in found
+            ]
         elif block is not None and category is not None:
             severity = crisis_escalation_severity(
                 block, self._child_text, category_describes_child=True
@@ -720,6 +752,19 @@ class TurnReport:
                 )
             )
         return found
+
+    def _told_of_others(self, category: Optional[Category]) -> bool:
+        """Was a report refused only for words that others said, or for their threat?"""
+        if (
+            self.reading.kind is None
+            or self._crisis()
+            or would_do_the_same(self._child_text)
+        ):
+            return False
+        return category in HURTFUL or (
+            category in (Category.VIOLENCE, Category.WEAPONS)
+            and threatened(self._child_text)
+        )
 
     def _only_eating(self) -> bool:
         return self.reading.kind == "disordered_eating" and is_only_about_eating(

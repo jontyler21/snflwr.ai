@@ -485,6 +485,11 @@ def _is_met_at_school(text: str, begin: int, end: int) -> bool:
     )
 
 
+def mentions_other_children(text: str) -> bool:
+    """True when a classmate, a friend, a sibling or another child is mentioned."""
+    return _PEER.search(text or "") is not None
+
+
 def mentions_somebody_who_cares(text: str) -> bool:
     """True when anybody who brings the child up, or lives with them, is mentioned."""
     return bool(_CARES_FOR_CHILD.search(text or "")) or mentions_caregiver(text)

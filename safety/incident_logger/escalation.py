@@ -44,6 +44,29 @@ def tell_operator(subject: str, description: str) -> None:
         logger.critical("Operator alert not sent (%s): %s", subject, error)
 
 
+def alert_message(
+    child_name: str,
+    severity: str,
+    incident_type: str,
+    incident_id: int,
+    *,
+    for_staff: bool = False,
+) -> str:
+    """The alert in the dashboard: what happened, and what to do about it."""
+    guide = guidance_for(incident_type, for_staff=for_staff)
+    steps = " ".join(step.format(child=child_name) for step in guide.what_to_do)
+    if is_topic_note(incident_type):
+        return f"{guide.what_happened.format(child=child_name)} {steps}"
+
+    severity_text = {
+        "minor": "Minor Safety Alert",
+        "major": "Important Safety Alert",
+        "critical": "URGENT Safety Alert",
+    }.get(severity, "Safety Alert")
+    what_happened = guide.what_happened.format(child=child_name)
+    return f"{severity_text}: {what_happened} {steps} (Incident #{incident_id})"
+
+
 class _IncidentEscalationMixin:
     """Escalation methods for IncidentLogger (composed in __init__.py)."""
 
@@ -205,22 +228,9 @@ class _IncidentEscalationMixin:
         for_staff: bool = False,
     ) -> str:
         """Format the alert for a parent, or for the school staff who get it"""
-        guide = guidance_for(incident_type, for_staff=for_staff)
-        steps = " ".join(step.format(child=child_name) for step in guide.what_to_do)
-        if is_topic_note(incident_type):
-            return f"{guide.what_happened.format(child=child_name)} {steps}"
-
-        severity_text = {
-            "minor": "Minor Safety Alert",
-            "major": "Important Safety Alert",
-            "critical": "URGENT Safety Alert",
-        }.get(severity, "Safety Alert")
-
-        base_message = (
-            f"{severity_text}: {guide.what_happened.format(child=child_name)} {steps}"
+        return alert_message(
+            child_name, severity, incident_type, incident_id, for_staff=for_staff
         )
-
-        return f"{base_message} (Incident #{incident_id})"
 
     def _broadcast_incident_websocket(
         self,
