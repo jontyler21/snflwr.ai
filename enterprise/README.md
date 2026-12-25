@@ -62,7 +62,7 @@ python3 scripts/setup_production.py
 Choose the **school** setup. It asks for:
 - Domain name and admin email
 - Database. Keep PostgreSQL and the copy included in the stack, unless you run your own.
-- SMTP provider (SendGrid, Mailgun, or custom). Students cannot use the tutor until email is on, because the safety contact is told by email.
+- SMTP provider (SendGrid, Mailgun, or custom). Students cannot use the tutor until email is on, because the safety contact is told by email. The mail server needs a certificate from a public authority that names the server in `SMTP_HOST`: nothing is sent through a server with a self-signed, expired or wrong certificate. The admin page says so while the mail server can't be used.
 - The email address of the safety contact, described below
 - Redis. Keep the copy included in the stack, unless you run your own. The app does not start in production without Redis.
 

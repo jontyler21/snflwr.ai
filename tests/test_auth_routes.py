@@ -1126,6 +1126,21 @@ class TestGetAccount:
             email.enabled = enabled
             assert get_account(session=parent_session)["email_ready"] is enabled
 
+    @pytest.mark.parametrize("enabled, shown", [(True, "certificate"), (False, None)])
+    def test_get_account_says_why_no_email_goes_out(
+        self, parent_session, mock_deps, enabled, shown
+    ):
+        """Email that is off has a notice of its own."""
+        from api.routes.auth import get_account
+
+        mock_deps["auth_manager"].get_user_info.return_value = {"username": "p@t.com"}
+        with (
+            patch("api.routes.auth.email_service") as email,
+            patch("api.routes.auth.email_health.problem", return_value="certificate"),
+        ):
+            email.enabled = enabled
+            assert get_account(session=parent_session)["email_problem"] == shown
+
     @pytest.mark.parametrize(
         "problem, ready, has_account, unconfirmed",
         [

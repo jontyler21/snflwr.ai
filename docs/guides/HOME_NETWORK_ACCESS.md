@@ -87,6 +87,11 @@ It sends you a test email and saves the settings only if that works. The mail
 provider needs an app password, not your normal one. Personal Outlook and Hotmail
 accounts no longer accept password sign-in, so they cannot be used.
 
+The mail server needs a certificate that other programs accept too. Nothing is sent
+through a server whose certificate has expired, is self-signed or names another server.
+snflwr.ai tries the mail server every 15 minutes without sending an email. While it can't
+be used, the parent dashboard and the admin page say so and give the reason.
+
 ## The notes editor
 
 You can read, add and delete the notes that the tutor uses on the **Study Vault** page of

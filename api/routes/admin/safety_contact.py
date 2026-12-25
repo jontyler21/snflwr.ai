@@ -8,10 +8,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from api.middleware.auth import require_admin
+from config import system_config
 from core.authentication import AuthSession
 from safety.contact_confirmation import contact_confirmation
 from safety.safety_contact import safety_contact, tutor_may_open
 from storage.db_adapters import DB_ERRORS
+from utils import email_health
 
 from ._common import _pkg, logger
 
@@ -29,6 +31,8 @@ def _state() -> dict:
         "address": safety_contact.address(),
         "sent_at": contact_confirmation.sent_at(),
         "tutor_open": tutor_may_open(),
+        # Why no email goes out at the moment, else None.
+        "email_problem": email_health.problem() if system_config.SMTP_ENABLED else None,
     }
 
 

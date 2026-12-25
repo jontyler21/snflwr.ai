@@ -905,6 +905,23 @@ def test_admin_sees_and_retries_unfinished_chat_deletions(admin_page):
     expect(banner).to_have_count(0)
 
 
+def test_both_pages_say_when_the_mail_server_cannot_be_used(parent_page, admin_page):
+    account = {"email_ready": True, "email_problem": "certificate"}
+    _answer(parent_page, "**/api/auth/account", account)
+    parent_page.evaluate("location.hash = '#/overview'")
+    notice = parent_page.locator('.alert-card:has-text("Email alerts are not going out")')
+    expect(notice).to_contain_text("certificate could not be verified")
+    expect(notice).to_contain_text("does not mean that a child reported something")
+
+    state = {"problem": None, "address": None, "sent_at": None, "tutor_open": True}
+    path = "**/api/admin/safety-contact"
+    _answer(admin_page, path, {**state, "email_problem": "sign_in"})
+    admin_page.click('[data-v="audit"]')
+    admin_page.click('[data-v="overview"]')
+    banner = admin_page.locator('#main .msg-warning:has-text("No emails are going out")')
+    expect(banner).to_contain_text("did not accept SMTP_USERNAME")
+
+
 def test_admin_types_the_code_of_the_outside_adult(admin_page):
     page = admin_page
     state = {

@@ -24,6 +24,7 @@ from core.email_crypto import get_email_crypto
 from core.email_service import email_service
 from safety.safety_contact import safety_contact
 from storage.db_adapters import DB_ERRORS
+from utils import email_health
 from utils.logger import get_logger
 from utils.rate_limiter import rate_limiter
 
@@ -333,6 +334,9 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             # False on an install with no mail provider: neither safety alerts nor
             # the under-13 consent email can reach the parent.
             "email_ready": bool(email_service.enabled),
+            # Why the mail server can't be used at the moment, else None. Never
+            # depends on an alert (utils/email_health.py).
+            "email_problem": email_health.problem() if email_service.enabled else None,
             # False when no adult would hear of a report that is held back from the
             # parent (safety/safety_contact.py). Says nothing about any report.
             "safety_contact_ready": contact_problem is None,

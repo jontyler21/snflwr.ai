@@ -11,12 +11,13 @@ import smtplib
 import ssl
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
 from queue import Queue
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Iterator, Optional
 
 from safety.alert_guidance import guidance_for, is_topic_note
 from storage.database import db_manager
@@ -1034,37 +1035,8 @@ class EmailAlertSystem:
             else:
                 message.attach(MIMEText(body, "plain"))
 
-            # Create secure connection and send
-            if self.config.SMTP_USE_SSL:
-                context = ssl.create_default_context()
-                with smtplib.SMTP_SSL(
-                    self.config.SMTP_HOST,
-                    self.config.SMTP_PORT,
-                    context=context,
-                    timeout=self.config.SMTP_TIMEOUT,
-                ) as server:
-                    if self.config.SMTP_USERNAME and self.config.SMTP_PASSWORD:
-                        server.login(
-                            self.config.SMTP_USERNAME, self.config.SMTP_PASSWORD
-                        )
-                    server.sendmail(
-                        self.config.FROM_EMAIL, to_email, message.as_string()
-                    )
-            else:
-                with smtplib.SMTP(
-                    self.config.SMTP_HOST,
-                    self.config.SMTP_PORT,
-                    timeout=self.config.SMTP_TIMEOUT,
-                ) as server:
-                    if self.config.SMTP_USE_TLS:
-                        server.starttls(context=ssl.create_default_context())
-                    if self.config.SMTP_USERNAME and self.config.SMTP_PASSWORD:
-                        server.login(
-                            self.config.SMTP_USERNAME, self.config.SMTP_PASSWORD
-                        )
-                    server.sendmail(
-                        self.config.FROM_EMAIL, to_email, message.as_string()
-                    )
+            with self._connect() as server:
+                server.sendmail(self.config.FROM_EMAIL, to_email, message.as_string())
 
             return True
 
@@ -1072,40 +1044,49 @@ class EmailAlertSystem:
             logger.error(f"SMTP error: {_without_addresses(e)}")
             raise
 
-    def test_connection(self) -> bool:
-        """Test SMTP connection"""
+    @contextmanager
+    def _connect(self) -> Iterator[smtplib.SMTP]:
+        """A signed-in connection to the mail server, whose certificate is checked."""
+        server: smtplib.SMTP
+        if self.config.SMTP_USE_SSL:
+            server = smtplib.SMTP_SSL(
+                self.config.SMTP_HOST,
+                self.config.SMTP_PORT,
+                context=ssl.create_default_context(),
+                timeout=self.config.SMTP_TIMEOUT,
+            )
+        else:
+            server = smtplib.SMTP(
+                self.config.SMTP_HOST,
+                self.config.SMTP_PORT,
+                timeout=self.config.SMTP_TIMEOUT,
+            )
+        with server as connection:
+            if self.config.SMTP_USE_TLS and not self.config.SMTP_USE_SSL:
+                connection.starttls(context=ssl.create_default_context())
+            if self.config.SMTP_USERNAME and self.config.SMTP_PASSWORD:
+                connection.login(self.config.SMTP_USERNAME, self.config.SMTP_PASSWORD)
+            yield connection
+
+    def connection_problem(self) -> Optional[str]:
+        """Sign in to the mail server without sending anything.
+
+        None when that works, else "certificate", "sign_in" or "connection".
+        """
         try:
-            if self.config.SMTP_USE_SSL:
-                context = ssl.create_default_context()
-                with smtplib.SMTP_SSL(
-                    self.config.SMTP_HOST,
-                    self.config.SMTP_PORT,
-                    context=context,
-                    timeout=self.config.SMTP_TIMEOUT,
-                ) as server:
-                    if self.config.SMTP_USERNAME and self.config.SMTP_PASSWORD:
-                        server.login(
-                            self.config.SMTP_USERNAME, self.config.SMTP_PASSWORD
-                        )
-            else:
-                with smtplib.SMTP(
-                    self.config.SMTP_HOST,
-                    self.config.SMTP_PORT,
-                    timeout=self.config.SMTP_TIMEOUT,
-                ) as server:
-                    if self.config.SMTP_USE_TLS:
-                        server.starttls(context=ssl.create_default_context())
-                    if self.config.SMTP_USERNAME and self.config.SMTP_PASSWORD:
-                        server.login(
-                            self.config.SMTP_USERNAME, self.config.SMTP_PASSWORD
-                        )
-
-            logger.info("SMTP connection test successful")
-            return True
-
-        except (smtplib.SMTPException, ConnectionError, OSError) as e:
-            logger.error(f"SMTP connection test failed: {e}")
-            return False
+            with self._connect():
+                return None
+        except (smtplib.SMTPException, OSError) as e:
+            logger.warning(
+                "The email server can't be used: %s: %s",
+                type(e).__name__,
+                _without_addresses(e),
+            )
+            if isinstance(e, ssl.SSLCertVerificationError):
+                return "certificate"
+            if isinstance(e, smtplib.SMTPAuthenticationError):
+                return "sign_in"
+            return "connection"
 
 
 # Singleton instance
