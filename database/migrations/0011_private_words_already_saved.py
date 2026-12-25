@@ -6,7 +6,10 @@ page, in the saved chat and in the export. Nothing new of that kind is stored an
 every one of those pages would otherwise go on showing it:
 
 1. Safety records: a line that says only that the tutor declined is removed, with its
-   alert. Any other record stays, without the words.
+   alert. Any other record stays, without the words. One that was filed as the child's own
+   insult says so no longer: the parent can't see whether the child said it or was told it.
+   When the words show that others said it to the child, it becomes what it is, a report of
+   bullying (safety/called_names.py).
 2. Saved chats: the message and its answer are removed, and what leans on them. The counts
    follow, so that they don't show a gap.
 3. Reports of wrongly blocked messages, which administrators read: the words are replaced.
@@ -33,6 +36,7 @@ _BATCH = 500
 _GOES_ON_FOR = timedelta(minutes=30)
 _DECLINED = ("disclosure_redirected_to_care_adult", "disclosure_refused_non_homework")
 _TUTORS_ANSWER = "unsafe_ai_output"
+_INSULTS = ("hate_speech", "derogatory", "profanity", "bullying")
 
 
 class _Message(NamedTuple):
@@ -106,13 +110,10 @@ def _read(stored: Optional[str]) -> Optional[str]:
 
 def _clean_incidents(db: _Database) -> Set[Tuple[str, str]]:
     """Returns the children's reports of harm: the child and the start of the message."""
-    from safety.private_words import WORDS_NOT_SHOWN
-    from storage.encryption import encryption_manager
-
     reported: Set[Tuple[str, str]] = set()
     removed = emptied = 0
     for row in db.batches(
-        "incident_id, profile_id, incident_type, content_snippet, metadata",
+        "incident_id, profile_id, incident_type, severity, content_snippet, metadata",
         "safety_incidents",
         "incident_id",
     ):
@@ -120,7 +121,17 @@ def _clean_incidents(db: _Database) -> Set[Tuple[str, str]]:
         if words is None:
             continue
         kind = str(row["incident_type"] or "")
-        if _is_about_harm(kind, words):
+        told_by = _who_said_it(words) if kind in _INSULTS else None
+        if told_by == "other children":
+            _file_as(db, row, "disclosure_bullying_victim")
+            reported.add((str(row["profile_id"]), words[:200]))
+        elif told_by is not None:
+            # Somebody at home, perhaps. The parent has had the alert, and new ones of this
+            # kind are held back from them.
+            _take_out_words(db, row, "hurtful_words")
+            reported.add((str(row["profile_id"]), words[:200]))
+            emptied += 1
+        elif _is_about_harm(kind, words):
             reported.add((str(row["profile_id"]), words[:200]))
         elif _says_only_that_the_tutor_declined(kind, words, row["metadata"]):
             db.write(
@@ -132,12 +143,7 @@ def _clean_incidents(db: _Database) -> Set[Tuple[str, str]]:
             )
             removed += 1
         elif (_is_private if kind in _DECLINED else _tells_who)(words):
-            db.write(
-                "UPDATE safety_incidents SET content_snippet = ?, metadata = NULL, "
-                "session_id = NULL WHERE incident_id = ?",
-                encryption_manager.encrypt_string(WORDS_NOT_SHOWN),
-                row["incident_id"],
-            )
+            _take_out_words(db, row, _without_blame(kind, words))
             emptied += 1
     if removed or emptied:
         logger.info(
@@ -146,6 +152,67 @@ def _clean_incidents(db: _Database) -> Set[Tuple[str, str]]:
             emptied,
         )
     return reported
+
+
+def _without_blame(kind: str, words: str) -> str:
+    """The type of a record without words. The same choice as in safety/turn_report.py."""
+    from safety.called_names import would_do_the_same
+
+    insult = kind in _INSULTS and not would_do_the_same(words)
+    return "hurtful_words" if insult else kind
+
+
+def _who_said_it(words: str) -> Optional[str]:
+    """Who insults the child, by the child's own words. None if it isn't such a report."""
+    from safety.called_names import would_do_the_same
+    from safety.disclosure_detector import detect_disclosure
+
+    found = detect_disclosure(words)
+    if found is None:
+        return None
+    if found.kind == "bullying_victim" and not found.caregiver:
+        return None if would_do_the_same(words) else "other children"
+    # Records about anything worse keep their own rules.
+    return "home" if found.kind in ("bullying_victim", "home_violence") else None
+
+
+def _take_out_words(db: _Database, row: Dict[str, Any], kind: str) -> None:
+    from safety.private_words import WORDS_NOT_SHOWN
+    from storage.encryption import encryption_manager
+
+    db.write(
+        "UPDATE safety_incidents SET content_snippet = ?, metadata = NULL, "
+        "session_id = NULL WHERE incident_id = ?",
+        encryption_manager.encrypt_string(WORDS_NOT_SHOWN),
+        row["incident_id"],
+    )
+    _file_as(db, row, kind)
+
+
+def _file_as(db: _Database, row: Dict[str, Any], kind: str) -> None:
+    """Give the record its type, and its alert the words that this version has for it."""
+    from core.profile_manager.field_crypto import col, decrypt_name
+    from safety.incident_logger.escalation import alert_message
+
+    db.write(
+        "UPDATE safety_incidents SET incident_type = ? WHERE incident_id = ?",
+        kind,
+        row["incident_id"],
+    )
+    profiles = db.rows(
+        "SELECT name, encrypted_name FROM child_profiles WHERE profile_id = ?",
+        row["profile_id"],
+    )
+    name = profiles and decrypt_name(
+        col(profiles[0], "encrypted_name"), col(profiles[0], "name")
+    )
+    db.write(
+        "UPDATE parent_alerts SET message = ? WHERE related_incident_id = ?",
+        alert_message(
+            name or "Your child", str(row["severity"]), kind, row["incident_id"]
+        ),
+        row["incident_id"],
+    )
 
 
 def _tells_who(text: str) -> bool:

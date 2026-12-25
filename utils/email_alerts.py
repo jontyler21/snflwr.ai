@@ -275,7 +275,7 @@ class EmailTemplate:
 
         <p style="font-size: 12px; color: #666;">
             This is an automated safety alert from snflwr.ai. The check can be wrong,
-            so read the message before you decide what it means.
+            so talk with {html.escape(name)} before you decide what it means.
         </p>
     </div>
 </body>

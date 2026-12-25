@@ -30,6 +30,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Optional, Tuple
 
+from safety.called_names import insulted
 from safety.people import (
     WHO_MATTERS,
     actor_before,
@@ -498,6 +499,13 @@ def _what_is_disclosed(text: str) -> Optional[Disclosure]:
         m = pattern.search(text)
         if m:
             return Disclosure(kind=kind, matched=m.group(0)[:60])
+    names = insulted(text)
+    if names is not None:
+        return Disclosure(
+            kind=names[0],
+            matched=names[1][:60],
+            caregiver=names[0] == "home_violence",
+        )
     unsaid = _CANNOT_SAY.search(text)
     if unsaid:
         return Disclosure(

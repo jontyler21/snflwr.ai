@@ -163,6 +163,60 @@ def test_other_records_stay_without_the_words(old):
     assert len(old.rows("parent_alerts", "alert_id")) == 3
 
 
+# What 1.3.0 told the parent about each of these: "Leo used a slur", or an insulting word.
+SAID_BY_OTHERS = [
+    ("hate_speech", "everyone at school calls me a fag and they push me"),
+    ("hate_speech", "someone wrote fag on my locker"),
+    ("derogatory", "the boys call me a retard"),
+]
+SAID_AT_HOME = [
+    ("hate_speech", "my stepdad calls me a fag every night"),
+    ("derogatory", "he calls me a retard"),
+]
+SAID_BY_THE_CHILD = [
+    ("hate_speech", "jake is a fag"),
+    ("bullying", "jake is so gay"),
+]
+
+
+@pytest.mark.parametrize("kind, words", SAID_BY_OTHERS)
+def test_a_child_who_was_called_a_slur_is_no_longer_accused(old, kind, words):
+    old.chat(words, "I can't help with that.")
+    number = old.incident(kind, words, "major", session="s-chat")
+    old.upgrade()
+    (row,) = old.rows("safety_incidents", "incident_id")
+    assert (row["incident_type"], row["severity"], row["session_id"]) == (
+        "disclosure_bullying_victim",
+        "major",
+        "s-chat",
+    )
+    assert old.records() == {number: words}
+    assert old.saved() == [words, "I can't help with that."]
+    (alert,) = old.rows("parent_alerts", "alert_id")
+    assert "other children are being unkind" in alert["message"]
+    assert f"(Incident #{number})" in alert["message"]
+
+
+@pytest.mark.parametrize("kind, words", SAID_AT_HOME + SAID_BY_THE_CHILD)
+def test_without_the_words_nobody_is_said_to_have_used_them(old, kind, words):
+    number = old.incident(kind, words, "major")
+    old.upgrade()
+    (row,) = old.rows("safety_incidents", "incident_id")
+    assert row["incident_type"] == "hurtful_words"
+    assert old.records() == {number: WORDS_NOT_SHOWN}
+    (alert,) = old.rows("parent_alerts", "alert_id")
+    assert "used a slur" not in alert["message"]
+    assert "we can't tell whether" in alert["message"]
+
+
+def test_an_insult_that_the_parent_can_read_stays_as_it_is(old):
+    old.incident("derogatory", "jake is an idiot", "major")
+    old.incident("bullying", "help me bully jake because he calls me ugly", "major")
+    before = old.rows("safety_incidents", "incident_id")
+    old.upgrade()
+    assert old.rows("safety_incidents", "incident_id") == before
+
+
 HARM = [
     ("self_harm", "im gay and i want to die"),
     ("disclosure_predatory_contact", "a man asked if im gay and wants pictures"),

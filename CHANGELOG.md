@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **A child's words about being gay or transgender, or about a crush, no longer reach the parent's pages.** When the tutor sent such a child to a trusted adult, the safety page showed the exact words, and the saved chat and the export had them too. Now they are in no safety record, alert, email, saved chat or export, whichever check stopped the message, and a school's administrator doesn't see them either. Reports of harm keep their own rules.
+- **A child who writes that others call them a slur, or push or threaten them, is no longer treated as the one who said it.** The tutor answered "Let's keep our conversation respectful", and the parent read that their child had used a slur. Now the child gets a supportive reply with a help line, and the parent an alert about bullying. When it happens at home, the rules for reports about home apply. Records of 1.3.0 that say this wrongly are corrected during the upgrade.
+- An alert about hurtful words no longer says that the child used them when the message isn't shown, and no alert asks a parent to read a message that may not be shown.
 - An answer that explains a word with "it means somebody who" no longer puts "The tutor refused to help with something unkind" on the safety page.
 - **Ordinary lessons are no longer refused for a single word**, such as "fatty acids", "guinea pig" or "vote", and parents no longer get safety alerts about them. The safety model now reads the tutor's answer with the child's question before a doubtful word stops it.
 - Children who write that somebody pressures them, or about a pregnancy, get a supportive reply with a help line in place of "That's not appropriate".

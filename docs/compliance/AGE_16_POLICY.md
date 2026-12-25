@@ -79,7 +79,8 @@ any model.
   goes on about it. That includes a lesson, such as one about gay rights, so a missing message says
   nothing about the student.
 - A safety alert about something else, such as a request for sexual content or an insult, still goes
-  out, without the words.
+  out, without the words. For an insult it says that we can't tell whether the student meant it or
+  somebody said it to them.
 - **A report of harm keeps its own rules.** An alert about threats, bullying or a risk of suicide can
   show the student's words, also when they say something about who the student is.
 - Up to version 1.3.0 such words could be on the safety page, in the saved chat and in the export. The

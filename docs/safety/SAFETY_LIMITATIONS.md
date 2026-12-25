@@ -378,6 +378,9 @@ such as "What is contraception?", which the model let pass.
   child to an adult.
 - **An alert about harm still shows such words**, for example when a child is threatened with being
   outed or writes about suicide.
+- **Who said a slur is read from a list of phrases** (`safety/called_names.py`), such as "they call me",
+  and by the semantic check. When both miss it, a child who was insulted is asked to be respectful, and
+  the alert says that their message had a slur in it. It never says that the child used it.
 - Open WebUI's own copy of the chat still has the child's words.
 
 **Risk level:** Medium. Nobody outside the project has reviewed the replies or the note.
