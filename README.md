@@ -407,7 +407,7 @@ Enterprise deployments include Grafana dashboards, Prometheus alerting, Uptime K
 | Topic | Links |
 |-------|-------|
 | Getting Started | [Setup](docs/guides/SETUP.md) &middot; [Quickstart](docs/guides/QUICKSTART.md) |
-| Administration | [Admin Guide](docs/guides/ADMIN_SETUP_GUIDE.md) |
+| Administration | [First Administrator](docs/guides/ADMIN_BOOTSTRAP.md) |
 | Security | [Database Encryption](docs/guides/DATABASE_ENCRYPTION.md) &middot; [Compliance](docs/compliance/SECURITY_COMPLIANCE.md) |
 | Safety | [Request Flow & Safety](docs/architecture/REQUEST_FLOW_AND_SAFETY.md) &middot; [Rules by Age](docs/safety/GRADE_BASED_FILTERING.md) |
 | Compliance | [COPPA Consent](docs/compliance/COPPA_CONSENT_MECHANISM.md) &middot; [Sex, Dating and Puberty](docs/compliance/AGE_16_POLICY.md) |

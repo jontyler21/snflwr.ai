@@ -33,6 +33,18 @@ spec:
     stsSeconds: 31536000
     contentTypeNosniff: true
 ---
+# A link may open the chat page but not write in it. The same pattern and the reason are
+# in docker/open-webui/plain_links.py.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: plain-links
+  namespace: snflwr-ai
+spec:
+  redirectRegex:
+    regex: '^(https?://[^/?]+)/(?:auth/?\?(?:.*[&?]|.*%3[fF]|[^=]*%)|(?:index\.html|watch/?|notes/new/?)?\?.).*$'
+    replacement: '${1}/'
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -68,7 +80,7 @@ metadata:
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.middlewares: snflwr-ai-rate-limit@kubernetescrd,snflwr-ai-security-headers@kubernetescrd
+    traefik.ingress.kubernetes.io/router.middlewares: snflwr-ai-plain-links@kubernetescrd,snflwr-ai-rate-limit@kubernetescrd,snflwr-ai-security-headers@kubernetescrd
 spec:
   ingressClassName: traefik
   tls:

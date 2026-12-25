@@ -331,6 +331,16 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Email alert worker could not start: {e}")
 
+    # Without this, a mail server that stops working silences every alert.
+    try:
+        from utils import email_health
+
+        background["Email server check"] = asyncio.create_task(
+            email_health.keep_checking()
+        )
+    except Exception as exc:
+        logger.warning("Could not start checking the email server: %s", exc)
+
     # Delete old logs, and run the nightly jobs where nothing else does
     upkeep = None
     try:

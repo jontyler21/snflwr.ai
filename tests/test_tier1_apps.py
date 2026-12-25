@@ -20,6 +20,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routes import apps as apps_routes
+from api.routes import vault as vault_routes
 from core.study_vault import StudyVault
 from scripts import download_offline_library as dl_lib
 
@@ -186,7 +187,10 @@ def test_apps_status_endpoint_reports_all_apps_and_proxy_urls(
     monkeypatch.setenv("WHITEBOARD_ENABLED", "true")
     monkeypatch.setenv("LIBRARY_DATA_DIR", str(lib_dir))
 
-    with patch.object(apps_routes, "study_vault", vault):
+    with patch.object(vault_routes, "study_vault", vault), patch.object(
+        vault_routes, "auth_manager"
+    ) as auth:
+        auth.db.execute_query.return_value = []
         resp = client.get("/api/apps/status")
 
     assert resp.status_code == 200
@@ -209,3 +213,14 @@ def test_apps_status_endpoint_reports_all_apps_and_proxy_urls(
     assert by_id["library"]["details"]["installed_archives"] == 1
     assert by_id["voice"]["enabled"] is True
     assert "COPPA" in by_id["voice"]["compliance"]
+
+
+def test_nobody_on_the_network_can_make_the_first_account() -> None:
+    """Whoever makes it runs the install."""
+    text = CADDYFILE.read_text(encoding="utf-8")
+    blocked = re.search(r"@first_account path ([^\n]+)", text)
+    assert blocked and set(blocked[1].split()) == {
+        "/api/system/setup",
+        "/api/v1/auths/signup",
+    }
+    assert re.search(r"handle @first_account \{\s*respond \"[^\"]+\" 403\s*\}", text)

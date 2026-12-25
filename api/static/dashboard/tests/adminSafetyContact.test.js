@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { contactText } from '../../admin/components/safetyContactBanner.js';
+import { contactText, emailText } from '../../admin/components/safetyContactBanner.js';
 
 const state = (changes) => ({
   problem: 'unconfirmed', address: 'nurse@school.example', sent_at: '2026-12-24T15:00:00+00:00', tutor_open: false, ...changes,
@@ -39,4 +39,12 @@ test('an account of the named adult is reported although the tutor stays open', 
 test('a home that named nobody is told on the parent dashboard, not here', () => {
   assert.equal(contactText(state({ problem: 'unset', address: null, tutor_open: true })), '');
   assert.equal(contactText(state({ problem: 'no_email', tutor_open: true })), '');
+});
+
+test('the operator reads why no emails go out', () => {
+  assert.match(emailText(state({ email_problem: 'certificate' })), /certificate could not be verified/);
+  assert.match(emailText(state({ email_problem: 'sign_in' })), /SMTP_PASSWORD/);
+  assert.match(emailText(state({ email_problem: 'other' })), /could not connect/);
+  assert.equal(emailText(state({ email_problem: null })), '');
+  assert.equal(emailText(state({})), '');
 });

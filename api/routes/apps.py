@@ -20,9 +20,9 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends
 
 from api.middleware.auth import get_current_session
+from api.routes.vault import vault_status_for
 from config import system_config
 from core.authentication import AuthSession
-from core.study_vault import study_vault
 
 router = APIRouter()
 
@@ -62,11 +62,11 @@ def _installed_zim_files(lib_dir: Path) -> List[Dict[str, Any]]:
 
 
 @router.get("/status")
-async def get_supplemental_apps_status(
+def get_supplemental_apps_status(
     auth_session: AuthSession = Depends(get_current_session),
 ) -> Dict[str, Any]:
     """Return status, licenses, compliance badges, and URLs for Tier 1 apps."""
-    vault_info = study_vault.status()
+    vault_info = vault_status_for(auth_session)
     proxy_enabled = _bool_env("PROXY_ENABLED", system_config.PROXY_ENABLED)
     proxy_url = (os.getenv("PROXY_URL", system_config.PROXY_URL) or "").rstrip("/")
 

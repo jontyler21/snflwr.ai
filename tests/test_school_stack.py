@@ -330,6 +330,13 @@ def test_nobody_can_sign_up_at_a_school_by_themselves():
     assert setting == "${PARENT_REGISTRATION_ENABLED:-false}"
 
 
+def test_the_first_visitor_to_a_school_does_not_become_its_administrator():
+    """That one comes from scripts/bootstrap_admin.py. nginx refuses the chat page's
+    own way (tests/test_nginx_gateway.py)."""
+    setting = environment("snflwr-api")["WEB_SETUP_ENABLED"]
+    assert setting == "${WEB_SETUP_ENABLED:-false}"
+
+
 # ---------------------------------------------------------------------------
 # Setup wizard
 # ---------------------------------------------------------------------------

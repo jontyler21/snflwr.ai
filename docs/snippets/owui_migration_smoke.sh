@@ -15,7 +15,7 @@ trap cleanup EXIT
 docker network create "$NET" >/dev/null
 docker run -d --rm --name "$PG" --network "$NET" \
   -e POSTGRES_USER=snflwr -e POSTGRES_PASSWORD=sp -e POSTGRES_DB=snflwr_db -e OWUI_DB_PASSWORD="$PW" \
-  -v "$PWD/enterprise/init-openwebui.sh:/docker-entrypoint-initdb.d/01-init-openwebui.sh:ro" postgres:16.8-alpine >/dev/null
+  -v "$PWD/enterprise/init-openwebui.sh:/docker-entrypoint-initdb.d/01-init-openwebui.sh:ro" postgres:16.16-alpine >/dev/null
 until docker exec "$PG" pg_isready -U snflwr >/dev/null 2>&1; do sleep 1; done; sleep 3
 # Seed OWUI on SQLite so webui.db has the real schema + a user row.
 # No --rm: the migration script does `docker stop` then `docker cp` (matching a

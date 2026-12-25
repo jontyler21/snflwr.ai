@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from api.middleware.auth import require_admin
 from api.middleware.login_throttle import login_rate_limit
 from config import system_config
+from core import chat_page_token
 from core.authentication import AuthSession, hash_session_token
 from core.contact_address import ADDRESS_NOT_ALLOWED_ADMIN, is_contact_address
 from storage.db_adapters import DB_ERRORS
@@ -118,7 +119,7 @@ def _start_owner_session(owui_data: dict, email: str) -> dict:
     try:
         db.execute_write(
             "UPDATE accounts SET owui_token = ? WHERE parent_id = ?",
-            (owui_token_value, account_id),
+            (chat_page_token.for_storage(owui_token_value), account_id),
         )
     except Exception as e:
         logger.warning(f"Failed to persist owui_token in DB: {e}")
@@ -155,6 +156,37 @@ def sign_in_owner(email: str, password: str) -> Optional[dict]:
     if response.status_code != 200 or response.json().get("role") != "admin":
         return None
     return _start_owner_session(response.json(), email)
+
+
+def is_chat_password(session: AuthSession, password: str) -> bool:
+    """Whether this is the password an administrator has on the chat page.
+
+    Starts no session. Raises ``requests.RequestException`` when Open WebUI does not
+    answer.
+    """
+    import requests as http_client  # type: ignore[import-untyped]
+
+    auths = f"{system_config.OPEN_WEBUI_INTERNAL_URL.rstrip('/')}/api/v1/auths"
+
+    # The address here can differ from the one they sign in to the chat page with.
+    address = None
+    token = _pkg()._get_owui_token(session)
+    if token:
+        known = http_client.get(
+            f"{auths}/", headers={"Authorization": f"Bearer {token}"}, timeout=10
+        )
+        if known.status_code == 200:
+            address = known.json().get("email")
+    address = address or session.email
+    if not address:
+        return False
+
+    answer = http_client.post(
+        f"{auths}/signin", json={"email": address, "password": password}, timeout=10
+    )
+    if answer.status_code >= 500:
+        answer.raise_for_status()
+    return answer.status_code == 200 and answer.json().get("role") == "admin"
 
 
 @router.post("/login")

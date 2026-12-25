@@ -222,7 +222,10 @@ def test_vault_api_crud_search_and_s9051b_422(tmp_vault: StudyVault) -> None:
 
     client = TestClient(app)
 
-    with patch.object(vault_routes, "study_vault", tmp_vault):
+    with patch.object(vault_routes, "study_vault", tmp_vault), patch.object(
+        vault_routes, "auth_manager"
+    ) as auth:
+        auth.db.execute_query.return_value = [{"profile_id": "child_api"}]
         st = client.get("/api/vault/status")
         assert st.status_code == 200
         assert st.json()["engine"] == "silverbullet-markdown"

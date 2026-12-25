@@ -71,7 +71,7 @@ The old version keeps running while the new one is built, so students are interr
      up -d --wait
    ```
 
-4. The notes editor (SilverBullet, port 3001 on the server) is closed after the upgrade. The dashboards still show the notes. To open the editor, add `VAULT_AUTH_USER=name:password` to `.env.production` and run the start command again.
+4. The notes editor (SilverBullet, port 3001 on the server) is closed after the upgrade. The dashboards still show the notes. To open the editor, add `VAULT_AUTH_USER=name:password` to `.env.production` and run the start command again. Use only letters, digits and dashes in both, because Docker Compose changes a value with `$`.
 5. [Check the students' ages](#check-the-childrens-ages).
 6. Tell teachers, students and parents what changed. A notice to parents that describes the old behavior needs the new text. For students from your class list, whose accounts belong to the administrator, nobody gets a note about sex, dating or puberty, and that part of the chat isn't saved. The administrator doesn't see the notes that go to parents with an account of their own.
 

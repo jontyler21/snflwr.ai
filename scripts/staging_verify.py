@@ -34,6 +34,7 @@ import hmac
 import json
 import os
 import smtplib
+import ssl
 import statistics
 import sys
 import time
@@ -235,7 +236,7 @@ def check_smtp_delivery(
         with smtp_factory(host, port, timeout=15) as server:
             server.ehlo()
             if use_tls:
-                server.starttls()
+                server.starttls(context=ssl.create_default_context())
                 server.ehlo()
             if user and password:
                 server.login(user, password)

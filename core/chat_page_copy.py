@@ -34,6 +34,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 import requests  # type: ignore[import-untyped]
 
 from config import system_config
+from core import chat_page_token
 from core.authentication import NOT_A_CHILDS_ACCOUNT
 from utils.logger import get_logger, sanitize_log_value
 
@@ -117,7 +118,10 @@ class ChatPage:
             f"AND {NOT_A_CHILDS_ACCOUNT.format(account='accounts.parent_id')} "
             "ORDER BY last_login DESC"
         )
-        accounts = [(row["parent_id"], row["owui_token"] or "") for row in rows]
+        accounts = [
+            (row["parent_id"], chat_page_token.from_storage(row["owui_token"]))
+            for row in rows
+        ]
         candidates = [(user_id, "") for user_id, _ in accounts]
         candidates += [(user_id, token) for user_id, token in accounts if token]
         for user_id, stored in candidates:
