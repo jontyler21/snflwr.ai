@@ -27,12 +27,14 @@ logger = get_logger(__name__)
 
 
 class InferenceBusy(Exception):
-    """No inference capacity for this turn."""
+    """No inference capacity for this turn. ``reply`` is what the child is told, when
+    it isn't the busy message as it stands."""
 
-    def __init__(self, *, model: str = "", stream: bool = False):
+    def __init__(self, *, model: str = "", stream: bool = False, reply: str = ""):
         super().__init__("inference capacity exhausted")
         self.model = model
         self.stream = stream
+        self.reply = reply
 
 
 async def _request_shape(request: Request) -> tuple[str, bool]:

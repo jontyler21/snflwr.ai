@@ -34,6 +34,13 @@ passed since the stretch start or the last reminder, the next reply carries
 so that the answer does not depend on the model. All of them go at the TOP of the
 reply, where they are conspicuous, and at most one goes on a reply.
 
+A chat can also begin with a fixed text: a refusal, a closed tutor, or help for a child
+who reports harm. It carries the notice too (``on_fixed_reply``). Where the text names a
+help line, a child in danger must read that first, so ``NOTICE_AFTER_HELP`` stands below
+it, in place of the reminder as well. The laws above want the notice at the beginning of
+the interaction, which the first reply is; none says that it must come before the rest
+of that reply.
+
 Shared cache (Redis) when available so multi-worker deploys agree; any cache
 error falls back to in-process state rather than silencing the reminder.
 """
@@ -66,6 +73,15 @@ REMINDER_TEXT = (
     "It is a computer program, not a human, and its answers are artificially "
     "generated."
 )
+# Below a fixed text that says where help is. Those texts say "I'm a computer program"
+# themselves, and a child in danger has read enough by then.
+NOTICE_AFTER_HELP = (
+    "This is an AI tutor, not a human, and its answers are artificially generated."
+)
+
+# 988, 911, Childhelp, the Crisis Text Line and the National Center for Missing &
+# Exploited Children: every number that a fixed text gives.
+_HELP_LINE = re.compile(r"\b(?:988|911|800-422-4453|741741|800-843-5678)\b")
 
 
 def _interval_from_env() -> int:
@@ -110,7 +126,7 @@ def asks_if_human(question: Optional[str]) -> bool:
 
 def without_notices(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """``messages`` as the model should see them. It would copy a notice that it
-    found at the top of its own earlier replies."""
+    found in its own earlier replies."""
     out: List[Dict[str, Any]] = []
     for message in messages:
         content = message.get("content") if isinstance(message, dict) else None
@@ -118,8 +134,24 @@ def without_notices(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             for notice in (NOTICE_TEXT, REMINDER_TEXT):
                 if content.startswith(notice):
                     message = {**message, "content": content[len(notice) :].lstrip()}
+            if content.endswith(NOTICE_AFTER_HELP):
+                shown = content[: -len(NOTICE_AFTER_HELP)].rstrip()
+                message = {**message, "content": shown}
         out.append(message)
     return out
+
+
+def on_fixed_reply(reply: str, notice: str = NOTICE_TEXT) -> str:
+    """A fixed ``reply`` with the ``notice`` that is due, or as it is when none is.
+
+    Without ``notice`` it always carries one. That is for a child about whom nothing is
+    kept, or who isn't known yet, so that nobody can say when they were last told.
+    """
+    if not notice:
+        return reply
+    if _HELP_LINE.search(reply):
+        return f"{reply}\n\n{NOTICE_AFTER_HELP}"
+    return f"{notice}\n\n{reply}"
 
 
 class BreakReminder:
@@ -200,8 +232,8 @@ class BreakReminder:
     # -- public API --------------------------------------------------------
 
     def notice_for(self, profile_id: str, question: Optional[str] = "") -> str:
-        """Record activity for this child and return the notice that has to lead the
-        reply, or "". Never raises."""
+        """Record activity for this child and return the notice that the reply has to
+        carry, or "". Never raises."""
         try:
             now = self._now()
             state = self._load(profile_id)
