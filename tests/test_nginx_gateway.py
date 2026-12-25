@@ -36,6 +36,8 @@ from socket import AF_INET, SOCK_STREAM, socket
 import pytest
 import yaml
 
+from tests.test_plain_links import OPENS, WRITES
+
 ROOT = Path(__file__).resolve().parents[1]
 NGINX_DIR = ROOT / "enterprise" / "nginx"
 NGINX_CONF = NGINX_DIR / "nginx.conf"
@@ -522,7 +524,7 @@ def test_websocket_upgrade_is_forwarded(gateway, path):
     assert received["connection"] == "upgrade"
 
 
-@pytest.mark.parametrize("path", ["/", "/dashboard/static/app.js"])
+@pytest.mark.parametrize("path", ["/c/0b0f7e", "/dashboard/static/app.js"])
 def test_page_load_burst_from_one_address_is_not_refused(gateway, path):
     """One page load opens dozens of requests; a school shares one address."""
     with ThreadPoolExecutor(max_workers=40) as pool:
@@ -556,7 +558,7 @@ def test_a_school_opening_the_chat_page_together_is_not_refused(throttled_gatewa
     """8 students at once were: over HTTP/2 one page is 100 requests in progress."""
     files = [f"/_app/immutable/chunks/{n}.js" for n in range(165)]
     assert set(throttled_gateway.statuses("GET", files * 30)) == {200}
-    assert set(throttled_gateway.in_progress("/?hold", 600)) == {200}
+    assert set(throttled_gateway.in_progress("/c/0b0f7e?hold", 600)) == {200}
 
 
 def test_a_school_working_in_the_chat_is_not_refused(throttled_gateway):
@@ -601,6 +603,15 @@ def test_nobody_makes_an_account_on_the_chat_page_from_outside(gateway, path):
     status, _, body = gateway.request("POST", path)
     assert status == 403
     assert "administrator" in json.loads(body)["detail"]
+
+
+def test_a_link_opens_the_chat_page_but_does_not_write_in_it(gateway):
+    for link in [*WRITES, "//?q=hello"]:
+        status, headers, _ = gateway.request("GET", link)
+        assert (status, headers["Location"]) == (302, "/"), link
+        assert headers["X-Content-Type-Options"] == "nosniff"
+    for link in OPENS:
+        assert gateway.request("GET", link)[0] == 200, link
 
 
 @pytest.mark.parametrize("path", ["/api/auth/account", "/api/config", "/dashboard"])

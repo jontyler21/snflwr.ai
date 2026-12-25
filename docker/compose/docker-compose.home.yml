@@ -265,7 +265,8 @@ services:
     # -- live render, block message, banner, model list -- before adopting it.
     #
     # Built here from that image: docker/open-webui adds the driver that keeps the
-    # chat database encrypted, and changes nothing else.
+    # chat database encrypted, keeps links from writing in the chat, and changes
+    # nothing else.
     image: snflwr-open-webui:${OWU_IMAGE_TAG:-v0.11.3}
     build:
       context: ../open-webui

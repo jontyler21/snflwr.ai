@@ -134,6 +134,7 @@ class _MailSession(socketserver.StreamRequestHandler):
             elif verb == "STARTTLS":
                 self._say("220 go ahead")
                 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.minimum_version = ssl.TLSVersion.TLSv1_2
                 context.load_cert_chain(server.certificate)
                 try:
                     secure = context.wrap_socket(self.request, server_side=True)

@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - This version tightens sign-in, first set-up and how sign-in data is stored. Install it soon.
 - Changing the email address in Settings asks for the password.
 - A deactivated account is signed out everywhere, at once.
+- A link can open the chat page but no longer write or send a message in it. **Schools** that keep their own copy of `nginx.conf` need the new `map $writes_in_the_chat` and the `if` that uses it. On Kubernetes, apply `ingress.yaml` again.
 
 ### Added
 - **The dashboard and the admin page say when no emails can go out**, and why: the certificate, the sign-in or the connection. snflwr.ai tries the mail server every 15 minutes without sending an email.
