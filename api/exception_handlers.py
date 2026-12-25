@@ -113,6 +113,16 @@ async def inference_busy_handler(request: Request, exc: Exception) -> Response:
     """
     from api.routes.ollama_proxy import blocks
 
+    if request.url.path.startswith("/api/inference/"):
+        # Another snflwr server asked, not a child. It must not take these words for
+        # the tutor's reply or for a check's verdict, and has its own for a child.
+        logger.warning("Inference busy: turned away a turn from another server")
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "All tutor slots are in use"},
+            headers={"Retry-After": "5"},
+        )
+
     # IMPORTED, not re-typed. This handler used to carry its own copy of the
     # text, byte-identical to chat._BUSY_MESSAGE -- safe only because two
     # constants happened to be equal. Editing _BUSY_MESSAGE would have left
