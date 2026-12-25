@@ -43,7 +43,7 @@ Every student message and generated reply is inspected across five backend stage
 2. **Unicode & Obfuscation Normalization**: Canonicalizes homoglyphs, zero-width characters, leetspeak, and encoding tricks so evasive phrasing cannot slip past detection.
 3. **Deterministic Pattern & Crisis Disclosure Detection**: Flags prohibited categories and detects sensitive disclosures (self-harm/suicidal ideation, physical abuse, bullying, predatory contact, disordered eating). When it recognizes one, the child sees a fixed message with help lines instead of a model reply. Most safety alerts also reach parents, on the dashboard and, once email is set up, by email.
 4. **Neural Safety Classification**: Evaluates intent and context using **IBM Granite Guardian** (Apache 2.0, default `granite4.1-guardian:8b-q4_K_M` in single-pass K-12 BYOC mode, with `granite3-guardian:2b` for compact hardware) running locally via Ollama.
-5. **Age-Adaptive & Pedagogical Rules**: Applies grade-band policies from K-5 through 12th grade, enforces Socratic tutoring scaffolds (guiding students to learn rather than handing over raw homework answers), strips reasoning-channel leaks, and checks against sycophancy.
+5. **Age-Adaptive & Pedagogical Rules**: Applies grade-band policies from K-5 through 12th grade, instructs the tutor to guide students with questions and hints and not to hand over homework answers (it is a language model and sometimes gives one anyway), strips reasoning-channel leaks, and checks against sycophancy.
 
 ---
 
