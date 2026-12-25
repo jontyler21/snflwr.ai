@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loginText, signOutText } from '../components/chatLogin.js';
+import { askedAgainText, loginText, signOutText } from '../components/chatLogin.js';
 
 test('the copied text has everything a child needs to sign in', () => {
   const text = loginText('Maya', {
@@ -18,4 +18,14 @@ test('the parent is told when an old sign-in can go on working', () => {
   const text = signOutText('Maya', { signed_out: false });
   assert.match(text, /can stay signed in for up to four weeks/);
   assert.doesNotMatch(text, /signed out on every device/);
+});
+
+test('only a parent who consented already reads why they are asked again', () => {
+  const lapsed = {
+    name: 'Maya', age: 9, parental_consent_verified: false, consent_was_for_older_notice: true,
+  };
+  assert.match(askedAgainText(lapsed), /changed since you consented for Maya.*Nothing was deleted/);
+  assert.equal(askedAgainText({ ...lapsed, consent_was_for_older_notice: false }), '');
+  assert.equal(askedAgainText({ ...lapsed, parental_consent_verified: true }), '');
+  assert.equal(askedAgainText({ ...lapsed, age: 13 }), '');
 });

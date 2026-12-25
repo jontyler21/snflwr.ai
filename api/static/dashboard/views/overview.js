@@ -10,6 +10,7 @@ import { statCard } from '../components/card.js';
 import { skeleton } from '../components/skeleton.js';
 import { emptyState } from '../components/emptyState.js';
 import { showSafetySetup } from '../components/safetySetup.js';
+import { askedAgainText } from '../components/chatLogin.js';
 import { uncheckedNotice } from '../components/uncheckedNotice.js';
 import { deletionNotice, deletionNotices } from '../components/deletionNotice.js';
 import {
@@ -18,6 +19,7 @@ import {
   emailFailingNotice,
   emailFailingReason,
 } from '../components/emailAlertsNotice.js';
+import { safetyCheckBehind, safetyCheckNotice } from '../components/safetyCheckNotice.js';
 import { safetyContactMissing, safetyContactNotice } from '../components/safetyContactNotice.js';
 
 function timeAgo(iso) {
@@ -141,6 +143,7 @@ export async function render(container) {
 
   if (emailAlertsOff(account)) container.appendChild(emailAlertsNotice());
   if (emailFailingReason(account)) container.appendChild(emailFailingNotice(account));
+  if (safetyCheckBehind(account)) container.appendChild(safetyCheckNotice());
   if (safetyContactMissing(account)) container.appendChild(safetyContactNotice(account));
 
   if (profilesError) {
@@ -176,7 +179,7 @@ export async function render(container) {
         el('div', { class: 'alert-card severity-high' }, [
           el('div', { class: 'alert-content' }, [
             el('div', { class: 'alert-type', text: 'COPPA Consent Required' }),
-            el('div', { class: 'alert-detail', text: p.name + ' is under 13 and requires verified parental consent before chatting.' }),
+            el('div', { class: 'alert-detail', text: askedAgainText(p) || p.name + ' is under 13 and requires verified parental consent before chatting.' }),
           ]),
           verifyBtn,
         ])

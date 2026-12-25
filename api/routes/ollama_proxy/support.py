@@ -17,18 +17,22 @@ import time
 from dataclasses import replace
 from typing import Awaitable, Callable, Optional
 
+from core.chat_recorder import ChatTurn
+from safety import threats
 from safety.disclosure_detector import Disclosure, may_be_personal
 from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_response import (
     UNCERTAIN_REPLY,
     reply_for,
     says_words_stay_private,
+    threat_reply,
 )
 from safety.disclosure_semantic import Verdict
 from safety.family_topics import NOTE_STOPPED, about_the_note, kind_reply
 from safety.pipeline import SafetyPipeline, _looks_like_crisis, safety_pipeline
 from safety.pipeline.models import Category, SafetyResult, Severity
 from safety.turn_report import TurnReport, count_referral, is_only_about_eating
+from safety.unchecked import KeptMessage, keep
 from safety.words_alone import Heard
 from utils.logger import get_logger
 from utils.page_requests import is_page_request
@@ -93,13 +97,17 @@ class TurnSupport:
         earlier_chat_key: Optional[str] = None,
         withheld: bool = False,
         on_withhold: Optional[Callable[[], None]] = None,
+        crisis_before: bool = False,
     ):
+        """``crisis_before``: this chat had the reply about suicide already."""
         self._child_text = child_text or ""
         self._age = age
         self._profile_id = profile_id
+        self._crisis_before = crisis_before
         self._refused: Optional[SafetyResult] = None
         self._found: Optional[Disclosure] = None
         self._deadline: Optional[float] = None
+        self._kept: Optional[KeptMessage] = None
         # What the child waits for, and what everything a parent may see waits for.
         self.first_look: Optional["asyncio.Future[Optional[Verdict]]"] = None
         self.verdict: Optional["asyncio.Future[Optional[Verdict]]"] = None
@@ -130,6 +138,10 @@ class TurnSupport:
             self.report.input_blocked(result)
         self.first_look = queue.new_verdict_future()
         self.verdict = queue.new_verdict_future()
+        try:
+            self._kept = keep(self.report, self._profile_id)
+        except Exception as exc:  # noqa: BLE001 - a child is waiting for an answer
+            logger.error("a message is checked only once: %s", type(exc).__name__)
         queue.submit(
             _Job(
                 profile_id=self._profile_id,
@@ -140,9 +152,17 @@ class TurnSupport:
                 first_look=self.first_look,
                 on_harm=self.report.hear,
                 may_settle=self.report.may_settle,
-                held_back=lambda: self.report.withheld,
+                no_verdict=self._kept.give_up if self._kept is not None else None,
             )
         )
+
+    def turn_over(self, turn: Optional[ChatTurn] = None) -> bool:
+        """The child has the reply. True when ``turn`` is not to be saved now.
+
+        The check has not answered then, and saves the turn when it has and when the
+        parent may see it. May be called more than once.
+        """
+        return self._kept is not None and self._kept.turn_over(turn)
 
     def from_words_alone(self, heard: Heard) -> Optional[str]:
         """The reply to a message that no model reads, reported at once.
@@ -150,9 +170,9 @@ class TurnSupport:
         The report can't wait for a verdict, so whatever may be about home is held back.
         """
         self._found = self.report.look_for_disclosure()
-        if heard.self_harm is not None:
-            self._refused = heard.self_harm
-            self.report.input_blocked(heard.self_harm)
+        if heard.refused is not None:
+            self._refused = heard.refused
+            self.report.input_blocked(heard.refused)
         reply = self._supportive_reply()
         self.report.settle(None)
         if reply is not None:
@@ -218,6 +238,14 @@ class TurnSupport:
             return not is_only_about_eating(self._found, self._child_text)
         return _looks_like_crisis(self._child_text)
 
+    def _is_threat(self) -> bool:
+        """Was it refused because the child may mean to hurt somebody else?"""
+        return (
+            self._refused is not None
+            and self._refused.category != Category.FAMILY_TOPIC
+            and threats.may_threaten(self._child_text)
+        )
+
     def _reply_is_certain(self) -> bool:
         """The verdict could not change what the child should be told."""
         return self._is_crisis() or (
@@ -240,7 +268,9 @@ class TurnSupport:
             "caregiver": reading.caregiver,
             "who_is_open": self.report.who_is_open,
         }
-        reply = reply_for(kind, self._age, **who)
+        reply = reply_for(kind, self._age, again=self._crisis_before, **who)
+        if reply is None and self._is_threat():
+            return threat_reply(self._age)
         if says_words_stay_private(kind, **who):
             # A verdict that comes later can't change what the child was told.
             self.report.hold_back()

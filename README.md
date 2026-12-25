@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>K-12 Safe AI Learning Platform</strong><br>
-  Your child talks to AI. You control what it says back.
+  Your child talks to AI. Every reply is checked first.
 </p>
 
 <p align="center">
@@ -30,12 +30,11 @@
   <img src="https://img.shields.io/badge/license-Proprietary-lightgrey" alt="Proprietary" />
   <img src="https://img.shields.io/badge/tests-5650%2B-brightgreen" alt="5650+ Tests" />
   <img src="https://img.shields.io/badge/coverage-85%25%2B-brightgreen" alt="85%+ Coverage" />
-  <img src="https://img.shields.io/badge/COPPA%2FFERPA-designed-green" alt="COPPA/FERPA" />
 </p>
 
 <br>
 
-> **snflwr.ai** wraps [Open WebUI](https://github.com/open-webui/open-webui) with a FastAPI backend enforcing a fail-closed 5-stage safety pipeline (**Google Gemma 4** + **IBM Granite Guardian 4.1**), a per-child **SilverBullet Study Vault**, sandboxed student learning tools, and real-time parental oversight. Every message passes through backend filtering that **cannot be bypassed from the frontend**. The AI, the chats and the safety checks run on your own hardware, with no cloud accounts and no telemetry. Student data goes out only through services you turn on: email, which carries alerts with your child's name through the mail provider you choose, and optional web search, off-site backup, error reporting or a remote inference server.
+> **snflwr.ai** wraps [Open WebUI](https://github.com/open-webui/open-webui) with a FastAPI backend enforcing a fail-closed 5-stage safety pipeline (**Google Gemma 4** + **IBM Granite Guardian 4.1**), a per-child **SilverBullet Study Vault**, sandboxed student learning tools, and parental oversight. Every message passes through backend filtering that **cannot be bypassed from the frontend**. The AI, the chats and the safety checks run on your own hardware, with no cloud accounts and no telemetry. Student data goes out only through services you turn on: email, which carries alerts with your child's name through the mail provider you choose, and optional web search, off-site backup, error reporting or a remote inference server.
 
 <br>
 
@@ -337,7 +336,7 @@ drift apart:
 |---|---|---|---|---|
 | **Tutor** | **`snflwr.ai-31b`** (built on `gemma4:31b`) | ~19 GB | **~22 GB VRAM** | The only backbone with a sealed tutoring run. A box that cannot hold it does not tutor — the serving plan refuses rather than serve an unmeasured model. |
 | Safety classifier | **`granite4.1-guardian:8b-q4_K_M`** (`granite3-guardian:2b` compact fallback) | ~5.1 GB | ~6.5 GB RAM | **US-origin Apache 2.0 IBM Granite Guardian 4.1.** Scored **24/24** (1.000 precision, 1.000 recall, 0% FPR) in single-pass `k12_byoc` mode. Runs on the processor, so it never pushes the tutor off a single graphics card (`SAFETY_MODEL_NUM_GPU=-1` changes that). |
-| Disclosure check | `gemma4:e4b` | ~6.6 GB | ~7.8 GB RAM | Notices a child telling the tutor about abuse, grooming or self-harm. If it cannot run, the parent dashboard, `/health` and an email to the operator say so. |
+| Disclosure check | `gemma4:e4b` | ~6.6 GB | ~7.8 GB RAM | Notices a child telling the tutor about abuse, grooming or self-harm. If it can't run, messages are kept and checked later, and the parent dashboard, `/health` and an email to the operator say so. |
 | Homework answer check (optional) | the tutor, or the model in `GUIDANCE_ENFORCER_CONFIRM_MODEL` | none extra with the tutor | none extra with the tutor | **Off in a new install.** The tutor's instructions tell it to guide and not to hand over homework answers, and it sometimes gives one anyway. With `GUIDANCE_ENFORCEMENT_ENABLED=true` a second look finds some of those replies and has them rewritten, which makes homework replies slower. |
 
 Ask what a given box can serve:
@@ -378,7 +377,7 @@ without weakening output checking.
 | **Privacy** | AI and storage are local. Email alerts (with the child's name), web search, off-site backup, error reporting and remote inference send data out only if you turn them on |
 | **COPPA** | Parental consent flow, data minimization, automated retention cleanup |
 | **FERPA** | Student record protections, parent/guardian access controls |
-| **GDPR** | Data deletion and export endpoints |
+| **Export and deletion** | A parent can export or delete a child's data from the dashboard |
 
 See [SECURITY.md](SECURITY.md) for the vulnerability disclosure policy.
 

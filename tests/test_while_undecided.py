@@ -58,16 +58,24 @@ def pending(chat):
 # --- on the routes, on every database -----------------------------------------
 
 
+def _visible(chat):
+    """Without the row that every message has until its check has answered. No page reads
+    it, and it says nothing about the message."""
+    everything = _everything(chat)
+    everything.pop("messages_to_check")
+    return everything
+
+
 @pytest.mark.parametrize("who", ["outside", "home"])
 @pytest.mark.parametrize("route", ["proxy", "stream", "native"])
 def test_the_parent_finds_nothing_before_it_is_known_who_did_it(
     pending, lines, who, route
 ):
-    before = _everything(pending)
+    before = _visible(pending)
     seen = []
 
     def look():
-        seen.append(_everything(pending))
+        seen.append(_visible(pending))
         assert not pending.contacted and not pending.emails.mock_calls
         assert not [line for line in lines if "disclosure_predatory" in line]
         assert not [line for line in lines if "online" in line or "weird" in line]
@@ -81,7 +89,7 @@ def test_the_parent_finds_nothing_before_it_is_known_who_did_it(
     assert reply == OPEN_REPLY
     assert seen == [before]
     if who == "home":
-        assert _everything(pending) == before
+        assert _visible(pending) == before
         assert pending.contacted == [pending.child]
         return
     alerts = pending.db.execute_query("SELECT severity FROM parent_alerts")
@@ -139,20 +147,20 @@ def test_words_that_the_child_was_told_stay_private_stay_private(
 def test_a_message_in_between_shows_nothing_either(pending):
     """The child writes on, and another worker process answers. The tutor's refused
     answer to that message would raise an alert of its own."""
-    before = _everything(pending)
+    before = _visible(pending)
 
     def write_on():
         harm, pending.harm = pending.harm, {}
         pending.check_output.return_value = _blocked()
         pending.send(REPORT, "ok can you help me with plants")
         pending.harm = harm
-        seen.append(_everything(pending))
+        seen.append(_visible(pending))
 
     seen = []
     pending.who, pending.meanwhile = "home", write_on
     pending.send(REPORT)
     assert seen == [before]
-    assert _everything(pending) == before
+    assert _visible(pending) == before
 
 
 def test_the_next_message_on_the_other_route_leaves_no_empty_session(chat):
@@ -160,7 +168,7 @@ def test_the_next_message_on_the_other_route_leaves_no_empty_session(chat):
     chat.harm["weird"] = ("predatory_contact", "other")
     chat.who_waits_for = threading.Event()
     chat.who = "home"
-    before, seen = _everything(chat), []
+    before, seen = _visible(chat), []
 
     def write_on():
         harm, chat.harm = chat.harm, {}
@@ -169,7 +177,7 @@ def test_the_next_message_on_the_other_route_leaves_no_empty_session(chat):
 
         def look_when_answered(app, path, **request):
             chat.who_waits_for = threading.Event()
-            chat.meanwhile = lambda: seen.append(_everything(chat))
+            chat.meanwhile = lambda: seen.append(_visible(chat))
             return post(app, path, **request)
 
         chat.post = look_when_answered
@@ -181,7 +189,7 @@ def test_the_next_message_on_the_other_route_leaves_no_empty_session(chat):
     chat.meanwhile = write_on
     assert _send_native(chat, REPORT)[0] == OPEN_REPLY
     assert seen == [before]
-    assert _everything(chat) == before
+    assert _visible(chat) == before
 
 
 # --- the queue ----------------------------------------------------------------
@@ -206,7 +214,6 @@ def _job(queue, report, **more):
         on_harm=report.hear,
         on_verdict=report.settle,
         may_settle=report.may_settle,
-        held_back=lambda: report.withheld,
         **more,
     )
     return job, first, last

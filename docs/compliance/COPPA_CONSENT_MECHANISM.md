@@ -24,7 +24,8 @@
    profile from an inbox of their own. To use a different address, the parent changes
    it in Settings first, and types the code that is sent to the new address.
 3. **The email is the direct notice.** It lists what is collected and why, who else
-   receives it, how long chats are kept and how to withdraw, and links the online
+   receives it, what the parent dashboard leaves out, how long chats are kept and how to
+   withdraw. The child's name and age come from the profile. It links the online
    privacy notice when `PRIVACY_POLICY_URL` is set. The link works for 7 days, once,
    and only for that child.
 4. **The parent consents** on the linked page by typing their full name and confirming
@@ -56,8 +57,19 @@ yearly count of replies that name 988, which holds no child, message or date.
 ## What is recorded
 
 `parental_consent_log` keeps the date and time, the method (`email_plus`), the name the
-parent typed, and the IP address and browser used. The consent email tells the parent
-this.
+parent typed, the IP address and browser used, and which version of the notice it is about
+(`notice_version`; empty for records from before version 2). The consent email tells the
+parent this.
+
+## Asking again when the notice changes
+
+Consent covers what the email said. When what is collected, its use or its recipients change
+in a way that matters, the parents are asked again (16 CFR 312.5(a)(1)).
+`core/consent_notice.py` says how: change the email, raise the version, and add a migration
+that closes the chat of every child under 13 until there is a new consent. Nothing is
+deleted meanwhile, and the 30 days for profiles without consent don't start. The email then
+begins with what is new, followed by the whole notice. For students with a school's consent,
+an administrator consents for the school on the Students page.
 
 ## Withdrawing consent
 
@@ -84,8 +96,11 @@ consented, can chat without it.
 ## School imports
 
 Students a school administrator imports are recorded with the method `institutional`:
-the school is consenting for the parents. That depends on an agreement between the
-operator and the school, which does not exist yet.
+the school is consenting for the parents. The import asks for the school's name and for the
+name and job title of whoever consents for it. Both are saved with each student under 13, with the
+date and time and the IP address and browser used. The administrator also confirms that the
+school may consent, uses the tutor for schoolwork only and has told the parents. Whether that is
+enough depends on the agreement between the operator and the school.
 
 ## Questions for a lawyer
 
@@ -108,6 +123,7 @@ operator and the school, which does not exist yet.
 | Both emails | `core/email_service.py` |
 | Token, log, deletion | `core/age_verification.py` |
 | The gate | `core/coppa_gate.py` |
+| Version of the notice, asking again | `core/consent_notice.py` |
 | Chat logins before and after consent | `core/closed_logins.py`, `api/closed_logins_worker.py` |
 | Consent page | `api/static/dashboard/action-pages.js` |
 | Tests | `tests/test_parental_consent_routes.py`, `tests/test_consent_direct_notice.py` |

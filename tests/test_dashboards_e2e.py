@@ -36,6 +36,7 @@ import threading
 import time
 import urllib.request
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -537,8 +538,15 @@ def test_admin_spa_full_lifecycle(live_stack, browser_instance):
         page.fill(
             "#bulk-roster-csv",
             "name,email,age,grade_level\nCasey Lin,casey@school.edu,14,9th\n"
-            "Robin Ode,robin@school.edu,15,9th",
+            "Robin Ode,robin@school.edu,12,9th",
         )
+        # Robin is under 13: the school consents, and says who it is.
+        assert not page.is_visible("#bulk-school-name")
+        page.check("#bulk-coppa-check")
+        page.click("#bulk-import-btn")
+        page.wait_for_selector("text=Enter the name of the school")
+        page.fill("#bulk-school-name", "Lincoln School")
+        page.fill("#bulk-consent-by", "Pat Doe, principal")
         page.click("#bulk-import-btn")
         imported = _password_list(page)
         assert set(imported) == {"Casey Lin", "Robin Ode"}
@@ -567,6 +575,25 @@ def test_admin_spa_full_lifecycle(live_stack, browser_instance):
         assert set(renewed) >= set(imported)
         assert not set(renewed.values()) & set(imported.values())
         page.click('.modal button:has-text("Done")')
+
+        # The notice to parents changes: the school consents again for Robin.
+        with closing(sqlite3.connect(db_path)) as conn, conn:
+            conn.execute(
+                "UPDATE child_profiles SET coppa_verified = 0 "
+                "WHERE parental_consent_method = 'institutional'"
+            )
+        page.click('[data-v="users"]')
+        page.click('[data-v="students"]')
+        page.click('button:has-text("Read and consent")')
+        page.click("#renew-consent-btn")
+        page.wait_for_selector("text=Check the box to consent.")
+        page.check("#renew-coppa-check")
+        page.fill("#renew-school-name", "Lincoln School")
+        page.fill("#renew-consent-by", "Pat Doe, principal")
+        page.click("#renew-consent-btn")
+        page.wait_for_selector("text=Consent saved.")
+        page.wait_for_selector("text=Casey Lin")
+        assert not page.is_visible('button:has-text("Read and consent")')
 
         # 5. False Positives review queue -> Mark Reviewed
         _seed_false_positive(db_path)
@@ -951,6 +978,16 @@ def test_both_pages_say_when_the_mail_server_cannot_be_used(parent_page, admin_p
         '#main .msg-warning:has-text("No emails are going out")'
     )
     expect(banner).to_contain_text("did not accept SMTP_USERNAME")
+
+
+def test_the_overview_says_that_the_safety_check_is_behind(parent_page):
+    account = {"email_ready": True, "safety_check_behind": True}
+    _answer(parent_page, "**/api/auth/account", account)
+    parent_page.evaluate("location.hash = '#/activity'")
+    parent_page.evaluate("location.hash = '#/overview'")
+    notice = parent_page.locator('.alert-card:has-text("safety check is running late")')
+    expect(notice).to_contain_text("Every family that uses this snflwr.ai")
+    expect(notice).to_contain_text("does not mean that a child reported something")
 
 
 def test_admin_types_the_code_of_the_outside_adult(admin_page):

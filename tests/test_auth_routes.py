@@ -1176,6 +1176,19 @@ class TestGetAccount:
         assert account["safety_contact_unconfirmed"] is unconfirmed
         assert "nurse" not in str(account)
 
+    @pytest.mark.parametrize("minutes, behind", [(0, False), (14, False), (15, True)])
+    def test_get_account_says_that_the_safety_check_is_behind(
+        self, parent_session, mock_deps, minutes, behind
+    ):
+        """A short pause is no reason to worry every parent."""
+        from api.routes.auth import get_account
+
+        mock_deps["auth_manager"].get_user_info.return_value = {"username": "p@t.com"}
+        with patch("api.routes.auth.disclosure_check_health.down_for") as down_for:
+            down_for.return_value = minutes * 60.0
+            account = get_account(session=parent_session)
+        assert account["safety_check_behind"] is behind
+
     def test_get_account_not_found(self, parent_session, mock_deps):
         """A missing account maps to 404."""
         from api.routes.auth import get_account

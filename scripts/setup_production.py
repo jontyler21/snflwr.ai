@@ -512,7 +512,11 @@ def step_review_and_write(basics, database, email, redis):
     )
     lines.append(f"CORS_ORIGINS={cors_origins}")
     lines.append(f"ADMIN_EMAIL={basics['admin_email']}")
-    lines.append(f"PRIVACY_POLICY_URL={basics['base_url'].rstrip('/')}/privacy")
+    lines.append(
+        "# Address of your published privacy notice. Emails that ask a parent for consent"
+    )
+    lines.append("# link to it, so fill it in once the page can be opened.")
+    lines.append("PRIVACY_POLICY_URL=")
     if not is_local:
         lines.append("# Send the CSRF cookie over HTTPS only (required in production)")
         lines.append("CSRF_COOKIE_SECURE=true")

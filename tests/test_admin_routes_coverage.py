@@ -1643,7 +1643,9 @@ class TestBulkImportStudents:
                         "students": [
                             {"name": "Alice", "email": "alice@test.com", "age": 10, "grade_level": "4"}
                         ],
-                        "accept_institutional_coppa": True
+                        "accept_institutional_coppa": True,
+                        "school_name": "Lincoln School",
+                        "consent_given_by": "Pat Doe, principal"
                     },
                     headers=_auth_header()
                 )

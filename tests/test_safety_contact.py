@@ -431,6 +431,30 @@ def test_no_adult_reads_that_only_some_jobs_have_to_report_abuse(template, facts
     assert "mandated" not in body
 
 
+@pytest.mark.parametrize(
+    "template, facts, at_school",
+    [
+        (EmailTemplate.school_suicide_risk, {}, True),
+        (EmailTemplate.school_suicide_risk, {"told_alone": True}, True),
+        (
+            EmailTemplate.safety_contact,
+            {"suicide_risk": True, "staff_account": True},
+            True,
+        ),
+        (EmailTemplate.safety_contact, {"suicide_risk": True}, False),
+        (EmailTemplate.safety_contact, {"staff_account": True}, False),
+    ],
+)
+def test_a_school_hears_that_the_law_may_set_a_time_limit(template, facts, at_school):
+    """A counselor who is the only one told has to know that a clock may be running, and
+    that the exception for a child who isn't safe at home has rules of its own."""
+    _subject, body = template("Maya", "2026-12-25 10:00", **facts)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))
+    assert ("In Texas it is one school day" in text) is at_school
+    assert ("would probably be abused or neglected" in text) is at_school
+    assert body.count("<li>") == body.count("</li>")
+
+
 @pytest.mark.parametrize("staff", [True, False])
 def test_the_email_about_a_suicide_risk_at_school(staff):
     subject, body = EmailTemplate.school_suicide_risk(

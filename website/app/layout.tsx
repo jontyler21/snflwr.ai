@@ -11,7 +11,7 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: 'snflwr.ai — K-12 Safe AI Learning Platform',
   description:
-    'Your child talks to AI. You control what it says back. snflwr.ai wraps Open WebUI with a fail-closed 5-stage safety pipeline, a per-child Study Vault, sandboxed student tools, and parental oversight, running on your own hardware.',
+    'Your child talks to AI. Every reply is checked first. snflwr.ai wraps Open WebUI with a fail-closed 5-stage safety pipeline, a per-child Study Vault, sandboxed student tools, and parental oversight, running on your own hardware.',
   keywords: [
     'K-12 AI',
     'safe AI for kids',
@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     'parental controls AI',
     'offline AI',
     'child safe AI',
-    'COPPA FERPA AI',
+    'student data privacy',
     'snflwr.ai',
   ],
   authors: [{ name: 'snflwr.ai' }],
@@ -29,7 +29,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'snflwr.ai — Safe AI for K-12',
     description:
-      'Your child talks to AI. You control what it says back. Local Gemma 4 + IBM Granite Guardian safety pipeline, per-child Study Vault, and sandboxed student tools — zero cloud accounts.',
+      'Your child talks to AI. Every reply is checked first. Local Gemma 4 + IBM Granite Guardian safety pipeline, per-child Study Vault, and sandboxed student tools — zero cloud accounts.',
     url: 'https://snflwr.ai',
     siteName: 'snflwr.ai',
     images: [
@@ -46,7 +46,7 @@ export const metadata: Metadata = {
   twitter: {
     card: 'summary_large_image',
     title: 'snflwr.ai — Safe AI for K-12',
-    description: 'Your child talks to AI. You control what it says back.',
+    description: 'Your child talks to AI. Every reply is checked first.',
     images: ['/og-image.png'],
   },
   icons: { icon: '/favicon.svg' },

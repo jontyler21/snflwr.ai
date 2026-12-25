@@ -25,7 +25,7 @@ from core.family_provisioning import (
     ParentInput,
     provision_family,
 )
-from utils.logger import get_logger, sanitize_log_value
+from utils.logger import get_logger, mask_email, sanitize_log_value
 
 logger = get_logger(__name__)
 
@@ -90,7 +90,7 @@ async def create_family(
     logger.info(
         "Admin %s provisioning family for parent email %s",
         sanitize_log_value(session.user_id),
-        sanitize_log_value(payload.parent.email),
+        mask_email(payload.parent.email),
     )
 
     try:

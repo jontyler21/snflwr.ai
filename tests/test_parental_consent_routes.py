@@ -117,6 +117,32 @@ class TestRequestParentalConsent:
         mock_audit.assert_called_once()
 
     @pytest.mark.asyncio
+    async def test_the_email_uses_the_stored_name_and_age(
+        self, parent_session, mock_auth_manager, mock_email, mock_audit, mock_db
+    ):
+        """What the browser sends must not change what the parent agrees to."""
+        import core.profile_manager.field_crypto as field_crypto
+        from api.routes.parental_consent import request_parental_consent, ConsentRequest
+
+        stored = {
+            'parent_id': 'parent123',
+            'age': 8,
+            'name': field_crypto.NAME_PLACEHOLDER,
+            'encrypted_name': field_crypto.encrypt_name("Tommy"),
+        }
+        for sent in ({}, {"child_name": "Somebody else", "child_age": 12}):
+            mock_db.execute_query.side_effect = [[stored], [{'username': 'Pat'}]]
+            await request_parental_consent(
+                MagicMock(),
+                ConsentRequest(
+                    profile_id="prof1", parent_email="parent@test.com", **sent
+                ),
+                parent_session,
+            )
+            details = mock_email.send_parental_consent_request.call_args.kwargs
+            assert (details["child_name"], details["child_age"]) == ("Tommy", 8)
+
+    @pytest.mark.asyncio
     async def test_wrong_parent_denied(
         self, other_parent_session, mock_auth_manager, mock_db
     ):
@@ -502,7 +528,7 @@ class TestVerifyParentalConsent:
         with pytest.raises(HTTPException) as exc:
             await verify_parental_consent(verification, "prof1", request)
         assert exc.value.status_code == 400
-        assert "terms" in exc.value.detail.lower()
+        assert "check the box" in exc.value.detail
 
     @pytest.mark.asyncio
     async def test_empty_signature_rejected(self, mock_auth_manager, mock_db):

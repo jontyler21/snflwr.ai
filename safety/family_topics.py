@@ -698,6 +698,6 @@ def help_reply(age: Optional[int] = None) -> str:
 
 # In place of the child's words, in the saved chat and in the note. The same for everybody.
 WORDS_LEFT_OUT = (
-    "snflwr.ai doesn't keep what a child writes about private topics, so the words are not "
-    "shown here."
+    "snflwr.ai doesn't show what a child writes about private topics, so the words are left "
+    "out here."
 )

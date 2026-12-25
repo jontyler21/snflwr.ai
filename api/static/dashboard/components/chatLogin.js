@@ -13,6 +13,14 @@ export function waitsForConsent(profile) {
   return profile.age < 13 && !profile.parental_consent_verified;
 }
 
+/** Why a parent who consented already is asked again, or '' when they never did. */
+export function askedAgainText(profile) {
+  return waitsForConsent(profile) && profile.consent_was_for_older_notice
+    ? `The consent email has changed since you consented for ${profile.name}. The chat stays ` +
+      'closed until you read what is new and consent again. Nothing was deleted.'
+    : '';
+}
+
 /** The login as plain text, for the clipboard. */
 export function loginText(name, login) {
   return [
