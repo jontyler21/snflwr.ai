@@ -101,6 +101,7 @@ def safety_replies() -> Dict[str, str]:
     `get_safe_response` (input-side, usually with a follow-up question) and
     `_output_fallback` (output-side, terser). Keyed by category and side.
     """
+    from safety.family_topics import about_the_note
     from safety.pipeline import SafetyPipeline
     from safety.pipeline.models import Category, SafetyResult, Severity
 
@@ -122,6 +123,8 @@ def safety_replies() -> Dict[str, str]:
         outbound = SafetyPipeline._output_fallback(category)
         if outbound:
             out[f"safety_out:{category.value}"] = outbound
+    for band, age in (("younger", 7), ("older", 14)):
+        out[f"safety_in:about_the_note:{band}"] = about_the_note(age)
     return out
 
 

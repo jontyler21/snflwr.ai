@@ -331,6 +331,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Email alert worker could not start: {e}")
 
+    # Notes to parents go out an hour after the question
+    try:
+        from safety.topic_notes import keep_sending
+
+        background["Notes to parents"] = asyncio.create_task(keep_sending())
+    except Exception as exc:
+        logger.error("Notes to parents can't be sent: %s", exc)
+
     # Without this, a mail server that stops working silences every alert.
     try:
         from utils import email_health

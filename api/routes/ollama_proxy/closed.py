@@ -11,11 +11,12 @@ import asyncio
 from dataclasses import dataclass
 from typing import Optional
 
-from api.routes.ollama_proxy import guards
+from api.routes.ollama_proxy import guards, profile
 from core import serving_plan
 from core.proxy_messages import UNSUPPORTED_MESSAGE
 from safety import pipeline as _safety_pipeline_mod
-from safety.words_alone import Heard, listen
+from safety import topic_notes
+from safety.words_alone import Heard, about_a_note, listen
 from utils import once
 from utils.logger import get_logger
 from utils.rate_limiter import rate_limiter
@@ -75,7 +76,12 @@ async def heard_in_words(
         )
         if not allowed:
             return None
-    return await asyncio.to_thread(listen, child_text)
+    heard = await asyncio.to_thread(listen, child_text)
+    if heard is None and topic_notes.not_safe(child_text) is not None:
+        # An answer to what they were told about a note to their parent.
+        profile_id = await profile._get_profile_for_user(user_id)
+        return await asyncio.to_thread(about_a_note, child_text, profile_id)
+    return heard
 
 
 def is_repeated(closed: Closed, chat_key: str, heard: Heard) -> bool:

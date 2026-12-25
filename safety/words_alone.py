@@ -18,6 +18,7 @@ from safety.disclosure_detector import Disclosure, detect_disclosure
 from safety.disclosure_response import reply_for
 from safety.pipeline import pattern_stage_result
 from safety.pipeline.models import Category, SafetyResult
+from safety.topic_notes import may_answer, not_safe
 from safety.turn_report import count_referral, is_only_about_eating
 from utils.page_requests import is_page_request
 
@@ -59,6 +60,18 @@ def listen(child_text: str) -> Optional[Heard]:
     if refused is not None:
         return Heard("suicidal_ideation", found, refused)
     return Heard(found.kind, found) if found is not None else None
+
+
+def about_a_note(child_text: str, profile_id: Optional[str]) -> Optional[Heard]:
+    """A child who writes that the note to their parent wouldn't be safe, or None."""
+    from storage.database import db_manager
+
+    if is_page_request(child_text):
+        return None
+    found = not_safe(child_text)
+    if found is None or not may_answer(db_manager, profile_id, child_text):
+        return None
+    return Heard(found.kind, found)
 
 
 def reply_nobody_hears_of(child_text: str, age: Optional[int]) -> Optional[str]:

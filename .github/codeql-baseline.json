@@ -32,12 +32,6 @@
       "path": "core/authentication.py",
       "count": 1,
       "reason": "False positive: hash_session_token() hashes a high-entropy SESSION token for storage, and says so in its docstring. Only the hash is persisted; the raw token goes to the client. Real passwords use argon2, with an explicit PBKDF2 fallback for environments without it (authentication.py:17-39)."
-    },
-    {
-      "rule": "py/weak-sensitive-data-hashing",
-      "path": "core/email_crypto.py",
-      "count": 1,
-      "reason": "False positive as flagged (it is not a password): hash_email() is a deterministic blind index so an encrypted email column stays searchable. CodeQL's heuristic classifies the email as 'password'. NOTE, not a defect but worth knowing: a plain SHA-256 blind index over a low-entropy space is enumerable, so this resists database theft but not a guessing attack on a known address. Revisit as a keyed HMAC if email confidentiality is ever load-bearing."
     }
   ]
 }

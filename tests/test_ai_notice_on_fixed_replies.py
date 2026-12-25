@@ -138,6 +138,8 @@ def test_every_reply_that_names_a_help_line_is_read_before_the_notice():
         **disclosure_replies(),
         "topic:younger": family_topics.kind_reply(7),
         "topic:older": family_topics.kind_reply(14, parent_can_hear=True),
+        "about the note:younger": family_topics.about_the_note(7),
+        "about the note:older": family_topics.about_the_note(14),
         "pressure:younger": family_topics.help_reply(7),
         "pressure:older": family_topics.help_reply(14),
     }

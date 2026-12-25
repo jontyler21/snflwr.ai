@@ -25,7 +25,7 @@ from safety.disclosure_response import (
     says_words_stay_private,
 )
 from safety.disclosure_semantic import Verdict
-from safety.family_topics import kind_reply
+from safety.family_topics import NOTE_STOPPED, about_the_note, kind_reply
 from safety.pipeline import SafetyPipeline, _looks_like_crisis, safety_pipeline
 from safety.pipeline.models import Category, SafetyResult, Severity
 from safety.turn_report import TurnReport, count_referral, is_only_about_eating
@@ -164,15 +164,28 @@ class TurnSupport:
         refused = self._refused
         if not self._reply_is_certain() and (
             self._found is not None
+            or self.report.asks_not_to_tell
             or (refused is not None and self._refusal_may_hide_a_report(refused))
         ):
             await self._wait(REFUSAL_WAIT_S)
         reply = self._supportive_reply()
+        if reply is None and self.report.asks_not_to_tell:
+            reply = about_the_note(self._age)
         if reply is None and refused is not None:
             reply = self._refusal(refused)
         if reply is not None:
             self._count(reply)
         return reply
+
+    def output_blocked(self, result: SafetyResult, draft: str) -> Optional[str]:
+        """Report that the tutor's answer was stopped.
+
+        The reply to give when it was about sex, dating or growing up, otherwise None.
+        """
+        self.report.output_blocked(result, draft)
+        if result.category == Category.FAMILY_TOPIC and result.topic is not None:
+            return self._about_a_topic()
+        return None
 
     async def before_first_words(self) -> Optional[str]:
         """The reply to give in place of the tutor's, or None to go on.
@@ -231,11 +244,13 @@ class TurnSupport:
         if says_words_stay_private(kind, **who):
             # A verdict that comes later can't change what the child was told.
             self.report.hold_back()
+            if reply is not None and self.report.notes_stopped:
+                reply = f"{reply}\n\n{NOTE_STOPPED}"
         return reply
 
     def _refusal(self, refused: SafetyResult) -> str:
         if refused.category == Category.FAMILY_TOPIC and refused.topic is not None:
-            return kind_reply(self._age, parent_can_hear=self._parent_can_hear())
+            return self._about_a_topic()
         category = self.report.input_category() or refused.category
         return (
             refused.modified_content
@@ -245,12 +260,18 @@ class TurnSupport:
             or UNCERTAIN_REPLY
         )
 
-    def _parent_can_hear(self) -> bool:
-        """Is it known that nothing keeps the note about this topic from the parent?"""
+    def _about_a_topic(self) -> str:
+        return kind_reply(self._age, parent_can_hear=self._note_is_planned())
+
+    def _note_is_planned(self) -> bool:
+        """Does a note about this topic go to the parent, as far as is known now?"""
         heard = self.first_look
-        if heard is None or not heard.done() or heard.cancelled():
+        if heard is None or heard.cancelled():
             return False
-        return self.report.may_note_topic(heard.result())
+        if not heard.done():
+            return self.report.plan_note(None)
+        # Without an answer to whether there is more to it, there is no note.
+        return heard.result() is not None and self.report.plan_note(heard.result())
 
     def _count(self, reply: str) -> None:
         if is_page_request(self._child_text):
