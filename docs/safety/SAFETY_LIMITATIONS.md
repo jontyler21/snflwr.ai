@@ -397,7 +397,8 @@ answer to homework, also when the student insists. It is a language model and do
 them. An optional check reads the replies to homework questions a second time and has the tutor
 rewrite those that give the answer away. **It is off in a new install**
 (`GUIDANCE_ENFORCEMENT_ENABLED`), it makes these replies slower, and it misses some. When it can't
-run, the student gets the first reply.
+read a reply, or the rewrites still give the answer away, the student gets a fixed text that asks
+which part is tricky.
 
 **Risk level:** Low. No harm to the child, but homework may be less of the student's own work than it
 looks.
