@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+- **Replies take longer, because the check for homework answers given away is now on**, also after an upgrade. To turn it off, set `GUIDANCE_ENFORCEMENT_ENABLED=false` in `.env.home`, `.env.production` or the Kubernetes config map and start the API again. A settings file that already has this line keeps its choice.
+
+### Added
+- A check reads the tutor's replies to homework questions a second time and has it rewrite those that give the answer away. In our test, 26 of 60 children who asked for the answer got it without the check, and 7 with it. `docs/safety/SAFETY_LIMITATIONS.md` says what it misses. An empty `GUIDANCE_GATE_MODEL` now means the model that also looks for reports of harm, and `none` means word patterns only.
+
+### Fixed
+- Using a tutor on another snflwr server (`INFERENCE_REMOTE_URL`) works. Questions went to the wrong address and were refused. The other server gets the text of the conversation, but not the child's session, name or email address.
+- The README and the website said more about homework answers than a new install did. They now say what the check catches and that some answers still get through.
+
 ## [1.4.0] - 2026-12-24
 
 ### Upgrade notes

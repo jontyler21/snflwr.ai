@@ -94,8 +94,8 @@ def warn_if_model_adds_a_load_slot() -> Optional[str]:
     but under `OLLAMA_MAX_LOADED_MODELS=3` it silently adds a fourth model and
     the eviction lands on the tutor.
     """
-    gate = os.getenv("GUIDANCE_GATE_MODEL", "")
-    if gate and DISCLOSURE_MODEL != gate:
+    gate = os.getenv("GUIDANCE_GATE_MODEL", "").strip()
+    if gate and gate.lower() != "none" and DISCLOSURE_MODEL != gate:
         return (
             f"DISCLOSURE_MODEL={DISCLOSURE_MODEL!r} differs from "
             f"GUIDANCE_GATE_MODEL={gate!r}. Under OLLAMA_MAX_LOADED_MODELS=3 "

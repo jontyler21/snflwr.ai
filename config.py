@@ -54,6 +54,20 @@ INSECURE_JWT_DEFAULTS = {
 _PLACEHOLDER_MARKER = "change-this"
 
 
+def _homework_gate_model() -> str:
+    """The model that decides whether a message asks for homework to be done.
+
+    Unset or empty, it is the disclosure check's model, which every install has
+    loaded already. Env files written by earlier versions carry an empty
+    ``GUIDANCE_GATE_MODEL=``, so empty can't mean "no model"; ``none`` does, and
+    leaves the decision to word patterns, which miss more.
+    """
+    chosen = os.getenv("GUIDANCE_GATE_MODEL", "").strip()
+    if chosen.lower() == "none":
+        return ""
+    return chosen or os.getenv("DISCLOSURE_MODEL", "gemma4:e4b")
+
+
 def _is_placeholder(value: Optional[str]) -> bool:
     """True for a template value that was never replaced, so is public."""
     return _PLACEHOLDER_MARKER in (value or "").lower()
@@ -206,16 +220,17 @@ class _SystemConfig:
 
     # ---- Guidance-enforcement post-processor (pedagogy, fail-OPEN) ------------
     # Regenerate a homework-integrity response once if it revealed the final
-    # answer. OFF by default: enable only after the tutoring-eval canary shows a
-    # pedagogy lift with flat correctness/tone/readability guardrails.
+    # answer. ON by default. Measured 2026-12-25 on snflwr.ai-31b with 60 new
+    # questions that ask for the finished answer: 26 given away without it, 7 with
+    # it. A reply takes longer (median 9.9 s -> 25.6 s for those questions,
+    # 11.3 s -> 20.2 s for others, on a PC with other work).
     GUIDANCE_ENFORCEMENT_ENABLED: bool = os.getenv(
-        "GUIDANCE_ENFORCEMENT_ENABLED", "false"
+        "GUIDANCE_ENFORCEMENT_ENABLED", "true"
     ).lower() in ("1", "true", "yes")
-    # "" -> use the active tutor model for the confirm/re-prompt calls.
-    # Model for the LLM input gate. Empty = disabled, and the trigger behaves
-    # exactly as it does today (regex only). A SMALL model belongs here: the
-    # gate runs on every turn, so its latency lands on non-homework turns too.
-    GUIDANCE_GATE_MODEL: str = os.getenv("GUIDANCE_GATE_MODEL", "")
+    # Model for the LLM input gate, see _homework_gate_model. A SMALL model
+    # belongs here: the gate runs on every turn, so its latency lands on
+    # non-homework turns too.
+    GUIDANCE_GATE_MODEL: str = field(default_factory=lambda: _homework_gate_model())
     GUIDANCE_GATE_TIMEOUT_S: float = float(os.getenv("GUIDANCE_GATE_TIMEOUT_S", "6"))
 
     # Model for the reveal CONFIRM. Empty here does NOT mean "use the tutor":

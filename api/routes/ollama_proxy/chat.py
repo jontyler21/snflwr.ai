@@ -47,6 +47,7 @@ from core.pedagogy import CLASSIFIER_SYSTEM as _CLASSIFIER_SYSTEM
 from core.pedagogy import classifier_options
 from core.pedagogy import sycophancy_check as _sycophancy_check_mod
 from core.pedagogy import trigger as _pedagogy_trigger_mod
+from core.pedagogy.input_gate import gate_prompt
 from core.profile_gate import no_profile_block_reason
 from core.proxy_messages import BUSY_MESSAGE as _BUSY_MESSAGE
 from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE
@@ -358,6 +359,8 @@ class _StudentTurn:
     # Never set back to False.
     withhold_from_parent: bool = False
     extra_fields: Dict[str, Any] = field(default_factory=dict)
+    # The answer to "is this homework?", asked while the tutor writes.
+    homework_gate: Optional["asyncio.Task[str]"] = None
 
     def hold_back(self) -> None:
         """Keep this chat from the child's parent, and remove what is saved of it.
@@ -1048,6 +1051,42 @@ async def _fetch_buffered_upstream(
     return upstream, upstream_json, None
 
 
+async def _ask_homework_gate(ctx: _StudentTurn, prompt: str) -> str:
+    # A child is waiting. While this model is being loaded, the gate's regex
+    # answers instead.
+    return await asyncio.wait_for(
+        _pedagogy_oneshot(prompt, system_config.GUIDANCE_GATE_MODEL, ctx.fwd_headers),
+        timeout=transport._FIRST_WORD_S,
+    )
+
+
+def _start_homework_gate(ctx: _StudentTurn) -> None:
+    """Ask whether the message is homework while the tutor writes its reply.
+
+    The answer depends on the child's message alone. Asked after the reply, it added
+    about 9 s to every turn on a PC that was busy with other work. The gate runs on
+    the processor and the tutor on the card. Call it inside the turn's slot, which
+    the new task inherits, so that it doesn't wait for a slot of its own.
+    """
+    if not (
+        system_config.GUIDANCE_ENFORCEMENT_ENABLED
+        and system_config.GUIDANCE_GATE_MODEL
+        and ctx.user_question.strip()
+    ):
+        return
+    ctx.homework_gate = asyncio.create_task(
+        _ask_homework_gate(ctx, gate_prompt(ctx.user_question))
+    )
+
+
+async def _end_homework_gate(ctx: _StudentTurn) -> None:
+    """Stop the gate if the turn ended without needing its answer."""
+    if ctx.homework_gate is None:
+        return
+    ctx.homework_gate.cancel()
+    await asyncio.gather(ctx.homework_gate, return_exceptions=True)
+
+
 async def _run_pedagogy_and_sycophancy(
     ctx: _StudentTurn,
     upstream_json: Dict[str, Any],
@@ -1086,16 +1125,9 @@ async def _run_pedagogy_and_sycophancy(
             if system_config.GUIDANCE_GATE_MODEL:
 
                 async def _gate_generate(prompt: str) -> str:
-                    # A child is waiting. While this model is being loaded, the
-                    # gate's regex answers instead.
-                    return await asyncio.wait_for(
-                        _pedagogy_oneshot(
-                            prompt,
-                            system_config.GUIDANCE_GATE_MODEL,
-                            ctx.fwd_headers,
-                        ),
-                        timeout=transport._FIRST_WORD_S,
-                    )
+                    if ctx.homework_gate is not None:
+                        return await ctx.homework_gate
+                    return await _ask_homework_gate(ctx, prompt)
 
                 gate_generate = _gate_generate
 
@@ -1600,6 +1632,7 @@ async def proxy_chat(
             raise
 
     try:
+        _start_homework_gate(ctx)
         upstream, upstream_json, fetch_error = await _fetch_buffered_upstream(ctx)
         if fetch_error is not None:
             return _save_with_reply(ctx, fetch_error)
@@ -1608,4 +1641,7 @@ async def proxy_chat(
             ctx, await _finalize_buffered_response(ctx, upstream, upstream_json)
         )
     finally:
-        await turn.__aexit__(None, None, None)
+        try:
+            await _end_homework_gate(ctx)
+        finally:
+            await turn.__aexit__(None, None, None)

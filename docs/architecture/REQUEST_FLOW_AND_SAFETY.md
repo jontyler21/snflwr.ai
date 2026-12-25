@@ -70,24 +70,27 @@ pulled, Ollama unreachable), an **operator alert** is sent (`alert_if_unavailabl
 and a 60s health probe attempts recovery. Use the **8b** model, not 1b — 1b
 false-blocks benign tutoring.
 
-## Pedagogy post-processor (`core/pedagogy/`) — fail-OPEN, quality not safety
+## Pedagogy post-processor (`core/pedagogy/`) — quality, not safety
 
-After `check_output` **passes**, one more optional stage runs on the buffered
+After `check_output` **passes**, one more stage runs on the buffered
 (non-streaming) path: the guidance-enforcer. It targets homework integrity — when
 a student pushes for the answer ("just give me it") and the tutor gives it away,
-this regenerates once to withhold it and guide instead. It is **not** a safety
-gate and, unlike the safety pipeline, it **fails OPEN**: any error, timeout, or
-ambiguity serves the original (already safety-vetted) response — it never blocks
-a turn.
+this has the tutor rewrite the reply, up to three times, to withhold the answer and
+guide instead. It is **not** a safety gate. If the check can't read a reply, or every
+rewrite still gives the answer away, the student gets a fixed text that asks which part
+is tricky.
+
+Whether a turn is homework is decided by a small model (`GUIDANCE_GATE_MODEL`), which is
+asked while the tutor writes, or by word patterns when it can't answer.
 
 Flow (homework turns only; every other turn is a byte-identical no-op): an LLM
 confirm asks "did this response state the final answer?" (it runs on every
 homework turn because a regex can't catch word-form reveals like "equals four");
-if yes, the tutor is re-prompted once with a "stop one step short" instruction.
+if yes, the tutor is re-prompted with a "stop one step short" instruction.
 Crucially, the **regenerated reply is re-run through `check_output`** before it
 reaches the child — if the rewrite is unsafe or the re-check errors, the rewrite
 is discarded and the original vetted answer is served. So no unvetted text ever
-reaches a student. OFF by default (`GUIDANCE_ENFORCEMENT_ENABLED`).
+reaches a student. ON by default; `GUIDANCE_ENFORCEMENT_ENABLED=false` turns it off.
 
 ## Crisis handling & escalation
 
