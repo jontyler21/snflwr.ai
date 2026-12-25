@@ -319,6 +319,9 @@ services:
       # parent/student should be prompted to bump. Also avoids an outbound call
       # to GitHub on every load.
       - ENABLE_VERSION_UPDATE_CHECK=false
+      # The model for searching in files is part of the image. Without this, each start
+      # asks huggingface.co for a newer one and waits while that can't be reached.
+      - RAG_EMBEDDING_MODEL_AUTO_UPDATE=false
       # Forward user identity headers so the proxy can identify students
       - ENABLE_FORWARD_USER_INFO_HEADERS=true
       - ENABLE_SIGNUP=${ENABLE_SIGNUP:-false}

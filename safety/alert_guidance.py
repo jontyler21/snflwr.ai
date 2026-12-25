@@ -423,6 +423,10 @@ _UNKNOWN = AlertGuidance(
 # A question about sex, dating or puberty. The parent gets a calm note, and it counts as no
 # incident anywhere.
 TOPIC_NOTE_PREFIX = "asked_about_"
+# SQL that leaves the notes out of what is listed or counted as an incident, and its
+# parameter.
+NO_TOPIC_NOTES = "incident_type NOT LIKE ?"
+TOPIC_NOTES = f"{TOPIC_NOTE_PREFIX}%"
 
 
 def is_topic_note(incident_type: str) -> bool:

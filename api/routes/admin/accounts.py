@@ -12,6 +12,8 @@ from core import child_deletion
 from core.auth_email_change import end_mailed_links
 from core.authentication import AuthSession
 from core.contact_address import ADDRESS_NOT_ALLOWED_ADMIN, is_contact_address
+from safety.alert_guidance import NO_TOPIC_NOTES, TOPIC_NOTES
+from safety.family_topics import ALERTS_SHOWN_TO, alerts_shown_to_params
 from storage.database import DatabaseManager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import sanitize_log_value
@@ -69,7 +71,10 @@ async def get_admin_stats(session: AuthSession = Depends(require_admin)):
         total_children = result[0]["c"] if result else 0
 
         result = db.execute_query(
-            "SELECT COUNT(*) as c FROM parent_alerts WHERE acknowledged = FALSE"
+            "SELECT COUNT(*) as c FROM parent_alerts pa "
+            "LEFT JOIN safety_incidents si ON pa.related_incident_id = si.incident_id "
+            f"WHERE pa.acknowledged = FALSE AND {ALERTS_SHOWN_TO}",  # nosec B608
+            alerts_shown_to_params(session.user_id),
         )
         pending_alerts = result[0]["c"] if result else 0
 
@@ -79,7 +84,11 @@ async def get_admin_stats(session: AuthSession = Depends(require_admin)):
         )
         recent_sessions = result[0]["c"] if result else 0
 
-        result = db.execute_query("SELECT COUNT(*) as c FROM safety_incidents")
+        result = db.execute_query(
+            "SELECT COUNT(*) as c FROM safety_incidents "
+            f"WHERE {NO_TOPIC_NOTES}",  # nosec B608 - only fixed text
+            (TOPIC_NOTES,),
+        )
         total_incidents = result[0]["c"] if result else 0
 
         _pkg().audit_log("read", "admin_stats", "overview", session)

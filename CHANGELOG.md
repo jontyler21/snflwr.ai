@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - A new password from "Forgot password" also ends the wait after too many wrong ones.
 - The Study Vault and Apps pages count only your own children's notes.
+- The chat page no longer asks huggingface.co for a newer search model at each start, so it starts just as fast without the internet.
 
 ## [1.4.0] - 2026-12-24
 
