@@ -15,47 +15,42 @@ RETENTION. ``delete_expired`` removes chats that were last used longer ago than 
 retention period, as the cleanup of snflwr.ai's own copy does.
 
 ACCESS. No person is signed in when the jobs run, and an administrator of the chat
-page may not list a child's chats (ENABLE_ADMIN_CHAT_ACCESS=false). So this signs a
-token that is valid for two minutes with the key that Open WebUI signs its own with,
-WEBUI_SECRET_KEY. Listing uses the child's account, deleting an administrator's.
+page may neither list nor delete a child's chats (ENABLE_ADMIN_CHAT_ACCESS=false). So
+both use the child's account, and everything else an administrator's, both through
+core/chat_page_access.py. A child may not delete chats either
+(USER_PERMISSIONS_CHAT_DELETE=false), so the account gets that right for as long as the
+deleting takes, as the member of a group (``ChatPage._may_delete_chats``).
 """
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
-import json
+import secrets
 import time
-import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 import requests  # type: ignore[import-untyped]
 
 from config import system_config
-from core import chat_page_token
-from core.authentication import NOT_A_CHILDS_ACCOUNT
+from core import chat_page_access
+from core.chat_page_access import ChatPageError, ChatPageUnavailable, SignIn
 from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
 
 _TIMEOUT_SECONDS = 30
-_TOKEN_SECONDS = 120
+# The groups that let an account delete its chats for a moment. An administrator can see
+# them in the chat page. One that is older than an hour was left by a program that was
+# stopped.
+_GROUP_NAME = "snflwr.ai deletes chats"
+_GROUP_SECONDS = 3600
 # An account is looked at least this often, whatever it held last time: restoring a
 # backup of the chat page can bring old chats back.
 _MAX_DAYS_BETWEEN_CHECKS = 30
 # Open WebUI counts in seconds. Anything outside this range means that it changed,
 # and then no age can be trusted.
 _EARLIEST_PLAUSIBLE = datetime(2023, 1, 1, tzinfo=timezone.utc).timestamp()
-
-
-class ChatPageError(Exception):
-    """The chat page did not do what was asked. The text is shown to administrators."""
-
-
-class ChatPageUnavailable(ChatPageError):
-    """The chat page cannot be reached or will not let us in, for any account."""
 
 
 class ChatPage:
@@ -65,77 +60,52 @@ class ChatPage:
         self._db = db
         self._url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
         self._http = requests.Session()
-        self._administrator: Optional[Tuple[str, str]] = None  # id, stored token
+        self._administrator: Optional[SignIn] = None
+        self._owners: Dict[str, SignIn] = {}
 
     def __enter__(self) -> "ChatPage":
         return self
 
     def __exit__(self, *exc: Any) -> None:
+        for who in (self._administrator, *self._owners.values()):
+            if who:
+                chat_page_access.sign_out(who, self._http)
         self._http.close()
 
     # -- access ------------------------------------------------------------
 
-    @staticmethod
-    def _sign_in_as(user_id: str) -> str:
-        """A short-lived token for one account, or "" without the key for it."""
-        key = system_config.WEBUI_SECRET_KEY
-        if not key:
-            return ""
-        now = int(time.time())
-        parts = (
-            {"alg": "HS256", "typ": "JWT"},
-            {
-                "id": user_id,
-                "iat": now,
-                "exp": now + _TOKEN_SECONDS,
-                "jti": str(uuid.uuid4()),
-            },
-        )
-        body = b".".join(
-            _base64url(json.dumps(part, separators=(",", ":")).encode())
-            for part in parts
-        )
-        signature = hmac.new(key.encode(), body, hashlib.sha256).digest()
-        return (body + b"." + _base64url(signature)).decode()
-
     def _administrator_token(self) -> str:
+        # Signed in anew when needed, because a long cleanup outlives a sign-in.
+        if self._administrator is None or not self._administrator.is_usable():
+            self._administrator = chat_page_access.sign_in_administrator(
+                self._db, self._http
+            )
+            self._http.cookies.clear()
         if self._administrator is None:
-            self._administrator = self._find_administrator()
-        user_id, stored = self._administrator
-        # Signed anew each time, because a long cleanup outlives a token.
-        return stored or self._sign_in_as(user_id)
+            raise ChatPageUnavailable(
+                "None of our administrators is one in the chat page. Sign in to the "
+                "admin page once with the email and password of the chat page's "
+                "administrator."
+            )
+        return self._administrator.token
 
-    def _find_administrator(self) -> Tuple[str, str]:
-        """An administrator of the chat page, who has signed in to the admin page.
-
-        Installs without a shared WEBUI_SECRET_KEY fall back to the token from that
-        sign-in, which Open WebUI accepts for up to four weeks.
-        """
-        rows = self._db.execute_query(
-            "SELECT parent_id, owui_token FROM accounts "
-            "WHERE role = 'admin' AND is_active = TRUE AND parent_id NOT IN "
-            "(SELECT owui_user_id FROM chat_page_deletions WHERE chats_only = FALSE) "
-            f"AND {NOT_A_CHILDS_ACCOUNT.format(account='accounts.parent_id')} "
-            "ORDER BY last_login DESC"
-        )
-        accounts = [
-            (row["parent_id"], chat_page_token.from_storage(row["owui_token"]))
-            for row in rows
-        ]
-        candidates = [(user_id, "") for user_id, _ in accounts]
-        candidates += [(user_id, token) for user_id, token in accounts if token]
-        for user_id, stored in candidates:
-            token = stored or self._sign_in_as(user_id)
-            if not token:
-                continue
-            response = self._call("GET", "/api/v1/auths/", token)
-            if response.status_code == 200 and _json(response).get("role") == "admin":
-                return user_id, stored
-        raise ChatPageUnavailable(
-            "The chat page accepts none of our administrators. Sign in to the admin "
-            "page once, and check that WEBUI_SECRET_KEY is the same for snflwr.ai and "
-            "the chat page."
-        )
+    def _token_of(self, user_id: str) -> str:
+        """For what only the owner of the account may see or delete."""
+        owner = self._owners.get(user_id)
+        if owner is None or not owner.is_usable():
+            # Asked first, so an administrator is signed in before any child.
+            email = self.account(user_id).get("email")
+            owner = (
+                chat_page_access.sign_in(user_id, email, self._http) if email else None
+            )
+            self._http.cookies.clear()
+            if owner is None:
+                raise ChatPageError("The chat page does not know an account any more.")
+            if owner.user_id != user_id:
+                chat_page_access.sign_out(owner, self._http)
+                raise ChatPageError("The chat page signed in a different account.")
+            self._owners[user_id] = owner
+        return owner.token
 
     def _call(self, method: str, path: str, token: str, **options: Any) -> Any:
         try:
@@ -161,8 +131,9 @@ class ChatPage:
     def _as_administrator(self, method: str, path: str, **options: Any) -> Any:
         return self._call(method, path, self._administrator_token(), **options)
 
-    def _delete(self, path: str, **options: Any) -> None:
-        response = self._as_administrator("DELETE", path, **options)
+    def _delete(self, path: str, token: Optional[str] = None) -> None:
+        """Delete as the administrator, or as the account with this ``token``."""
+        response = self._call("DELETE", path, token or self._administrator_token())
         if response.status_code == 404:
             return  # already gone
         if response.status_code != 200 or _json(response) is False:
@@ -180,6 +151,51 @@ class ChatPage:
                 f"The chat page would not show an account ({response.status_code})."
             )
         return _json(response)
+
+    @contextmanager
+    def _may_delete_chats(self, user_id: str) -> Iterator[None]:
+        """Let an account delete its own chats, for as long as the block runs."""
+        self._delete_groups_left_behind()
+        group = self._group(
+            "/api/v1/groups/create",
+            {
+                "name": f"{_GROUP_NAME} {secrets.token_hex(4)}",
+                "description": "Removed by itself as soon as old chats are deleted.",
+                "permissions": {"chat": {"delete": True}},
+            },
+        )
+        path = f"/api/v1/groups/id/{group['id']}"
+        try:
+            group = self._group(f"{path}/users/add", {"user_ids": [user_id]})
+            if group.get("member_count") != 1:
+                raise ChatPageError(
+                    "The chat page would not add an account to a group."
+                )
+            yield
+        finally:
+            self._delete(f"{path}/delete")
+
+    def _group(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        response = self._as_administrator("POST", path, json=body)
+        if response.status_code != 200:
+            raise ChatPageError(
+                "The chat page would not let an account delete its chats "
+                f"({response.status_code})."
+            )
+        return _json(response)
+
+    def _delete_groups_left_behind(self) -> None:
+        response = self._as_administrator("GET", "/api/v1/groups/")
+        if response.status_code != 200:
+            raise ChatPageError(
+                f"The chat page would not list its groups ({response.status_code})."
+            )
+        for group in _json(response):
+            if (
+                group["name"].startswith(_GROUP_NAME)
+                and group["created_at"] < time.time() - _GROUP_SECONDS
+            ):
+                self._delete(f"/api/v1/groups/id/{group['id']}/delete")
 
     def set_role(self, user_id: str, role: str) -> None:
         """Let an account in ("user") or keep it out ("pending")."""
@@ -201,14 +217,12 @@ class ChatPage:
         body: Optional[Dict[str, Any]] = None,
     ) -> Any:
         """What the owner of the account sees at ``path``."""
-        token = self._sign_in_as(user_id)
-        if not token:
-            raise ChatPageUnavailable(
-                "WEBUI_SECRET_KEY is not set, so old chats in the chat page cannot be "
-                "found."
-            )
         response = self._call(
-            "GET" if body is None else "POST", path, token, params=params, json=body
+            "GET" if body is None else "POST",
+            path,
+            self._token_of(user_id),
+            params=params,
+            json=body,
         )
         if response.status_code != 200:
             raise ChatPageError(
@@ -244,12 +258,8 @@ class ChatPage:
         """Delete the chats of an account that stays."""
         if not self.account(user_id):
             return
-        token = self._sign_in_as(user_id)
-        if not token:
-            raise ChatPageUnavailable(
-                "WEBUI_SECRET_KEY is not set, so an adult's own chats cannot be deleted."
-            )
-        response = self._call("DELETE", "/api/v1/chats/", token)
+        with self._may_delete_chats(user_id):
+            response = self._call("DELETE", "/api/v1/chats/", self._token_of(user_id))
         if response.status_code != 200 or _json(response) is not True:
             raise ChatPageError(
                 f"The chat page refused to delete chats ({response.status_code})."
@@ -271,8 +281,8 @@ class ChatPage:
         try:
             self.empty_account(user_id)
         except ChatPageError as exc:
-            # Folders can be switched off, and an install may not share the key. The
-            # chats matter most, and deleting the account removes all of them.
+            # Folders can be switched off. The chats matter most, and deleting the
+            # account removes all of them.
             logger.warning("A deleted child's folders and tags may be left: %s", exc)
 
     def _delete_unused_tags(self, user_id: str) -> None:
@@ -324,8 +334,12 @@ class ChatPage:
         ):
             for chats in self._oldest_pages(user_id, path, order):
                 expired = [chat for chat in chats if _used_at(chat) < cutoff]
-                for chat in expired:
-                    self._delete(f"/api/v1/chats/{chat['id']}")
+                if expired:
+                    with self._may_delete_chats(user_id):
+                        for chat in expired:
+                            self._delete(
+                                f"/api/v1/chats/{chat['id']}", self._token_of(user_id)
+                            )
                 deleted += len(expired)
                 if len(expired) < len(chats):
                     oldest.append(_used_at(chats[len(expired)]))
@@ -354,10 +368,6 @@ class ChatPage:
                     "The chat page did not list the oldest chats first."
                 )
             yield chats
-
-
-def _base64url(raw: bytes) -> bytes:
-    return base64.urlsafe_b64encode(raw).rstrip(b"=")
 
 
 def _json(response: Any) -> Any:

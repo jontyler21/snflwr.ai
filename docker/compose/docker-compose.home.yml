@@ -259,19 +259,19 @@ services:
   open-webui:
     # Pinned by default. The guarded upgrader (scripts/owui_upgrade.sh) bumps
     # OWU_IMAGE_TAG, smoke-tests the new version, and rolls this back to the
-    # previous tag if the smoke test fails. v0.11.3 is the safety-reviewed pin
-    # (2026-09-19): 0.10.x rendered the reasoning tutor's streamed answer BLANK
-    # and was reverted; 0.11.3 was checked in a browser as a provisioned student
-    # -- live render, block message, banner, model list -- before adopting it.
+    # previous tag if the smoke test fails. 0.10.x showed the tutor's streamed answer
+    # BLANK, so every new pin is first checked in a browser as a student: live
+    # answer, block message, banner, model list (v0.14.3: 2026-12-25). Change it in
+    # deploy.sh (OWU_RELEASE) too; tests/test_chat_page_version.py names every place.
     #
     # Built here from that image: docker/open-webui adds the driver that keeps the
     # chat database encrypted, keeps links from writing in the chat, and changes
     # nothing else.
-    image: snflwr-open-webui:${OWU_IMAGE_TAG:-v0.11.3}
+    image: snflwr-open-webui:${OWU_IMAGE_TAG:-v0.14.3}
     build:
       context: ../open-webui
       args:
-        OWU_IMAGE_TAG: ${OWU_IMAGE_TAG:-v0.11.3}
+        OWU_IMAGE_TAG: ${OWU_IMAGE_TAG:-v0.14.3}
     container_name: snflwr-frontend
     # New installs set WEBUI_BIND=127.0.0.1 in .env.home: plain HTTP stays on this
     # computer and other devices use the HTTPS gateway. Unset means every
@@ -322,6 +322,17 @@ services:
       # The model for searching in files is part of the image. Without this, each start
       # asks huggingface.co for a newer one and waits while that can't be reached.
       - RAG_EMBEDDING_MODEL_AUTO_UPDATE=false
+      # snflwr-api signs in here through this to delete chats, close a login until a parent
+      # consents and make logins (core/chat_page_access.py). ENABLE_OAUTH=false hides the
+      # sign-in button, so that no person can use it.
+      - ENABLE_OAUTH=false
+      - ENABLE_OAUTH_TOKEN_EXCHANGE=true
+      - OPENID_PROVIDER_URL=http://snflwr-api:39150/api/chat-page/.well-known/openid-configuration
+      - OAUTH_CLIENT_ID=snflwr
+      - OAUTH_CLIENT_SECRET=not-a-secret-but-may-not-be-empty
+      - OAUTH_PROVIDER_NAME=snflwr.ai
+      - OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true
+      - ENABLE_OAUTH_SIGNUP=false
       # Forward user identity headers so the proxy can identify students
       - ENABLE_FORWARD_USER_INFO_HEADERS=true
       - ENABLE_SIGNUP=${ENABLE_SIGNUP:-false}
@@ -409,7 +420,7 @@ services:
       - ENABLE_CHANNELS=false
       # OWUI 0.11 child-safety lockdown: plugins (admin-installed code; snflwr uses none,
       # and several 0.11 advisories are in plugin/tool handling), subagents, open sharing
-      # and access grants. Off explicitly even where 0.11.3's default is already off.
+      # and access grants. Off explicitly even where the default is already off.
       - ENABLE_PLUGINS=false
       - ENABLE_SUBAGENTS=false
       - USER_PERMISSIONS_CHAT_ALLOW_OPEN_SHARING=false
@@ -417,6 +428,39 @@ services:
       - USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_USERS=false
       - USER_PERMISSIONS_NOTES_ALLOW_SHARING=false
       - USER_PERMISSIONS_NOTES_ALLOW_PUBLIC_SHARING=false
+      # What 0.12 to 0.14 added, off for the same reasons. "Tether" connects a user's own
+      # computer and models, which would skip the safety checks. With a second sign-in step
+      # (MFA) nobody could check a password for the dashboards any more.
+      - USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_TEAMS=false
+      - USER_PERMISSIONS_FEATURES_TETHER=false
+      - USER_PERMISSIONS_FEATURES_ARTIFACTS=false
+      - USER_PERMISSIONS_FEATURES_CANVAS=false
+      - USER_PERMISSIONS_FEATURES_SUBAGENTS=false
+      - USER_PERMISSIONS_FEATURES_TEAMS=false
+      - USER_PERMISSIONS_FEATURES_VIDEO_GENERATION=false
+      - USER_PERMISSIONS_FEATURES_ENCRYPTED_CHANNELS=false
+      - USER_PERMISSIONS_CHAT_SIDE_CHAT=false
+      - USER_PERMISSIONS_ARTIFACTS_ALLOW_SHARING=false
+      - USER_PERMISSIONS_ARTIFACTS_ALLOW_PUBLIC_SHARING=false
+      - USER_PERMISSIONS_CANVAS_ALLOW_SHARING=false
+      - USER_PERMISSIONS_CANVAS_ALLOW_PUBLIC_SHARING=false
+      - USER_PERMISSIONS_AUTOMATIONS_ALLOW_SHARING=false
+      - ENABLE_TETHER=false
+      - ENABLE_ARTIFACTS=false
+      - ENABLE_CANVAS=false
+      - ENABLE_APPS=false
+      - ENABLE_TASKS=false
+      - ENABLE_COMMENTS=false
+      - ENABLE_TEAMS=false
+      - ENABLE_NOTIFICATIONS=false
+      - ENABLE_RUNTIMES=false
+      - ENABLE_VIDEO_GENERATION=false
+      - ENABLE_ENCRYPTED_CHANNELS=false
+      - ENABLE_AUTOMATION_WEBHOOKS=false
+      - ENABLE_CALENDAR_CALDAV=false
+      - ENABLE_CALENDAR_PUBLISHING=false
+      - ENABLE_CALENDAR_SUBSCRIPTIONS=false
+      - ENABLE_MFA=false
       # snflwr-api answers this itself, without a model, so that a chat is never named
       # after something personal (api/routes/ollama_proxy/chat_title.py). The other two
       # would be hidden tutor turns right after a reply, so they stay off.

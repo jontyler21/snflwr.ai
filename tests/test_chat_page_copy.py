@@ -15,11 +15,11 @@ import yaml
 
 import tasks.background_tasks as jobs
 from api.routes.admin import _common
-from config import system_config
 from core import chat_page_copy
+from core.email_crypto import get_email_crypto
 from core.email_service import email_service
 from core.profile_manager import ProfileManager
-from tests.fake_chat_page import KEY, PAGE, FakeChatPage
+from tests.fake_chat_page import PAGE, FakeChatPage
 from utils import once
 
 OWNER = "owner-id"
@@ -34,7 +34,6 @@ OWNER = "owner-id"
 def chat_page(monkeypatch):
     fake = FakeChatPage({OWNER: "admin"})
     monkeypatch.setenv("OPEN_WEBUI_INTERNAL_URL", fake.url)
-    monkeypatch.setattr(system_config, "WEBUI_SECRET_KEY", KEY)
     yield fake
     fake.stop()
 
@@ -66,11 +65,20 @@ def _ago(**delta):
     return (datetime.now(timezone.utc) - timedelta(**delta)).isoformat()
 
 
-def _account(db, account_id, role, token=None):
+def _account(db, account_id, role):
     db.execute_write(
         "INSERT INTO accounts (parent_id, username, password_hash, device_id, "
-        "created_at, role, name, owui_token) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (account_id, account_id, "x", account_id, _ago(days=900), role, "N", token),
+        "created_at, role, name, encrypted_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            account_id,
+            account_id,
+            "x",
+            account_id,
+            _ago(days=900),
+            role,
+            "N",
+            get_email_crypto().encrypt_email(f"{account_id}@school.example.com"),
+        ),
     )
 
 
@@ -184,7 +192,9 @@ def test_the_account_of_an_existing_child_is_never_deleted(db, chat_page):
     assert len(chat_page.left_of("maya")) == 2
 
     assert _waiting(db) == ["maya"]  # the profile's deletion may be under way
-    db.execute_write("UPDATE chat_page_deletions SET requested_at = ?", (_ago(hours=2),))
+    db.execute_write(
+        "UPDATE chat_page_deletions SET requested_at = ?", (_ago(hours=2),)
+    )
     chat_page_copy.finish_deletions(db)
     assert _waiting(db) == []
 
@@ -197,6 +207,19 @@ def test_an_administrator_keeps_the_account_and_loses_the_chats(db, chat_page):
 
     assert chat_page_copy.finish_deletions(db) == []
     assert chat_page.left_of(OWNER) == [OWNER]
+
+
+def test_a_parent_keeps_the_account_and_loses_the_chats(db, chat_page):
+    """Unlike an administrator, a parent may not delete chats in the chat page."""
+    chat_page.add_child("ana")
+    _child(db, chat_page, "own", linked_to="ana")
+    chat_page.add_chat("ana", days_old=1)
+    chat_page_copy.request_deletion(db, ["ana"])
+    _forget_profile(db, "own")
+
+    assert chat_page_copy.finish_deletions(db) == []
+    assert chat_page.left_of("ana") == ["ana"]
+    assert chat_page.groups == {}
 
 
 def test_a_child_who_became_an_administrator_stays_on_the_list(db, chat_page):
@@ -233,29 +256,46 @@ def test_a_suspended_child_can_be_deleted(db, chat_page):
     assert chat_page.left_of("maya") == []
 
 
-def test_an_install_without_the_key_uses_the_owners_last_sign_in(
-    db, chat_page, monkeypatch
-):
-    monkeypatch.setattr(system_config, "WEBUI_SECRET_KEY", "")
+def test_every_sign_in_is_ended_afterwards(db, chat_page):
     _child(db, chat_page, "maya")
     chat_page.add_chat("maya", days_old=1)
+    assert _delete_child(db, "maya") == []
+    assert sorted(chat_page.signed_out) == ["maya", OWNER]
 
-    (row,) = _delete_child(db, "maya")
-    assert "WEBUI_SECRET_KEY" in row["last_error"]
 
-    db.execute_write(
-        "UPDATE accounts SET owui_token = ? WHERE parent_id = ?",
-        (f"jwt-{OWNER}", OWNER),
-    )
-    assert chat_page_copy.finish_deletions(db) == []
+def test_a_long_cleanup_signs_in_again_before_a_sign_in_ends(db, chat_page):
+    chat_page.sign_in_seconds = 30  # less than what is kept to spare
+    _child(db, chat_page, "maya")
+    chat_page.add_chat("maya", days_old=1)
+    assert _delete_child(db, "maya") == []
     assert chat_page.left_of("maya") == []
 
 
-def test_a_different_key_is_reported(db, chat_page, monkeypatch):
-    monkeypatch.setattr(system_config, "WEBUI_SECRET_KEY", "another-key")
+def test_no_administrator_of_ours_is_one_in_the_chat_page(db, chat_page):
     _child(db, chat_page, "maya")
+    chat_page.users[OWNER] = "user"
     (row,) = _delete_child(db, "maya")
-    assert "WEBUI_SECRET_KEY is the same" in row["last_error"]
+    assert "Sign in to the admin page once" in row["last_error"]
+    assert "maya" in chat_page.users
+
+
+def test_a_chat_page_with_other_settings_is_reported(db, chat_page):
+    _child(db, chat_page, "maya")
+    chat_page.broken["/api/v1/auths/oauth/"] = 404
+    (row,) = _delete_child(db, "maya")
+    assert "OPENID_PROVIDER_URL" in row["last_error"]
+
+
+def test_nothing_is_deleted_when_another_account_is_signed_in(db, chat_page):
+    """Somebody gave the child's address in the chat page to another account."""
+    _child(db, chat_page, "maya")
+    _child(db, chat_page, "ben")
+    chat_page.linked["maya"] = "ben"
+    chat = chat_page.add_chat("ben", days_old=500)
+    with pytest.raises(chat_page_copy.ChatPageError, match="different account"):
+        with chat_page_copy.ChatPage(db) as page:
+            page.delete_chats_before("maya", time.time())
+    assert chat in chat_page.chats
 
 
 def test_children_without_a_chat_login_need_no_chat_page(db, chat_page):
@@ -372,9 +412,7 @@ def test_an_administrators_own_chats_are_kept(db, chat_page):
     assert old in chat_page.chats
 
 
-def test_a_child_who_cannot_be_checked_fails_the_job_but_not_the_others(
-    db, chat_page
-):
+def test_a_child_who_cannot_be_checked_fails_the_job_but_not_the_others(db, chat_page):
     for child in ("ben", "maya", "zoe"):
         _child(db, chat_page, child)
         chat_page.add_chat(child, days_old=200)
@@ -414,6 +452,42 @@ def test_a_chat_that_will_not_go_does_not_loop_for_ever(db, chat_page):
         chat_page_copy.delete_expired(db, 180)
 
 
+def test_the_right_to_delete_chats_ends_with_the_deleting(db, chat_page):
+    """A child can't delete chats, and the administrator can't read or delete them."""
+    maya = _child(db, chat_page, "maya")
+    chat_page.add_chat(maya, days_old=200)
+    others = chat_page.add_group("Class 5b", seconds_old=90000, members={maya})
+    left = chat_page.add_group(
+        "snflwr.ai deletes chats 1a2b", seconds_old=90000, members={maya}
+    )
+    # Of another program that is deleting right now.
+    busy = chat_page.add_group("snflwr.ai deletes chats 3c4d", seconds_old=5)
+    chat_page.groups[others].may_delete_chats = False
+
+    assert chat_page_copy.delete_expired(db, 180) == 1
+
+    assert left not in chat_page.groups
+    assert set(chat_page.groups) == {others, busy}
+    assert not chat_page.may_delete_chats(maya)
+
+
+def test_the_right_to_delete_chats_ends_when_a_deletion_fails(db, chat_page):
+    maya = _child(db, chat_page, "maya")
+    chat_id = chat_page.add_chat(maya, days_old=200)
+    chat_page.broken[f"/api/v1/chats/{chat_id}"] = 500
+    with pytest.raises(chat_page_copy.ChatPageError, match="refused a deletion"):
+        chat_page_copy.delete_expired(db, 180)
+    assert chat_page.groups == {}
+    assert chat_id in chat_page.chats
+
+
+def test_a_child_with_nothing_to_delete_never_gets_the_right(db, chat_page):
+    maya = _child(db, chat_page, "maya")
+    chat_page.add_chat(maya, days_old=1)
+    assert chat_page_copy.delete_expired(db, 180) == 0
+    assert chat_page.groups_made == 0
+
+
 def test_a_negative_limit_is_refused(db):
     with pytest.raises(ValueError):
         chat_page_copy.delete_expired(db, -1)
@@ -434,7 +508,9 @@ def test_the_operator_hears_once_a_day_about_an_old_unfinished_deletion(
     assert jobs.finish_chat_page_deletions.apply().result == 1
     assert alerts == []  # the next run may well succeed
 
-    db.execute_write("UPDATE chat_page_deletions SET requested_at = ?", (_ago(hours=2),))
+    db.execute_write(
+        "UPDATE chat_page_deletions SET requested_at = ?", (_ago(hours=2),)
+    )
     for _ in range(2):
         result = jobs.finish_chat_page_deletions.apply()
         assert (result.state, result.result) == ("SUCCESS", 1)
@@ -465,9 +541,12 @@ def test_compose_lets_both_programs_that_delete_reach_the_chat_page(
         return dict(line.split("=", 1) for line in services[service]["environment"])
 
     chat_page = services["open-webui"]
-    key = settings("open-webui")["WEBUI_SECRET_KEY"]
+    # The jobs sign a grant that the API reads.
+    assert (
+        settings(runs_the_jobs)["WEBUI_SECRET_KEY"]
+        == settings("snflwr-api")["WEBUI_SECRET_KEY"]
+    )
     for service in ("snflwr-api", runs_the_jobs):
-        assert settings(service)["WEBUI_SECRET_KEY"] == key
         address = settings(service)["OPEN_WEBUI_INTERNAL_URL"]
         assert f"http://{chat_page['container_name']}:8080" in address
         assert set(services[service]["networks"]) & set(chat_page["networks"])

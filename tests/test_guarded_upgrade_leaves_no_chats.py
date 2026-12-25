@@ -23,7 +23,7 @@ import os, pathlib, re, shutil, subprocess, sys
 home = pathlib.Path(os.environ["FAKE_HOME"])
 args = sys.argv[1:]
 with open(home / "calls", "a") as log:
-    log.write(" ".join(args)[:300] + "\n")
+    log.write(" ".join(args)[:600] + "\n")
 
 
 def here(text):
@@ -38,6 +38,17 @@ def tag():
     return env.rpartition("OWU_IMAGE_TAG=")[2].splitlines()[0]
 
 
+def change(statement):
+    subprocess.run([sys.executable, "-c",
+        "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); "
+        "c.execute(sys.argv[2]); c.commit()",
+        str(home / "data/webui.db"), statement], check=True)
+
+
+def changed():
+    return b"newer" in (home / "data/webui.db").read_bytes()
+
+
 line = " ".join(args)
 if args[0] == "inspect":
     print("healthy")
@@ -48,11 +59,20 @@ elif args[0] == "cp":
         shutil.copy(args[1], here(args[2]))
 elif args[0] == "compose":
     # The newer version changes the database as soon as it runs.
-    if "up" in args and "--no-start" not in args and tag() == "v2":
-        subprocess.run([sys.executable, "-c",
-            "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); "
-            "c.execute('ALTER TABLE chat ADD COLUMN newer'); c.commit()",
-            str(home / "data/webui.db")], check=True)
+    if "up" in args and "--no-start" not in args and tag() == "v2" and not changed():
+        change("ALTER TABLE chat ADD COLUMN newer")
+    # An older version can't use the newer database, so the newer one changes it back.
+    if "downgrade shape1" in line:
+        if os.environ.get("CHANGING_BACK_FAILS"):
+            sys.exit(1)
+        change("ALTER TABLE chat DROP COLUMN newer")
+elif args[0] == "run" and "alembic" in line:
+    newer = "snflwr-open-webui:v2" in line
+    if "history" in line:
+        print("shape1 -> shape2 (head), add a column" if newer else "")
+        print("<base> -> shape1" + ("" if newer else " (head)") + ", first")
+    else:
+        print("shape2 (head)" if newer else "shape1 (head)")
 elif args[0] == "run":
     if os.environ.get("RESTORE_FAILS"):
         sys.exit(1)
@@ -68,6 +88,8 @@ elif "owui_db_snapshot.py" in line:
     i = args.index("python")
     done = subprocess.run([sys.executable, *map(here, args[i + 1:])])
     sys.exit(done.returncode)
+elif "check_chat_page_access.py" in line:
+    sys.exit(int(os.environ.get("ACCESS", "0")))
 elif "snflwr_chat_db" in line:
     print("encrypted")
 elif "python -c" in line:  # does the new version work?
@@ -100,9 +122,9 @@ def upgrade(tmp_path):
     chats.commit()
     chats.close()
 
-    def run(**settings):
+    def run(target="v2", **settings):
         return subprocess.run(
-            ["bash", str(repo / "scripts/guarded_upgrade.sh"), "owui", "v2"],
+            ["bash", str(repo / "scripts/guarded_upgrade.sh"), "owui", target],
             env={
                 "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
                 "FAKE_HOME": str(tmp_path),
@@ -175,6 +197,46 @@ def test_a_copy_kept_by_an_earlier_upgrade_is_named_and_not_deleted(upgrade):
     assert result.returncode == 0, result.stdout
     assert _copies(upgrade.folder) == kept
     assert kept[0] in result.stdout
+
+
+def _version(folder):
+    return (folder / "repo/.env.home").read_text().strip()
+
+
+def test_going_back_to_an_older_version_keeps_the_chats_written_since(upgrade):
+    upgrade()
+    chats = sqlite3.connect(upgrade.folder / "data/webui.db")
+    chats.execute("INSERT INTO chat (said) VALUES ('written since')")
+    chats.commit()
+    chats.close()
+    result = upgrade("v1")
+    assert result.returncode == 0, result.stdout
+    assert _version(upgrade.folder) == "OWU_IMAGE_TAG=v1"
+    assert _chat(upgrade.folder) == (
+        ["said"],
+        [("I like volcanoes",), ("written since",)],
+    )
+    assert _copies(upgrade.folder) == []
+
+
+def test_the_newer_version_stays_when_going_back_does_not_work(upgrade):
+    upgrade()
+    (upgrade.folder / "calls").unlink()
+    result = upgrade("v1", CHANGING_BACK_FAILS="1")
+    assert result.returncode == 1
+    assert "service restored" in result.stdout, result.stdout
+    assert _version(upgrade.folder) == "OWU_IMAGE_TAG=v2"
+    # The older version was never started on a database that it can't read.
+    calls = (upgrade.folder / "calls").read_text()
+    assert calls.index("downgrade shape1") < calls.index(" up ")
+    assert _copies(upgrade.folder) == []
+
+
+@pytest.mark.parametrize("access,kept", [("0", "v2"), ("3", "v2"), ("1", "v1")])
+def test_a_version_that_snflwr_cannot_sign_in_to_is_not_kept(upgrade, access, kept):
+    """Nothing could delete a child's chats there. 3: no administrator yet."""
+    upgrade(ACCESS=access)
+    assert _version(upgrade.folder) == f"OWU_IMAGE_TAG={kept}"
 
 
 def test_deploy_names_every_old_copy_in_tmp(tmp_path):

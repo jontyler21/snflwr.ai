@@ -1,5 +1,6 @@
 """Admin dashboard routes for parent accounts and overview stats."""
 
+import asyncio
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -273,7 +274,9 @@ async def delete_account(parent_id: str, session: AuthSession = Depends(require_
             raise HTTPException(status_code=404, detail="Account not found")
         _refuse_for_administrators(db, [parent_id], "deleted here")
 
-        _refuse_to_leave_chat_logins(db, session, _children_of(db, [parent_id]))
+        await asyncio.to_thread(
+            _refuse_to_leave_chat_logins, db, _children_of(db, [parent_id])
+        )
         deletion = child_deletion.delete_families(db, [parent_id])
         chats_removed = await _delete_chat_accounts(db, deletion.chat_accounts)
 
@@ -308,7 +311,7 @@ async def batch_delete_accounts(
     try:
         db = _pkg().DatabaseManager()
         _refuse_for_administrators(db, ids, "deleted here")
-        _refuse_to_leave_chat_logins(db, session, _children_of(db, ids))
+        await asyncio.to_thread(_refuse_to_leave_chat_logins, db, _children_of(db, ids))
         deletion = child_deletion.delete_families(db, ids)
         chats_removed = await _delete_chat_accounts(db, deletion.chat_accounts)
 

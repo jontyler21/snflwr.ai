@@ -326,6 +326,16 @@ For a cluster of several servers, follow [enterprise/k8s/README.md](k8s/README.m
 
 See [docs/deployment/SCALING_GUIDE.md](../docs/deployment/SCALING_GUIDE.md) for details.
 
+## Going Back to an Older Release
+
+The snflwr.ai database needs nothing, unless the release notes say so. If the older release has an older Open WebUI (`image:` of `open-webui` in `docker/compose/docker-compose.yml`), change the chat database back first. Run this from the release that is in use, **before** you check out the older one, with the older Open WebUI version at the end:
+
+```bash
+scripts/chat_page_back.sh compose v0.11.3
+```
+
+It stops the chat page and changes its database so that the older version can read it. All chats stay, also those written since the update. Then check out the older release, run `enterprise/build.sh`, and use the start command from step 4. Without this step the older chat page doesn't start. If that happens, check out the newer release again and run the command.
+
 ## Backups
 
 The Compose `celery-worker` backs up both databases, the Study Vault's notes and

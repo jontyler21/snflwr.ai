@@ -34,7 +34,7 @@ from pydantic import (
 from api.middleware.auth import audit_log, require_admin
 from api.middleware.csrf_protection import set_csrf_cookie
 from config import system_config
-from core import chat_page_copy, chat_page_token, child_login
+from core import chat_page_access, chat_page_copy, child_login
 from core.age_verification import AgeVerificationManager
 from core.authentication import (
     NOT_A_CHILDS_ACCOUNT,
@@ -64,79 +64,30 @@ def _pkg():
     return importlib.import_module("api.routes.admin")
 
 
-def _get_owui_token(session: "AuthSession") -> str:
-    """Retrieve the Open WebUI JWT for this admin session.
-
-    Checks the in-memory/Redis session cache first (fast path), then falls back
-    to the DB-persisted token (survives server restarts / uvicorn --reload).
-    """
-    cached = _pkg().auth_manager._get_session_from_cache(session.session_token)
-    token = (cached or {}).get("owui_token", "")
-    if token:
-        return token
-
-    # Cache miss (e.g., server restarted) — read from the DB.
-    try:
-        db = _pkg().DatabaseManager()
-        rows = db.execute_query(
-            "SELECT owui_token FROM accounts WHERE parent_id = ?",
-            (session.user_id,),
-        )
-        if rows:
-            return chat_page_token.from_storage(rows[0]["owui_token"])
-        return ""
-    except Exception as e:
-        logger.warning(f"Failed to retrieve owui_token from DB: {e}")
-        return ""
-
-
-def _owui_admin_token(session: "AuthSession") -> str:
+def _owui_admin_token() -> str:
     """An Open WebUI administrator token that works now, or "" if there is none.
 
-    A parent has no administrator token, and the owner's own session has none
-    either when they signed in with a snflwr.ai password. The token that Open
-    WebUI gave an administrator at their last admin sign-in is used instead,
-    but never a child's.
-    The caller decides whether this session may have such work done for it.
+    It belongs to an adult who runs snflwr.ai, never to a child, and not to the person
+    who is signed in here. The caller decides whether this session may have such work
+    done for it. Call it in a thread, not on the event loop.
 
-    Raises ``requests.RequestException`` when Open WebUI does not answer.
+    Raises ``ChatPageUnavailable`` when Open WebUI does not answer.
     """
-    import requests as http_client  # type: ignore[import-untyped]
-
-    rows = (
-        _pkg()
-        .DatabaseManager()
-        .execute_query(
-            "SELECT owui_token FROM accounts WHERE role = 'admin' AND is_active = TRUE "
-            "AND owui_token IS NOT NULL AND owui_token != '' AND "
-            f"{NOT_A_CHILDS_ACCOUNT.format(account='accounts.parent_id')} "
-            "ORDER BY last_login DESC"
-        )
-    )
-    own = _pkg()._get_owui_token(session)
-    stored = [chat_page_token.from_storage(_to_dict(row)["owui_token"]) for row in rows]
-    for token in dict.fromkeys(t for t in [own, *stored] if t):
-        resp = http_client.get(
-            f"{system_config.OPEN_WEBUI_INTERNAL_URL.rstrip('/')}/api/v1/auths/",
-            headers={"Authorization": f"Bearer {token}"},
-            timeout=10,
-        )
-        if resp.status_code == 200 and resp.json().get("role") == "admin":
-            return token
-    return ""
+    found = chat_page_access.sign_in_administrator(_pkg().DatabaseManager())
+    return found.token if found else ""
 
 
-def _require_chat_administrator(session: "AuthSession") -> str:
+def _require_chat_administrator() -> str:
     """The token to add children with. Refuses until an adult runs the chat page,
     because the first account made there becomes its administrator."""
     import requests as http_client  # type: ignore[import-untyped]
 
     try:
-        token = _pkg()._owui_admin_token(session)
+        token = _pkg()._owui_admin_token()
         if token:
             return token
         unclaimed = has_no_accounts(system_config.OPEN_WEBUI_INTERNAL_URL)
-    except http_client.RequestException as e:
+    except (http_client.RequestException, chat_page_access.ChatPageUnavailable) as e:
         logger.error(f"Open WebUI did not answer, so no child was added: {e}")
         raise HTTPException(
             status_code=503,
@@ -158,9 +109,7 @@ def _require_chat_administrator(session: "AuthSession") -> str:
     raise HTTPException(status_code=409, detail=detail)
 
 
-def _refuse_to_leave_chat_logins(
-    db, session: "AuthSession", profile_ids: List[str]
-) -> None:
+def _refuse_to_leave_chat_logins(db, profile_ids: List[str]) -> None:
     """Call before deleting these children. Raises a 409 if a login would stay.
 
     One of them may be an administrator of the chat page. Open WebUI can refuse to
@@ -182,7 +131,7 @@ def _refuse_to_leave_chat_logins(
     if not linked:
         return
     try:
-        token = _pkg()._owui_admin_token(session)
+        token = _pkg()._owui_admin_token()
         users = []
         if token:
             resp = http_client.get(
@@ -192,7 +141,13 @@ def _refuse_to_leave_chat_logins(
             )
             resp.raise_for_status()
             users = resp.json()["users"]
-    except (http_client.RequestException, ValueError, KeyError, TypeError) as e:
+    except (
+        http_client.RequestException,
+        chat_page_access.ChatPageUnavailable,
+        ValueError,
+        KeyError,
+        TypeError,
+    ) as e:
         # Deleting a child's data must not wait for the chat page.
         logger.warning(f"Could not check the chat page before a deletion: {e}")
         return

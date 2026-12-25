@@ -6,7 +6,7 @@ Targets:
 - Admin sync
 - Stats, accounts, profiles CRUD
 - Alerts, activity, audit log endpoints
-- Helper functions (_get_owui_token, _owui_find_user_by_email, etc.)
+- Helper functions (_owui_find_user_by_email, etc.)
 """
 
 import os
@@ -46,42 +46,6 @@ def _auth_header(token="admin-token"):
 
 class TestOwuiHelpers:
     """Test OWUI helper functions."""
-
-    def test_get_owui_token_from_cache(self, admin_session):
-        from api.routes.admin import _get_owui_token
-        with patch("api.routes.admin.auth_manager") as mock_am:
-            mock_am._get_session_from_cache.return_value = {"owui_token": "owui-jwt-123"}
-            token = _get_owui_token(admin_session)
-            assert token == "owui-jwt-123"
-
-    def test_get_owui_token_from_db(self, admin_session):
-        from api.routes.admin import _get_owui_token
-        with patch("api.routes.admin.auth_manager") as mock_am, \
-             patch("api.routes.admin.DatabaseManager") as MockDB:
-            mock_am._get_session_from_cache.return_value = None
-            mock_db = MockDB.return_value
-            mock_db.execute_query.return_value = [{"owui_token": "db-token"}]
-            token = _get_owui_token(admin_session)
-            assert token == "db-token"
-
-    def test_get_owui_token_db_empty(self, admin_session):
-        from api.routes.admin import _get_owui_token
-        with patch("api.routes.admin.auth_manager") as mock_am, \
-             patch("api.routes.admin.DatabaseManager") as MockDB:
-            mock_am._get_session_from_cache.return_value = {}
-            mock_db = MockDB.return_value
-            mock_db.execute_query.return_value = []
-            token = _get_owui_token(admin_session)
-            assert token == ""
-
-    def test_get_owui_token_db_error(self, admin_session):
-        from api.routes.admin import _get_owui_token
-        with patch("api.routes.admin.auth_manager") as mock_am, \
-             patch("api.routes.admin.DatabaseManager") as MockDB:
-            mock_am._get_session_from_cache.return_value = None
-            MockDB.side_effect = Exception("DB down")
-            token = _get_owui_token(admin_session)
-            assert token == ""
 
     def test_owui_find_user_by_email_found(self):
         from api.routes.admin import _owui_find_user_by_email
@@ -1197,7 +1161,7 @@ class TestAdminProfileErrors:
              patch("api.routes.admin.DatabaseManager") as MockDB, \
              patch("api.routes.admin.audit_log"), \
              patch("api.routes.admin._owui_delete_user"), \
-             patch("api.routes.admin._get_owui_token", return_value="jwt"), \
+             patch("api.routes.admin._owui_admin_token", return_value="jwt"), \
              _bypass_csrf():
             mock_am.validate_session.return_value = (True, admin_session)
             mock_db = MockDB.return_value
@@ -1230,7 +1194,7 @@ class TestAdminProfileErrors:
              patch("api.routes.admin.DatabaseManager") as MockDB, \
              patch("api.routes.admin.audit_log"), \
              patch("api.routes.admin._owui_delete_user"), \
-             patch("api.routes.admin._get_owui_token", return_value="jwt"), \
+             patch("api.routes.admin._owui_admin_token", return_value="jwt"), \
              _bypass_csrf():
             mock_am.validate_session.return_value = (True, admin_session)
             mock_db = MockDB.return_value

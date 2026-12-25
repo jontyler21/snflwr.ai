@@ -7,7 +7,7 @@
 # The version is chosen by OWU_IMAGE_TAG (docker-compose.home.yml), which the
 # guarded upgrader raises. If a new version does not work with the driver, this
 # build or the upgrader's smoke test fails and the previous version stays.
-ARG OWU_IMAGE_TAG=v0.11.3
+ARG OWU_IMAGE_TAG=v0.14.3
 FROM ghcr.io/open-webui/open-webui:${OWU_IMAGE_TAG}
 
 COPY requirements.txt /tmp/snflwr-requirements.txt

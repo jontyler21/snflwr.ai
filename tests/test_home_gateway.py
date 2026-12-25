@@ -131,7 +131,7 @@ def test_the_safety_service_is_the_only_model_provider():
     owui = _env("open-webui")
     assert owui["OLLAMA_BASE_URL"] == "http://snflwr-api:39150"
     assert owui["ENABLE_OPENAI_API"] == "false"
-    assert owui["ENABLE_DIRECT_CONNECTIONS"] == "false"
+    assert owui["ENABLE_TETHER"] == "false"
 
 
 # --- routes ------------------------------------------------------------------

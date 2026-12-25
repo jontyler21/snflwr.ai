@@ -737,7 +737,7 @@ fi
 echo ""
 
 # Determine the expected image tag
-WEBUI_TAG="${WEBUI_DOCKER_TAG:-v0.11.3}"
+WEBUI_TAG="${WEBUI_DOCKER_TAG:-v0.14.3}"
 WEBUI_IMAGE="ghcr.io/open-webui/open-webui:${WEBUI_TAG}"
 
 # Only pull if the image isn't cached locally

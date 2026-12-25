@@ -17,7 +17,7 @@ This package preserves the original public contract of the former
 * Shared helpers, Pydantic models, the rate limiter and the symbols the test
   suite patches (``DatabaseManager``, ``audit_log``, ``get_email_crypto``,
   ``auth_manager``, ``set_csrf_cookie``, ``AgeVerificationManager``, the
-  ``_owui_*`` helpers, ``_get_owui_token``) are re-exported here so ``patch("api.routes.admin.X")``
+  ``_owui_*`` helpers) are re-exported here so ``patch("api.routes.admin.X")``
   continues to work and resolves to the same object the handlers use at
   call-time.
 """
@@ -56,7 +56,6 @@ from ._common import (  # noqa: F401
     StudentImportRecord,
     UpdateAccountRequest,
     UpdateProfileAdminRequest,
-    _get_owui_token,
     _owui_activate_user,
     _owui_admin_token,
     _owui_create_user,
