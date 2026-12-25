@@ -150,14 +150,15 @@ def _apply_disclosure_banner(config: dict) -> dict:
 # What a child sees while their account waits for a parent's consent, in place of the
 # chat (core/closed_logins.py). Open WebUI's own text sends them to "the administrator".
 # It names the help lines, because a child may have come to tell something.
-_WAITING_TITLE = "This account isn't open yet"
+_WAITING_TITLE = "This account isn't open right now"
 _WAITING_TEXT = (
-    "A parent has to say yes before you can chat here. Ask your parent to finish the "
+    "You didn't do anything wrong. A parent or your school has to say yes before you can "
+    "chat here, and sometimes we have to ask them again. Ask your parent to finish the "
     "consent step on their snflwr.ai page. At school, ask your teacher. Then load this "
     "page again.\n\n"
     "If something is worrying you or you don't feel safe, tell a grown-up you trust. You "
-    "can call or text 988 at any time, day or night. If someone is hurting you, you can "
-    "call 1-800-422-4453 (Childhelp). If you are in danger right now, call 911."
+    "can call or text 988 at any time, day or night. If someone is hurting you, it isn't "
+    "your fault, and you can call 1-800-422-4453 (Childhelp). If you are in danger right now, call 911."
 )
 
 

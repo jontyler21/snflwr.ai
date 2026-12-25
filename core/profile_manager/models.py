@@ -23,6 +23,8 @@ class ChildProfile:
     # child (coppa_verified in the DB). The dashboard's "Action Required" card
     # reads this — if it's dropped, the card can never clear.
     parental_consent_verified: bool = False
+    # True when a parent consented, but to an older notice (core/consent_notice.py).
+    consent_was_for_older_notice: bool = False
     # True once the child has an account on the chat page.
     has_chat_login: bool = False
 
@@ -43,6 +45,7 @@ class ChildProfile:
             "last_active": self.last_active,
             "subjects_focus": self.subjects_focus or [],
             "parental_consent_verified": self.parental_consent_verified,
+            "consent_was_for_older_notice": self.consent_was_for_older_notice,
             "has_chat_login": self.has_chat_login,
         }
 

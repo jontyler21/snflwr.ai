@@ -17,9 +17,9 @@ data:
   BASE_URL: "https://api.snflwr.ai"          # EDIT: used for links in parents' emails
   OPEN_WEBUI_URL: "https://chat.snflwr.ai"   # EDIT: where students chat
   CORS_ORIGINS: "https://api.snflwr.ai,https://chat.snflwr.ai"   # EDIT
-  # EDIT: your published privacy policy. Consent emails to parents of children
-  # under 13 must link to it (COPPA, 16 CFR 312.4).
-  PRIVACY_POLICY_URL: "https://snflwr.ai/privacy"
+  # EDIT: the address of your published privacy notice. Consent emails to parents of
+  # children under 13 must link to it (COPPA, 16 CFR 312.4).
+  PRIVACY_POLICY_URL: ""
   OPEN_WEBUI_INTERNAL_URL: "http://open-webui-service:8080"
 
   # --- API server -----------------------------------------------------------

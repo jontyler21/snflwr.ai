@@ -23,6 +23,7 @@ from typing import Optional, Tuple
 
 import core.profile_manager.field_crypto as field_crypto
 from core.child_deletion import AuditEntry, Deletion, delete_children
+from core.consent_notice import NOTICE_VERSION
 from storage.db_adapters import DB_ERRORS
 from utils.cache import forget_child_profile
 from utils.logger import get_logger, sanitize_log_value
@@ -274,6 +275,7 @@ class AgeVerificationManager:
         user_agent: Optional[str] = None,
         electronic_signature: Optional[str] = None,
         verification_token: Optional[str] = None,
+        renewal: bool = False,
     ) -> str:
         """
         Log parental consent to audit trail
@@ -286,6 +288,7 @@ class AgeVerificationManager:
             user_agent: User agent of consent action
             electronic_signature: Parent's typed name or signature
             verification_token: Email verification token if applicable
+            renewal: True when an earlier consent was for an older notice
 
         Returns:
             consent_id: ID of consent log entry
@@ -301,14 +304,14 @@ class AgeVerificationManager:
                 INSERT INTO parental_consent_log
                 (consent_id, profile_id, parent_id, consent_type, consent_method,
                  consent_date, ip_address, user_agent, electronic_signature,
-                 verification_token, verified_at, is_active)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 verification_token, verified_at, is_active, notice_version)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     consent_id,
                     profile_id,
                     parent_id,
-                    "initial",
+                    "renewed" if renewal else "initial",
                     consent_method,
                     consent_date,
                     ip_address,
@@ -317,6 +320,7 @@ class AgeVerificationManager:
                     verification_token,
                     consent_date,  # verified_at = consent_date for immediate verification
                     True,  # is_active
+                    NOTICE_VERSION,
                 ),
             )
 

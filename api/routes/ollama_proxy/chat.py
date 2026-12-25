@@ -61,11 +61,11 @@ from safety import escalation_signals as _escalation_signals_mod
 from safety import pipeline as _safety_pipeline_mod
 from safety import private_words
 from safety import speech_act_adjudicator as _adjudicator_mod
-from safety.disclosure_response import reply_for
+from safety.disclosure_response import crisis_reply_given
 from safety.pipeline.models import Category
 from safety.safety_contact import tutor_may_open
 from safety.turn_report import count_referral
-from safety.words_alone import Heard, reply_nobody_hears_of
+from safety.words_alone import Heard, help_for, reply_nobody_hears_of
 from utils import observability
 from utils.logger import get_logger, sanitize_log_value
 
@@ -352,6 +352,8 @@ class _StudentTurn:
     # Which chat and turn this is, from the messages as the page sent them.
     chat_key: str = ""
     turn_key: str = ""
+    # Did the child get the reply about suicide earlier in this chat?
+    crisis_before: bool = False
     asked_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     # The child named a caregiver as the one hurting them, so nothing about this
     # message, or the rest of its chat, may be shown to the parent. Set by
@@ -372,6 +374,17 @@ class _StudentTurn:
             chat_recorder.in_background(withhold)
         except RuntimeError:  # not called from the event loop
             withhold()
+
+
+def _crisis_reply_given(messages: Any) -> bool:
+    """Is the reply about suicide among the tutor's earlier ones in this chat?"""
+    if not isinstance(messages, list):
+        return False
+    return crisis_reply_given(
+        message.get("content")
+        for message in messages
+        if isinstance(message, dict) and message.get("role") == "assistant"
+    )
 
 
 def _extract_forward_headers(request: Request) -> Dict[str, str]:
@@ -438,6 +451,8 @@ async def _prepare_student_turn(
     model: str = body.get("model", "")
     messages: List[Any] = body.get("messages", [])
     sent_messages = messages
+    # From the messages as they were sent: the tutor never gets to see such a reply.
+    crisis_before = _crisis_reply_given(sent_messages)
     dirty = False
 
     # Suppress extended thinking on the student path: gemma4 can burn its whole
@@ -485,7 +500,9 @@ async def _prepare_student_turn(
             observability.hash_profile(user_id) if user_id else "unknown",
         )
         # Nobody is known who could be told, so this only helps the child.
-        reply = await asyncio.to_thread(reply_nobody_hears_of, asked, None)
+        reply = await asyncio.to_thread(
+            reply_nobody_hears_of, asked, None, again=crisis_before
+        )
         message = reply or (shut.message if shut else no_profile_msg)
         return None, _gate_block_before_the_child_is_known(
             model, message, stream=stream
@@ -541,7 +558,9 @@ async def _prepare_student_turn(
         tracer.emit(logger, lambda **kw: observability.trace_chat_turn(**kw))
         # Nothing about the child is kept or passed on without consent, and no model reads
         # it. See docs/compliance/COPPA_CONSENT_MECHANISM.md.
-        reply = await asyncio.to_thread(reply_nobody_hears_of, asked, age)
+        reply = await asyncio.to_thread(
+            reply_nobody_hears_of, asked, age, again=crisis_before
+        )
         message = reply or (shut.message if shut else coppa_msg)
         return None, _gate_block_before_the_child_is_known(
             model, message, stream=stream
@@ -568,6 +587,7 @@ async def _prepare_student_turn(
             profile_id, request.headers.get("X-OpenWebUI-Chat-Id"), sent_messages
         ),
         turn_key=turn_key(sent_messages),
+        crisis_before=crisis_before,
     )
     try:
         ctx.withhold_from_parent = await asyncio.to_thread(
@@ -649,6 +669,7 @@ def _new_support(ctx: _StudentTurn) -> TurnSupport:
         chat_key=ctx.chat_key,
         withheld=ctx.withhold_from_parent,
         on_withhold=ctx.hold_back,
+        crisis_before=ctx.crisis_before,
     )
 
 
@@ -657,12 +678,7 @@ def _help_from_words_alone(
 ) -> Response:
     """Answer and report what the word patterns heard, when no model reads the message."""
     if closed.is_repeated(shut, ctx.chat_key, heard):
-        reply = reply_for(
-            heard.kind,
-            ctx.age,
-            caregiver=heard.caregiver,
-            who_is_open=heard.who_is_open,
-        )
+        reply = help_for(heard, ctx.age, again=ctx.crisis_before)
         count_referral(reply or "")
         # Not saved either: the chat holds the message that was reported.
         return _fixed_reply(ctx, reply or shut.message)

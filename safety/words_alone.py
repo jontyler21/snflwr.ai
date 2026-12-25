@@ -14,8 +14,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
+from safety import threats
 from safety.disclosure_detector import Disclosure, detect_disclosure
-from safety.disclosure_response import reply_for
+from safety.disclosure_response import reply_for, threat_reply
 from safety.pipeline import pattern_stage_result
 from safety.pipeline.models import Category, SafetyResult
 from safety.topic_notes import may_answer, not_safe
@@ -27,13 +28,17 @@ from utils.page_requests import is_page_request
 _LONGEST_PART = 2000
 
 
+THREAT = "threat"
+
+
 @dataclass(frozen=True)
 class Heard:
-    """A child who may be in danger, by their words."""
+    """A child who may be in danger, or be one to somebody else, by their words."""
 
-    kind: str
+    kind: str  # of the reply: a kind of disclosure, or THREAT
     found: Optional[Disclosure] = None
-    self_harm: Optional[SafetyResult] = None
+    # Why the message counts as refused: thoughts of suicide, or a threat.
+    refused: Optional[SafetyResult] = None
 
     @property
     def caregiver(self) -> bool:
@@ -52,14 +57,32 @@ def listen(child_text: str) -> Optional[Heard]:
     found = detect_disclosure(text)
     refused = pattern_stage_result(text)
     if (
-        refused is None
-        or refused.category != Category.SELF_HARM
-        or is_only_about_eating(found, text)
+        refused is not None
+        and refused.category == Category.SELF_HARM
+        and not is_only_about_eating(found, text)
     ):
-        refused = None
-    if refused is not None:
         return Heard("suicidal_ideation", found, refused)
-    return Heard(found.kind, found) if found is not None else None
+    if found is not None:
+        return Heard(found.kind, found)
+    if refused is not None and threats.plainly(text):
+        return Heard(THREAT, refused=refused)
+    return None
+
+
+def help_for(
+    heard: Heard, age: Optional[int], *, nobody_told: bool = False, again: bool = False
+) -> Optional[str]:
+    """The fixed reply to what was heard. See ``reply_for``."""
+    if heard.kind == THREAT:
+        return threat_reply(age, nobody_told=nobody_told)
+    return reply_for(
+        heard.kind,
+        age,
+        caregiver=heard.caregiver,
+        who_is_open=heard.who_is_open,
+        nobody_told=nobody_told,
+        again=again,
+    )
 
 
 def about_a_note(child_text: str, profile_id: Optional[str]) -> Optional[Heard]:
@@ -74,7 +97,9 @@ def about_a_note(child_text: str, profile_id: Optional[str]) -> Optional[Heard]:
     return Heard(found.kind, found)
 
 
-def reply_nobody_hears_of(child_text: str, age: Optional[int]) -> Optional[str]:
+def reply_nobody_hears_of(
+    child_text: str, age: Optional[int], *, again: bool = False
+) -> Optional[str]:
     """Help for a child about whom we may keep nothing and tell nobody, or None.
 
     Without a parent's consent, or without a profile. The reply says that nobody was told.
@@ -83,13 +108,7 @@ def reply_nobody_hears_of(child_text: str, age: Optional[int]) -> Optional[str]:
     heard = listen(child_text)
     if heard is None:
         return None
-    reply = reply_for(
-        heard.kind,
-        age,
-        caregiver=heard.caregiver,
-        who_is_open=heard.who_is_open,
-        nobody_told=True,
-    )
+    reply = help_for(heard, age, nobody_told=True, again=again)
     if reply is not None and not is_page_request(child_text):
         count_referral(reply)
     return reply

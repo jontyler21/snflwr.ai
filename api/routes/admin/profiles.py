@@ -2,9 +2,9 @@
 
 import uuid
 from datetime import datetime, timezone
-from typing import List
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 import core.profile_manager.field_crypto as field_crypto
 from api.middleware.auth import require_admin
@@ -12,7 +12,8 @@ from config import system_config
 from core import child_deletion, child_login
 from core.age_verification import AgeVerificationManager
 from core.authentication import AuthSession
-from core.coppa_gate import needs_consent
+from core.consent_notice import WHAT_IS_NEW
+from core.coppa_gate import NEEDS_CONSENT, needs_consent
 from storage.database import DatabaseManager
 from storage.db_adapters import DB_ERRORS
 from utils.cache import forget_child_profile
@@ -22,6 +23,7 @@ from ._common import (
     _PROFILE_UPDATE_COLUMNS,
     BulkImportRequest,
     CreateProfileRequest,
+    SchoolConsentRenewal,
     UpdateProfileAdminRequest,
     _delete_chat_accounts,
     _pkg,
@@ -133,7 +135,16 @@ async def create_profile(
 
 
 def _save_institutional_consent(
-    age_manager: AgeVerificationManager, profile_id: str, admin_id: str, now: str
+    age_manager: AgeVerificationManager,
+    profile_id: str,
+    admin_id: str,
+    now: str,
+    *,
+    given_by: str,
+    school: str,
+    ip_address: Optional[str],
+    user_agent: Optional[str],
+    renewal: bool = False,
 ) -> None:
     """Record the school's consent for a child under 13, then open the profile.
 
@@ -144,7 +155,10 @@ def _save_institutional_consent(
         profile_id=profile_id,
         parent_id=admin_id,
         consent_method="institutional",
-        electronic_signature=f"Bulk import by admin {admin_id}",
+        ip_address=ip_address,
+        user_agent=user_agent,
+        electronic_signature=f"{given_by}, for {school}",
+        renewal=renewal,
     )
     if not age_manager.update_profile_consent_status(
         profile_id=profile_id,
@@ -180,6 +194,7 @@ def _undo_import(db: DatabaseManager, profile_id: str) -> str:
 @router.post("/students/import")
 def bulk_import_students(
     request: BulkImportRequest,
+    http_request: Request,
     response: Response,
     session: AuthSession = Depends(require_admin),
 ):
@@ -191,8 +206,9 @@ def bulk_import_students(
     Answers 409, and adds nobody, until an adult is the chat page's administrator.
     Fail-forward: one student failing does not abort the rest.
 
-    For students under 13, ``accept_institutional_coppa`` must be True — the
-    admin accepts COPPA responsibility on behalf of the institution.
+    For students under 13, ``accept_institutional_coppa`` must be True, with
+    ``school_name`` and ``consent_given_by``: the school consents in place of the
+    parents, and the record of it names both.
     """
     response.headers["Cache-Control"] = "no-store"
     db = _pkg().DatabaseManager()
@@ -257,7 +273,16 @@ def bulk_import_students(
         if s.age < 13:
             try:
                 _save_institutional_consent(
-                    age_manager, profile_id, session.user_id, now
+                    age_manager,
+                    profile_id,
+                    session.user_id,
+                    now,
+                    given_by=request.consent_given_by or "",
+                    school=request.school_name or "",
+                    ip_address=(
+                        http_request.client.host if http_request.client else None
+                    ),
+                    user_agent=http_request.headers.get("user-agent"),
                 )
             except Exception as e:
                 logger.error(f"COPPA consent not saved for {profile_id}: {e}")
@@ -287,6 +312,75 @@ def bulk_import_students(
         "logins": logins,
         **child_login.chat_addresses(),
     }
+
+
+# Children under 13 for whom a school consented, but to an older notice.
+_SCHOOL_CONSENT_LAPSED = (
+    f"{NEEDS_CONSENT} AND parental_consent_given = TRUE "
+    "AND parental_consent_method = 'institutional'"
+)
+
+
+@router.get("/students/consent-renewal")
+def school_consent_renewal(session: AuthSession = Depends(require_admin)):
+    """How many students can't chat until the school consents again, and what is new."""
+    try:
+        rows = (
+            _pkg()
+            .DatabaseManager()
+            .execute_query(
+                f"SELECT COUNT(*) AS c FROM child_profiles WHERE {_SCHOOL_CONSENT_LAPSED}"
+            )
+        )
+        return {"waiting": _to_dict(rows[0])["c"], "what_is_new": WHAT_IS_NEW}
+    except DB_ERRORS as e:
+        logger.error(f"DB error counting students who wait for consent: {e}")
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable")
+
+
+@router.post("/students/consent-renewal")
+def renew_school_consent(
+    request: SchoolConsentRenewal,
+    http_request: Request,
+    session: AuthSession = Depends(require_admin),
+):
+    """The school consents again for every student whose consent it gave earlier.
+
+    Students whose parent consented are left alone: only that parent can renew it.
+    Fail-forward: a student who can't be saved stays blocked and is counted.
+    """
+    try:
+        db = _pkg().DatabaseManager()
+        rows = db.execute_query(
+            f"SELECT profile_id FROM child_profiles WHERE {_SCHOOL_CONSENT_LAPSED}"
+        )
+    except DB_ERRORS as e:
+        logger.error(f"DB error listing students who wait for consent: {e}")
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable")
+
+    age_manager = _pkg().AgeVerificationManager(db)
+    now = datetime.now(timezone.utc).isoformat()
+    renewed = failed = 0
+    for profile_id in [_to_dict(row)["profile_id"] for row in rows]:
+        try:
+            _save_institutional_consent(
+                age_manager,
+                profile_id,
+                session.user_id,
+                now,
+                given_by=request.consent_given_by,
+                school=request.school_name,
+                ip_address=http_request.client.host if http_request.client else None,
+                user_agent=http_request.headers.get("user-agent"),
+                renewal=True,
+            )
+            renewed += 1
+        except Exception as e:
+            logger.error(f"School consent not renewed for {profile_id}: {e}")
+            failed += 1
+
+    _pkg().audit_log("update", "school_consent_renewal", f"renewed={renewed}", session)
+    return {"renewed": renewed, "failed": failed}
 
 
 @router.get("/students")

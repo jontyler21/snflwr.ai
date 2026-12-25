@@ -184,7 +184,8 @@ login_field() {
     python3 -c 'import json, sys
 print({login["sign_in_name"]: login for login in json.load(sys.stdin)["logins"]}[sys.argv[1]][sys.argv[2]])' "$@"
 }
-imported=$(admin_post students/import '{"accept_institutional_coppa":true,"students":[
+imported=$(admin_post students/import '{"accept_institutional_coppa":true,"school_name":"Smoke Test School",
+         "consent_given_by":"Pat Doe, principal","students":[
          {"name":"First Student","email":"first@example.org","age":9,"grade_level":"4th"},
          {"name":"Second Student","email":"second@example.org","age":14,"grade_level":"9th"}]}') \
     || fail "the roster was not imported"

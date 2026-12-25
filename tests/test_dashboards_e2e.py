@@ -35,6 +35,7 @@ import threading
 import time
 import urllib.request
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -516,8 +517,15 @@ def test_admin_spa_full_lifecycle(live_stack, browser_instance):
         page.fill(
             "#bulk-roster-csv",
             "name,email,age,grade_level\nCasey Lin,casey@school.edu,14,9th\n"
-            "Robin Ode,robin@school.edu,15,9th",
+            "Robin Ode,robin@school.edu,12,9th",
         )
+        # Robin is under 13: the school consents, and says who it is.
+        assert not page.is_visible("#bulk-school-name")
+        page.check("#bulk-coppa-check")
+        page.click("#bulk-import-btn")
+        page.wait_for_selector("text=Enter the name of the school")
+        page.fill("#bulk-school-name", "Lincoln School")
+        page.fill("#bulk-consent-by", "Pat Doe, principal")
         page.click("#bulk-import-btn")
         imported = _password_list(page)
         assert set(imported) == {"Casey Lin", "Robin Ode"}
@@ -546,6 +554,25 @@ def test_admin_spa_full_lifecycle(live_stack, browser_instance):
         assert set(renewed) >= set(imported)
         assert not set(renewed.values()) & set(imported.values())
         page.click('.modal button:has-text("Done")')
+
+        # The notice to parents changes: the school consents again for Robin.
+        with closing(sqlite3.connect(db_path)) as conn, conn:
+            conn.execute(
+                "UPDATE child_profiles SET coppa_verified = 0 "
+                "WHERE parental_consent_method = 'institutional'"
+            )
+        page.click('[data-v="users"]')
+        page.click('[data-v="students"]')
+        page.click('button:has-text("Read and consent")')
+        page.click("#renew-consent-btn")
+        page.wait_for_selector("text=Check the box to consent.")
+        page.check("#renew-coppa-check")
+        page.fill("#renew-school-name", "Lincoln School")
+        page.fill("#renew-consent-by", "Pat Doe, principal")
+        page.click("#renew-consent-btn")
+        page.wait_for_selector("text=Consent saved.")
+        page.wait_for_selector("text=Casey Lin")
+        assert not page.is_visible('button:has-text("Read and consent")')
 
         # 5. False Positives review queue -> Mark Reviewed
         _seed_false_positive(db_path)

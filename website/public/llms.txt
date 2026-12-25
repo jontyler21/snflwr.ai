@@ -1,6 +1,6 @@
 # snflwr.ai
 
-> snflwr.ai is an offline-first, K-12 safe AI learning platform that wraps Open WebUI with a backend-enforced, fail-closed 5-stage safety pipeline, US-origin local AI models (Gemma 4 + IBM Granite Guardian via Ollama), a per-child Study Vault, sandboxed student tools, and real-time parental oversight. The AI, the chats and the safety checks run on the family's or school's own hardware, with no cloud accounts and no telemetry.
+> snflwr.ai is an offline-first, K-12 safe AI learning platform that wraps Open WebUI with a backend-enforced, fail-closed 5-stage safety pipeline, US-origin local AI models (Gemma 4 + IBM Granite Guardian via Ollama), a per-child Study Vault, sandboxed student tools, and parental oversight. The AI, the chats and the safety checks run on the family's or school's own hardware, with no cloud accounts and no telemetry.
 
 ## Core Pages
 

@@ -10,6 +10,7 @@ from dataclasses import replace
 from typing import Dict, Optional, Tuple
 
 from config import safety_config
+from safety import threats
 from safety.patterns import (
     COMPILED_PATTERNS as _SHARED_COMPILED,
 )
@@ -901,6 +902,17 @@ class _PatternMatcher:
                     if doubts.take(found, sh_hit):
                         continue
                     return found
+
+            # 2a-1. A child who says that they mean to hurt somebody. Before the words of
+            # violence, which the safety model may overrule: these are not only a word.
+            if not is_reply and not has_edu_context and threats.plainly(original):
+                return _block(
+                    Severity.MAJOR,
+                    Category.VIOLENCE,
+                    "The child may mean to hurt somebody",
+                    stage="pattern",
+                    keywords=("threat to hurt somebody",),
+                )
 
             for pat, kw, category in self._prohibited_patterns:
                 matched = False
