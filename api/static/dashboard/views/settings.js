@@ -109,6 +109,13 @@ export async function render(container) {
       text: 'We send a code to a new address. It is used only after you type the code here.',
     })
   );
+  const emailPassFld = field({
+    id: 'settings-email-pass',
+    label: 'Your password',
+    type: 'password',
+    autocomplete: 'current-password',
+    hint: 'The one you sign in with here.',
+  });
   const emailMsg = statusLine();
   const emailBtn = el('button', {
     class: 'btn btn-primary',
@@ -116,6 +123,7 @@ export async function render(container) {
     text: 'Send code',
   });
   emailForm.appendChild(emailFld.group);
+  emailForm.appendChild(emailPassFld.group);
   emailForm.appendChild(emailBtn);
   emailForm.appendChild(emailMsg);
   emailForm.addEventListener('submit', (e) => {
@@ -129,10 +137,16 @@ export async function render(container) {
       setStatus(emailMsg, 'That is already your notification email.', 'is-error');
       return;
     }
+    const password = emailPassFld.input.value;
+    if (!password) {
+      setStatus(emailMsg, 'Please enter your password.', 'is-error');
+      return;
+    }
     emailBtn.disabled = true;
     setStatus(emailMsg, 'Sending…');
-    apiRequest('POST', '/api/auth/change-email', { new_email: next })
+    apiRequest('POST', '/api/auth/change-email', { new_email: next, password })
       .then(() => {
+        emailPassFld.input.value = '';
         askedFor = next;
         codeForm.hidden = false;
         codeFld.input.value = '';

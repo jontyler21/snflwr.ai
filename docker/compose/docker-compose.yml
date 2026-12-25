@@ -287,6 +287,9 @@ services:
       # The school makes the accounts. Anybody who could sign up would have an account
       # at the school without being checked.
       - PARENT_REGISTRATION_ENABLED=${PARENT_REGISTRATION_ENABLED:-false}
+      # The administrator comes from scripts/bootstrap_admin.py. The web wizard would
+      # give that place to the first visitor.
+      - WEB_SETUP_ENABLED=${WEB_SETUP_ENABLED:-false}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - SMTP_ENABLED=${SMTP_ENABLED:?Set it to true in .env.production, with the other SMTP settings. Without email nobody is told when a child reports harm by a parent, and students cannot use the tutor (see enterprise/README.md)}
       - SMTP_HOST=${SMTP_HOST}

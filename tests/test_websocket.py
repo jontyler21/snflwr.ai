@@ -11,7 +11,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch, call
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from fastapi.websockets import WebSocketState
+from fastapi.websockets import WebSocketDisconnect, WebSocketState
 
 from core.authentication import AuthSession
 from api.websocket_server import (
@@ -617,6 +617,20 @@ class TestWebSocketRoute:
                 ws.send_json({"type": "ping"})
                 pong = ws.receive_json()
                 assert pong["type"] == "pong"
+
+    def test_ws_closes_when_the_sign_in_has_ended(self):
+        """Signed out, or the account was deactivated, while it was open."""
+        session = make_auth_session(role="parent", user_id="parent-ws-out")
+        client = self._make_client()
+        sessions = AsyncMock(side_effect=[session, None])
+        with patch("api.routes.websocket.authenticate_websocket", new=sessions):
+            with client.websocket_connect("/ws/monitor") as ws:
+                ws.send_json({"type": "auth", "token": "valid-token"})
+                assert ws.receive_json()["type"] == "connection_established"
+                ws.send_json({"type": "ping"})
+                with pytest.raises(WebSocketDisconnect) as closed:
+                    ws.receive_json()
+        assert closed.value.code == 1008
 
 
 class TestWebSocketStatsEndpoint:

@@ -44,9 +44,8 @@ docker exec -it -u snflwr snflwr-api python scripts/bootstrap_admin.py
 
 Then open `https://your-domain.com`.
 
-> **Create the administrator before you share the address or open the chat page.**
-> Until step 5 is done, the first visitor to make an account becomes the
-> administrator.
+> **Create the administrator before you share the address.** Nobody can sign in
+> until step 5 is done, and nobody can make the first account from a browser.
 
 ---
 

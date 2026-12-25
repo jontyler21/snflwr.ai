@@ -35,7 +35,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Collection, Dict, List, Optional, Tuple
 
 from config import system_config
 from utils.logger import get_logger
@@ -763,8 +763,14 @@ class StudyVault:
         lines.append("[End Study Vault]")
         return "\n".join(lines)
 
-    def status(self) -> Dict[str, Any]:
+    def status(self, profile_ids: Optional[Collection[str]] = None) -> Dict[str, Any]:
+        """Settings and counts, counting only these children's notes if they are given."""
         root = self.root_dir
+        only = (
+            None
+            if profile_ids is None
+            else {_sanitize_profile_id(profile_id) for profile_id in profile_ids}
+        )
         profile_count = 0
         note_count = 0
         if root.exists():
@@ -773,6 +779,7 @@ class StudyVault:
                     child.is_dir()
                     and not child.name.startswith(".")
                     and not child.name.startswith("_")
+                    and (only is None or child.name in only)
                 ):
                     profile_count += 1
                     note_count += sum(
@@ -784,7 +791,6 @@ class StudyVault:
             "enabled": self.enabled,
             "engine": "silverbullet-markdown",
             "license": "MIT",
-            "vault_path": str(root),
             "silverbullet_url": os.getenv("VAULT_URL", system_config.VAULT_URL),
             "profiles_with_notes": profile_count,
             "total_notes": note_count,

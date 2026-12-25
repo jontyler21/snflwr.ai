@@ -850,6 +850,11 @@ def test_a_new_address_is_used_after_its_code(parent_page):
 
     page.fill("#settings-notif-email", "New@family.example")
     page.click('button:text-is("Send code")')
+    expect(page.get_by_text("Please enter your password.")).to_be_visible()
+    assert asked == []
+    password = page.locator("#settings-email-pass")
+    password.fill("Family-Pass-1!")
+    page.click('button:text-is("Send code")')
     expect(page.get_by_text("We sent a code to New@family.example")).to_be_visible()
     expect(code).to_be_focused()
     code.fill("ABCD-2345")
@@ -859,7 +864,8 @@ def test_a_new_address_is_used_after_its_code(parent_page):
     expect(page.get_by_text("Notification email updated.")).to_be_visible()
     expect(code).to_be_hidden()
     expect(page.locator("#settings-notif-email")).to_have_value("new@family.example")
-    assert asked == [{"new_email": "New@family.example"}]
+    expect(password).to_have_value("")
+    assert asked == [{"new_email": "New@family.example", "password": "Family-Pass-1!"}]
     assert typed == [{"new_email": "New@family.example", "code": "ABCD-2345"}] * 2
 
 

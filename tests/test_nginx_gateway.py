@@ -593,6 +593,16 @@ def test_dashboards_load_for_many_staff_behind_one_address(throttled_gateway):
     assert set(throttled_gateway.statuses("GET", paths)) == {200}
 
 
+@pytest.mark.parametrize(
+    "path", ["/api/v1/auths/signup", "//api/v1//auths/signup", "/api/v1/auths/%73ignup"]
+)
+def test_nobody_makes_an_account_on_the_chat_page_from_outside(gateway, path):
+    """The first one there becomes its administrator."""
+    status, _, body = gateway.request("POST", path)
+    assert status == 403
+    assert "administrator" in json.loads(body)["detail"]
+
+
 @pytest.mark.parametrize("path", ["/api/auth/account", "/api/config", "/dashboard"])
 def test_security_headers_survive_on_every_location(gateway, path):
     """An add_header inside a location discards all the inherited ones."""

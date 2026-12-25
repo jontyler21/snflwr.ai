@@ -139,12 +139,14 @@ done
 step "HTTPS through nginx"
 curl -fsSk -o /dev/null https://localhost/health || fail "the API does not answer through nginx"
 curl -fsSk -o /dev/null https://localhost/ || fail "the web app does not answer through nginx"
-# First-run setup is the one route that sets the cookie without a prior sign-in.
-cookie=$(curl -fsSk -D - -o /dev/null -X POST https://localhost/api/system/setup \
-    -H 'Content-Type: application/json' \
-    -d '{"email":"parent@example.org","password":"Smoke-Test-1!","verify_password":"Smoke-Test-1!"}' \
-    | grep -i '^set-cookie: *csrf_token=') || fail "first-run setup set no CSRF cookie"
-grep -qi '; *secure' <<<"$cookie" || fail "the CSRF cookie is not marked Secure"
+
+step "A visitor cannot become the first administrator"
+for path in /api/system/setup /api/v1/auths/signup; do
+    status=$(curl -sk -o /dev/null -w '%{http_code}' -X POST "https://localhost$path" \
+        -H 'Content-Type: application/json' \
+        -d '{"name":"Visitor","email":"visitor@example.org","password":"Smoke-Test-1!","verify_password":"Smoke-Test-1!"}')
+    [ "$status" = 403 ] || fail "$path answered $status, not 403"
+done
 
 step "The first administrator is the adult from the guide"
 admin_count() {
@@ -167,6 +169,9 @@ sign_in() {
 cookies=$(mktemp)
 session=$(sign_in /api/admin/login admin@example.org "Smoke-Test-1!" -f -c "$cookies") \
     || fail "the administrator cannot sign in to the admin page"
+# In curl's list of cookies, the fourth column says whether one is for HTTPS only.
+[ "$(awk '$6 == "csrf_token" { print $4 }' "$cookies")" = TRUE ] \
+    || fail "the CSRF cookie is not marked Secure"
 # admin_post PATH JSON
 admin_post() {
     curl -fsSk -b "$cookies" -X POST "https://localhost/api/admin/$1" \

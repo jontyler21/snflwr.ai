@@ -220,6 +220,7 @@ def execute_first_run_setup(
             password=password,
             email=email,
             role="admin",
+            only_as_first=True,
         )
     except DB_ERRORS as exc:
         logger.error("Database error during setup account creation: %s", exc)
@@ -229,6 +230,8 @@ def execute_first_run_setup(
         raise SetupInternalError("Failed to create account. Please try again.") from exc
 
     if not success:
+        # Somebody else may have finished in the meantime.
+        ensure_setup_allowed()
         raise SetupValidationError(str(result))
 
     user_id = str(result)

@@ -5,6 +5,7 @@ retry logic works, and disabled alerts are no-ops.
 """
 
 import smtplib
+import ssl
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch, PropertyMock
 from queue import Queue
@@ -270,7 +271,10 @@ class TestSendEmail:
             result = alert_system._send_email("to@test.com", "Subject", "<p>HTML</p>", is_html=True)
 
         assert result is True
-        mock_server.starttls.assert_called_once()
+        # A server that can't prove its name gets neither the password nor the alert.
+        (_, options) = mock_server.starttls.call_args
+        assert options["context"].verify_mode is ssl.CERT_REQUIRED
+        assert options["context"].check_hostname
         mock_server.login.assert_called_once_with("user", "pass")
         mock_server.sendmail.assert_called_once()
 

@@ -1,6 +1,7 @@
 import logging
 import os
 import smtplib
+import ssl
 from email.message import EmailMessage
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,7 @@ def send_code(to_email: str, code: str) -> None:
     msg.set_content(f"Your sign-in code is {code}. It expires in 10 minutes.")
     port = int(os.getenv("LS_SMTP_PORT", "587"))
     with smtplib.SMTP(host, port) as srv:
-        srv.starttls()
+        srv.starttls(context=ssl.create_default_context())
         user = os.getenv("LS_SMTP_USER", "")
         if user:
             srv.login(user, os.getenv("LS_SMTP_PASSWORD", ""))

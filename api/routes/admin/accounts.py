@@ -225,6 +225,10 @@ async def update_account(
             f"UPDATE accounts SET {', '.join(updates)} WHERE parent_id = ?",
             tuple(params),
         )
+        if request.is_active is False:
+            # Whoever is signed in stops now, and an old sign-in doesn't come back
+            # when the account is turned on again.
+            _pkg().auth_manager.end_all_sessions(parent_id)
 
         _pkg().audit_log("update", "account", parent_id, session)
 

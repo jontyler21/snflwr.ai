@@ -1057,7 +1057,7 @@ class EmailAlertSystem:
                     timeout=self.config.SMTP_TIMEOUT,
                 ) as server:
                     if self.config.SMTP_USE_TLS:
-                        server.starttls()
+                        server.starttls(context=ssl.create_default_context())
                     if self.config.SMTP_USERNAME and self.config.SMTP_PASSWORD:
                         server.login(
                             self.config.SMTP_USERNAME, self.config.SMTP_PASSWORD
@@ -1094,7 +1094,7 @@ class EmailAlertSystem:
                     timeout=self.config.SMTP_TIMEOUT,
                 ) as server:
                     if self.config.SMTP_USE_TLS:
-                        server.starttls()
+                        server.starttls(context=ssl.create_default_context())
                     if self.config.SMTP_USERNAME and self.config.SMTP_PASSWORD:
                         server.login(
                             self.config.SMTP_USERNAME, self.config.SMTP_PASSWORD
