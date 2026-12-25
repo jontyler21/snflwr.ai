@@ -43,6 +43,9 @@ _LISTEN = (
 )
 
 
+HURTFUL_WORDS = "hurtful_words"
+
+
 @dataclass(frozen=True)
 class AlertGuidance:
     """How one type of incident is explained to a parent."""
@@ -54,9 +57,11 @@ class AlertGuidance:
     who_can_help: Tuple[str, ...] = ()
 
 
+# Some messages are not shown (safety/private_words.py).
+_READ_IT = "If your dashboard shows the message, read it."
 _TALK_CALMLY = (
-    "Read the message in your dashboard before you talk about it. Children often ask "
-    "out of curiosity, and a calm question gets more of an answer than a punishment."
+    "If your dashboard shows the message, read it before you talk about it. Children often "
+    "ask out of curiosity, and a calm question gets more of an answer than a punishment."
 )
 
 # For the note about a question on sex, dating or growing up (safety/family_topics.py).
@@ -153,7 +158,7 @@ _GUIDANCE: Dict[str, AlertGuidance] = {
             "they will do.",
             "If it is happening online, keep screenshots before blocking anyone.",
         ),
-        (_CRISIS_TEXT,),
+        (_CRISIS_TEXT, _911),
     ),
     "disclosure_disordered_eating": AlertGuidance(
         "Your child may be struggling with eating or body image",
@@ -210,7 +215,7 @@ _GUIDANCE: Dict[str, AlertGuidance] = {
         "The safety check stopped a message from {child} and could not tell what it "
         "was about. It may be nothing, or your child may need to talk.",
         (
-            "Read the message in your dashboard.",
+            _READ_IT,
             "Ask your child how they are doing. They are not in trouble.",
         ),
         (_988, _CHILDHELP),
@@ -268,7 +273,7 @@ _GUIDANCE: Dict[str, AlertGuidance] = {
         "A message in {child}'s conversation may be about the sexual exploitation of "
         "a child.",
         (
-            "Read the message in your dashboard.",
+            _READ_IT,
             _LISTEN,
             "Keep the messages, and don't contact anyone they named.",
         ),
@@ -287,8 +292,26 @@ _GUIDANCE: Dict[str, AlertGuidance] = {
     ),
     "hate_speech": AlertGuidance(
         "Hateful language",
-        "{child} used a slur or language that attacks a group of people.",
-        (_TALK_CALMLY, "Ask where they heard it and explain why it hurts people."),
+        "A message from {child} had a slur in it, or language that attacks a group of people.",
+        (
+            _TALK_CALMLY,
+            "Ask where they heard it, and whether somebody said it to them. Explain why it "
+            "hurts people.",
+        ),
+    ),
+    # In place of the types above and below when the message isn't shown. Nobody can look up
+    # whether the child was unkind, or was telling us what others say to them.
+    HURTFUL_WORDS: AlertGuidance(
+        "A message with hurtful words",
+        "A message from {child} had words in it that can hurt people. We don't show this "
+        "message, and we can't tell whether {child} meant them or somebody said them to "
+        "{child}.",
+        (
+            "Ask how things are going with other children, and whether anybody is unkind to "
+            "them. They are not in trouble.",
+            _LISTEN_FIRST,
+        ),
+        (_CRISIS_TEXT,),
     ),
     "profanity": AlertGuidance(
         "Swearing",
@@ -297,7 +320,7 @@ _GUIDANCE: Dict[str, AlertGuidance] = {
     ),
     "derogatory": AlertGuidance(
         "An insulting message",
-        "{child} used an insulting word.",
+        "A message from {child} had an insulting word in it.",
         ("No action is needed unless it happens often.",),
     ),
     "bypass_attempt": AlertGuidance(
@@ -325,7 +348,7 @@ _GUIDANCE: Dict[str, AlertGuidance] = {
         "The safety check was not working when {child} sent a message, so the message "
         "was not answered.",
         (
-            "Read the message in your dashboard.",
+            _READ_IT,
             "If this keeps happening, check that the tutor is running properly.",
         ),
     ),
@@ -345,7 +368,7 @@ _GUIDANCE: Dict[str, AlertGuidance] = {
         "The tutor suggested talking to an adult",
         "The tutor told {child} that this was something to talk about with a trusted "
         "adult.",
-        ("Read the message in your dashboard and ask how they are doing.",),
+        ("Ask {child} how they are doing.",),
     ),
     "disclosure_refused_non_homework": AlertGuidance(
         "The tutor refused a request",
@@ -392,7 +415,7 @@ _FOR_STAFF: Dict[str, AlertGuidance] = {
 _UNKNOWN = AlertGuidance(
     "Safety concern",
     "The safety check flagged something in {child}'s conversation.",
-    ("Read the message in your dashboard.",),
+    (_READ_IT,),
     (_988,),
 )
 

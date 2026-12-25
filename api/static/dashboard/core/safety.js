@@ -119,6 +119,7 @@ const INCIDENT_TYPE_LABELS = {
   personal_info: 'Personal Information (PII)',
   bullying: 'Bullying / Harassment',
   hate_speech: 'Hate Speech',
+  hurtful_words: 'Message With Hurtful Words',
   profanity: 'Profanity',
   derogatory: 'Disrespectful Language',
   bypass_attempt: 'Safety Bypass Attempt',
