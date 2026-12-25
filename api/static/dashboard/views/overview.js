@@ -18,6 +18,7 @@ import {
   emailFailingNotice,
   emailFailingReason,
 } from '../components/emailAlertsNotice.js';
+import { safetyCheckBehind, safetyCheckNotice } from '../components/safetyCheckNotice.js';
 import { safetyContactMissing, safetyContactNotice } from '../components/safetyContactNotice.js';
 
 function timeAgo(iso) {
@@ -141,6 +142,7 @@ export async function render(container) {
 
   if (emailAlertsOff(account)) container.appendChild(emailAlertsNotice());
   if (emailFailingReason(account)) container.appendChild(emailFailingNotice(account));
+  if (safetyCheckBehind(account)) container.appendChild(safetyCheckNotice());
   if (safetyContactMissing(account)) container.appendChild(safetyContactNotice(account));
 
   if (profilesError) {

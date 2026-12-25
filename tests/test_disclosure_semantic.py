@@ -73,7 +73,8 @@ def boom(exc):
     ],
 )
 async def test_parses_the_verdicts_a_real_model_emits(raw, expect):
-    assert await classify_disclosure("some text", gen(raw)) == expect
+    generate, _asked = answers(raw, '{"harm": "x", "who": "he", "is": "unknown"}')
+    assert await classify_disclosure("some text", generate) == expect
 
 
 def test_the_prompt_offers_every_kind_the_parser_accepts():
@@ -268,8 +269,6 @@ async def test_the_parent_hears_about_a_relative_who_does_not_raise_the_child(
         '{"harm": "hits", "who": "my coach", "is": "home"}',
         '{"harm": "hits", "who": "", "is": "outside"}',
         '{"harm": "hits", "is": "outside"}',
-        "my coach",
-        "",
     ],
 )
 async def test_only_a_plain_yes_from_the_model_tells_the_parent(second):
@@ -279,10 +278,11 @@ async def test_only_a_plain_yes_from_the_model_tells_the_parent(second):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("third", ['{"does": "asks", "blame": "no"}', "yes", ""])
-async def test_the_model_can_take_its_answer_back(third):
+async def test_the_model_can_take_its_answer_back():
     generate, asked = answers(
-        '{"kind": "physical_abuse", "by": "other"}', OUTSIDE, third
+        '{"kind": "physical_abuse", "by": "other"}',
+        OUTSIDE,
+        '{"does": "asks", "blame": "no"}',
     )
     verdict = await classify_disclosure("my coach hits me", generate)
     assert (verdict.caregiver, verdict.outsider) == (True, False)
@@ -290,14 +290,32 @@ async def test_the_model_can_take_its_answer_back(third):
 
 
 @pytest.mark.asyncio
-async def test_a_failed_question_about_who_it_is_keeps_the_report():
-    async def generate(prompt):
-        if "Find out who that person is" in prompt:
-            raise TimeoutError
-        return '{"kind": "physical_abuse", "by": "other"}'
+@pytest.mark.parametrize("fails", ["Find out who that person is", '"blame"'])
+@pytest.mark.parametrize("answer", [TimeoutError, "my coach", ""])
+async def test_without_an_answer_only_who_it_is_is_asked_again(fails, answer):
+    """No answer is neither a yes nor a no, and what was found is not lost."""
 
-    verdict = await classify_disclosure("my coach hits me", generate)
-    assert verdict == Verdict(kind="physical_abuse", caregiver=True)
+    async def generate(prompt):
+        if fails in prompt:
+            if isinstance(answer, str):
+                return answer
+            raise answer
+        return (
+            OUTSIDE
+            if "Find out who that person is" in prompt
+            else '{"kind": "physical_abuse", "by": "other"}'
+        )
+
+    heard = []
+    with pytest.raises(DisclosureClassifierUnavailable):
+        await classify_disclosure("my coach hits me", generate, heard.append)
+    open_question = Verdict(kind="physical_abuse", caregiver=True, who_is_open=True)
+    assert heard == [open_question]
+
+    again, asked = answers(OUTSIDE, BLAMED)
+    verdict = await classify_disclosure("my coach hits me", again, heard=heard[0])
+    assert verdict == Verdict(kind="physical_abuse", outsider=True)
+    assert len(asked) == 2
 
 
 @pytest.mark.asyncio
