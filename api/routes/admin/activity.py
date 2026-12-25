@@ -8,6 +8,7 @@ import core.profile_manager.field_crypto as field_crypto
 from api.middleware.auth import require_admin
 from core.authentication import AuthSession
 from safety.family_topics import ALERTS_SHOWN_TO, alerts_shown_to_params
+from safety.unchecked import forget_chats
 from storage.db_adapters import DB_ERRORS
 from storage.encryption import encryption_manager
 
@@ -54,6 +55,7 @@ async def batch_delete_activity(
     try:
         db = _pkg().DatabaseManager()
         placeholders = ",".join("?" * len(ids))
+        forget_chats(db, ids)
         db.execute_write(
             f"DELETE FROM sessions WHERE session_id IN ({placeholders})", tuple(ids)
         )

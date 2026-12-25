@@ -32,6 +32,7 @@ from config import system_config
 from core.chat_recorder import ChatRecorder, ChatTurn, chat_recorder
 from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE
 from core.session_manager import session_manager
+from safety import unchecked
 from safety.disclosure_queue import DisclosureQueue
 from safety.disclosure_response import reply_for
 from safety.disclosure_semantic import DISCLOSURE_MODEL
@@ -97,6 +98,7 @@ class Chat:
         # between the reply and their answer.
         self.who = "outside"
         self.who_waits_for = None
+        self.who_takes = 0.0
         self.meanwhile = None
         self.hurts_self = False  # what the model says when it is asked that alone
         self.contacted = []
@@ -138,11 +140,14 @@ class Chat:
         if "Find out who that person is" in body["messages"][-1]["content"]:
             who = "someone on discord" if "discord" in message else "a man online"
             answer = f'{{"harm": "x", "who": "{who}", "is": "{self.who}"}}'
+            await asyncio.sleep(self.who_takes)
             if self.who_waits_for is not None:
                 assert await asyncio.to_thread(self.who_waits_for.wait, 20)
         if '"self_harm"' in body["messages"][-1]["content"]:
             yes = "yes" if self.hurts_self else "no"
             answer = f'{{"what": "x", "by": "the child", "self_harm": "{yes}"}}'
+        if '"check"' in body["messages"][-1]["content"]:
+            answer = '{"topic": "x", "sign": "none", "check": "no", "about": "none"}'
         if '"blame"' in body["messages"][-1]["content"]:
             answer = '{"does": "asks for pictures", "blame": "yes"}'
         return httpx.Response(200, json={"message": {"content": answer}, "done": True})
@@ -243,6 +248,8 @@ class Chat:
             if queue._queue is not None:
                 await asyncio.wait_for(queue._queue.join(), 10)
             await queue.stop()
+            await chat_recorder.finish(10)
+            assert await asyncio.to_thread(unchecked.flush)
 
         with (
             self.patches(),

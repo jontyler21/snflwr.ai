@@ -72,3 +72,46 @@ async def test_refresh_issues_token_for_active():
     _, pub = auth._keys()
     payload = tokens.verify_token(r.json()["token"], pub)
     assert payload["status"] == "active"
+
+
+async def _subscribe(email, status, current_period_end):
+    async with license_api._Session() as s:
+        await store.upsert_subscription(
+            s, email=email, ls_subscription_id=email, plan="family", status=status,
+            current_period_end=current_period_end, now=int(time.time()))
+        await s.commit()
+
+
+def _refresh(session):
+    return TestClient(create_app()).post(
+        "/license/refresh", headers={"Authorization": f"Bearer {session}"})
+
+
+@pytest.mark.asyncio
+async def test_the_app_can_refresh_for_as_long_as_it_is_paid(monkeypatch):
+    """It does so every 14 days, long after the sign-in, with what it was given last."""
+    now = time.time()
+    await _subscribe("yearly@x.com", "active", int(now) + 365 * 86400)
+    session = _session_for("yearly@x.com")
+    for day in range(14, 365, 14):
+        monkeypatch.setattr(time, "time", lambda day=day: now + day * 86400)
+        answer = _refresh(session)
+        assert answer.status_code == 200, f"day {day}"
+        session = answer.json()["session"]
+
+
+@pytest.mark.asyncio
+async def test_canceled_stays_licensed_until_the_paid_period_ends():
+    paid_until = int(time.time()) + 10 * 86400
+    await _subscribe("canceled@x.com", "canceled", paid_until)
+    answer = _refresh(_session_for("canceled@x.com"))
+    assert answer.status_code == 200
+    _, pub = auth._keys()
+    assert tokens.verify_token(answer.json()["token"], pub)["exp"] == paid_until
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("period_end", [0, 1000])
+async def test_canceled_ends_with_the_paid_period(period_end):
+    await _subscribe(f"over{period_end}@x.com", "canceled", period_end)
+    assert _refresh(_session_for(f"over{period_end}@x.com")).status_code == 402

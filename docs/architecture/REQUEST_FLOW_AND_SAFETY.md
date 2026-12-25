@@ -123,11 +123,19 @@ reaches a student. ON by default; `GUIDANCE_ENFORCEMENT_ENABLED=false` turns it 
 - **The child doesn't wait for those two questions**, which take the model about 15 s. The
   reply is given when harm is found, and fits whoever did it. Until the answers are there,
   the report counts as held back, and other messages of the chat wait with it, in every
-  worker process (`safety/undecided.py`). Without an answer it stays held back. A risk of
-  suicide is reported at once, without the child's words. They are added when it was
+  worker process (`safety/undecided.py`). Without an answer it stays held back until
+  there is one. A risk of suicide is reported at once, without the child's words. They are added when it was
   somebody outside the home, but never after the child was told that the family won't see
   them (`says_words_stay_private` in `safety/disclosure_response.py`): that chat stays held
   back.
+- **A message is checked until the model has answered** (`safety/unchecked.py`). Each one is
+  kept, encrypted, in `messages_to_check` from the start of its check until the answer has
+  been acted on, 180 days at most. If the model is busy or down, or snflwr.ai restarts, it is
+  tried again after a minute, then less and less often, up to once an hour. New messages go
+  first. Until then a message that may be about the child's own life is not in the saved chat.
+  The same rules decide who is told, however late the answer is. When only the question of
+  who did it is open, only that is asked again, and `chats_on_hold` keeps the chat from the
+  parent until then. The copy goes with the child's profile, and no page or export shows it.
 - Held back means no incident, alert, email, digest line, export row or line in
   `safety_incidents.log`. An incident filed before a late verdict is removed. The whole chat is left out of the
   chats saved for the parent, the earlier messages too, also when the model answers

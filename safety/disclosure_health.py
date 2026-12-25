@@ -1,20 +1,23 @@
 """Make an outage of the semantic disclosure check visible to an adult.
 
 The semantic pass (safety/disclosure_semantic.py) neither blocks a turn nor
-invents a disclosure when it cannot run: the regex result stands. That is only
-acceptable if somebody finds out. A missing model answers every call with a 404,
-and for as long as the only trace was a log line, an install could run for weeks
-without the check and look healthy.
+invents a disclosure when it cannot run: the regex result stands, and the message
+is checked again later (safety/unchecked.py). That is only acceptable if somebody
+finds out. A missing model answers every call with a 404, and for as long as the
+only trace was a log line, an install could run for weeks without the check and
+look healthy.
 
-So every turn the check did not cover is reported here, and this module:
+So every failure of the check is reported here, and this module:
 
-* records a ``disclosure_check_unavailable`` incident against the child, at most
-  once per child per ``INCIDENT_EVERY_S``. The row states that messages went
-  unchecked, and why. It carries none of the child's words, because it describes
-  the system and says nothing about the child;
 * alerts the operator when an outage starts, now and then while it lasts, and
   when it ends;
-* reports the state for ``/health`` and ``/health/detailed``.
+* reports the state for ``/health`` and ``/health/detailed``;
+* says for how long the check has been down (``down_for``), for a note on every
+  parent's dashboard.
+
+None of them names a child. Up to 1.4.0 a parent read which child's messages had
+gone unchecked, but not when the message was held back from them. Now that the
+messages are checked later, such a note could tell a parent of a report.
 
 The API runs several processes, and a child's message or a health request can
 reach any of them. The outage is therefore kept where they all see it
@@ -27,15 +30,11 @@ a worker thread.
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, Optional, Set
+from typing import Any, Awaitable, Callable, Dict, Set
 
 from utils import once, shared_state
 
 logger = logging.getLogger(__name__)
-
-# One row per child per hour is enough to show a reviewer which children were
-# affected and when, without burying the incidents that describe a child.
-INCIDENT_EVERY_S = 3600.0
 
 # A new outage is worth an email, and so is one that nobody has fixed for hours.
 # The hourly limit is never given back, so a check that fails and recovers again
@@ -44,6 +43,9 @@ NEW_OUTAGE_ALERT_EVERY_S = 3600.0
 ONGOING_ALERT_EVERY_S = 6 * 3600.0
 _THIS_HOUR = "disclosure_check_alert_this_hour"
 _THIS_OUTAGE = "disclosure_check_alert_this_outage"
+
+# Every dashboard says that the check is behind once it has been for this long.
+BEHIND_AFTER_S = 15 * 60.0
 
 UNKNOWN = "unknown"
 AVAILABLE = "available"
@@ -57,33 +59,6 @@ _REASON = "down_reason"
 _TOLD = "down_told"
 _OUTAGE_KEPT_S = 7 * 24 * 3600
 
-GapRecorder = Callable[[Optional[str], str], None]
-
-
-def _default_recorder(profile_id: Optional[str], reason: str) -> None:
-    from safety.incident_logger import incident_logger
-
-    ok, _incident_id = incident_logger.log_incident(
-        profile_id=profile_id or "unknown",
-        session_id=None,
-        incident_type="disclosure_check_unavailable",
-        severity="minor",
-        content_snippet=(
-            "Some messages were not fully checked for signs that this child is "
-            "telling us about harm, because the model that does this was not available. "
-            "The basic word check still ran. Please read this child's recent "
-            "chats."
-        ),
-        metadata={
-            "source": "disclosure_health",
-            "stage": "disclosure_semantic",
-            "reason": reason[:200],
-        },
-        send_alert=False,
-    )
-    if not ok:
-        raise RuntimeError("the incident was not stored")
-
 
 def _default_alerter(subject: str, description: str) -> None:
     from core.email_service import email_service
@@ -96,10 +71,8 @@ class DisclosureCheckHealth:
 
     def __init__(
         self,
-        recorder: GapRecorder = _default_recorder,
         alerter: Callable[[str, str], None] = _default_alerter,
     ):
-        self._recorder = recorder
         self._alerter = alerter
         self._seen_working = False
         self._tasks: Set["asyncio.Task[None]"] = set()
@@ -110,29 +83,9 @@ class DisclosureCheckHealth:
         """The classifier answered for a turn."""
         self._run(self._end_outage)
 
-    def turn_not_checked(
-        self, profile_id: Optional[str], reason: str, *, tell_parent: bool = True
-    ) -> None:
-        """A turn went without the semantic pass because the check failed.
-
-        ``tell_parent`` is false for a message that is held back from the parent
-        (safety/turn_report.py): "please read this child's recent chats" would send
-        them to it. The operator still hears about the outage.
-        """
-        if tell_parent:
-            self._run(self._tell_parent, profile_id, reason)
+    def turn_not_checked(self, reason: str) -> None:
+        """The check failed for a turn, which now waits for another try."""
         self._run(self._begin_outage, reason)
-
-    def turn_left_at_shutdown(self, profile_id: Optional[str]) -> None:
-        """A turn was still waiting for the semantic pass when the tutor stopped.
-
-        The check itself is fine, so this tells the parent and raises no outage.
-        """
-        self._run(
-            self._tell_parent,
-            profile_id,
-            "the tutor was stopped before the check finished",
-        )
 
     def model_missing(self, model: str) -> None:
         """The probe found that the model is not installed."""
@@ -152,18 +105,19 @@ class DisclosureCheckHealth:
         state = AVAILABLE if self._seen_working else UNKNOWN
         return {"state": state, "since": None, "reason": None}
 
-    # ---- internals: these run in a worker thread --------------------------
-
-    def _tell_parent(self, profile_id: Optional[str], reason: str) -> None:
-        """Record a missed turn on the child's page, once an interval."""
-        key = f"disclosure_check_missed:{profile_id}"
-        if not once.claim(key, INCIDENT_EVERY_S):
-            return
+    def down_for(self) -> float:
+        """The seconds since the check stopped working. 0 while it works. Never raises."""
         try:
-            self._recorder(profile_id, reason)
-        except Exception as exc:  # noqa: BLE001 - never raise into a turn
-            once.release(key)
-            logger.error("could not record the disclosure check outage: %s", exc)
+            since = self.status()["since"]
+            if not since:
+                return 0.0
+            down = datetime.now(timezone.utc) - datetime.fromisoformat(since)
+            return max(0.0, down.total_seconds())
+        except Exception as exc:  # noqa: BLE001 - the pages must open without this
+            logger.warning("could not read the state of the disclosure check: %s", exc)
+            return 0.0
+
+    # ---- internals: these run in a worker thread --------------------------
 
     def _begin_outage(self, reason: str) -> None:
         store = shared_state.widest_store()
@@ -180,13 +134,14 @@ class DisclosureCheckHealth:
         store.set(_TOLD, "1", _OUTAGE_KEPT_S, namespace=_NAMESPACE)
         logger.error("OPERATOR_ALERT disclosure_check_unavailable reason=%s", reason)
         self._alert(
-            "Disclosure check is missing messages",
-            "Some messages are not getting the check that notices when a "
-            "child is telling us about abuse, grooming or self-harm. They "
-            f"only get the basic word check. Reason: {reason}. Check that "
-            "Ollama is running and that the model is installed (on a home "
-            "server, ./deploy.sh downloads it). Until this is fixed, read "
-            "the children's chats in the dashboard.",
+            "Disclosure check is behind",
+            "The check that notices when a child is telling us about abuse, "
+            "grooming or self-harm is not answering. Until it does, messages "
+            "only get the basic word check, and alerts can come late. "
+            "snflwr.ai keeps the messages and checks them again by itself. "
+            f"Reason: {reason}. If you get this email again, check that Ollama "
+            "is running and that the model is installed (on a home server, "
+            "./deploy.sh downloads it).",
         )
 
     def _end_outage(self) -> None:
@@ -202,8 +157,8 @@ class DisclosureCheckHealth:
             self._alert(
                 "Disclosure check is running again",
                 "The model that notices when a child is telling us about harm "
-                "is answering again. Messages sent during the outage were not "
-                "re-checked.",
+                "is answering again. Messages that came in meanwhile are checked "
+                "within about an hour, or longer if there are many.",
             )
 
     def _alert(self, subject: str, description: str) -> None:

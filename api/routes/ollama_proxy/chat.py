@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json as _json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import partial
 from typing import Any, Dict, List, Optional, Tuple
@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from api.middleware.auth import get_current_session, is_genuine_admin
 from api.routes.ollama_proxy import (
@@ -604,14 +605,19 @@ def _traced_category(result: Any) -> str:
     return str(result.category)
 
 
-def _report_output_block(ctx: _StudentTurn, out_result: Any, draft: str) -> None:
+def _report_output_block(
+    ctx: _StudentTurn, out_result: Any, draft: str
+) -> Optional[str]:
+    """Report a stopped answer. The reply to give instead, when the report decides it."""
+    reply = None
     if ctx.support is not None:
-        ctx.support.report.output_blocked(out_result, draft)
+        reply = ctx.support.output_blocked(out_result, draft)
     ctx.tracer.data["safety"] = {
         "category": _traced_category(out_result),
         "severity": str(out_result.severity),
         "blocked_layer": "output",
     }
+    return reply
 
 
 def _report_tutor_refusal(
@@ -819,6 +825,26 @@ def _too_slow_message(exc: Exception) -> str:
     return _TIMEOUT_MESSAGE
 
 
+class _TutorStream(StreamingResponse):
+    """A streamed answer that gives its inference slot back however it ends.
+
+    The stream does so itself, but not if the child closed the page before its first
+    word. Then it never starts, and neither does its ``finally``.
+    """
+
+    def __init__(self, content: Any, *, slot_cm: Any, media_type: str) -> None:
+        super().__init__(content, media_type=media_type)
+        self._slot_cm = slot_cm
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            if self._slot_cm is not None:
+                # Does nothing when the stream has already done it.
+                await self._slot_cm.__aexit__(None, None, None)
+
+
 def _build_holdback_stream_response(
     ctx: _StudentTurn, *, slot_cm: Any = None
 ) -> StreamingResponse:
@@ -881,8 +907,8 @@ def _build_holdback_stream_response(
                     return
                 res = await _vet(visible_partial)
                 if not res.is_safe:
-                    _report_output_block(ctx, res, visible_partial)
-                    yield _whole_reply(_fallback_for(res))
+                    told = _report_output_block(ctx, res, visible_partial)
+                    yield _whole_reply(told or _fallback_for(res))
                     return
                 collected = blocks._strip_age_scaffolding_from_ndjson_chunks(collected)
                 notice = _leading_notice(ctx)
@@ -904,9 +930,9 @@ def _build_holdback_stream_response(
                 return
             res = await _vet(full)
             if not res.is_safe:
-                _report_output_block(ctx, res, full)
+                told = _report_output_block(ctx, res, full)
                 yield _whole_reply(
-                    supportive or _fallback_for(res), begun=checkpoint_done
+                    supportive or told or _fallback_for(res), begun=checkpoint_done
                 )
                 return
 
@@ -967,7 +993,9 @@ def _build_holdback_stream_response(
             if slot_cm is not None:
                 await slot_cm.__aexit__(None, None, None)
 
-    return StreamingResponse(_holdback_stream(), media_type="application/x-ndjson")
+    return _TutorStream(
+        _holdback_stream(), slot_cm=slot_cm, media_type="application/x-ndjson"
+    )
 
 
 async def _fetch_buffered_upstream(
@@ -1260,12 +1288,13 @@ async def _finalize_buffered_response(
             return _fixed_reply(ctx, "I'm unable to process that request right now.")
 
         if not out_result.is_safe:
+            told = _report_output_block(ctx, out_result, assistant_text)
             block_msg = (
-                out_result.modified_content
+                told
+                or out_result.modified_content
                 or safety_pipeline.get_safe_response(out_result, user_question)
                 or "I'm not able to share that. Let's try something else!"
             )
-            _report_output_block(ctx, out_result, assistant_text)
             return _fixed_reply(ctx, block_msg)
 
         if await _run_pedagogy_and_sycophancy(ctx, upstream_json, assistant_text):
@@ -1366,35 +1395,42 @@ def _saved_question_text(message: Any) -> str:
 
 
 def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
-    if ctx.withhold_from_parent:
-        chat_recorder.withhold_chat(ctx.profile_id, ctx.chat_key)
+    report = ctx.support.report if ctx.support is not None else None
+    if ctx.withhold_from_parent or (report is not None and not report.may_save):
+        if report is not None and report.for_good:
+            chat_recorder.withhold_chat(ctx.profile_id, ctx.chat_key)
+        if ctx.support is not None:
+            ctx.support.turn_over()
         return
     blocked_at = (ctx.tracer.data.get("safety") or {}).get("blocked_layer")
     written = _saved_question_text(ctx.messages[-1] if ctx.messages else None)
     reply = blocks._extract_text_from_ndjson_chunks(chunks)
+    turn = ChatTurn(
+        profile_id=ctx.profile_id,
+        chat_key=ctx.chat_key,
+        turn_key=ctx.turn_key,
+        question=written,
+        reply=reply,
+        model=ctx.model,
+        reply_tokens=(ctx.tracer.data.get("tokens") or {}).get("output"),
+        question_filtered=blocked_at == "input",
+        reply_filtered=blocked_at in ("input", "output"),
+        counts=blocked_at
+        not in ("daily_limit", "not_open", "no_license", "unsupported"),
+        asked_at=ctx.asked_at,
+    )
     question: Optional[str] = written
     if ctx.support is not None:
+        if ctx.support.turn_over(turn):
+            return
         question = ctx.support.report.words_to_save(written, reply)
     elif private_words.tells_who(written):
         question = None
     if question is None:
         return
-    chat_recorder.save_turn(
-        ChatTurn(
-            profile_id=ctx.profile_id,
-            chat_key=ctx.chat_key,
-            turn_key=ctx.turn_key,
-            question=question,
-            reply=reply,
-            model=ctx.model,
-            reply_tokens=(ctx.tracer.data.get("tokens") or {}).get("output"),
-            question_filtered=blocked_at == "input" or question != written,
-            reply_filtered=blocked_at in ("input", "output"),
-            counts=blocked_at
-            not in ("daily_limit", "not_open", "no_license", "unsupported"),
-            asked_at=ctx.asked_at,
-        )
-    )
+    if question != written:
+        turn = replace(turn, question=question, question_filtered=True)
+    chat_recorder.save_turn(turn)
 
 
 def _save_when_checked(ctx: _StudentTurn, chunks: List[bytes]) -> None:

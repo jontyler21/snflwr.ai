@@ -337,7 +337,7 @@ drift apart:
 |---|---|---|---|---|
 | **Tutor** | **`snflwr.ai-31b`** (built on `gemma4:31b`) | ~19 GB | **~22 GB VRAM** | The only backbone with a sealed tutoring run. A box that cannot hold it does not tutor — the serving plan refuses rather than serve an unmeasured model. |
 | Safety classifier | **`granite4.1-guardian:8b-q4_K_M`** (`granite3-guardian:2b` compact fallback) | ~5.1 GB | ~6.5 GB RAM | **US-origin Apache 2.0 IBM Granite Guardian 4.1.** Scored **24/24** (1.000 precision, 1.000 recall, 0% FPR) in single-pass `k12_byoc` mode. Runs on the processor, so it never pushes the tutor off a single graphics card (`SAFETY_MODEL_NUM_GPU=-1` changes that). |
-| Disclosure check | `gemma4:e4b` | ~6.6 GB | ~7.8 GB RAM | Notices a child telling the tutor about abuse, grooming or self-harm. If it cannot run, the parent dashboard, `/health` and an email to the operator say so. |
+| Disclosure check | `gemma4:e4b` | ~6.6 GB | ~7.8 GB RAM | Notices a child telling the tutor about abuse, grooming or self-harm. If it can't run, messages are kept and checked later, and the parent dashboard, `/health` and an email to the operator say so. |
 | Homework answer check | the tutor | none extra | none extra | **On in a new install.** The tutor's instructions tell it to guide and not to hand over homework answers. This check has it rewrite a reply that gives one anyway: of 60 children who asked for the finished answer, 1 still got it, against 26 without the check. It makes every reply slower. `GUIDANCE_ENFORCEMENT_ENABLED=false` turns it off. |
 
 Ask what a given box can serve:

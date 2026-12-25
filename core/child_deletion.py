@@ -27,6 +27,7 @@ from config import system_config
 from core import chat_page_copy
 from core.study_vault import study_vault
 from storage.db_adapters import DB_ERRORS
+from utils.cache import forget_child_profile
 from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
@@ -151,7 +152,8 @@ def _delete(
 
     _forget_write_ahead_log(db)
     _delete_exports([child["parent_id"] for child in children] + list(parent_ids))
-    _forget_cached(profile_ids)
+    for profile_id in profile_ids:
+        forget_child_profile(profile_id)
     notes_removed = True
     for profile_id, folder in zip(profile_ids, map(study_vault.folder_of, profile_ids)):
         if folder and not _wipe(db, folder, _FOLDER):
@@ -256,13 +258,6 @@ def _delete_exports(parent_ids: Iterable[str]) -> None:
                     path,
                     type(exc).__name__,
                 )
-
-
-def _forget_cached(profile_ids: Iterable[str]) -> None:
-    from utils.cache import cache
-
-    for profile_id in profile_ids:
-        cache.delete(f"child_profile:{profile_id}", namespace="snflwr")
 
 
 # -- study notes on disk -------------------------------------------------------

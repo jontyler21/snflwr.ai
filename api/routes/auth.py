@@ -22,6 +22,7 @@ from core.authentication import (
 )
 from core.email_crypto import get_email_crypto
 from core.email_service import email_service
+from safety.disclosure_health import BEHIND_AFTER_S, disclosure_check_health
 from safety.safety_contact import safety_contact
 from storage.db_adapters import DB_ERRORS
 from utils import email_health
@@ -337,6 +338,9 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             # Why the mail server can't be used at the moment, else None. Never
             # depends on an alert (utils/email_health.py).
             "email_problem": email_health.problem() if email_service.enabled else None,
+            # The model that reads every message for signs of harm has not answered for a
+            # while. The same for every family, so it says nothing about a child.
+            "safety_check_behind": disclosure_check_health.down_for() >= BEHIND_AFTER_S,
             # False when no adult would hear of a report that is held back from the
             # parent (safety/safety_contact.py). Says nothing about any report.
             "safety_contact_ready": contact_problem is None,

@@ -245,6 +245,17 @@ chat. That lowers the risk to the child. It does not remove it:
 - The verdict on who is meant can come after the 60 seconds that an alert waits for it. If
   it then names somebody at home, the alert and the chat are removed, but a parent may have
   read the email, and the log keeps the line that an incident was stored. The safety contact is told so.
+- The model has less than a minute for each message while the child is waiting. A message
+  that it didn't read in that time is kept, encrypted, and read as soon as the model has time
+  for it, also after a restart (`safety/unchecked.py`). The adults are then told later, by the
+  same rules. New messages go first, so on a computer that is too slow for the number of
+  children this can take hours. Messages that may be about the child's own life are missing
+  from the saved chats until then, whatever they say, and after 15 minutes without an answer
+  from the model every parent's dashboard says that the check is behind.
+- The question of who did it is repeated in the same way. Until it is answered, the chat is
+  kept from the parent and the safety contact is told. If it was somebody the parent may hear
+  about, the parent is told then, which can be hours later. What was written in that chat
+  before that answer is not put back into the saved chats, except the message itself.
 - If the database fails while a chat is being removed, it is tried again for about five
   hours, and with the child's next message. The earlier messages of that chat can be read
   until then, and after a restart in that time.
@@ -370,8 +381,14 @@ such as "What is contraception?", which the model let pass.
   pregnancy, who the child is, or something that happens between the child and somebody else ("my
   boyfriend checks my phone"), and nobody is told that it was left out.
 - **A note could still go out about a child who was trying to tell us something**, if neither the
-  words nor the semantic check notices it. The note names the topic only. The reply has a
-  help line in every case.
+  words nor the semantic check notices it. The note names the topic only and waits an hour. The
+  reply has a help line in every case, and says that writing "not safe" stops the note.
+- **How a child says that the note wouldn't be safe is read from a list of phrases**
+  (`safety/topic_notes.py`), and by the semantic check. An unusual wording or another language can
+  get past both, and then the note goes out. "Please don't tell my mom" alone doesn't stop it: the
+  child is told what to write if they could be hurt.
+- **A child can stop a note without being in danger.** The adult named as the safety contact then
+  hears that something may be wrong at home. Without such an adult nobody does.
 - **Words that say who a child is, or whom they like, are found by a list** (`safety/private_words.py`)
   and left out of everything a parent can open. An unusual wording, a misspelling or another language
   can get past it. Then the words are in the saved chat, and on the safety page if the tutor sent the

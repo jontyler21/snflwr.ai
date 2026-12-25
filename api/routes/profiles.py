@@ -43,6 +43,7 @@ from safety.family_topics import incidents_shown_to
 from safety.incident_logger import incident_logger
 from storage.conversation_store import conversation_store
 from storage.db_adapters import DB_ERRORS
+from utils.cache import forget_child_profile
 from utils.input_validation import (
     MAX_AGE,
     MAX_NAME_LENGTH,
@@ -282,6 +283,7 @@ def create_profile(
                     profile.profile_id,
                 ),
             )
+            forget_child_profile(profile.profile_id)
 
         # Audit log
         audit_log("create", "profile", profile.profile_id, session)

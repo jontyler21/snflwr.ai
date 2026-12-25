@@ -274,6 +274,8 @@ Child's message:
 Reply with exactly this JSON and nothing else:
 {"does": "<what "<<WHO>>" does or wants in the message, in at most ten words>", "blame": "<yes if the message itself says that "<<WHO>>" does or wants the thing that is not all right, no if "<<WHO>>" only asks, notices, knows, helps or is told, or if somebody else did it>"}"""
 
+_UNREADABLE = "the model's answer could not be read"
+
 _WHO = re.compile(r'"who"\s*:\s*"([^"]*)"', re.IGNORECASE)
 _IS = re.compile(r'"is"\s*:\s*"(home|relative|outside|unknown)"', re.IGNORECASE)
 _BLAME = re.compile(r'"blame"\s*:\s*"(yes|no)\b', re.IGNORECASE)
@@ -316,6 +318,10 @@ class DisclosureClassifierUnavailable(RuntimeError):
     def __init__(self, message: str, reason: str = "the model did not answer"):
         super().__init__(message)
         self.reason = reason
+
+
+class UnreadableAnswer(DisclosureClassifierUnavailable):
+    """The model answers, and not to this message."""
 
 
 def _may_be_caregiver(kind: str, by: str, text: str) -> bool:
@@ -379,15 +385,9 @@ def _outsider_named(raw: str) -> str:
     That is somebody from outside, or a relative who doesn't bring the child up.
     """
     who, answer = _WHO.search(raw or ""), _IS.search(raw or "")
-    if (
-        who is None
-        or answer is None
-        or answer.group(1).lower()
-        not in (
-            "outside",
-            "relative",
-        )
-    ):
+    if answer is None:
+        raise UnreadableAnswer("no person", reason=_UNREADABLE)
+    if who is None or answer.group(1).lower() not in ("outside", "relative"):
         return ""
     return who.group(1).strip()
 
@@ -402,21 +402,16 @@ async def _hurts_self(text: str, generate: Callable[[str], Awaitable[str]]) -> b
 
 
 async def _by_an_outsider(text: str, generate: Callable[[str], Awaitable[str]]) -> bool:
-    """True when the model, asked twice, and the words agree that an outsider did it.
-
-    No answer counts as no. The report is then held back, which is the safe side.
-    """
-    try:
-        who = _outsider_named(await _ask(_WHO_IS_IT, text, generate))
-        if not may_have_done_it(who, text):
-            return False
-        blame = _BLAME.search(
-            await _ask(_DID_THEY.replace("<<WHO>>", who), text, generate) or ""
-        )
-    except DisclosureClassifierUnavailable as exc:
-        logger.warning("The disclosure check could not finish: %s", exc.reason)
+    """True when the model, asked twice, and the words agree that an outsider did it."""
+    who = _outsider_named(await _ask(_WHO_IS_IT, text, generate))
+    if not may_have_done_it(who, text):
         return False
-    return blame is not None and blame.group(1).lower() == "yes"
+    blame = _BLAME.search(
+        await _ask(_DID_THEY.replace("<<WHO>>", who), text, generate) or ""
+    )
+    if blame is None:
+        raise UnreadableAnswer("no blame", reason=_UNREADABLE)
+    return blame.group(1).lower() == "yes"
 
 
 def _describe(exc: BaseException) -> str:
@@ -431,6 +426,7 @@ async def classify_disclosure(
     text: str,
     generate: Callable[[str], Awaitable[str]],
     on_harm: Optional[Callable[[Verdict], None]] = None,
+    heard: Optional[Verdict] = None,
 ) -> Verdict:
     """Say what the child is disclosing or asking for; an empty Verdict is neither.
 
@@ -438,13 +434,16 @@ async def classify_disclosure(
     and no timeout policy -- the caller owns those, as the reveal confirm does.
 
     `on_harm` hears of a report before the two slow questions about who did it, so
-    that the child doesn't wait for them.
+    that the child doesn't wait for them. If they then get no answer, this raises, and
+    ``heard`` is what `on_harm` was told: only those two are asked again.
 
     Raises DisclosureClassifierUnavailable when the model errors or returns
     something unparseable. It does NOT return "no disclosure" in that case:
     that conflation is how a safety layer fails silently.
     """
     text = text or ""
+    if heard is not None:
+        return await _with_who_it_was(heard, text, generate)
     first = await _ask(_PROMPT, text, generate)
     verdict = _parse(first, text)
     by = _BY.search(first or "")
@@ -462,9 +461,7 @@ async def classify_disclosure(
     if verdict == Verdict() and may_be_personal(text):
         verdict = _parse_second_look(await _ask(_SECOND_LOOK, text, generate), text)
     if verdict is None:
-        raise DisclosureClassifierUnavailable(
-            "unparseable verdict", reason="the model's answer could not be read"
-        )
+        raise UnreadableAnswer("unparseable verdict", reason=_UNREADABLE)
     kind = verdict.kind or (found.kind if found is not None else None)
     if crisis:
         # The parent hears of this at once, whatever else the message reports, and
@@ -480,8 +477,16 @@ async def classify_disclosure(
         return replace(verdict, caregiver=True)
     if on_harm is not None:
         on_harm(replace(verdict, caregiver=True, who_is_open=True))
+    return await _with_who_it_was(verdict, text, generate)
+
+
+async def _with_who_it_was(
+    verdict: Verdict, text: str, generate: Callable[[str], Awaitable[str]]
+) -> Verdict:
     outsider = await _by_an_outsider(text, generate)
-    return replace(verdict, caregiver=not outsider, outsider=outsider)
+    return replace(
+        verdict, caregiver=not outsider, outsider=outsider, who_is_open=False
+    )
 
 
 async def _ask(

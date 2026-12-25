@@ -43,15 +43,16 @@ async def never(_prompt):
 class Turn:
     """One message, with everything its queue job reports."""
 
-    def __init__(self, queue, text="hello", held_back=False, **job):
+    def __init__(self, queue, text="hello", **job):
         self.verdicts = []
+        self.passed_on = MagicMock()
         self.future = queue.new_verdict_future()
         self.job = _Job(
             profile_id="p1",
             child_text=text,
             verdict=self.future,
             on_verdict=self.verdicts.append,
-            held_back=lambda: held_back,
+            no_verdict=self.passed_on,
             **job,
         )
         self.accepted = queue.submit(self.job)
@@ -106,6 +107,8 @@ async def test_an_ordinary_message_settles_too(make_queue):
     """Otherwise every ordinary turn would wait out the whole timeout."""
     turn = Turn(make_queue(answering("none", "nobody")))
     assert await turn.answer() == Verdict()
+    await asyncio.sleep(0)
+    turn.passed_on.assert_not_called()
 
 
 @pytest.mark.parametrize("exc", [RuntimeError("refused"), OSError("model evicted")])
@@ -116,6 +119,7 @@ async def test_an_outage_is_not_mistaken_for_no_disclosure(make_queue, exc):
     assert turn.verdicts == [None]
     assert queue.stats.unavailable == 1
     queue._health.turn_not_checked.assert_called_once()
+    turn.passed_on.assert_called_once()
 
 
 async def test_a_full_queue_sheds_and_settles_at_once(make_queue):
@@ -126,6 +130,7 @@ async def test_a_full_queue_sheds_and_settles_at_once(make_queue):
     for turn in shed:
         assert turn.verdicts == [None]
         assert turn.future.done() and turn.future.result() is None
+        turn.passed_on.assert_called_once()
 
 
 async def test_a_verdict_that_takes_too_long_is_not_waited_for(make_queue, monkeypatch):
@@ -145,6 +150,32 @@ async def test_a_verdict_that_takes_too_long_is_not_waited_for(make_queue, monke
     release.set()
     await asyncio.wait_for(queue._queue.join(), 2)
     assert turn.verdicts == [None, Verdict(kind="sexual_abuse", caregiver=True)]
+    turn.passed_on.assert_not_called()
+
+
+async def test_a_message_that_is_late_already_lets_newer_ones_go_first(
+    make_queue, monkeypatch
+):
+    """When children write faster than the model reads, the newest would otherwise wait
+    behind messages whose child has stopped waiting."""
+    monkeypatch.setattr(queue_module, "VERDICT_DEADLINE_S", 0.05)
+    release, asked = asyncio.Event(), []
+
+    async def _slow(prompt):
+        asked.append(prompt)
+        await release.wait()
+        return '{"kind": "none", "by": "nobody"}'
+
+    queue = make_queue(_slow)
+    first, late = Turn(queue, text="FIRST"), Turn(queue, text="LATE")
+    assert await late.answer() is None
+    monkeypatch.setattr(queue_module, "VERDICT_DEADLINE_S", 5)
+    new = Turn(queue, text="NEW")
+    release.set()
+    assert await new.answer() == Verdict()
+    assert first.verdicts == [None, Verdict()] and late.verdicts == [None]
+    late.passed_on.assert_called_once()
+    assert not any("LATE" in prompt for prompt in asked)
 
 
 async def test_a_stuck_call_does_not_hold_up_the_next_message(make_queue, monkeypatch):
@@ -216,23 +247,9 @@ async def test_stopping_settles_what_is_running_and_what_is_waiting(make_queue):
     await asyncio.sleep(0)
     await queue.stop()
     assert [t.verdicts for t in turns] == [[None], [None]]
-    assert queue._health.turn_left_at_shutdown.call_count == 2
-
-
-async def test_the_parent_is_not_told_that_a_held_back_message_went_unchecked(
-    make_queue,
-):
-    """Even "one message was not checked" would point a parent at the chat."""
-    queue = make_queue(failing(RuntimeError("down")))
-    await Turn(queue, held_back=True).answer()
-    assert queue._health.turn_not_checked.call_args.kwargs == {"tell_parent": False}
-    await Turn(queue, held_back=False).answer()
-    assert queue._health.turn_not_checked.call_args.kwargs == {"tell_parent": True}
-
-    stopping = make_queue(never)
-    Turn(stopping, held_back=True)
-    await stopping.stop()
-    stopping._health.turn_left_at_shutdown.assert_not_called()
+    for turn in turns:
+        turn.passed_on.assert_called_once()
+    queue._health.turn_not_checked.assert_not_called()
 
 
 async def test_only_the_childs_text_reaches_the_classifier(make_queue):

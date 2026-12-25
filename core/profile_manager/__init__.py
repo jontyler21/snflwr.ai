@@ -15,7 +15,7 @@ from typing import List, Optional
 import core.profile_manager.field_crypto as field_crypto
 from core import child_deletion
 from storage.db_adapters import DB_ERRORS
-from utils.cache import cached
+from utils.cache import forget_child_profile
 from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
@@ -41,9 +41,7 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
 
     def invalidate_profile_cache(self, profile_id: str):
         """Invalidate the cached get_profile result for a given profile."""
-        from utils.cache import cache
-
-        cache.delete(f"child_profile:{profile_id}", namespace="snflwr")
+        forget_child_profile(profile_id)
 
     def create_profile(
         self,
@@ -277,9 +275,7 @@ class ProfileManager(_ProfileQueryMixin, _ProfileActivityMixin):
         try:
             self.db.execute_write(query, tuple(params))
             # Invalidate cache for this profile
-            from utils.cache import cache
-
-            cache.delete(f"child_profile:{profile_id}", namespace="snflwr")
+            forget_child_profile(profile_id)
             return True
         except DB_ERRORS as e:
             logger.error(f"Failed to update profile: {e}")

@@ -32,7 +32,7 @@ import time
 from dataclasses import dataclass
 from enum import Enum
 from functools import wraps
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 
 from utils.logger import get_logger
 
@@ -96,7 +96,8 @@ class CircuitBreaker:
         failure_threshold: Number of consecutive failures to open circuit
         recovery_timeout: Seconds to wait before testing recovery
         success_threshold: Consecutive successes in half-open to close circuit
-        half_open_max_calls: Max concurrent calls allowed in half-open state
+        half_open_max_calls: Max concurrent calls allowed in half-open state. A call
+            that reports no outcome within recovery_timeout no longer counts.
     """
 
     # Global registry of all circuit breakers
@@ -121,7 +122,7 @@ class CircuitBreaker:
         self._failure_count = 0
         self._success_count = 0
         self._last_failure_time: Optional[float] = None
-        self._half_open_calls = 0
+        self._half_open_calls: List[float] = []  # Start times of the test calls
         self._lock = threading.RLock()
         self._stats = CircuitStats()
 
@@ -181,7 +182,7 @@ class CircuitBreaker:
                 # Check if recovery timeout has passed
                 if self._should_attempt_recovery():
                     self._transition_to_half_open()
-                    return True
+                    return self._start_half_open_call()
                 else:
                     self._stats.rejected_requests += 1
                     if _metrics_available:
@@ -190,8 +191,7 @@ class CircuitBreaker:
 
             if self._state == CircuitState.HALF_OPEN:
                 # Only allow limited concurrent calls in half-open
-                if self._half_open_calls < self.half_open_max_calls:
-                    self._half_open_calls += 1
+                if self._start_half_open_call():
                     return True
                 else:
                     self._stats.rejected_requests += 1
@@ -200,6 +200,29 @@ class CircuitBreaker:
                     return False
 
             return False
+
+    def _start_half_open_call(self) -> bool:
+        """Take a place for one test call, if one is free.
+
+        A caller can go away without reporting an outcome, for example when a child
+        closes the page. Its place comes free again after recovery_timeout, or the
+        circuit would reject every request until the process restarts.
+        """
+        now = time.monotonic()
+        self._half_open_calls = [
+            started
+            for started in self._half_open_calls
+            if now - started < self.recovery_timeout
+        ]
+        if len(self._half_open_calls) >= self.half_open_max_calls:
+            return False
+        self._half_open_calls.append(now)
+        return True
+
+    def _finish_half_open_call(self) -> None:
+        """Give back the place of a test call that reported its outcome."""
+        if self._half_open_calls:
+            self._half_open_calls.pop(0)
 
     def _should_attempt_recovery(self) -> bool:
         """Check if enough time has passed to try recovery"""
@@ -229,7 +252,7 @@ class CircuitBreaker:
                 circuit_breaker_failure_count.labels(service=self.name).set(0)
 
             if self._state == CircuitState.HALF_OPEN:
-                self._half_open_calls = max(0, self._half_open_calls - 1)
+                self._finish_half_open_call()
                 self._success_count += 1
 
                 if self._success_count >= self.success_threshold:
@@ -255,7 +278,7 @@ class CircuitBreaker:
                 )
 
             if self._state == CircuitState.HALF_OPEN:
-                self._half_open_calls = max(0, self._half_open_calls - 1)
+                self._finish_half_open_call()
                 # Any failure in half-open immediately opens circuit
                 self._transition_to_open()
                 logger.warning(
@@ -291,7 +314,7 @@ class CircuitBreaker:
         self._state = CircuitState.HALF_OPEN
         self._stats.state_changes += 1
         self._success_count = 0
-        self._half_open_calls = 0
+        self._half_open_calls = []
         logger.info(f"Circuit '{self.name}' is now HALF_OPEN. Testing recovery...")
         if _metrics_available:
             record_circuit_breaker_transition(self.name, old_state, "half_open")
@@ -327,7 +350,7 @@ class CircuitBreaker:
             self._failure_count = 0
             self._success_count = 0
             self._last_failure_time = None
-            self._half_open_calls = 0
+            self._half_open_calls = []
             self._stats = CircuitStats()
             logger.info(f"Circuit '{self.name}' reset to initial state")
 

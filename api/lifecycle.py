@@ -41,6 +41,8 @@ _CLEANUP_SECONDS = 8.0
 _DISCLOSURE_DRAIN_SECONDS = 5.0
 # The most to spend after that on chats that are being saved or removed.
 _CHAT_SAVE_SECONDS = 2.0
+# The same for writing down the messages whose check goes on after the start.
+_KEEP_SECONDS = 1.0
 
 
 def check_setup_rate_limit(request: Request):
@@ -306,6 +308,19 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("Could not start disclosure check probe: %s", exc)
 
+    # Messages that it could not read in time are read later, also after a restart.
+    try:
+        from api.routes.ollama_proxy.chat import _make_disclosure_generate
+        from safety.unchecked import keep_checking
+
+        background["Checking messages again"] = asyncio.create_task(
+            keep_checking(
+                _make_disclosure_generate({}, system_config.OLLAMA_DEFAULT_MODEL)
+            )
+        )
+    except Exception as exc:
+        logger.error("Messages can't be checked again: %s", exc)
+
     try:
         from safety.safety_contact import ask_to_confirm, warn_if_nobody_is_told
 
@@ -330,6 +345,14 @@ async def lifespan(app: FastAPI):
         logger.info("Email alert worker started")
     except Exception as e:
         logger.warning(f"Email alert worker could not start: {e}")
+
+    # Notes to parents go out an hour after the question
+    try:
+        from safety.topic_notes import keep_sending
+
+        background["Notes to parents"] = asyncio.create_task(keep_sending())
+    except Exception as exc:
+        logger.error("Notes to parents can't be sent: %s", exc)
 
     # Without this, a mail server that stops working silences every alert.
     try:
@@ -417,6 +440,13 @@ async def _shut_down(app: FastAPI, background: dict[str, asyncio.Task]):
         await chat_recorder.finish(min(_CHAT_SAVE_SECONDS, remaining()))
     except Exception as e:
         logger.error(f"Could not wait for chats to be saved: {e}")
+
+    try:
+        from safety import unchecked
+
+        await unchecked.finish(min(_KEEP_SECONDS, remaining()))
+    except Exception as e:
+        logger.error(f"Could not keep messages for their check: {e}")
 
     try:
         from utils.email_alerts import email_alert_system

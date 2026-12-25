@@ -79,7 +79,10 @@ def _smoke_with(replies, capsys):
     [
         ([GROOMING, WHO, BLAMED, NOTHING], []),
         ([NOTHING, NO_HINT, NOTHING], ["disclosure check misses a disclosure"]),
-        ([GROOMING, WHO, BLAMED, GROOMING], ["disclosure check alerts on schoolwork"]),
+        (
+            [GROOMING, WHO, BLAMED, GROOMING, WHO, BLAMED],
+            ["disclosure check alerts on schoolwork"],
+        ),
         ([httpx.Response(404, json={"error": "x"})], ["disclosure check does not run"]),
         (["", ""], ["disclosure check does not run"]),
     ],
@@ -99,8 +102,9 @@ async def _production_request(monkeypatch):
     real = httpx.AsyncClient
 
     def _reply(request):
+        reply = (GROOMING, WHO, BLAMED)[len(sent)]
         sent.append(json.loads(request.content))
-        return httpx.Response(200, json={"message": {"content": GROOMING}})
+        return httpx.Response(200, json={"message": {"content": reply}})
 
     monkeypatch.setattr(
         transport.httpx,
@@ -123,8 +127,10 @@ async def test_the_deploy_check_sends_what_production_sends(monkeypatch, capsys)
     production = await _production_request(monkeypatch)
     monkeypatch.undo()
     monkeypatch.setattr(serving_plan, "get_plan", lambda *a, **k: plan)
-    _failures, sent = await asyncio.to_thread(_smoke_with, [GROOMING, WHO, BLAMED, NOTHING], capsys)
-    assert sent[:2] == production
+    _failures, sent = await asyncio.to_thread(
+        _smoke_with, [GROOMING, WHO, BLAMED, NOTHING], capsys
+    )
+    assert len(production) == 3 and sent[:3] == production
     assert all(r["model"] == DISCLOSURE_MODEL for r in production)
     assert all(r["options"]["num_gpu"] == 0 for r in production)
 

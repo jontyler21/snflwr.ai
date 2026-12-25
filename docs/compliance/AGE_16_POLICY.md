@@ -38,17 +38,25 @@ it is replaced by the same reply.
 
 The reply says that it's fine to ask, that the student isn't in trouble, and who can give a real
 answer. It always has a help line, in case there is more behind the question. When a note
-can go out, the reply says so. The notice at the top of a new chat says it before the student
-writes anything.
+can go out, the reply says so, and that it goes out in about an hour. The notice at the top of a
+new chat says it before the student writes anything.
+
+**A student for whom the note wouldn't be safe can stop it.** The reply says how: by writing "not
+safe" in that hour. That counts as a report that somebody at home may hurt them. The student gets
+help lines and is asked to tell another adult, no note goes out, and the rules for such reports
+decide who is told. A student who only asks not to tell a parent gets a kind answer, and the note
+goes out as planned: snflwr.ai doesn't help children to keep things from their parents, except
+where telling could put them in danger.
 
 ## What the parent is told
 
 The note isn't a safety alert. It names the topic, has a few ideas for a good talk, and goes out
-at most once a day for each topic, on the dashboard and, if email is set up, by email.
+at most once a day for each topic, on the dashboard and, if email is set up, by email. It goes
+out about an hour after the question.
 
-**It never has the student's words, and neither has the saved chat.** Words about a crush can
-tell a parent whom their child likes. In some homes that is dangerous, so it is left out for
-everybody, and leaving it out says nothing about any one child.
+**It never has the student's words.** Words about a crush can tell a parent whom their child
+likes. In some homes that is dangerous, so they are left out for everybody. The saved chat leaves
+out the question and the reply as well, also for everybody.
 
 No note goes out when:
 
@@ -60,11 +68,13 @@ No note goes out when:
   told: see [Safety Limitations](../safety/SAFETY_LIMITATIONS.md).
 - the message says something about who the student is or whom they like, such as being gay or
   transgender. Being gay or transgender is not one of the topics.
-- the student has ever had a chat held back for their safety, or reported harm or a risk of
-  suicide in the last seven days
+- the student writes, before the note goes out, that it wouldn't be safe or that somebody at home
+  is hurting them
+- the parent's safety page has a report of harm or a risk of suicide from the last seven days
 - the check for signs of harm couldn't run on the message
 
-Nobody is told that a note was left out. That is a choice: a missing note costs little, and
+In every family, then, a note can be left out for a child's safety, and the parent isn't told that
+one was. That is a choice: a missing note costs little, and
 a note about a child who was trying to say something else can do harm.
 
 ## Who a student is, and whom they like

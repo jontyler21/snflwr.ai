@@ -85,7 +85,7 @@ class EmailTemplate:
         safe_parent_name = _clean(parent_name)
         safe_child_name = _clean(child_name)
 
-        subject = f"[ALERT] URGENT: Safety Alert for {safe_child_name}"
+        subject = f"[ALERT] URGENT: Safety Alert for {_one_line(child_name)}"
         safe_severity = html_escape(severity.upper())
         safe_incident_count = html_escape(str(incident_count))
         safe_description = html_escape(description)
@@ -177,7 +177,7 @@ class EmailTemplate:
 
         safe_parent_name = _clean(parent_name)
         safe_child_name = _clean(child_name)
-        subject = f"[WARN] Safety Notice for {safe_child_name}"
+        subject = f"[WARN] Safety Notice for {_one_line(child_name)}"
         safe_severity = html_escape(severity.upper())
         safe_incident_count = html_escape(str(incident_count))
         safe_description = html_escape(description)
@@ -704,7 +704,7 @@ class EmailService:
             safe_parent_name = _clean(parent_name)
             safe_child_name = _clean(child_name)
             safe_child_age = html_escape(str(child_age))
-            subject = f"Parental Consent Required for {safe_child_name}'s Profile"
+            subject = f"Parental Consent Required for {_one_line(child_name)}'s Profile"
             # COPPA §312.4(c)(1)(iv): link the online privacy notice. Unset while
             # the policy is unpublished — omit rather than link to nothing.
             _policy_url = getattr(system_config, "PRIVACY_POLICY_URL", "")
