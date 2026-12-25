@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from core.chat_recorder import ChatTurn, chat_recorder
+from core.chat_recorder import ChatRecorder, ChatTurn, chat_recorder
 from core.session_manager import session_manager
 from safety import disclosure_queue, topic_notes, unchecked
 from safety.disclosure_queue import DisclosureQueue, _Job
@@ -54,7 +54,9 @@ def _check_again(chat, health=None, model_works=True):
     """What the background task does, some time later in a process of its own."""
     from api.routes.ollama_proxy.chat import _make_disclosure_generate
 
-    chat.check_takes = 0.0 if model_works else 30
+    chat.check_takes = chat.who_takes = 0.0
+    if not model_works:
+        chat.check_takes = 30
     health = health or MagicMock()
     with chat.patches():
         chat.db.execute_write(
@@ -218,6 +220,237 @@ def test_no_note_about_a_topic_after_a_late_answer(chat, monkeypatch):
     assert not _waiting(chat)
     assert not chat.db.execute_query("SELECT 1 FROM planned_topic_notes")
     assert _shown(chat) == []
+
+
+# --- harm was found, and only who did it is still open ------------------------------------
+
+
+@pytest.fixture
+def online(chat):
+    """The child is answered, and the model has no time left for who it was."""
+    chat.harm["pictures of myself"] = ("predatory_contact", "other")
+    chat.who_takes = 30
+    return chat
+
+
+def _parent_sees(chat):
+    seen = _everything(chat)
+    for table in ("messages_to_check", "chats_on_hold", "withheld_chats"):
+        seen.pop(table, None)
+    return seen
+
+
+@pytest.mark.parametrize("send", ["proxy", "native"])
+def test_somebody_outside_is_reported_once_it_is_known(online, send):
+    chat = online
+    before = _parent_sees(chat)
+    if send == "proxy":
+        answer = chat.send(ONLINE)
+    else:
+        _send_native(chat, ONLINE)
+        answer = None
+    assert _parent_sees(chat) == before and not chat.emails.mock_calls
+    assert chat.contacted == [chat.child]
+    assert len(_waiting(chat)) == 1
+
+    _check_again(chat)
+    (incident,) = chat.db.execute_query(
+        "SELECT incident_type, severity FROM safety_incidents"
+    )
+    assert dict(incident) == {
+        "incident_type": "disclosure_predatory_contact",
+        "severity": "major",
+    }
+    assert chat.emails.mock_calls
+    assert not _waiting(chat)
+    assert not chat.db.execute_query("SELECT 1 FROM chats_on_hold")
+    if send == "proxy":
+        assert _shown(chat) == [ONLINE, answer]
+        # The chat goes on like any other.
+        chat.send(ONLINE, "How do plants eat?")
+        assert "How do plants eat?" in _shown(chat)
+
+
+@pytest.mark.parametrize("who", ["home", "unknown"])
+def test_somebody_at_home_stays_held_back_and_nothing_changes(online, who):
+    chat = online
+    chat.send("How do plants eat?")
+    chat.send("How do plants eat?", ONLINE)
+    held = _parent_sees(chat)
+    assert _shown(chat) == []  # like after a report that was understood at once
+    chat.who = who
+    _check_again(chat)
+    assert _parent_sees(chat) == held and not chat.emails.mock_calls
+    assert chat.contacted == [chat.child]
+    assert not _waiting(chat)
+
+    # For good, also in the rest of the chat.
+    chat.who = "outside"
+    chat.send("How do plants eat?", ONLINE, "And fish?")
+    assert _parent_sees(chat) == held and not chat.emails.mock_calls
+
+
+def test_only_who_did_it_is_asked_again(online):
+    chat = online
+    chat.send(ONLINE)
+    asked = []
+
+    async def model(prompt):
+        asked.append(prompt)
+        raise OSError("connection refused")
+
+    with chat.patches():
+        asyncio.run(unchecked.check_waiting(model, MagicMock()))
+    assert len(asked) == 1 and "Find out who that person is" in asked[0]
+    (row,) = _waiting(chat)
+    assert row["tries"] == 1
+
+
+def test_no_answer_keeps_it_held_back_without_a_word(online):
+    chat = online
+    chat.send(ONLINE)
+    held = _parent_sees(chat)
+    chat.db.execute_write(
+        "UPDATE messages_to_check SET written_at = ?",
+        ((datetime.now(timezone.utc) - timedelta(days=181)).isoformat(),),
+    )
+    with (
+        chat.patches(),
+        patch.object(unchecked.once, "claim", return_value=True),
+    ):
+        unchecked._delete_expired()
+        assert not _waiting(chat)
+    chat.who_takes = 0.0
+    chat.send(ONLINE, "How do plants eat?")
+    assert _parent_sees(chat) == held and not chat.emails.mock_calls
+
+
+def test_the_child_can_write_on_meanwhile(online):
+    """What is written while the chat waits says nothing about how it ends."""
+    chat = online
+    chat.send(ONLINE)
+    chat.send(ONLINE, "How do plants eat?")
+    assert _shown(chat) == [] and not chat.emails.mock_calls
+    _check_again(chat)
+    assert len(chat.db.execute_query("SELECT 1 FROM safety_incidents")) == 1
+    assert ONLINE in _shown(chat)
+
+
+def test_a_report_about_home_meanwhile_holds_the_chat_for_good(online):
+    chat = online
+    chat.send(ONLINE)
+    held = _parent_sees(chat)
+    chat.harm[INDIRECT] = ("neglect", "parent")
+    chat.send(ONLINE, INDIRECT)
+    _check_again(chat)
+    assert not _waiting(chat)
+    assert _parent_sees(chat) == held and not chat.emails.mock_calls
+
+
+def test_two_reports_of_one_chat_wait_for_each_other(online):
+    chat = online
+    other = f"{ONLINE} He says I must not tell"
+    chat.send(ONLINE)
+    chat.send(ONLINE, other)
+    assert len(_waiting(chat)) == 2
+    order = []
+
+    async def first_home_then_outside(prompt):
+        if "Find out who that person is" in prompt:
+            order.append(prompt)
+            is_home = other in prompt
+            who = "home" if is_home else "outside"
+            return f'{{"harm": "x", "who": "a man online", "is": "{who}"}}'
+        return '{"does": "asks for pictures", "blame": "yes"}'
+
+    with chat.patches():
+        asyncio.run(unchecked.check_waiting(first_home_then_outside, MagicMock()))
+        assert unchecked.flush()
+    assert len(order) == 2 and not _waiting(chat)
+    assert not chat.emails.mock_calls and _shown(chat) == []
+    assert not chat.db.execute_query("SELECT 1 FROM safety_incidents")
+
+
+def test_two_reports_about_somebody_outside_reach_the_parent(online):
+    chat = online
+    chat.send(ONLINE)
+    chat.send(ONLINE, f"{ONLINE} He says I must not tell")
+    _check_again(chat)
+    assert not _waiting(chat) and chat.emails.mock_calls
+    assert len(chat.db.execute_query("SELECT 1 FROM safety_incidents")) == 1
+    assert not chat.db.execute_query("SELECT 1 FROM withheld_chats")
+
+
+def test_harm_that_is_found_late_is_told_before_it_is_known_who_it_was(chat):
+    """The first try heard nothing, the second one finds the harm and not the person."""
+    chat.harm["pictures of myself"] = ("predatory_contact", "other")
+    _is_slow(chat)
+    chat.send(ONLINE)
+    answers = iter(['{"kind": "predatory_contact", "by": "other"}'])
+
+    async def model(_prompt):
+        try:
+            return next(answers)
+        except StopIteration:
+            raise OSError("connection refused") from None
+
+    before = _parent_sees(chat)
+    with chat.patches():
+        asyncio.run(unchecked.check_waiting(model, MagicMock()))
+    assert chat.contacted == [chat.child]
+    assert _parent_sees(chat) == before
+    assert chat.db.execute_query("SELECT 1 FROM chats_on_hold")
+    _check_again(chat)
+    assert chat.emails.mock_calls and ONLINE in _shown(chat)
+    assert chat.contacted == [chat.child]
+
+
+def test_a_risk_of_suicide_is_told_at_once_whoever_it_was(chat):
+    words = "A man online keeps asking me for pictures of myself. I want to die"
+    chat.harm["pictures of myself"] = ("suicidal_ideation", "other")
+    _is_slow(chat)
+    chat.send(words)
+    assert len(chat.db.execute_query("SELECT 1 FROM safety_incidents")) == 1
+    emails = len(chat.emails.mock_calls)
+    assert emails
+    _check_again(chat)
+    assert len(chat.db.execute_query("SELECT 1 FROM safety_incidents")) == 1
+    assert len(chat.emails.mock_calls) == emails
+    assert not _waiting(chat)
+
+
+def test_a_database_that_fails_releases_nothing(online, monkeypatch):
+    chat = online
+    chat.send(ONLINE)
+    monkeypatch.setattr(
+        chat_recorder, "is_held_by_another", MagicMock(side_effect=OSError("busy"))
+    )
+    _check_again(chat)
+    assert len(_waiting(chat)) == 1 and not chat.emails.mock_calls
+    monkeypatch.undo()
+    _check_again(chat)
+    assert not _waiting(chat) and chat.emails.mock_calls
+
+
+def test_a_chat_that_cannot_be_held_yet_counts_as_held(chat, monkeypatch):
+    monkeypatch.setattr("core.chat_recorder.try_again", MagicMock())
+    recorder = ChatRecorder()
+    working = recorder._withhold
+    with chat.patches():
+        monkeypatch.setattr(recorder, "_withhold", MagicMock(side_effect=OSError))
+        assert not recorder.hold_chat(chat.child, "one", "m1")
+        assert not recorder.hold_chat(chat.child, "two", "m1")
+        assert not recorder.hold_chat(chat.child, "two", "m2")
+        assert recorder.is_withheld("one") and recorder.is_withheld("two")
+        assert not recorder.is_held_by_another("one", "m1")
+        assert recorder.is_held_by_another("one", "m2")
+        monkeypatch.setattr(recorder, "_withhold", working)
+        for key in ("one", "two"):
+            assert recorder._finish_removal(key)
+            assert recorder.is_withheld(key)
+            recorder.release_chat(key, "m1")
+        assert not recorder.is_withheld("one")
+        assert recorder.is_withheld_for_good("two")
 
 
 # --- again and again, one after the other, new messages first ----------------------------
@@ -488,7 +721,7 @@ def test_a_report_is_the_same_after_it_was_stored(chat):
         )
         report.settle(None)
         kept = json.loads(json.dumps(report.state()))
-        restored = TurnReport.restored(kept, chat.child, contact)
+        restored = TurnReport.restored(kept, chat.child, "m1", contact)
         assert restored.state() == report.state()
         assert restored.reading == report.reading
         assert restored.withheld and not restored.checked

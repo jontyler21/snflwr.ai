@@ -942,7 +942,7 @@ def test_a_message_that_is_checked_much_later_brings_no_note(written):
     assert report.plan_note(None)
     report.settle(None)
     written.plan.reset_mock()
-    later = type(report).restored(report.state(), "p1", MagicMock())
+    later = type(report).restored(report.state(), "p1", "m1", MagicMock())
     later.settle(Verdict())
     assert later.checked
     written.plan.assert_not_called()

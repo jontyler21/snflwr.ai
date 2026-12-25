@@ -1381,8 +1381,10 @@ def _saved_question_text(message: Any) -> str:
 
 
 def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
-    if ctx.withhold_from_parent:
-        chat_recorder.withhold_chat(ctx.profile_id, ctx.chat_key)
+    report = ctx.support.report if ctx.support is not None else None
+    if ctx.withhold_from_parent or (report is not None and not report.may_save):
+        if report is not None and report.for_good:
+            chat_recorder.withhold_chat(ctx.profile_id, ctx.chat_key)
         if ctx.support is not None:
             ctx.support.turn_over()
         return

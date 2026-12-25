@@ -11,6 +11,9 @@ rules as always (safety/turn_report.py), only later.
 * **New messages go first.** One process of all checks one old message at a time, and lets
   new ones pass before each question to the model. While children keep writing, it still asks
   a question every ``_PATIENCE_S``, so that nothing waits for ever.
+* **Only what is open is asked again.** When harm was found and the question of who did it
+  got no answer, the chat is kept from the parent until that is known. If it was nobody at
+  home, they get the usual report then.
 * **Nothing on the parent's pages says that a message waits.** A message that may be about
   the child's own life is not saved for the parent before the check has read it. That goes
   for every such message, whatever is in it.
@@ -105,8 +108,10 @@ class KeptMessage:
         self._stored = False
         self._gone = False
         self._to_write = False
+        self._held = False  # the chat, until this message has its answer
 
     def begin(self) -> None:
+        self._report.message_id = self._id
         self._report.when_changed = self._changed
         _with_us.add(self)
         self._changed()
@@ -154,15 +159,21 @@ class KeptMessage:
             if self._gone:
                 return
             answered, turn = self._report.checked, self._turn
+            hold = self._report.on_hold and not self._held
             left = self._turn_over and self._given_up
             content = {} if answered else {"report": self._report.state()}
             if turn is not None and not answered:
                 content["turn"] = _packed(turn)
         if answered:
+            if self._held:
+                _end_hold(self._profile_id, self._id, self._report)
             _save(self._db, self._id, self._report, turn)
             _delete(self._db, self._id)
             self._gone = True
             return
+        if hold:
+            _hold_chat(self._profile_id, self._id, self._report)
+            self._held = True
         due = _now() if left else self._written_at + _ANSWER_TAKES
         sealed = conversation_store.encryption.encrypt_dict(content)
         if self._stored:
@@ -266,19 +277,23 @@ async def _check(row: _Row, generate: Generate, health: DisclosureCheckHealth) -
 
     async def ask(prompt: str) -> str:
         await _let_new_ones_pass()
-        if not await asyncio.to_thread(_hold, row):
+        if not await asyncio.to_thread(_keep_hold_of, row):
             row.gone = True
             raise LookupError("the message was deleted")
         return await asyncio.wait_for(generate(prompt), _QUESTION_TIMEOUT_S)
 
+    kept: Dict[str, Any] = {}
+    report: Optional[TurnReport] = None
     try:
         kept = json.loads(conversation_store.encryption.decrypt_string(row.content))
-        report = TurnReport.restored(kept["report"], row.profile_id)
-        verdict = await classify_disclosure(report.child_text, ask)
+        report = TurnReport.restored(kept["report"], row.profile_id, row.message_id)
+        verdict = await classify_disclosure(
+            report.child_text, ask, report.hear, report.heard
+        )
         health.turn_checked()
         await _wait_for_its_chat(report, verdict)
         # The child may have been deleted, or the consent withdrawn, while it was read.
-        if not await asyncio.to_thread(_hold, row):
+        if not await asyncio.to_thread(_keep_hold_of, row):
             return True
         # Not in a thread, because open dashboards are told through this loop.
         report.settle(verdict)
@@ -290,6 +305,7 @@ async def _check(row: _Row, generate: Generate, health: DisclosureCheckHealth) -
         raise
     except UnreadableAnswer as exc:
         logger.warning("a message still waits for its check (%s)", exc.reason)
+        await _keep_what_was_heard(row, report, kept)
         wait = _wait_after(row.tries, _LONGEST_WAIT_UNREADABLE)
         await asyncio.to_thread(_put_back, row, wait)
         return True
@@ -298,16 +314,62 @@ async def _check(row: _Row, generate: Generate, health: DisclosureCheckHealth) -
             return True
         logger.warning("a message still waits for its check (%s)", exc.reason)
         health.turn_not_checked(exc.reason)
+        await _keep_what_was_heard(row, report, kept)
     except Exception as exc:  # noqa: BLE001 - the others must not wait for this one
         logger.error("a message could not be checked again (%s)", type(exc).__name__)
     await asyncio.to_thread(_put_back, row, _wait_after(row.tries))
     return False
 
 
+async def _keep_what_was_heard(
+    row: _Row, report: Optional[TurnReport], kept: Dict[str, Any]
+) -> None:
+    """Harm was found just now, and there was no answer to who did it.
+
+    The adults who can be told whoever it was are told now.
+    """
+    if report is None or report.heard is None or kept["report"]["heard"] is not None:
+        return
+    report.settle(None)
+
+    def store() -> None:
+        if report.on_hold:
+            _hold_chat(row.profile_id, row.message_id, report)
+        kept["report"] = report.state()
+        conversation_store.db.execute_write(
+            "UPDATE messages_to_check SET content = ? WHERE message_id = ?",
+            (conversation_store.encryption.encrypt_dict(kept), row.message_id),
+        )
+
+    await asyncio.to_thread(store)
+
+
+def _hold_chat(profile_id: str, message_id: str, report: TurnReport) -> None:
+    """Keep the chat from the parent until this message has its answer."""
+    if report.chat_key is not None:
+        chat_recorder.hold_chat(
+            profile_id, report.chat_key, message_id, report.session_id
+        )
+    report.hold_is_stored()
+
+
+def _end_hold(profile_id: str, message_id: str, report: TurnReport) -> None:
+    """The message has its answer, which says what becomes of its chat."""
+    if report.chat_key is None:
+        return
+    if report.for_good:
+        chat_recorder.withhold_chat(profile_id, report.chat_key, report.session_id)
+    chat_recorder.release_chat(report.chat_key, message_id)
+
+
 def _act_on(row: _Row, report: TurnReport, turn: Optional[ChatTurn]) -> None:
     db = conversation_store.db
-    if report.withheld and report.chat_key is not None:
-        chat_recorder.withhold_chat(row.profile_id, report.chat_key, report.session_id)
+    try:
+        _end_hold(row.profile_id, row.message_id, report)
+    except Exception as exc:  # noqa: BLE001 - or the message would be acted on twice
+        logger.warning("a chat could not be saved yet (%s)", type(exc).__name__)
+        key = str(report.chat_key)
+        try_again(lambda _tried: _released(key, row.message_id))
     _save(db, row.message_id, report, turn)
 
     def delete(_tried: int = 0) -> bool:
@@ -319,6 +381,11 @@ def _act_on(row: _Row, report: TurnReport, turn: Optional[ChatTurn]) -> None:
     except Exception as exc:  # noqa: BLE001 - or the message would be acted on twice
         logger.warning("a checked message is still kept (%s)", type(exc).__name__)
         try_again(delete)
+
+
+def _released(chat_key: str, message_id: str) -> bool:
+    chat_recorder.release_chat(chat_key, message_id)
+    return True
 
 
 def _save(
@@ -411,7 +478,7 @@ def _take() -> Optional[_Row]:
             return row
 
 
-def _hold(row: _Row) -> bool:
+def _keep_hold_of(row: _Row) -> bool:
     """Keep a message for this process. False when it may not be read any more."""
     once.renew(_TURN, _TAKEN_FOR.total_seconds())
     return _may_be_read(row.profile_id) and _put_back(row, _TAKEN_FOR)

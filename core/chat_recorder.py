@@ -10,7 +10,8 @@ parent has not agreed.
 CHATS THE PARENT MUST NOT SEE. A child who reports harm by someone at home could be
 put in danger if that person read it. Such a turn is not saved, what was saved
 earlier in the same chat is removed (the lead-in gives it away), and the rest of
-that chat is never saved. The caller decides which turns these are.
+that chat is never saved. The caller decides which turns these are. While it is only
+unknown who did it, the same goes until it is known (``hold_chat``).
 
 WHEN SAVING FAILS the child still gets the answer, because a crisis reply must not
 depend on a database write. The save is tried once more, then logged and recorded
@@ -107,8 +108,9 @@ def _hash(text: str) -> str:
 class ChatRecorder:
     def __init__(self) -> None:
         self._unfinished: Set["asyncio.Future[Any]"] = set()
-        # Chats that a database fault kept on the parent's page: the child and session.
-        self._to_remove: Dict[str, Tuple[str, Optional[str]]] = {}
+        # Chats that a database fault kept on the parent's page: the child, the session and
+        # the message that the chat waits for, or None when it is withheld for good.
+        self._to_remove: Dict[str, Tuple[str, Optional[str], Optional[str]]] = {}
 
     # -- public API --------------------------------------------------------
 
@@ -148,14 +150,52 @@ class ChatRecorder:
         ``session_id`` names a session that was started for this chat. It goes too if
         nothing else is in it.
         """
+        return self._keep_out(key, (profile_id, session_id, None))
+
+    def hold_chat(
+        self,
+        profile_id: str,
+        key: str,
+        message_id: str,
+        session_id: Optional[str] = None,
+    ) -> bool:
+        """Do the same until ``release_chat`` is called for this message."""
+        return self._keep_out(key, (profile_id, session_id, message_id))
+
+    def release_chat(self, key: str, message_id: str) -> None:
+        """The chat waits for this message no longer. Raises if that can't be stored.
+
+        It stays withheld for good, or while another message still holds it. What was
+        removed doesn't come back. What is written from now on is saved again.
+        """
+        waiting = self._to_remove.get(key)
+        if waiting is not None and waiting[2] == message_id:
+            self._to_remove.pop(key, None)
+        db = conversation_store.db
+        with db.all_or_nothing():
+            db.execute_write(
+                "DELETE FROM chats_on_hold WHERE message_id = ?", (message_id,)
+            )
+            db.execute_write(
+                "DELETE FROM withheld_chats WHERE chat_key = ? AND NOT for_good "
+                "AND NOT EXISTS (SELECT 1 FROM chats_on_hold WHERE chat_key = ?)",
+                (key, key),
+            )
+
+    def _keep_out(
+        self, key: str, chat: Tuple[str, Optional[str], Optional[str]]
+    ) -> bool:
         # Reported like any other failed save: at home the operator is the parent.
-        if self._attempt(
-            lambda: self._withhold(profile_id, key, session_id), alert=False
-        ):
+        if self._attempt(lambda: self._withhold(key, *chat), alert=False):
             self._to_remove.pop(key, None)
             return True
-        if key not in self._to_remove:
-            self._to_remove[key] = (profile_id, session_id)
+        waiting = self._to_remove.get(key)
+        if waiting is None:
+            self._to_remove[key] = chat
+        elif waiting[2] != chat[2]:
+            # For good, because only one message can be kept here.
+            self._to_remove[key] = (*chat[:2], None)
+        if waiting is None:
             try_again(lambda _tried: self._finish_removal(key))
         return False
 
@@ -172,7 +212,30 @@ class ChatRecorder:
             return True
         return bool(
             conversation_store.db.execute_query(
-                "SELECT 1 FROM withheld_chats WHERE chat_key = ?", (key,)
+                "SELECT 1 FROM withheld_chats WHERE chat_key = ? "
+                "UNION ALL SELECT 1 FROM chats_on_hold WHERE chat_key = ?",
+                (key, key),
+            )
+        )
+
+    def is_withheld_for_good(self, key: str) -> bool:
+        """Not only until it is known who did it. Raises if the database can't be read."""
+        waiting = self._to_remove.get(key)
+        return (waiting is not None and waiting[2] is None) or bool(
+            conversation_store.db.execute_query(
+                "SELECT 1 FROM withheld_chats WHERE chat_key = ? AND for_good", (key,)
+            )
+        )
+
+    def is_held_by_another(self, key: str, message_id: str) -> bool:
+        """Is the chat withheld for more than this message? Raises like the others."""
+        waiting = self._to_remove.get(key)
+        if waiting is not None and waiting[2] != message_id:
+            return True
+        return self.is_withheld_for_good(key) or bool(
+            conversation_store.db.execute_query(
+                "SELECT 1 FROM chats_on_hold WHERE chat_key = ? AND message_id <> ?",
+                (key, message_id),
             )
         )
 
@@ -182,12 +245,13 @@ class ChatRecorder:
         if chat is None:
             return True
         try:
-            self._withhold(chat[0], key, chat[1])
+            self._withhold(key, *chat)
         except Exception as exc:  # noqa: BLE001 - it is tried again later
             logger.warning("Could not save a chat turn yet: %s", type(exc).__name__)
             return False
-        self._to_remove.pop(key, None)
-        return True
+        if self._to_remove.get(key) == chat:  # and not withheld for good meanwhile
+            self._to_remove.pop(key, None)
+        return key not in self._to_remove
 
     # -- storage -----------------------------------------------------------
 
@@ -317,14 +381,35 @@ class ChatRecorder:
         if not self._profiles().increment_question_count(profile_id, change):
             raise ChatNotSaved("The questions of a child could not be counted")
 
-    def _withhold(self, profile_id: str, key: str, session_id: Optional[str]) -> None:
-        conversation_store.db.execute_write(
-            "INSERT INTO withheld_chats (chat_key, profile_id) VALUES (?, ?) "
-            "ON CONFLICT (chat_key) DO NOTHING",
-            (key, profile_id),
-        )
+    def _withhold(
+        self,
+        key: str,
+        profile_id: str,
+        session_id: Optional[str],
+        message_id: Optional[str],
+    ) -> None:
+        db = conversation_store.db
+        if message_id is None:
+            db.execute_write(
+                "INSERT INTO withheld_chats (chat_key, profile_id, for_good) "
+                "VALUES (?, ?, TRUE) "
+                "ON CONFLICT (chat_key) DO UPDATE SET for_good = TRUE",
+                (key, profile_id),
+            )
+        else:
+            with db.all_or_nothing():
+                db.execute_write(
+                    "INSERT INTO chats_on_hold (message_id, chat_key, profile_id) "
+                    "VALUES (?, ?, ?) ON CONFLICT (message_id) DO NOTHING",
+                    (message_id, key, profile_id),
+                )
+                db.execute_write(
+                    "INSERT INTO withheld_chats (chat_key, profile_id, for_good) "
+                    "VALUES (?, ?, FALSE) ON CONFLICT (chat_key) DO NOTHING",
+                    (key, profile_id),
+                )
         # Nor does a note about something that this child asked go out now.
-        topic_notes.stop(conversation_store.db, profile_id)
+        topic_notes.stop(db, profile_id)
         # Committed before the chat is removed: a turn that is being saved meanwhile
         # looks for it at the end, and then removes itself.
         self._remove(profile_id, key, session_id)
@@ -459,7 +544,7 @@ class ChatNotSaved(Exception):
 def _reason(exc: Exception) -> str:
     """The type and the first line, without the tables that a removal writes to."""
     reason = f"{type(exc).__name__}: {(str(exc).splitlines() or [''])[0]}"
-    for table in ("withheld_chats", "planned_topic_notes"):
+    for table in ("withheld_chats", "chats_on_hold", "planned_topic_notes"):
         reason = reason.replace(table, "chats")
     return reason
 

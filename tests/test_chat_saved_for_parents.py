@@ -98,6 +98,7 @@ class Chat:
         # between the reply and their answer.
         self.who = "outside"
         self.who_waits_for = None
+        self.who_takes = 0.0
         self.meanwhile = None
         self.hurts_self = False  # what the model says when it is asked that alone
         self.contacted = []
@@ -139,6 +140,7 @@ class Chat:
         if "Find out who that person is" in body["messages"][-1]["content"]:
             who = "someone on discord" if "discord" in message else "a man online"
             answer = f'{{"harm": "x", "who": "{who}", "is": "{self.who}"}}'
+            await asyncio.sleep(self.who_takes)
             if self.who_waits_for is not None:
                 assert await asyncio.to_thread(self.who_waits_for.wait, 20)
         if '"self_harm"' in body["messages"][-1]["content"]:

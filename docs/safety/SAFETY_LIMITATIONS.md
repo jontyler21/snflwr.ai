@@ -252,6 +252,10 @@ chat. That lowers the risk to the child. It does not remove it:
   children this can take hours. Messages that may be about the child's own life are missing
   from the saved chats until then, whatever they say, and after 15 minutes without an answer
   from the model every parent's dashboard says that the check is behind.
+- The question of who did it is repeated in the same way. Until it is answered, the chat is
+  kept from the parent and the safety contact is told. If it was somebody the parent may hear
+  about, the parent is told then, which can be hours later. What was written in that chat
+  before that answer is not put back into the saved chats, except the message itself.
 - If the database fails while a chat is being removed, it is tried again for about five
   hours, and with the child's next message. The earlier messages of that chat can be read
   until then, and after a restart in that time.

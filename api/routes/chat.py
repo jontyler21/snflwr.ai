@@ -894,13 +894,13 @@ async def send_chat_message(
                 chat_recorder.save_turn(saved)
 
             if support is None or support.verdict is None or support.verdict.done():
-                if support is None or not support.report.withheld:
+                if support is None or support.report.may_save:
                     await asyncio.to_thread(_save)
             else:
                 turn_support = support
 
                 def _save_unless_withheld(_verdict: Any) -> None:
-                    if not turn_support.report.withheld:
+                    if turn_support.report.may_save:
                         chat_recorder.in_background(_save)
 
                 support.verdict.add_done_callback(_save_unless_withheld)
