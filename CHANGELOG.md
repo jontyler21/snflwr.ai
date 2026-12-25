@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The license of the Roboto fonts is in `api/static/fonts/OFL.txt`.
 
 ### Fixed
+- **Windows:** after an update, snflwr.ai could fail to start because several of its processes changed the database at once.
+- A database that another process is using is no longer reported as a wrong encryption key.
 - **If you had turned the homework check on with `GUIDANCE_GATE_MODEL=gemma4:e4b`:** it could hold up the check for a child reporting harm, which uses the same model, until that ran out of time. The tutor now decides what is homework, also when a settings file still names that model.
 - Using a tutor on another snflwr server (`INFERENCE_REMOTE_URL`) works. Questions went to the wrong address and were refused. The other server gets the text of the conversation, but not the child's session, name or email address.
 - The README and the website said more about homework answers than a new install did. They now say what the check catches and that some answers still get through.
