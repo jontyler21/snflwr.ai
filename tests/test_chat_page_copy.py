@@ -379,6 +379,7 @@ def test_a_child_who_cannot_be_checked_fails_the_job_but_not_the_others(
         _child(db, chat_page, child)
         chat_page.add_chat(child, days_old=200)
     chat_page.users["maya"] = "pending"
+    chat_page.oldest = "maya"  # so it can't be opened to look at its chats
 
     result = jobs.cleanup_chat_page.apply()
 

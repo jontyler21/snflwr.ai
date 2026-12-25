@@ -4,7 +4,10 @@ All tests run on the shared auth_manager.db (plain SQLite via conftest).
 A cleanup fixture deletes any pre-existing accounts/profiles for the test
 emails before each test so the suite is idempotent on re-runs.
 """
+from datetime import date
+
 import pytest
+
 from core.authentication import auth_manager
 from core.family_provisioning import (
     ChildInput,
@@ -18,6 +21,7 @@ DB = auth_manager.db
 # Emails used across the test module — cleaned up before every test.
 _TEST_EMAILS = [
     "sarah-happy@example.com",
+    "sarah-young@example.com",
     "bad-rollback@example.com",
     "dup@example.com",
     "existing@example.com",
@@ -63,7 +67,7 @@ def test_happy_path_creates_parent_children_and_links():
     res = provision_family(
         DB, "http://owui", "tok",
         ParentInput(name="Sarah Lee", email="sarah-happy@example.com"),
-        [ChildInput(name="Mia", birthdate="2014-03-02", grade="5"),
+        [ChildInput(name="Mia", birthdate="2009-03-02", grade="9"),
          ChildInput(name="Leo", birthdate="2010-09-09", grade="8")],
         owui_create=_fake_owui_create_ok(created),
         owui_delete=_fake_owui_delete(deleted),
@@ -80,6 +84,27 @@ def test_happy_path_creates_parent_children_and_links():
         row = rows[0]
         assert (row["parent_id"] if isinstance(row, dict) else row[0]) == res.parent_id
         assert (row["owui_user_id"] if isinstance(row, dict) else row[1]) == ch.owui_user_id
+
+
+def test_child_under_13_gets_a_profile_and_no_login():
+    created, deleted = [], []
+    birthdate = f"{date.today().year - 8}-01-01"
+    res = provision_family(
+        DB, "http://owui", "tok",
+        ParentInput(name="Sarah Lee", email="sarah-young@example.com"),
+        [ChildInput(name="Mia", birthdate=birthdate, grade="3"),
+         ChildInput(name="Leo", birthdate="2010-01-01", grade="8")],
+        owui_create=_fake_owui_create_ok(created),
+        owui_delete=_fake_owui_delete(deleted),
+    )
+
+    mia, leo = res.children
+    assert (mia.owui_email, mia.owui_password, mia.owui_user_id) == (None, None, None)
+    assert leo.owui_user_id and created == [leo.owui_user_id]
+    linked = DB.execute_query(
+        "SELECT owui_user_id FROM child_profiles WHERE profile_id = ?", (mia.profile_id,)
+    )
+    assert linked[0]["owui_user_id"] is None
 
 
 def test_rollback_when_second_child_owui_fails():
@@ -99,8 +124,8 @@ def test_rollback_when_second_child_owui_fails():
         provision_family(
             DB, "http://owui", "tok",
             ParentInput(name="Bad Family", email="bad-rollback@example.com"),
-            [ChildInput(name="One", birthdate="2015-01-01", grade="4"),
-             ChildInput(name="Two", birthdate="2015-01-01", grade="4")],
+            [ChildInput(name="One", birthdate="2010-01-01", grade="8"),
+             ChildInput(name="Two", birthdate="2010-01-01", grade="8")],
             owui_create=_create_fail_second,
             owui_delete=_fake_owui_delete(deleted),
         )

@@ -119,6 +119,11 @@ archiving (`postgres-cnpg.yaml`) does not: encrypt that bucket.
   snflwr.ai tries again every hour (at home once a night), the first page of the
   admin dashboard shows it with the reason and a **Try again** button, and the operator gets
   one email a day while it lasts.
+- **Children who wait for consent.** A child under 13 gets a chat login only after a parent
+  has consented. A login that exists already, for example because the age was corrected, is
+  closed until then: the child sees a page that says whom to ask. If the tutor never answered
+  that child, what they wrote on the chat page is deleted. The login opens again within a
+  minute after consent. An account that you set to "pending" yourself stays closed.
 - **Old chats.** The daily cleanup deletes children's chats that were last used more than
   180 days ago from both copies. If it cannot check the chat
   page, the job counts as failed and is reported like any other failed job.

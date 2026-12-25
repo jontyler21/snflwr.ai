@@ -9,7 +9,7 @@
 > operator is registered, and no lawyer has reviewed this flow. See
 > [`../CURRENT_STATUS.md`](../CURRENT_STATUS.md).
 
-**Last updated:** 2026-12-23
+**Last updated:** 2026-12-25
 **Rule:** 16 CFR 312.4 (notice) and 312.5 (consent)
 **Method:** "email plus", 16 CFR 312.5(b)(2)(viii)
 
@@ -37,13 +37,20 @@
    mail server, nothing is recorded, the profile stays closed, and the parent can submit
    the page again.
 
+7. **Then the child gets a chat login.** The chat page (Open WebUI) saves a message before
+   the tutor answers, so no login is made before consent (`api/routes/chat_login.py`). A
+   login that exists already, because the age was corrected or an earlier version made it,
+   is closed until consent and opened again after it. Chats of a child whom the tutor never
+   answered are deleted when the login is closed (`core/closed_logins.py`).
+
 Every path to the tutor checks `coppa_verified` and blocks an under-13 profile without
 it, including when the lookup fails (`core/coppa_gate.py`).
 
 A child who writes without consent is told to ask a parent. The message is first compared with
 the word patterns for harm, in memory (`reply_nobody_hears_of` in `safety/words_alone.py`). If
 the child may be in danger, they get the help lines and are told that nobody else was told.
-No model reads the message, and it is not stored, logged or passed on. The only trace is one more in the
+No model reads the message, and snflwr.ai does not store, log or pass it on. Between a
+corrected age and the closing of the login, up to a minute, the chat page can still save one. The only trace is one more in the
 yearly count of replies that name 988, which holds no child, message or date.
 
 ## What is recorded
@@ -101,5 +108,6 @@ operator and the school, which does not exist yet.
 | Both emails | `core/email_service.py` |
 | Token, log, deletion | `core/age_verification.py` |
 | The gate | `core/coppa_gate.py` |
+| Chat logins before and after consent | `core/closed_logins.py`, `api/closed_logins_worker.py` |
 | Consent page | `api/static/dashboard/action-pages.js` |
 | Tests | `tests/test_parental_consent_routes.py`, `tests/test_consent_direct_notice.py` |

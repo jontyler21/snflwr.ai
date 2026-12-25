@@ -147,6 +147,36 @@ def _apply_disclosure_banner(config: dict) -> dict:
     return config
 
 
+# What a child sees while their account waits for a parent's consent, in place of the
+# chat (core/closed_logins.py). Open WebUI's own text sends them to "the administrator".
+# It names the help lines, because a child may have come to tell something.
+_WAITING_TITLE = "This account isn't open yet"
+_WAITING_TEXT = (
+    "A parent has to say yes before you can chat here. Ask your parent to finish the "
+    "consent step on their snflwr.ai page. At school, ask your teacher. Then load this "
+    "page again.\n\n"
+    "If something is worrying you or you don't feel safe, tell a grown-up you trust. You "
+    "can call or text 988 at any time, day or night. If someone is hurting you, you can "
+    "call 1-800-422-4453 (Childhelp). If you are in danger right now, call 911."
+)
+
+
+def _waiting_page_ok(config: dict) -> bool:
+    ui = config.get("ui") or {}
+    return (
+        ui.get("pending_user_overlay_title") == _WAITING_TITLE
+        and ui.get("pending_user_overlay_content") == _WAITING_TEXT
+    )
+
+
+def _apply_waiting_page(config: dict) -> dict:
+    config.setdefault("ui", {}).update(
+        pending_user_overlay_title=_WAITING_TITLE,
+        pending_user_overlay_content=_WAITING_TEXT,
+    )
+    return config
+
+
 # Open WebUI's background "tasks" (chat title, tags, follow-up suggestions) run
 # on the chat model. With no separate task model they go through the snflwr
 # proxy as full tutor turns under the CHILD's identity and take the box's single
@@ -284,9 +314,10 @@ def _apply_ratings_off(config: dict) -> dict:
 
 
 def _ui_settings_ok(config: dict) -> bool:
-    """Banner, background tasks, ratings, providers and suggestions as they should be."""
+    """Every setting that this script looks after is as it should be."""
     return (
         _banner_present(config)
+        and _waiting_page_ok(config)
         and _tasks_ok(config)
         and _ratings_off(config)
         and _only_proxy_models(config)
@@ -296,7 +327,7 @@ def _ui_settings_ok(config: dict) -> bool:
 
 def _apply_ui_settings(config: dict) -> dict:
     config = _apply_tasks(_apply_disclosure_banner(config))
-    config = _apply_ratings_off(config)
+    config = _apply_waiting_page(_apply_ratings_off(config))
     return _apply_suggestions(_apply_only_proxy_models(config))
 
 
@@ -314,6 +345,8 @@ _KV_KEYS = (
     "ui.banners",
     "ui.prompt_suggestions",
     "ui.enable_message_rating",
+    "ui.pending_user_overlay_title",
+    "ui.pending_user_overlay_content",
     "task.title.enable",
     "task.title.prompt_template",
     "task.tags.enable",

@@ -320,7 +320,7 @@ class TestSendEmail:
                 system._send_email("to@test.com", "Subject", "body")
 
 
-class TestTestConnection:
+class TestConnectionProblem:
     @patch("utils.email_alerts.db_manager")
     def test_successful_connection(self, mock_db):
         from utils.email_alerts import EmailAlertSystem
@@ -333,7 +333,7 @@ class TestTestConnection:
             mock_server = MagicMock()
             MockSMTP.return_value.__enter__ = MagicMock(return_value=mock_server)
             MockSMTP.return_value.__exit__ = MagicMock(return_value=False)
-            assert system.test_connection() is True
+            assert system.connection_problem() is None
 
     @patch("utils.email_alerts.db_manager")
     def test_failed_connection(self, mock_db):
@@ -342,4 +342,4 @@ class TestTestConnection:
         system.config.SMTP_USE_SSL = False
         system.config.SMTP_USE_TLS = False
         with patch("utils.email_alerts.smtplib.SMTP", side_effect=ConnectionError("refused")):
-            assert system.test_connection() is False
+            assert system.connection_problem() == "connection"

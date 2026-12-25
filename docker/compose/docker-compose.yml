@@ -90,9 +90,16 @@ services:
       # Required "this is an AI, not a human" and crisis-line banner, always visible.
       # Same content as scripts/owui_connect.py.
       - 'WEBUI_BANNERS=[{"id": "snflwr-disclosure", "type": "info", "title": "", "content": "snflwr.ai is an AI tutor. It is a computer program, not a human. Its answers are artificially generated and may be incomplete or incorrect, so double-check important facts. It does not provide medical, mental-health, legal, or emergency advice; if you or someone you know is struggling or in danger, talk to a trusted adult, teacher, or counselor, or call or text the 988 Suicide & Crisis Lifeline. In an emergency, call 911. Sex, dating and puberty are topics for a parent or another adult you trust: the tutor doesn''t teach them, and your parent may get a short note that the topic came up, without what you wrote. If someone hurts or pressures you, you can write it here or tell an adult you trust. AI chatbots may not be suitable for some minors; a parent can see and manage this account from the parent dashboard.", "dismissible": false, "timestamp": 0}]'
+      # What a child sees until a parent has consented (core/closed_logins.py). Same words
+      # as in scripts/owui_connect.py.
+      - "PENDING_USER_OVERLAY_TITLE=This account isn't open yet"
+      - "PENDING_USER_OVERLAY_CONTENT=A parent has to say yes before you can chat here. Ask your parent to finish the consent step on their snflwr.ai page. At school, ask your teacher. Then load this page again.\n\nIf something is worrying you or you don't feel safe, tell a grown-up you trust. You can call or text 988 at any time, day or night. If someone is hurting you, you can call 1-800-422-4453 (Childhelp). If you are in danger right now, call 911."
       # No "new version available" nag — the OWUI version is a deliberate,
       # safety-reviewed pin managed via the guarded upgrader.
       - ENABLE_VERSION_UPDATE_CHECK=false
+      # The model for searching in files is part of the image. Without this, each start
+      # asks huggingface.co for a newer one and waits while that can't be reached.
+      - RAG_EMBEDDING_MODEL_AUTO_UPDATE=false
       # OWUI model access-control is redundant here and hides the tutor from
       # non-admin students: the snflwr-api proxy is the enforcement point — it
       # filters /api/tags per-student to only the snflwr.ai model AND runs the
@@ -287,6 +294,9 @@ services:
       # The school makes the accounts. Anybody who could sign up would have an account
       # at the school without being checked.
       - PARENT_REGISTRATION_ENABLED=${PARENT_REGISTRATION_ENABLED:-false}
+      # The administrator comes from scripts/bootstrap_admin.py. The web wizard would
+      # give that place to the first visitor.
+      - WEB_SETUP_ENABLED=${WEB_SETUP_ENABLED:-false}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - SMTP_ENABLED=${SMTP_ENABLED:?Set it to true in .env.production, with the other SMTP settings. Without email nobody is told when a child reports harm by a parent, and students cannot use the tutor (see enterprise/README.md)}
       - SMTP_HOST=${SMTP_HOST}
@@ -440,7 +450,7 @@ services:
 
   # PostgreSQL - Database for users, profiles, incidents
   postgres:
-    image: postgres:16.8-alpine
+    image: postgres:16.16-alpine
     container_name: snflwr-db
     command:
       - postgres

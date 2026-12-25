@@ -21,8 +21,9 @@ from api.middleware.auth import (
     VerifyProfileAccess,
     audit_log,
     get_current_session,
+    is_genuine_admin,
 )
-from core.authentication import AuthSession
+from core.authentication import AuthSession, auth_manager
 from core.study_vault import (
     ALLOWED_SUBJECTS,
     MAX_NOTE_BODY_CHARS,
@@ -44,12 +45,22 @@ class VaultNoteRequest(BaseModel):
     note_id: Optional[str] = Field(default=None, max_length=64)
 
 
+def vault_status_for(session: AuthSession) -> Dict[str, Any]:
+    """The vault's settings, with counts of the notes that this adult may read."""
+    if is_genuine_admin(session):
+        return study_vault.status()
+    children = auth_manager.db.execute_query(
+        "SELECT profile_id FROM child_profiles WHERE parent_id = ?", (session.user_id,)
+    )
+    return study_vault.status([child["profile_id"] for child in children])
+
+
 @router.get("/status")
-async def get_vault_status(
+def get_vault_status(
     auth_session: AuthSession = Depends(get_current_session),
 ) -> Dict[str, Any]:
     """Return Study Vault configuration, SilverBullet link, and compliance mode."""
-    info = study_vault.status()
+    info = vault_status_for(auth_session)
     info["allowed_subjects"] = list(ALLOWED_SUBJECTS)
     return info
 

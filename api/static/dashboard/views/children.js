@@ -15,7 +15,7 @@ import { getParentId } from '../core/session.js';
 import { el } from '../core/dom.js';
 import { showSafetySetup } from '../components/safetySetup.js';
 import { consentDeadline, deletedText } from '../components/deletionNotice.js';
-import { showChatLogin } from '../components/chatLogin.js';
+import { showChatLogin, waitsForConsent } from '../components/chatLogin.js';
 import { attachModalA11y } from '../components/modal.js';
 import { exportProfile } from '../components/exportProfile.js';
 import { skeleton } from '../components/skeleton.js';
@@ -182,11 +182,12 @@ function showCreateProfileModal(parentId, onSuccess) {
     })
       .then((created) => {
         close();
-        showChatLogin({
-          profile: created,
-          doneText: 'Continue',
-          onDone: () => showSafetySetup({ profile: created, onDone: onSuccess }),
-        });
+        const showSetup = () => showSafetySetup({ profile: created, onDone: onSuccess });
+        if (waitsForConsent({ age })) {
+          showSetup();
+          return;
+        }
+        showChatLogin({ profile: created, doneText: 'Continue', onDone: showSetup });
       })
       .catch((err) => {
         showFormError(errBox, (err && (err.detail || err.message)) || 'Create failed');
@@ -372,10 +373,10 @@ async function loadProfiles(container) {
         ? el('span', { class: 'badge badge-active', text: 'Active' })
         : el('span', { class: 'badge badge-inactive', text: 'Inactive' }),
     ];
-    if (p.age < 13 && !p.parental_consent_verified) {
+    if (waitsForConsent(p)) {
       badges.push(el('span', { class: 'badge badge-severity-major coppa-badge', text: 'COPPA Pending' }));
     }
-    if (p.is_active && !p.has_chat_login) {
+    if (p.is_active && !p.has_chat_login && !waitsForConsent(p)) {
       badges.push(el('span', { class: 'badge badge-severity-major', text: 'No chat login' }));
     }
 
@@ -410,11 +411,11 @@ async function loadProfiles(container) {
     });
 
     const deadline =
-      p.age < 13 && !p.parental_consent_verified ? consentDeadline(deletions, p.profile_id) : '';
+      waitsForConsent(p) ? consentDeadline(deletions, p.profile_id) : '';
 
     const actions = el('div', { class: 'profile-actions' });
 
-    if (p.age < 13 && !p.parental_consent_verified) {
+    if (waitsForConsent(p)) {
       const coppaBtn = el('button', {
         class: 'btn btn-sm btn-warning',
         type: 'button',
@@ -426,7 +427,7 @@ async function loadProfiles(container) {
       actions.appendChild(coppaBtn);
     }
 
-    if (p.is_active) {
+    if (p.is_active && !waitsForConsent(p)) {
       const loginBtn = el('button', {
         class: 'btn btn-sm ' + (p.has_chat_login ? 'btn-outline' : 'btn-warning'),
         type: 'button',

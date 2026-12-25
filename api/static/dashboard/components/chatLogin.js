@@ -8,6 +8,11 @@ import { el } from '../core/dom.js';
 import { attachModalA11y } from './modal.js';
 import { showToast } from './toast.js';
 
+/** The chat page saves what a child writes, so there is no login before consent. */
+export function waitsForConsent(profile) {
+  return profile.age < 13 && !profile.parental_consent_verified;
+}
+
 /** The login as plain text, for the clipboard. */
 export function loginText(name, login) {
   return [

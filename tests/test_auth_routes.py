@@ -735,281 +735,86 @@ class TestVerifyEmail:
 
 
 class TestForgotPassword:
+    """The route answers at once; ``_send_reset_link`` does the work afterwards."""
 
-    def test_forgot_password_success_email_sent(self, mock_deps):
-        """Token generated, user found, email sent successfully (line 285-337)."""
-        from api.routes.auth import forgot_password, ForgotPasswordRequest
+    @pytest.fixture
+    def account(self, mock_deps):
+        auth = mock_deps["auth_manager"]
+        auth.generate_password_reset_token.return_value = (True, "reset-tok", None)
+        auth.db.execute_read.return_value = [{"parent_id": "user-1", "name": "Ana"}]
+        mail = mock_deps["email_service"].send_password_reset_email
+        mail.return_value = (True, None)
+        return auth, mail
 
-        mock_deps["auth_manager"].generate_password_reset_token.return_value = (
-            True,
-            "reset-tok-abc",
-            None,
-        )
+    def test_the_answer_does_not_wait_for_the_work(self, account):
+        from api.routes import auth as routes
 
-        # Mock email crypto for hashing
-        mock_crypto = MagicMock()
-        mock_crypto.hash_email.return_value = "hashed-email"
-        mock_deps["get_email_crypto"].return_value = mock_crypto
-
-        # Mock DB lookup returning user
-        with patch("storage.database.db_manager") as mock_db:
-            mock_db.execute_read.return_value = [
-                {"parent_id": "user-123", "name": "Test User"}
+        with patch.object(routes, "_reset_mail") as later:
+            answers = [
+                routes.forgot_password(
+                    routes.ForgotPasswordRequest(email=email),
+                    rate_limit_info=_make_rate_limit_info(),
+                )
+                for email in ("user@example.com", "nobody@example.com")
             ]
+        assert answers[0] == answers[1]
+        assert answers[0]["status"] == "success"
+        assert "password reset link" in answers[0]["message"]
+        later.submit.assert_any_call(routes._send_reset_link, "user@example.com")
+        account[0].generate_password_reset_token.assert_not_called()
 
-            mock_deps["email_service"].send_password_reset_email.return_value = (
-                True,
-                None,
-            )
+    @pytest.mark.parametrize("name, greeting", [("Ana", "Ana"), (None, "User")])
+    def test_link_is_sent_to_the_account(self, account, name, greeting):
+        from api.routes.auth import _send_reset_link
 
-            request = ForgotPasswordRequest(email="user@example.com")
-            result = forgot_password(request, rate_limit_info=_make_rate_limit_info())
-
-        assert result["status"] == "success"
-        assert "password reset link" in result["message"]
-        mock_deps["email_service"].send_password_reset_email.assert_called_once_with(
-            user_id="user-123",
+        auth, mail = account
+        auth.db.execute_read.return_value = [{"parent_id": "user-1", "name": name}]
+        _send_reset_link("user@example.com")
+        mail.assert_called_once_with(
+            user_id="user-1",
             user_email="user@example.com",
-            user_name="Test User",
-            reset_token="reset-tok-abc",
-        )
-
-    def test_forgot_password_success_tuple_row(self, mock_deps):
-        """DB returns tuple rows instead of dicts (line 311-313)."""
-        from api.routes.auth import forgot_password, ForgotPasswordRequest
-
-        mock_deps["auth_manager"].generate_password_reset_token.return_value = (
-            True,
-            "reset-tok-abc",
-            None,
-        )
-
-        mock_crypto = MagicMock()
-        mock_crypto.hash_email.return_value = "hashed-email"
-        mock_deps["get_email_crypto"].return_value = mock_crypto
-
-        with patch("storage.database.db_manager") as mock_db:
-            mock_db.execute_read.return_value = [("user-456", "Tuple User")]
-
-            mock_deps["email_service"].send_password_reset_email.return_value = (
-                True,
-                None,
-            )
-
-            request = ForgotPasswordRequest(email="tuple@example.com")
-            result = forgot_password(request, rate_limit_info=_make_rate_limit_info())
-
-        assert result["status"] == "success"
-        mock_deps["email_service"].send_password_reset_email.assert_called_once_with(
-            user_id="user-456",
-            user_email="tuple@example.com",
-            user_name="Tuple User",
-            reset_token="reset-tok-abc",
-        )
-
-    def test_forgot_password_email_not_registered(self, mock_deps):
-        """Email not found: token generation fails, still returns success (line 289-291)."""
-        from api.routes.auth import forgot_password, ForgotPasswordRequest
-
-        mock_deps["auth_manager"].generate_password_reset_token.return_value = (
-            False,
-            None,
-            "Email not found",
-        )
-
-        request = ForgotPasswordRequest(email="nonexistent@example.com")
-        result = forgot_password(request, rate_limit_info=_make_rate_limit_info())
-
-        # Security: always returns success even when email not found
-        assert result["status"] == "success"
-        assert "password reset link" in result["message"]
-
-    def test_forgot_password_user_not_found_in_db(self, mock_deps):
-        """Token generated but user not found in accounts table (line 305-320)."""
-        from api.routes.auth import forgot_password, ForgotPasswordRequest
-
-        mock_deps["auth_manager"].generate_password_reset_token.return_value = (
-            True,
-            "reset-tok",
-            None,
-        )
-
-        mock_crypto = MagicMock()
-        mock_crypto.hash_email.return_value = "hashed-email"
-        mock_deps["get_email_crypto"].return_value = mock_crypto
-
-        with patch("storage.database.db_manager") as mock_db:
-            # DB returns empty result
-            mock_db.execute_read.return_value = []
-
-            request = ForgotPasswordRequest(email="ghost@example.com")
-            result = forgot_password(request, rate_limit_info=_make_rate_limit_info())
-
-        assert result["status"] == "success"
-        # Email should NOT have been sent since user wasn't found
-        mock_deps["email_service"].send_password_reset_email.assert_not_called()
-
-    def test_forgot_password_user_row_no_parent_id(self, mock_deps):
-        """User row found but parent_id is None (line 318-320)."""
-        from api.routes.auth import forgot_password, ForgotPasswordRequest
-
-        mock_deps["auth_manager"].generate_password_reset_token.return_value = (
-            True,
-            "reset-tok",
-            None,
-        )
-
-        mock_crypto = MagicMock()
-        mock_crypto.hash_email.return_value = "hashed-email"
-        mock_deps["get_email_crypto"].return_value = mock_crypto
-
-        with patch("storage.database.db_manager") as mock_db:
-            mock_db.execute_read.return_value = [{"parent_id": None, "name": "Ghost"}]
-
-            request = ForgotPasswordRequest(email="noid@example.com")
-            result = forgot_password(request, rate_limit_info=_make_rate_limit_info())
-
-        # Returns early with just "message" (no "status") when user_id is None
-        assert "registered" in result["message"]
-        mock_deps["email_service"].send_password_reset_email.assert_not_called()
-
-    def test_forgot_password_email_send_failure(self, mock_deps):
-        """Email sending fails but endpoint still returns success (line 330-331)."""
-        from api.routes.auth import forgot_password, ForgotPasswordRequest
-
-        mock_deps["auth_manager"].generate_password_reset_token.return_value = (
-            True,
-            "reset-tok",
-            None,
-        )
-
-        mock_crypto = MagicMock()
-        mock_crypto.hash_email.return_value = "hashed-email"
-        mock_deps["get_email_crypto"].return_value = mock_crypto
-
-        with patch("storage.database.db_manager") as mock_db:
-            mock_db.execute_read.return_value = [
-                {"parent_id": "user-789", "name": "User"}
-            ]
-
-            mock_deps["email_service"].send_password_reset_email.return_value = (
-                False,
-                "SMTP error",
-            )
-
-            request = ForgotPasswordRequest(email="user@example.com")
-            result = forgot_password(request, rate_limit_info=_make_rate_limit_info())
-
-        # Still returns success for security
-        assert result["status"] == "success"
-
-    def test_forgot_password_db_error(self, mock_deps):
-        """DB error during password reset still returns success (line 341-347)."""
-        from api.routes.auth import forgot_password, ForgotPasswordRequest
-
-        mock_deps["auth_manager"].generate_password_reset_token.side_effect = (
-            sqlite3.Error("db unavailable")
-        )
-
-        request = ForgotPasswordRequest(email="user@example.com")
-        result = forgot_password(request, rate_limit_info=_make_rate_limit_info())
-
-        # Security: returns success even on DB error
-        assert result["status"] == "success"
-        assert "password reset link" in result["message"]
-
-    def test_forgot_password_unexpected_error(self, mock_deps):
-        """Unexpected error during password reset still returns success (line 348-354)."""
-        from api.routes.auth import forgot_password, ForgotPasswordRequest
-
-        mock_deps["auth_manager"].generate_password_reset_token.side_effect = (
-            RuntimeError("unexpected crash")
-        )
-
-        request = ForgotPasswordRequest(email="user@example.com")
-        result = forgot_password(request, rate_limit_info=_make_rate_limit_info())
-
-        # Security: returns success even on unexpected error
-        assert result["status"] == "success"
-        assert "password reset link" in result["message"]
-
-    def test_forgot_password_user_name_none_uses_default(self, mock_deps):
-        """When user name is None, 'User' is used as default (line 327)."""
-        from api.routes.auth import forgot_password, ForgotPasswordRequest
-
-        mock_deps["auth_manager"].generate_password_reset_token.return_value = (
-            True,
-            "reset-tok",
-            None,
-        )
-
-        mock_crypto = MagicMock()
-        mock_crypto.hash_email.return_value = "hashed-email"
-        mock_deps["get_email_crypto"].return_value = mock_crypto
-
-        with patch("storage.database.db_manager") as mock_db:
-            mock_db.execute_read.return_value = [
-                {"parent_id": "user-999", "name": None}
-            ]
-
-            mock_deps["email_service"].send_password_reset_email.return_value = (
-                True,
-                None,
-            )
-
-            request = ForgotPasswordRequest(email="noname@example.com")
-            forgot_password(request, rate_limit_info=_make_rate_limit_info())
-
-        mock_deps["email_service"].send_password_reset_email.assert_called_once_with(
-            user_id="user-999",
-            user_email="noname@example.com",
-            user_name="User",
+            user_name=greeting,
             reset_token="reset-tok",
         )
 
-    def test_forgot_password_short_tuple_row(self, mock_deps):
-        """Row is a tuple but with fewer than 2 elements (line 314-316).
+    @pytest.mark.parametrize(
+        "token", [(True, None, None), (False, None, "db error"), (False, None, None)]
+    )
+    def test_nothing_is_sent_without_a_token(self, account, token):
+        from api.routes.auth import _send_reset_link
 
-        When the row has < 2 elements, user_id and user_name are set to None,
-        and the function returns early (line 320) with just a 'message' key.
-        """
-        from api.routes.auth import forgot_password, ForgotPasswordRequest
+        auth, mail = account
+        auth.generate_password_reset_token.return_value = token
+        _send_reset_link("nobody@example.com")
+        mail.assert_not_called()
 
-        mock_deps["auth_manager"].generate_password_reset_token.return_value = (
-            True,
-            "reset-tok",
-            None,
-        )
+    def test_nothing_is_sent_when_the_account_is_gone(self, account):
+        from api.routes.auth import _send_reset_link
 
-        mock_crypto = MagicMock()
-        mock_crypto.hash_email.return_value = "hashed-email"
-        mock_deps["get_email_crypto"].return_value = mock_crypto
+        auth, mail = account
+        auth.db.execute_read.return_value = []
+        _send_reset_link("user@example.com")
+        mail.assert_not_called()
 
-        with patch("storage.database.db_manager") as mock_db:
-            # Row is a non-dict, non-subscriptable short tuple
-            mock_db.execute_read.return_value = [("only-one-element",)]
+    @pytest.mark.parametrize(
+        "error", [sqlite3.Error("db unavailable"), RuntimeError("unexpected")]
+    )
+    def test_a_failure_is_logged(self, account, error):
+        """Nobody waits for this work, so a log line is all that shows it."""
+        from api.routes import auth as routes
 
-            request = ForgotPasswordRequest(email="short@example.com")
-            result = forgot_password(request, rate_limit_info=_make_rate_limit_info())
+        account[0].generate_password_reset_token.side_effect = error
+        with patch.object(routes, "logger") as log:
+            routes._send_reset_link("user@example.com")
+        assert log.error.called or log.exception.called
 
-        # user_id is None so early return with just "message" (no "status")
-        assert "registered" in result["message"]
-        mock_deps["email_service"].send_password_reset_email.assert_not_called()
+    def test_a_refused_email_is_logged(self, account):
+        from api.routes import auth as routes
 
-    def test_forgot_password_token_generation_fails_no_error(self, mock_deps):
-        """Token generation fails with no error message (line 289 branch)."""
-        from api.routes.auth import forgot_password, ForgotPasswordRequest
-
-        mock_deps["auth_manager"].generate_password_reset_token.return_value = (
-            False,
-            None,
-            None,
-        )
-
-        request = ForgotPasswordRequest(email="user@example.com")
-        result = forgot_password(request, rate_limit_info=_make_rate_limit_info())
-
-        assert result["status"] == "success"
+        account[1].return_value = (False, "SMTP error")
+        with patch.object(routes, "logger") as log:
+            routes._send_reset_link("user@example.com")
+        assert "SMTP error" in log.error.call_args.args[0]
 
 
 # ============================================================================
@@ -1190,7 +995,9 @@ class TestChangeEmail:
         auth.finish_email_change.side_effect = error
         new = "newaddr@example.com"
         for call in (
-            lambda: change_email(ChangeEmailRequest(new_email=new), parent_session),
+            lambda: change_email(
+                ChangeEmailRequest(new_email=new, password="GoodP@ss1"), parent_session
+            ),
             lambda: confirm_email_change(
                 ConfirmEmailRequest(new_email=new, code="ABCD-2345"), parent_session
             ),
@@ -1318,6 +1125,21 @@ class TestGetAccount:
         with patch("api.routes.auth.email_service") as email:
             email.enabled = enabled
             assert get_account(session=parent_session)["email_ready"] is enabled
+
+    @pytest.mark.parametrize("enabled, shown", [(True, "certificate"), (False, None)])
+    def test_get_account_says_why_no_email_goes_out(
+        self, parent_session, mock_deps, enabled, shown
+    ):
+        """Email that is off has a notice of its own."""
+        from api.routes.auth import get_account
+
+        mock_deps["auth_manager"].get_user_info.return_value = {"username": "p@t.com"}
+        with (
+            patch("api.routes.auth.email_service") as email,
+            patch("api.routes.auth.email_health.problem", return_value="certificate"),
+        ):
+            email.enabled = enabled
+            assert get_account(session=parent_session)["email_problem"] == shown
 
     @pytest.mark.parametrize(
         "problem, ready, has_account, unconfirmed",

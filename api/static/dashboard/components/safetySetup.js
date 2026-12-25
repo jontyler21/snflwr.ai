@@ -56,7 +56,8 @@ export function consentNote({ childName, email, emailReady }) {
   }
   return (
     `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. ` +
-    `Click below to email a one-tap confirmation link${email ? ' to ' + maskEmail(email) : ''}.`
+    `Click below to email a one-tap confirmation link${email ? ' to ' + maskEmail(email) : ''}. ` +
+    `After you confirm, make ${childName}'s chat login on the Children page.`
   );
 }
 

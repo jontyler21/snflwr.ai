@@ -126,7 +126,7 @@ function initCoppaConsent() {
         title: 'Consent Verified',
         subtitle: 'Your child profile is now active',
         bodyNodes: [
-          statusBox('success', data.message || 'Your consent is confirmed and the profile is active. We emailed you a confirmation that explains how to withdraw it.'),
+          statusBox('success', data.message || 'Your consent is confirmed and the profile is active. We emailed you a confirmation that explains how to withdraw it. If your child has no chat login yet, make one on the Children page.'),
           el('div', { class: 'action-page-links' }, [
             el('a', { class: 'btn btn-primary btn-full', href: '/dashboard#/children', text: 'Return to Parent Dashboard' }),
           ]),
