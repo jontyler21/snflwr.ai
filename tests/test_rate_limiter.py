@@ -4,7 +4,10 @@ Tests for rate limiter with in-memory fallback.
 
 import time
 import pytest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+
+from tests.test_admission_redis_backend import client, redis_server  # noqa: F401
 
 
 class TestLocalRateLimiter:
@@ -149,3 +152,37 @@ class TestFailClosedOnRedisError:
         rl = RateLimiter(redis_cache=self._BoomCache())
         allowed, _ = rl.check_rate_limit("crit-unique-1", 5, 60, limit_type="auth")
         assert allowed is False
+
+
+class TestRedisSlidingWindow:
+    """Against a real Redis server."""
+
+    @pytest.fixture
+    def limiter(self, client):  # noqa: F811
+        from utils.rate_limiter import RateLimiter
+
+        return RateLimiter(redis_cache=SimpleNamespace(enabled=True, _client=client))
+
+    def test_a_client_that_keeps_trying_is_let_back_in(self, limiter):
+        """Refused requests used to count, so each one extended the refusal."""
+        with patch("utils.rate_limiter.time.time") as now:
+            now.return_value = 1000.0
+            assert limiter.check_rate_limit("ana", 2, 60)[0]
+            assert limiter.check_rate_limit("ana", 2, 60)[0]
+            for second in range(1001, 1060, 10):
+                now.return_value = float(second)
+                allowed, info = limiter.check_rate_limit("ana", 2, 60)
+                assert not allowed
+                assert info["retry_after"] == 1060 - second
+            now.return_value = 1060.5
+            assert limiter.check_rate_limit("ana", 2, 60)[0]
+
+    def test_requests_at_the_same_instant_all_count(self, limiter):
+        with patch("utils.rate_limiter.time.time", return_value=1000.0):
+            answers = [limiter.check_rate_limit("ana", 2, 60)[0] for _ in range(3)]
+        assert answers == [True, True, False]
+
+    def test_reset(self, limiter):
+        limiter.check_rate_limit("ana", 1, 60)
+        assert limiter.reset_limit("ana")
+        assert limiter.check_rate_limit("ana", 1, 60)[0]

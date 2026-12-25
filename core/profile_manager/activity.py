@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 
 from storage.db_adapters import DB_ERRORS
+from utils.cache import forget_child_profile
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -85,9 +86,7 @@ class _ProfileActivityMixin:
                 (count, profile_id),
             )
             # Invalidate cache for this profile
-            from utils.cache import cache
-
-            cache.delete(f"child_profile:{profile_id}", namespace="snflwr")
+            forget_child_profile(profile_id)
             return True
         except DB_ERRORS as e:
             logger.error(f"Failed to increment session count: {e}")
@@ -110,9 +109,7 @@ class _ProfileActivityMixin:
                 (count, profile_id),
             )
             # Invalidate cache for this profile
-            from utils.cache import cache
-
-            cache.delete(f"child_profile:{profile_id}", namespace="snflwr")
+            forget_child_profile(profile_id)
             return True
         except DB_ERRORS as e:
             logger.error(f"Failed to increment question count: {e}")
@@ -135,9 +132,7 @@ class _ProfileActivityMixin:
                 (now, profile_id),
             )
             # Invalidate cache so get_profile() returns the updated timestamp
-            from utils.cache import cache
-
-            cache.delete(f"child_profile:{profile_id}", namespace="snflwr")
+            forget_child_profile(profile_id)
             return True
         except DB_ERRORS as e:
             logger.error(f"Failed to update last_active: {e}")

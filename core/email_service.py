@@ -86,7 +86,7 @@ class EmailTemplate:
         safe_parent_name = _clean(parent_name)
         safe_child_name = _clean(child_name)
 
-        subject = f"[ALERT] URGENT: Safety Alert for {safe_child_name}"
+        subject = f"[ALERT] URGENT: Safety Alert for {_one_line(child_name)}"
         safe_severity = html_escape(severity.upper())
         safe_incident_count = html_escape(str(incident_count))
         safe_description = html_escape(description)
@@ -178,7 +178,7 @@ class EmailTemplate:
 
         safe_parent_name = _clean(parent_name)
         safe_child_name = _clean(child_name)
-        subject = f"[WARN] Safety Notice for {safe_child_name}"
+        subject = f"[WARN] Safety Notice for {_one_line(child_name)}"
         safe_severity = html_escape(severity.upper())
         safe_incident_count = html_escape(str(incident_count))
         safe_description = html_escape(description)
@@ -711,7 +711,7 @@ class EmailService:
             safe_child_age = html_escape(str(child_age))
             if consented_before:
                 title = "Please Consent Again"
-                subject = f"Please consent again for {safe_child_name}'s profile"
+                subject = f"Please consent again for {_one_line(child_name)}'s profile"
                 intro_html = (
                     "You consented earlier to a profile for "
                     f"<strong>{safe_child_name}</strong> (age {safe_child_age}) in "
@@ -745,7 +745,9 @@ class EmailService:
                 )
             else:
                 title = "Parental Consent Required"
-                subject = f"Parental Consent Required for {safe_child_name}'s Profile"
+                subject = (
+                    f"Parental Consent Required for {_one_line(child_name)}'s Profile"
+                )
                 intro_html = (
                     "You're receiving this email because a profile was created for "
                     f"<strong>{safe_child_name}</strong> (age {safe_child_age}) in "

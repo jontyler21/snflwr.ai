@@ -16,6 +16,7 @@ from core.consent_notice import WHAT_IS_NEW
 from core.coppa_gate import NEEDS_CONSENT, needs_consent
 from storage.database import DatabaseManager
 from storage.db_adapters import DB_ERRORS
+from utils.cache import forget_child_profile
 from utils.logger import mask_email, sanitize_log_value
 
 from ._common import (
@@ -545,6 +546,7 @@ async def admin_update_profile(
             f"UPDATE child_profiles SET {', '.join(updates)} " f"WHERE profile_id = ?",
             tuple(params),
         )
+        forget_child_profile(profile_id)
 
         _pkg().audit_log("update", "profile", profile_id, session)
 

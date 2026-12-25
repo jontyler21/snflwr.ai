@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from api.middleware.auth import get_current_session, is_genuine_admin
 from api.routes.ollama_proxy import (
@@ -840,6 +841,26 @@ def _too_slow_message(exc: Exception) -> str:
     return _TIMEOUT_MESSAGE
 
 
+class _TutorStream(StreamingResponse):
+    """A streamed answer that gives its inference slot back however it ends.
+
+    The stream does so itself, but not if the child closed the page before its first
+    word. Then it never starts, and neither does its ``finally``.
+    """
+
+    def __init__(self, content: Any, *, slot_cm: Any, media_type: str) -> None:
+        super().__init__(content, media_type=media_type)
+        self._slot_cm = slot_cm
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            if self._slot_cm is not None:
+                # Does nothing when the stream has already done it.
+                await self._slot_cm.__aexit__(None, None, None)
+
+
 def _build_holdback_stream_response(
     ctx: _StudentTurn, *, slot_cm: Any = None
 ) -> StreamingResponse:
@@ -988,7 +1009,9 @@ def _build_holdback_stream_response(
             if slot_cm is not None:
                 await slot_cm.__aexit__(None, None, None)
 
-    return StreamingResponse(_holdback_stream(), media_type="application/x-ndjson")
+    return _TutorStream(
+        _holdback_stream(), slot_cm=slot_cm, media_type="application/x-ndjson"
+    )
 
 
 async def _fetch_buffered_upstream(

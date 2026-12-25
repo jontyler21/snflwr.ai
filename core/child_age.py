@@ -27,6 +27,7 @@ from typing import Any, NamedTuple, Optional
 from core.age_verification import COPPA_AGE_THRESHOLD, calculate_age_from_birthdate
 from core.profile_manager import field_crypto
 from core.profile_manager.field_crypto import col
+from utils.cache import forget_child_profile
 from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
@@ -67,6 +68,7 @@ def raise_ages(db: Any, today: date) -> int:
             ),
         )
         if changed and new.age > row["age"]:
+            forget_child_profile(row["profile_id"])
             raised += 1
     return raised
 

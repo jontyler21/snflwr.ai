@@ -8,7 +8,7 @@ from app import store, db, email, tokens
 
 router = APIRouter()
 
-# Reuse the signing key for session tokens (signed, stateless, short-lived).
+# Reuse the signing key for session tokens (signed, stateless, expiring).
 _priv = None
 _pub = None
 

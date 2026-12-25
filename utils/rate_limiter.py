@@ -10,6 +10,7 @@ and must work correctly in multi-instance deployments.
 import os
 import sqlite3
 import time
+import uuid
 from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
 
@@ -318,6 +319,8 @@ class RateLimiter:
 
         current_time = time.time()
         window_key = self._get_window_key(identifier, limit_type)
+        # Unique, or requests at the same instant would count as one.
+        member = uuid.uuid4().hex
 
         try:
             # Get current request count
@@ -332,7 +335,7 @@ class RateLimiter:
 
             if consume:
                 # Add current request with timestamp as score
-                pipe.zadd(window_key, {str(current_time): current_time})
+                pipe.zadd(window_key, {member: current_time})
 
                 # Set expiration on the key
                 pipe.expire(window_key, window_seconds + 10)
@@ -344,6 +347,11 @@ class RateLimiter:
             # Check if limit exceeded
             allowed = request_count < max_requests
             remaining = max(0, max_requests - request_count - (1 if consume else 0))
+
+            if consume and not allowed:
+                # A refused request does not count. Otherwise a client that keeps
+                # trying is never let back in.
+                self.cache._client.zrem(window_key, member)
 
             # Calculate reset time
             if request_count > 0:
@@ -415,8 +423,15 @@ class RateLimiter:
         Returns:
             True if reset successful
         """
-        window_key = self._get_window_key(identifier, limit_type)
-        return self.cache.delete(window_key, self.namespace)
+        if not self.cache.enabled:
+            return False
+
+        try:
+            self.cache._client.delete(self._get_window_key(identifier, limit_type))
+            return True
+        except (RedisError, ConnectionError, OSError) as e:
+            logger.error(f"Error resetting rate limit: {e}")
+            return False
 
     def get_current_usage(
         self, identifier: str, limit_type: str = "api", window_seconds: int = 60
