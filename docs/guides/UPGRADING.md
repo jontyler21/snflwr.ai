@@ -12,6 +12,8 @@ Read this before you start. `cat api/__init__.py` shows which version you have. 
 >
 > **3. Some saved messages are removed for good.** Words that could tell a parent who a child is, or whom they like, are no longer kept in saved chats or on the safety page, and the upgrade removes the ones that are there. Reports of harm stay. [The rule](../compliance/AGE_16_POLICY.md#who-a-student-is-and-whom-they-like) says more. With very many saved chats the first start takes a little longer.
 
+> **4. This upgrade is important for security.** Install it soon, also if the changes above don't matter to you.
+
 ## Home
 
 1. In the snflwr.ai folder, while snflwr.ai is running, back everything up into a new folder beside it:
@@ -33,8 +35,9 @@ Read this before you start. `cat api/__init__.py` shows which version you have. 
    ./deploy.sh
    ```
 
-3. [Check the children's ages](#check-the-childrens-ages).
-4. Tell your children what changed. The notice above a new chat says it too.
+3. If you use the notes editor (SilverBullet, `http://localhost:3001`), sign in with the name and password that `./deploy.sh` put into `.env.home`, in the line `VAULT_AUTH_USER`. The notes are still there, also on the **Study Vault** page of the dashboard. If some are missing, see [below](#study-notes-that-are-missing).
+4. [Check the children's ages](#check-the-childrens-ages).
+5. Tell your children what changed. The notice above a new chat says it too.
 
 ## School
 
@@ -68,8 +71,9 @@ The old version keeps running while the new one is built, so students are interr
      up -d --wait
    ```
 
-4. [Check the students' ages](#check-the-childrens-ages).
-5. Tell teachers, students and parents what changed. A notice to parents that describes the old behavior needs the new text. For students from your class list, whose accounts belong to the administrator, nobody gets a note about sex, dating or puberty, and that part of the chat isn't saved. The administrator doesn't see the notes that go to parents with an account of their own.
+4. The notes editor (SilverBullet, port 3001 on the server) is closed after the upgrade. The dashboards still show the notes. To open the editor, add `VAULT_AUTH_USER=name:password` to `.env.production` and run the start command again.
+5. [Check the students' ages](#check-the-childrens-ages).
+6. Tell teachers, students and parents what changed. A notice to parents that describes the old behavior needs the new text. For students from your class list, whose accounts belong to the administrator, nobody gets a note about sex, dating or puberty, and that part of the chat isn't saved. The administrator doesn't see the notes that go to parents with an account of their own.
 
 ## Kubernetes
 
@@ -98,12 +102,23 @@ From this version it goes up by one:
 
 A child without a parent's consent stays at 12. The grade doesn't go up by itself.
 
+## Study notes that are missing
+
+This only concerns you if somebody finished the "SilverBullet Migration" page of the notes editor, which asked for a setup code. It moved the notes to a folder where snflwr.ai doesn't look. After the upgrade, this moves them back:
+
+```bash
+docker exec snflwr-vault sh -c 'cd /space/spaces/notes && for f in *; do [ -e "/space/$f" ] || mv "$f" /space/; done'
+```
+
+If it answers that there is no such folder, nothing was moved.
+
 ## What you will notice
 
 - Lessons with words such as "fatty acids", "guinea pig" or "vote" are answered. 1.3.0 refused some of them and sent parents an alert.
 - "What is sex?" brings a parent a calm note in place of a safety alert.
 - Children who write that somebody pressures them, or about a pregnancy, get a supportive reply with a help line.
 - Parents can delete their own account with all its children in **Settings**. Administrators can't, which at home includes the parent who installed snflwr.ai. They use **Delete All Data**.
+- The notes editor asks for a name and a password.
 - The emails to the safety contact say that in some states every adult has to report suspected child abuse, and where to find the number.
 
 ## Going back

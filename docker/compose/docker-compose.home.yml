@@ -672,12 +672,19 @@ services:
   # academic notes edited in SilverBullet or the Parent Dashboard stay in sync
   # and feed safe, NY S9051B-filtered working memory into the tutor.
   snflwr-vault:
-    image: ghcr.io/silverbulletmd/silverbullet:${SILVERBULLET_IMAGE_TAG:-latest}
+    # Not a setting: older settings files say "latest", and version 3 keeps the notes in
+    # other folders than the API.
+    image: ghcr.io/silverbulletmd/silverbullet:2.12.1-slim
     container_name: snflwr-vault
+    entrypoint: ["/sbin/tini", "--", "/bin/sh", "/start-vault.sh"]
     volumes:
       - snflwr-vault-data:/space
+      - ../silverbullet/start.sh:/start-vault.sh:ro
     environment:
+      # "name:password". Without it nobody can open the editor.
       - SB_USER=${VAULT_AUTH_USER:-}
+      # It writes notes and doesn't run programs.
+      - SB_SHELL_BACKEND=off
     ports:
       - "127.0.0.1:${VAULT_PORT:-3001}:3000"
     restart: unless-stopped

@@ -248,7 +248,7 @@ spec:
       # visit. Open WebUI manages about 400 a second, so a few hundred students
       # opening the page together overloaded it.
       - name: program-files
-        image: nginx:1.27.4-alpine
+        image: nginx:1.30.9-alpine
         command: ["nginx", "-c", "/config/nginx.conf", "-e", "/dev/stderr", "-g", "daemon off;"]
         securityContext:
           runAsNonRoot: true
