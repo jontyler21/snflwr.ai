@@ -926,6 +926,16 @@ def test_both_pages_say_when_the_mail_server_cannot_be_used(parent_page, admin_p
     expect(banner).to_contain_text("did not accept SMTP_USERNAME")
 
 
+def test_the_overview_says_that_the_safety_check_is_behind(parent_page):
+    account = {"email_ready": True, "safety_check_behind": True}
+    _answer(parent_page, "**/api/auth/account", account)
+    parent_page.evaluate("location.hash = '#/activity'")
+    parent_page.evaluate("location.hash = '#/overview'")
+    notice = parent_page.locator('.alert-card:has-text("safety check is running late")')
+    expect(notice).to_contain_text("Every family that uses this snflwr.ai")
+    expect(notice).to_contain_text("does not mean that a child reported something")
+
+
 def test_admin_types_the_code_of_the_outside_adult(admin_page):
     page = admin_page
     state = {

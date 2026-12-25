@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json as _json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import partial
 from typing import Any, Dict, List, Optional, Tuple
@@ -1367,33 +1367,38 @@ def _saved_question_text(message: Any) -> str:
 def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
     if ctx.withhold_from_parent:
         chat_recorder.withhold_chat(ctx.profile_id, ctx.chat_key)
+        if ctx.support is not None:
+            ctx.support.turn_over()
         return
     blocked_at = (ctx.tracer.data.get("safety") or {}).get("blocked_layer")
     written = _saved_question_text(ctx.messages[-1] if ctx.messages else None)
     reply = blocks._extract_text_from_ndjson_chunks(chunks)
+    turn = ChatTurn(
+        profile_id=ctx.profile_id,
+        chat_key=ctx.chat_key,
+        turn_key=ctx.turn_key,
+        question=written,
+        reply=reply,
+        model=ctx.model,
+        reply_tokens=(ctx.tracer.data.get("tokens") or {}).get("output"),
+        question_filtered=blocked_at == "input",
+        reply_filtered=blocked_at in ("input", "output"),
+        counts=blocked_at
+        not in ("daily_limit", "not_open", "no_license", "unsupported"),
+        asked_at=ctx.asked_at,
+    )
     question: Optional[str] = written
     if ctx.support is not None:
+        if ctx.support.turn_over(turn):
+            return
         question = ctx.support.report.words_to_save(written, reply)
     elif private_words.tells_who(written):
         question = None
     if question is None:
         return
-    chat_recorder.save_turn(
-        ChatTurn(
-            profile_id=ctx.profile_id,
-            chat_key=ctx.chat_key,
-            turn_key=ctx.turn_key,
-            question=question,
-            reply=reply,
-            model=ctx.model,
-            reply_tokens=(ctx.tracer.data.get("tokens") or {}).get("output"),
-            question_filtered=blocked_at == "input" or question != written,
-            reply_filtered=blocked_at in ("input", "output"),
-            counts=blocked_at
-            not in ("daily_limit", "not_open", "no_license", "unsupported"),
-            asked_at=ctx.asked_at,
-        )
-    )
+    if question != written:
+        turn = replace(turn, question=question, question_filtered=True)
+    chat_recorder.save_turn(turn)
 
 
 def _save_when_checked(ctx: _StudentTurn, chunks: List[bytes]) -> None:

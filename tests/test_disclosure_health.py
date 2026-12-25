@@ -5,6 +5,7 @@ every call got a 404 and every turn went on as if it had been checked.
 """
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import httpx
@@ -13,7 +14,6 @@ import pytest
 from safety import disclosure_health
 from safety.disclosure_health import (
     AVAILABLE,
-    INCIDENT_EVERY_S,
     NEW_OUTAGE_ALERT_EVERY_S,
     ONGOING_ALERT_EVERY_S,
     UNAVAILABLE,
@@ -43,7 +43,7 @@ def clock():
 @pytest.fixture
 def health(clock):
     shared_state.process_state._now = clock  # each test has its own: conftest.py
-    return DisclosureCheckHealth(recorder=MagicMock(), alerter=MagicMock())
+    return DisclosureCheckHealth(alerter=MagicMock())
 
 
 def _missing_model_reply():
@@ -54,45 +54,21 @@ def _missing_model_reply():
 # --- what an adult is told ---------------------------------------------------
 
 
-def test_an_unchecked_turn_records_an_incident_and_alerts_once(health):
-    health.turn_not_checked("p1", "HTTP 404")
-    health.turn_not_checked("p1", "HTTP 404")
-    health._recorder.assert_called_once_with("p1", "HTTP 404")
+def test_an_unchecked_turn_alerts_the_operator_once(health):
+    health.turn_not_checked("HTTP 404")
+    health.turn_not_checked("HTTP 404")
     assert health._alerter.call_count == 1
     assert "HTTP 404" in health._alerter.call_args.args[1]
     assert health.status()["state"] == UNAVAILABLE
 
 
-def test_every_affected_child_gets_a_row(health):
-    health.turn_not_checked("p1", "x")
-    health.turn_not_checked("p2", "x")
-    assert [c.args[0] for c in health._recorder.call_args_list] == ["p1", "p2"]
-
-
-def test_a_child_gets_another_row_after_an_hour(health, clock):
-    for _ in range(4):
-        health.turn_not_checked("p1", "x")
-    assert health._recorder.call_count == 1
-    clock.now += INCIDENT_EVERY_S
-    health.turn_not_checked("p1", "x")
-    assert health._recorder.call_count == 2
-
-
-def test_a_row_that_could_not_be_stored_is_tried_again(health):
-    health._recorder.side_effect = [RuntimeError("db"), None]
-    health.turn_not_checked("p1", "x")
-    health.turn_not_checked("p1", "x")
-    health.turn_not_checked("p1", "x")
-    assert health._recorder.call_count == 2
-
-
 def test_a_long_outage_is_repeated_and_its_end_is_reported(health, clock):
-    health.turn_not_checked("p1", "x")
+    health.turn_not_checked("x")
     clock.now += ONGOING_ALERT_EVERY_S - 1
-    health.turn_not_checked("p1", "x")
+    health.turn_not_checked("x")
     assert health._alerter.call_count == 1
     clock.now += 1
-    health.turn_not_checked("p1", "x")
+    health.turn_not_checked("x")
     assert health._alerter.call_count == 2
     health.turn_checked()
     assert "running again" in health._alerter.call_args.args[0]
@@ -102,12 +78,12 @@ def test_a_long_outage_is_repeated_and_its_end_is_reported(health, clock):
 
 def test_a_check_that_comes_and_goes_does_not_flood_the_inbox(health, clock):
     for _ in range(20):
-        health.turn_not_checked("p1", "x")
+        health.turn_not_checked("x")
         health.turn_checked()
         clock.now += 10
     assert health._alerter.call_count == 2  # one start, one end
     clock.now += NEW_OUTAGE_ALERT_EVERY_S
-    health.turn_not_checked("p1", "x")
+    health.turn_not_checked("x")
     assert health._alerter.call_count == 3
 
 
@@ -115,30 +91,23 @@ def test_a_healthy_check_says_nothing(health):
     health.turn_checked()
     health.model_present()
     health._alerter.assert_not_called()
-    health._recorder.assert_not_called()
 
 
-def test_a_broken_database_or_mail_server_never_reaches_the_turn():
-    h = DisclosureCheckHealth(
-        recorder=MagicMock(side_effect=RuntimeError("db")),
-        alerter=MagicMock(side_effect=RuntimeError("smtp")),
-    )
-    h.turn_not_checked("p1", "x")
+def test_a_broken_mail_server_never_reaches_the_turn():
+    h = DisclosureCheckHealth(alerter=MagicMock(side_effect=RuntimeError("smtp")))
+    h.turn_not_checked("x")
     h.turn_checked()
 
 
-def test_the_incident_row_is_accepted_and_holds_none_of_the_childs_words(monkeypatch):
-    from safety.incident_logger import incident_logger
-
-    log = MagicMock(return_value=(True, 1))
-    monkeypatch.setattr(incident_logger, "log_incident", log)
-    disclosure_health._default_recorder("p1", "HTTP 404")
-    row = log.call_args.kwargs
-    assert row["incident_type"] == "disclosure_check_unavailable"
-    assert row["severity"] == "minor"
-    assert row["send_alert"] is False
-    assert "Some messages were not fully checked" in row["content_snippet"]
-    assert row["metadata"]["reason"] == "HTTP 404"
+def test_it_says_for_how_long_the_check_has_been_down(health, monkeypatch):
+    assert health.down_for() == 0
+    health.turn_not_checked("x")
+    assert 0 <= health.down_for() < 5
+    began = datetime.now(timezone.utc) - timedelta(minutes=20)
+    monkeypatch.setattr(health, "status", lambda: {"since": began.isoformat()})
+    assert 1200 <= health.down_for() < 1205
+    monkeypatch.setattr(health, "status", MagicMock(side_effect=OSError("no store")))
+    assert health.down_for() == 0
 
 
 # --- the queue reports every turn it did not check ----------------------------
@@ -164,7 +133,6 @@ async def test_the_missing_model_is_reported_through_the_real_call(health, monke
     monkeypatch.setattr(transport, "_forward_request", _forward)
     await _run_queue(health, chat._make_disclosure_generate({}, "snflwr.ai-31b"))
     assert "not installed" in health.status()["reason"]
-    assert health._recorder.call_count == 1
 
 
 async def test_an_unreadable_answer_is_reported_without_quoting_it(health):
@@ -173,8 +141,7 @@ async def test_an_unreadable_answer_is_reported_without_quoting_it(health):
 
     await _run_queue(health, _echo)
     assert health.status()["state"] == UNAVAILABLE
-    said = str(health._recorder.call_args) + str(health._alerter.call_args)
-    assert "secret words" not in said
+    assert "secret words" not in str(health._alerter.call_args)
 
 
 async def test_a_checked_turn_is_reported_as_checked(health):
@@ -183,7 +150,6 @@ async def test_a_checked_turn_is_reported_as_checked(health):
 
     await _run_queue(health, _none)
     assert health.status()["state"] == AVAILABLE
-    health._recorder.assert_not_called()
 
 
 async def test_a_turn_dropped_from_a_full_queue_is_reported(health):
@@ -192,7 +158,8 @@ async def test_a_turn_dropped_from_a_full_queue_is_reported(health):
     assert q.submit(_Job(profile_id="p1", child_text="a"))
     assert not q.submit(_Job(profile_id="p2", child_text="b"))
     await health.drain()
-    assert health._recorder.call_args_list[0].args[0] == "p2"
+    assert health.status()["state"] == UNAVAILABLE
+    assert "too many messages" in health._alerter.call_args.args[1]
     await q.stop()
 
 
@@ -242,7 +209,7 @@ async def test_the_probe_finds_an_installed_model(health, monkeypatch):
 async def test_health_recovers_without_waiting_for_a_child(health, monkeypatch, why):
     """/health stayed wrong until the next message, whatever had failed."""
     _ollama_with(monkeypatch, DISCLOSURE_MODEL)
-    health.turn_not_checked("p1", why)
+    health.turn_not_checked(why)
     await health.drain()
     await probe_model_once(_answers, health)
     await health.drain()
@@ -254,7 +221,7 @@ async def test_an_installed_model_that_does_not_answer_is_still_an_outage(
     health, monkeypatch
 ):
     _ollama_with(monkeypatch, DISCLOSURE_MODEL)
-    health.turn_not_checked("p1", "HTTP 500")
+    health.turn_not_checked("HTTP 500")
     await health.drain()
     await probe_model_once(_fails, health)
     await health.drain()
@@ -263,7 +230,6 @@ async def test_an_installed_model_that_does_not_answer_is_still_an_outage(
         "since": None,
         "reason": "HTTP 500",
     }
-    assert health._recorder.call_count == 1  # the trial is no child's message
 
 
 async def test_one_process_tries_for_all_of_them(health, monkeypatch, clock):
@@ -274,7 +240,7 @@ async def test_one_process_tries_for_all_of_them(health, monkeypatch, clock):
         asked.append(prompt)
         raise httpx.ConnectError("refused")
 
-    health.turn_not_checked("p1", "HTTP 500")
+    health.turn_not_checked("HTTP 500")
     await health.drain()
     for _process in range(8):
         await probe_model_once(_still_broken, health)
@@ -304,8 +270,8 @@ def test_has_model(names, wanted, found):
     assert has_model(names, wanted) is found
 
 
-async def test_turns_left_behind_at_shutdown_reach_the_parent_without_an_outage(health):
-    """A restart drops the queue. That is a gap for the child, not a fault."""
+async def test_turns_left_behind_at_shutdown_are_no_outage(health):
+    """They are checked after the start (safety/unchecked.py)."""
     started = asyncio.Event()
 
     async def _never_answers(_prompt):
@@ -314,13 +280,14 @@ async def test_turns_left_behind_at_shutdown_reach_the_parent_without_an_outage(
 
     q = DisclosureQueue(generate=_never_answers, health=health)
     q.start()
-    q.submit(_Job(profile_id="being-checked", child_text="a"))
+    left = MagicMock()
+    q.submit(_Job(profile_id="p1", child_text="a", no_verdict=left.being_checked))
     await started.wait()
-    q.submit(_Job(profile_id="waiting", child_text="b"))
+    q.submit(_Job(profile_id="p2", child_text="b", no_verdict=left.waiting))
     await q.stop()
 
-    told = {c.args[0] for c in health._recorder.call_args_list}
-    assert told == {"being-checked", "waiting"}
+    left.being_checked.assert_called_once()
+    left.waiting.assert_called_once()
     health._alerter.assert_not_called()
     assert health.status()["state"] != UNAVAILABLE
 

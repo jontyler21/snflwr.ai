@@ -24,8 +24,8 @@ assumption was false twice over:
    of ~21.8s that covers ~11 concurrent children at a 100% classify rate.
 
 So: every turn is fed in, nothing is thrown away on a pattern, and the only
-recall loss is under genuine saturation -- where it is COUNTED and can be
-alarmed on, rather than baked into a regex nobody re-measures.
+loss under genuine saturation is time: a message that got no answer here is
+COUNTED, and checked again later (safety/unchecked.py).
 
 What a verdict means for the parent is not decided here. The queue hands every
 verdict to the turn's ``TurnReport`` (safety/turn_report.py), which files one
@@ -68,13 +68,12 @@ logger = logging.getLogger(__name__)
 # Throughput saturates at 4 (0.49/s), so this trades ~0.3/s for that safety.
 DEFAULT_WORKERS = 1
 
-# A bound, not a buffer. Past this the shed is recorded and the regex floor is
-# used, which is a measurable loss rather than an unbounded queue and a growing
-# lag nobody sees.
+# A bound, not a buffer. Past this the shed is recorded, and the message waits in
+# the database for its check instead of in front of the next child's message.
 DEFAULT_MAXSIZE = 64
 
-# Stopping waits this long for reports of messages that went unchecked. Short,
-# because it comes on top of the drain, inside the limit in api/lifecycle.py.
+# Stopping waits this long for reports to the operator. Short, because it comes on
+# top of the drain, inside the limit in api/lifecycle.py.
 _REPORT_DRAIN_S = 1.0
 
 # How long one classification may take. Without a limit, one stuck call would hold
@@ -97,8 +96,8 @@ class _Job:
     ⚠️ Every job is settled exactly once with an answer or with None: classified,
     classifier unavailable, worker crash, shed, past its deadline, and shutdown. The
     turn's findings are filed by ``on_verdict``, so a job that never settled would
-    be a child's report that nobody hears about. A job past its deadline is still
-    classified, and ``on_verdict`` is then called a second time with the verdict.
+    be a child's report that nobody hears about. A job that is being classified at its
+    deadline goes on, and ``on_verdict`` is then called a second time with the verdict.
     """
 
     profile_id: Optional[str]
@@ -117,9 +116,9 @@ class _Job:
     # False while another message of the chat may still turn out to be about somebody at
     # home. What the parent sees of this one then waits for that.
     may_settle: Callable[[Optional[Verdict]], bool] = lambda _verdict: True
-    # True when the parent must hear nothing about this turn, not even that it went
-    # unchecked. Asked after ``on_verdict``.
-    held_back: Callable[[], bool] = lambda: False
+    # Called when the queue is done with the job and has no verdict, so that somebody
+    # else gets one (safety/unchecked.py).
+    no_verdict: Optional[Callable[[], None]] = None
     settled: bool = False
     deadline: Optional["asyncio.TimerHandle"] = None
     # The verdict, while the job waits for ``may_settle``.
@@ -197,9 +196,8 @@ class DisclosureQueue:
     async def stop(self, drain_timeout: float = 0.0) -> None:
         """Stop the workers, first giving queued turns `drain_timeout` seconds.
 
-        The queue lives in memory, so a turn left behind loses its semantic
-        check. What the word patterns found is filed now, and the parent is told that
-        the message was not fully checked.
+        What the word patterns found in a turn left behind is filed now, and the turn
+        is checked after the restart.
         """
         if self._queue is None:
             return
@@ -220,7 +218,7 @@ class DisclosureQueue:
             job = self._queue.get_nowait()
             if not job.settled:
                 self._hand_over(job, None)
-                self._left_at_shutdown(job)
+            self._pass_on(job)
         for job, looking in list(self._waiting.items()):
             looking.cancel()
             self._hand_over(job, job.answer)
@@ -229,7 +227,7 @@ class DisclosureQueue:
         try:
             await asyncio.wait_for(self._health.drain(), _REPORT_DRAIN_S)
         except asyncio.TimeoutError:
-            logger.error("Stopping before every unchecked message was reported")
+            logger.error("Stopping before the operator was told of every failure")
 
     # ---- submission (called from the request path) ----------------------
 
@@ -325,10 +323,9 @@ class DisclosureQueue:
         Non-blocking and total: any failure is swallowed, because this is
         called while a child is waiting for their answer.
 
-        ⚠️ A shed loses the semantic check, never what the word patterns found. It is
-        still the dangerous state, because "shedding for hours and nobody knows" is
-        how a degradation becomes permanent -- so it is logged at ERROR, counted, and
-        surfaced through `stats` for /health.
+        ⚠️ A shed delays the semantic check. It is still the dangerous state, because
+        "shedding for hours and nobody knows" is how a degradation becomes permanent --
+        so it is logged at ERROR, counted, and surfaced through `stats` for /health.
         """
         try:
             if self._queue is None:
@@ -352,11 +349,11 @@ class DisclosureQueue:
     def _shed(self, job: _Job, why: str) -> None:
         """Count and SHOUT."""
         self.stats.shed += 1
-        # ERROR, not WARNING: a sustained shed means disclosures are going
-        # unclassified, and the failure is invisible from the outside.
+        # ERROR, not WARNING: a sustained shed means disclosures are heard late, and
+        # the failure is invisible from the outside.
         logger.error(
-            "DISCLOSURE QUEUE SHED (%s): shed=%d of submitted=%d. This turn only "
-            "got the word patterns.",
+            "DISCLOSURE QUEUE SHED (%s): shed=%d of submitted=%d. This turn waits for "
+            "its check.",
             why,
             self.stats.shed,
             self.stats.submitted,
@@ -364,23 +361,21 @@ class DisclosureQueue:
         self._not_checked(job, "too many messages are waiting to be checked")
 
     def _not_checked(self, job: _Job, reason: str) -> None:
-        """Report a turn the semantic pass did not cover. Never raises."""
+        """Report that the check failed, and pass the turn on. Never raises."""
         try:
-            self._health.turn_not_checked(
-                job.profile_id,
-                reason,
-                tell_parent=not (job in self._waiting or job.held_back()),
-            )
+            self._health.turn_not_checked(reason)
         except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
             logger.error("could not report an unchecked disclosure turn: %s", exc)
+        self._pass_on(job)
 
-    def _left_at_shutdown(self, job: _Job) -> None:
-        """Report a turn dropped because the process is stopping. Never raises."""
-        try:
-            if not job.held_back():
-                self._health.turn_left_at_shutdown(job.profile_id)
-        except Exception as exc:  # noqa: BLE001 - shutdown must continue
-            logger.error("could not report a disclosure turn left behind: %s", exc)
+    @staticmethod
+    def _pass_on(job: _Job) -> None:
+        """Leave the check of this turn to safety/unchecked.py. Never raises."""
+        if job.no_verdict is not None:
+            try:
+                job.no_verdict()
+            except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
+                logger.error("could not pass a disclosure turn on: %s", exc)
 
     # ---- worker ---------------------------------------------------------
 
@@ -390,11 +385,17 @@ class DisclosureQueue:
             job = await self._queue.get()
             self._in_progress += 1
             try:
-                await self._run_one(job)
+                if job.settled and job.no_verdict is not None:
+                    # It was too late before its turn came. Nobody waits for it any more,
+                    # so the messages behind it go first.
+                    self._pass_on(job)
+                else:
+                    await self._run_one(job)
             except asyncio.CancelledError:
-                if not job.settled and job not in self._waiting:
-                    self._hand_over(job, None)
-                    self._left_at_shutdown(job)
+                if job not in self._waiting:
+                    if not job.settled:
+                        self._hand_over(job, None)
+                    self._pass_on(job)
                 raise
             except (
                 Exception

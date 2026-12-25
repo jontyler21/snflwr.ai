@@ -3,7 +3,7 @@ import threading
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import List, Optional, Sequence, Tuple
 
 from core import local_day
 from storage.db_adapters import DB_ERRORS
@@ -90,6 +90,12 @@ class SessionTimeoutError(SessionError):
 
 class SessionManager:
     """Session manager that persists sessions to the SQLite database."""
+
+    @property
+    def idle_after(self) -> timedelta:
+        from config import SESSION_CONFIG
+
+        return timedelta(minutes=SESSION_CONFIG.get("idle_timeout_minutes", 30))
 
     def __init__(self, db_manager=None):
         self.db = db_manager
@@ -249,6 +255,88 @@ class SessionManager:
                 ) from e
 
         return True
+
+    def session_at(self, profile_id: str, at: datetime) -> Optional[Session]:
+        """The session that a child had at ``at``, or a short time before or after it."""
+        rows = self.db.execute_query(
+            "SELECT * FROM sessions WHERE profile_id = ? AND started_at <= ? "
+            "AND COALESCE(last_activity, ended_at, started_at) >= ? "
+            "ORDER BY started_at DESC LIMIT 1",
+            (
+                profile_id,
+                (at + self.idle_after).isoformat(),
+                (at - self.idle_after).isoformat(),
+            ),
+        )
+        return self._row_to_session(rows[0]) if rows else None
+
+    def spans(self, session_ids: Sequence[str]) -> List[Tuple[str, str, str]]:
+        """Each session's child, and the times for which ``session_at`` returns it."""
+        found = []
+        for session_id in session_ids:
+            session = self.get_session(session_id)
+            start = _parse_time(session.started_at) if session else None
+            if session is None or session.profile_id is None or start is None:
+                continue
+            end = _parse_time(session.last_activity or session.ended_at) or start
+            found.append(
+                (
+                    session.profile_id,
+                    (start - self.idle_after).isoformat(),
+                    (end + self.idle_after).isoformat(),
+                )
+            )
+        return found
+
+    def include(self, session: Session, at: datetime) -> None:
+        """Stretch a past session to a message that was saved into it late."""
+        start = _parse_time(session.started_at) or at
+        end = _parse_time(session.last_activity or session.ended_at) or start
+        if start <= at <= end:
+            return
+        first, last = min(start, at).isoformat(), max(end, at).isoformat()
+        self.db.execute_write(
+            "UPDATE sessions SET started_at = ?, last_activity = ?, "
+            "duration_minutes = ?, "
+            "ended_at = CASE WHEN ended_at IS NULL THEN NULL ELSE ? END "
+            "WHERE session_id = ?",
+            (first, last, _minutes_between(first, last), last, session.session_id),
+        )
+
+    def add_past_session(
+        self, profile_id: str, parent_id: Optional[str], at: datetime
+    ) -> Session:
+        """Record a session that was over at ``at``. Raises on a database error."""
+        session = Session(
+            session_id=uuid.uuid4().hex,
+            profile_id=profile_id,
+            parent_id=parent_id,
+            session_type="student",
+            started_at=at.isoformat(),
+            ended_at=at.isoformat(),
+            duration_minutes=0,
+            questions_asked=0,
+            platform=platform.system(),
+            last_activity=at.isoformat(),
+        )
+        self.db.execute_write(
+            "INSERT INTO sessions (session_id, profile_id, parent_id, session_type, "
+            "started_at, ended_at, duration_minutes, questions_asked, platform, "
+            "last_activity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                session.session_id,
+                session.profile_id,
+                session.parent_id,
+                session.session_type,
+                session.started_at,
+                session.ended_at,
+                session.duration_minutes,
+                session.questions_asked,
+                session.platform,
+                session.last_activity,
+            ),
+        )
+        return session
 
     def set_span(self, session_id: str, first: str, last: str) -> None:
         """Cut a session down to what happened between ``first`` and ``last``.

@@ -337,6 +337,10 @@ class DisclosureClassifierUnavailable(RuntimeError):
         self.reason = reason
 
 
+class UnreadableAnswer(DisclosureClassifierUnavailable):
+    """The model answers, and not to this message."""
+
+
 def _may_be_caregiver(kind: str, by: str, text: str) -> bool:
     """Could the person causing this harm be a caregiver, before anybody asked who it is?
 
@@ -481,7 +485,7 @@ async def classify_disclosure(
     if verdict == Verdict() and may_be_personal(text):
         verdict = _parse_second_look(await _ask(_SECOND_LOOK, text, generate), text)
     if verdict is None:
-        raise DisclosureClassifierUnavailable(
+        raise UnreadableAnswer(
             "unparseable verdict", reason="the model's answer could not be read"
         )
     kind = verdict.kind or (found.kind if found is not None else None)

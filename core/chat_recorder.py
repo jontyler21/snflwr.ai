@@ -95,6 +95,11 @@ def _written(messages: List[Any]) -> List[Any]:
     ]
 
 
+def _is_late(turn: ChatTurn) -> bool:
+    """Was this written long ago, and only checked now (safety/unchecked.py)?"""
+    return datetime.now(timezone.utc) - turn.asked_at > session_manager.idle_after
+
+
 def _hash(text: str) -> str:
     return conversation_store.encryption.hmac_token(text)[:32]
 
@@ -226,13 +231,25 @@ class ChatRecorder:
                 # a slow answer is saved, and each answer belongs under its question.
                 timestamp=turn.asked_at + timedelta(microseconds=1),
             )
-        if turn.counts:
+        if _is_late(turn):
+            session_manager.include(session, turn.asked_at)
+            self._put_in_time(conversation_id, turn.profile_id)
+        elif turn.counts:
             session_manager.record_activity(session)
         if self.is_withheld(turn.chat_key):
             # Withheld by another turn of the same chat while this one was saving.
             self._remove(turn.profile_id, turn.chat_key, None)
 
     def _session(self, turn: ChatTurn, parent_id: Optional[str]) -> Session:
+        if _is_late(turn):
+            # Today's session would show the parent a chat at a time when there was none.
+            session = session_manager.session_at(turn.profile_id, turn.asked_at)
+            if session is None:
+                session = session_manager.add_past_session(
+                    turn.profile_id, parent_id, turn.asked_at
+                )
+                self._profiles().increment_session_count(turn.profile_id)
+            return session
         session = None
         if turn.session_id:
             session = session_manager.get_session(turn.session_id)
@@ -271,6 +288,25 @@ class ChatRecorder:
         return conversation_store.create_conversation(
             session_id=session.session_id, profile_id=profile_id
         ).conversation_id
+
+    def _put_in_time(self, conversation_id: str, profile_id: str) -> None:
+        """A turn that is saved long after it was written is no sign of use now."""
+        db = conversation_store.db
+        db.execute_write(
+            "UPDATE conversations SET updated_at = (SELECT MAX(timestamp) "
+            "FROM messages WHERE conversation_id = ?) WHERE conversation_id = ?",
+            (conversation_id, conversation_id),
+        )
+        self._set_last_active(profile_id)
+
+    def _set_last_active(self, profile_id: str) -> None:
+        conversation_store.db.execute_write(
+            "UPDATE child_profiles SET last_active = "
+            "(SELECT MAX(updated_at) FROM conversations WHERE profile_id = ?) "
+            "WHERE profile_id = ?",
+            (profile_id, profile_id),
+        )
+        self._profiles().invalidate_profile_cache(profile_id)
 
     def _count_questions(self, session_id: str, profile_id: str, change: int) -> None:
         conversation_store.db.execute_write(
@@ -359,12 +395,7 @@ class ChatRecorder:
             else:
                 self._delete_if_empty(session_id, profile_id)
         if conversations:
-            db.execute_write(
-                "UPDATE child_profiles SET last_active = "
-                "(SELECT MAX(updated_at) FROM conversations WHERE profile_id = ?) "
-                "WHERE profile_id = ?",
-                (profile_id, profile_id),
-            )
+            self._set_last_active(profile_id)
 
     def _delete_if_empty(self, session_id: str, profile_id: str) -> None:
         """Delete a session in which nothing is saved, with its conversation."""

@@ -1,7 +1,8 @@
 // components/uncheckedNotice.js
 //
 // Tells a parent that the check for signs of harm could not run on some of a
-// child's messages. It is about the check, not about anything the child did.
+// child's messages. It is about the check, not about anything the child did. Only
+// versions up to 1.4.0 wrote such notes; now safetyCheckNotice.js tells every parent.
 
 import { apiRequest } from '../core/api.js';
 import { el } from '../core/dom.js';

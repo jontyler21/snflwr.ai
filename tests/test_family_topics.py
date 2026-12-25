@@ -916,13 +916,36 @@ def written(monkeypatch):
     return notes
 
 
-def test_a_verdict_that_comes_late_still_brings_the_note(written):
+def test_a_verdict_that_comes_late_still_brings_a_note_the_child_knows_of(written):
+    written.plan.return_value = True
     report = _report()
+    assert report.plan_note(None)
     report.settle(None)
-    written.plan.assert_not_called()
+    written.withdraw.assert_called_once()
+    written.plan.reset_mock()
     report.settle(Verdict())
     report.settle(Verdict())
     written.plan.assert_called_once()
+
+
+def test_a_verdict_that_comes_late_brings_no_note_the_child_was_not_told_of(written):
+    """They could not have stopped it."""
+    report = _report()
+    report.settle(None)
+    report.settle(Verdict())
+    written.plan.assert_not_called()
+
+
+def test_a_message_that_is_checked_much_later_brings_no_note(written):
+    """A child who wrote meanwhile that it isn't safe had no note to stop."""
+    report = _report()
+    assert report.plan_note(None)
+    report.settle(None)
+    written.plan.reset_mock()
+    later = type(report).restored(report.state(), "p1", MagicMock())
+    later.settle(Verdict())
+    assert later.checked
+    written.plan.assert_not_called()
 
 
 @pytest.mark.parametrize("ours", [True, False])

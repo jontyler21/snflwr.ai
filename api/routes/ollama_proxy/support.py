@@ -17,6 +17,7 @@ import time
 from dataclasses import replace
 from typing import Awaitable, Callable, Optional
 
+from core.chat_recorder import ChatTurn
 from safety.disclosure_detector import Disclosure, may_be_personal
 from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_response import (
@@ -29,6 +30,7 @@ from safety.family_topics import NOTE_STOPPED, about_the_note, kind_reply
 from safety.pipeline import SafetyPipeline, _looks_like_crisis, safety_pipeline
 from safety.pipeline.models import Category, SafetyResult, Severity
 from safety.turn_report import TurnReport, count_referral, is_only_about_eating
+from safety.unchecked import KeptMessage, keep
 from safety.words_alone import Heard
 from utils.logger import get_logger
 from utils.page_requests import is_page_request
@@ -100,6 +102,7 @@ class TurnSupport:
         self._refused: Optional[SafetyResult] = None
         self._found: Optional[Disclosure] = None
         self._deadline: Optional[float] = None
+        self._kept: Optional[KeptMessage] = None
         # What the child waits for, and what everything a parent may see waits for.
         self.first_look: Optional["asyncio.Future[Optional[Verdict]]"] = None
         self.verdict: Optional["asyncio.Future[Optional[Verdict]]"] = None
@@ -130,6 +133,10 @@ class TurnSupport:
             self.report.input_blocked(result)
         self.first_look = queue.new_verdict_future()
         self.verdict = queue.new_verdict_future()
+        try:
+            self._kept = keep(self.report, self._profile_id)
+        except Exception as exc:  # noqa: BLE001 - a child is waiting for an answer
+            logger.error("a message is checked only once: %s", type(exc).__name__)
         queue.submit(
             _Job(
                 profile_id=self._profile_id,
@@ -140,9 +147,17 @@ class TurnSupport:
                 first_look=self.first_look,
                 on_harm=self.report.hear,
                 may_settle=self.report.may_settle,
-                held_back=lambda: self.report.withheld,
+                no_verdict=self._kept.give_up if self._kept is not None else None,
             )
         )
+
+    def turn_over(self, turn: Optional[ChatTurn] = None) -> bool:
+        """The child has the reply. True when ``turn`` is not to be saved now.
+
+        The check has not answered then, and saves the turn when it has and when the
+        parent may see it. May be called more than once.
+        """
+        return self._kept is not None and self._kept.turn_over(turn)
 
     def from_words_alone(self, heard: Heard) -> Optional[str]:
         """The reply to a message that no model reads, reported at once.

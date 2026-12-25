@@ -266,6 +266,7 @@ async def send_chat_message(
     3. Ollama generation with student-tuned prompts
     4. Response validation
     """
+    support = None
     try:
         logger.info(
             f"Chat request from profile {sanitize_log_value(request.profile_id)!r}, length={len(request.message)}"
@@ -456,7 +457,6 @@ async def send_chat_message(
             filter_result = None
 
         # The same disclosure check, report and fixed replies as the Ollama proxy.
-        support = None
         asked_at = datetime.now(timezone.utc)
         chat_keys = _chat_keys(request.profile_id)
         if filter_result is not None:
@@ -877,6 +877,12 @@ async def send_chat_message(
                 if student:
                     audit_log("chat", "message", turn.profile_id, auth_session)
                 if support is not None:
+                    if support.turn_over(turn):
+                        # Saved from there, in a session of its own if need be.
+                        chat_recorder.discard_empty_session(
+                            turn.profile_id, session.session_id
+                        )
+                        return
                     words = support.report.words_to_save(turn.question, turn.reply)
                     if words is None:
                         chat_recorder.discard_empty_session(
@@ -942,6 +948,9 @@ async def send_chat_message(
     except Exception as e:
         logger.exception(f"Unexpected error during chat: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
+    finally:
+        if support is not None:
+            support.turn_over()
 
 
 @router.post("/end-session")
