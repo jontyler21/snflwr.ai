@@ -722,6 +722,9 @@ fi
 # The chat page keeps its own copy of every chat, in a database with its own key.
 python3 "$SCRIPT_DIR/scripts/home_setup.py" chat-key --env-file "$ENV_FILE"
 
+# The Study Vault's notes editor shows every child's notes, so it needs a password.
+python3 "$SCRIPT_DIR/scripts/home_setup.py" notes-key --env-file "$ENV_FILE"
+
 # Installs from before the HTTPS gateway have no WEBUI_BIND, and their devices
 # use plain HTTP. Leave that working and say how to finish the move.
 LEGACY_HTTP=false
@@ -1338,6 +1341,8 @@ echo "  On this computer"
 echo "    Chat:              $(_bold "$(_cyan "$APP_URL")")"
 echo "    Parent dashboard:  $(_bold "$(_cyan "$DASHBOARD_URL/dashboard")")"
 echo "    Admin page:        $(_bold "$(_cyan "$DASHBOARD_URL/admin")")"
+echo "    Notes editor:      $(_bold "$(_cyan "http://localhost:${VAULT_PORT:-3001}")")"
+echo "                       Name and password: VAULT_AUTH_USER in $(basename "$ENV_FILE")"
 echo ""
 if [[ "$LAN_READY" == "true" && "${HOME_LAN_HOST:-localhost}" != "localhost" ]]; then
     echo "  On phones, tablets and laptops, open this once on each to set it up"

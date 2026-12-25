@@ -100,6 +100,12 @@ export async function render(container, params = {}) {
   statusBody.appendChild(
     el('p', {
       class: 'settings-hint',
+      text: 'The vault app opens on the computer that runs snflwr.ai and asks for a name and password. Whoever runs snflwr.ai finds them in its settings file, in the line VAULT_AUTH_USER. The notes on this page work without them.',
+    })
+  );
+  statusBody.appendChild(
+    el('p', {
+      class: 'settings-hint',
       text: 'Personal, health, emotional, and PII disclosures are automatically rejected on save and filtered on retrieval so working memory stays strictly academic.',
     })
   );

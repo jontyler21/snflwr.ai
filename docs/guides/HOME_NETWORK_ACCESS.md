@@ -87,6 +87,20 @@ It sends you a test email and saves the settings only if that works. The mail
 provider needs an app password, not your normal one. Personal Outlook and Hotmail
 accounts no longer accept password sign-in, so they cannot be used.
 
+## The notes editor
+
+You can read, add and delete the notes that the tutor uses on the **Study Vault** page of
+the parent dashboard. To write longer ones, there is also an editor, SilverBullet. It opens
+only on the computer that runs snflwr.ai, at `http://localhost:3001`, and asks for a name
+and a password. `./deploy.sh` made them. They are in `.env.home`:
+
+```bash
+VAULT_AUTH_USER=parent:the-password
+```
+
+Whoever has them can read and change the notes of all your children. To change the password,
+edit that line and run `./deploy.sh` again.
+
 ## Keep a copy of your keys
 
 Copy `.env.home` to somewhere other than the computer that runs snflwr.ai, such
