@@ -355,9 +355,27 @@ class TestCircuitBreakerHalfOpenMaxCalls:
         assert cb.state == CircuitState.HALF_OPEN
 
         # Second call should be rejected (half-open limit of 1)
-        # Note: This depends on timing - the first call may have completed
-        # So we just verify the circuit is in half-open state
+        assert cb.can_execute() is False
         assert cb.is_half_open
+
+    def test_a_test_call_without_an_outcome_does_not_block_recovery(self):
+        """A child who closes the page during the test call reports no outcome."""
+        from utils.circuit_breaker import CircuitBreaker, CircuitState
+
+        cb = CircuitBreaker(
+            name="test_half_open_abandoned", failure_threshold=1, recovery_timeout=0.05
+        )
+        cb.record_failure()
+
+        for _ in range(2):
+            time.sleep(0.1)
+            assert cb.can_execute() is True  # Abandoned
+
+        time.sleep(0.1)
+        for _ in range(cb.success_threshold):
+            assert cb.can_execute() is True
+            cb.record_success()
+        assert cb.state == CircuitState.CLOSED
 
 
 class TestCircuitOpenError:

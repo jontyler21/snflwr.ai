@@ -779,5 +779,14 @@ def cached(
 cache = RedisCache()
 
 
+def forget_child_profile(profile_id: str) -> None:
+    """Drop the cached profile. Call it after every change to a child_profiles row.
+
+    ``ProfileManager.get_profile`` would otherwise go on returning the old age, consent
+    and access for up to two minutes.
+    """
+    cache.delete(f"child_profile:{profile_id}", namespace="snflwr")
+
+
 # Export public interface
-__all__ = ["RedisCache", "cache", "cached"]
+__all__ = ["RedisCache", "cache", "cached", "forget_child_profile"]

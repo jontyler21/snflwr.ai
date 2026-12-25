@@ -10,9 +10,11 @@ worse answer.
 
 import asyncio
 
+import anyio
 import pytest
 
-from core.inference.admission import Admission
+from api.routes.ollama_proxy.chat import _TutorStream
+from core.inference.admission import Admission, _SharedSlots
 from core.inference.base import EngineOverloaded
 
 
@@ -176,3 +178,78 @@ class TestObservability:
             async with adm.slot():
                 pass
         assert adm.stats()["rejected"] == 0
+
+
+@pytest.fixture
+def one_slot(tmp_path):
+    """One slot on the whole box, as on a home computer with one graphics card."""
+    adm = Admission(max_concurrent=1, queue_wait_s=1.0, max_queue=10)
+    adm._shared = _SharedSlots(str(tmp_path / "slots.db"))
+    return adm
+
+
+async def _can_be_taken_again(adm):
+    async with adm.slot():
+        return True
+
+
+@pytest.mark.asyncio
+class TestTheChildClosesThePage:
+    """The web server cancels the turn, and every await in it from then on. A slot
+    that stayed taken made this worker answer "busy" until it was restarted."""
+
+    async def test_during_the_answer(self, one_slot):
+        with anyio.CancelScope() as page:
+            async with one_slot.slot():
+                page.cancel()
+                await asyncio.sleep(1)
+        assert await _can_be_taken_again(one_slot)
+
+    async def test_while_the_slot_is_being_reserved(self, one_slot, monkeypatch):
+        reserve = one_slot._shared.reserve
+        page = anyio.CancelScope()
+        loop = asyncio.get_running_loop()
+
+        def reserve_as_the_page_closes(capacity):
+            if not page.cancel_called:
+                loop.call_soon_threadsafe(page.cancel)
+                asyncio.run_coroutine_threadsafe(asyncio.sleep(0.05), loop).result()
+            return reserve(capacity)
+
+        monkeypatch.setattr(one_slot._shared, "reserve", reserve_as_the_page_closes)
+        with page:
+            async with one_slot.slot():
+                pytest.fail("the turn went on")
+        assert page.cancelled_caught
+        assert await _can_be_taken_again(one_slot)
+
+    async def test_while_the_box_is_full(self, one_slot):
+        other_worker = one_slot._shared.reserve(1)
+        with anyio.move_on_after(0.3) as page:
+            async with one_slot.slot():
+                pytest.fail("the turn went on")
+        assert page.cancelled_caught
+        one_slot._shared.release(other_worker)
+        assert await _can_be_taken_again(one_slot)
+
+    async def test_before_the_first_word(self, one_slot):
+        """The stream never starts then, so its own ``finally`` never runs."""
+        turn = one_slot.slot()
+        # In a task of its own, or the check below would count as part of this turn.
+        await asyncio.create_task(turn.__aenter__())
+
+        async def answer():
+            pytest.fail("the stream started")
+            yield b""
+
+        async def send(message):
+            page.cancel()
+            await asyncio.sleep(1)
+
+        async def receive():
+            await asyncio.sleep(1)
+
+        stream = _TutorStream(answer(), slot_cm=turn, media_type="text/plain")
+        with anyio.CancelScope() as page:
+            await stream({"type": "http"}, receive, send)
+        assert await _can_be_taken_again(one_slot)

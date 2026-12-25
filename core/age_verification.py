@@ -24,6 +24,7 @@ from typing import Optional, Tuple
 import core.profile_manager.field_crypto as field_crypto
 from core.child_deletion import AuditEntry, Deletion, delete_children
 from storage.db_adapters import DB_ERRORS
+from utils.cache import forget_child_profile
 from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
@@ -375,6 +376,7 @@ class AgeVerificationManager:
                 )
                 return False
 
+            forget_child_profile(profile_id)
             logger.info(f"Profile {profile_id} consent status updated: {consent_given}")
             return True
 

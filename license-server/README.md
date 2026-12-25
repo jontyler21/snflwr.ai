@@ -31,7 +31,7 @@ The only first-party cloud component of the snflwr.ai billing system. It:
 | `LS_DATABASE_URL` | `sqlite+aiosqlite:///./license.db` | DB URL (use Postgres + `asyncpg` in prod) |
 | `LS_SIGNING_KEY_PATH` | `./signing_key.pem` | Ed25519 **private** key (PKCS8 PEM) |
 | `LS_WEBHOOK_SECRET` | _(empty)_ | Lemon Squeezy signing secret (HMAC-SHA256) |
-| `LS_SESSION_TTL_SECONDS` | `3600` | sign-in session lifetime |
+| `LS_SESSION_TTL_SECONDS` | `7776000` | sign-in session lifetime (90 days, extended by every license refresh; keep it well above the 14 days between refreshes) |
 | `LS_CODE_TTL_SECONDS` | `600` | one-time code lifetime (10 min) |
 | `LS_SMTP_HOST` / `LS_SMTP_PORT` / `LS_SMTP_USER` / `LS_SMTP_PASSWORD` / `LS_SMTP_FROM` | _(unset → dev no-op)_ | SMTP for code emails |
 

@@ -27,6 +27,7 @@ from core import child_login
 from core.authentication import AuthSession, auth_manager
 from core.profile_manager import ChildProfile, ProfileManager
 from storage.db_adapters import DB_ERRORS
+from utils.cache import forget_child_profile
 from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
@@ -161,6 +162,7 @@ def _create_and_link(profile_id: str, name: str, old_id: str, token: str) -> tup
             _common._owui_delete_user(_owui_url(), token, user_id)
     if not linked:
         raise _refuse(f"{name}'s chat login was changed just now. Try again.")
+    forget_child_profile(profile_id)
     return email, password
 
 

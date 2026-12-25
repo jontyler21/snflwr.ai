@@ -103,7 +103,7 @@ def test_refresh_once_stores_new_token(tmp_path, monkeypatch):
         status_code = 200
 
         def json(self):
-            return {"token": "new.token"}
+            return {"token": "new.token", "session": "next-session"}
 
     class _Client:
         def __init__(self, *a, **k):
@@ -125,6 +125,7 @@ def test_refresh_once_stores_new_token(tmp_path, monkeypatch):
     monkeypatch.setattr(licensing.httpx, "Client", _Client)
     assert licensing.refresh_once() is True
     assert licensing.load_token() == "new.token"
+    assert licensing.load_session() == "next-session"
 
 
 def test_refresh_once_offline_keeps_token(tmp_path, monkeypatch):
