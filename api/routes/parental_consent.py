@@ -79,8 +79,9 @@ class ConsentRequest(BaseModel):
 
     profile_id: str
     parent_email: EmailStr
-    child_name: str
-    child_age: int
+    # Older dashboards send these. The email uses what is stored in the profile.
+    child_name: Optional[str] = None
+    child_age: Optional[int] = None
 
 
 class ConsentVerification(BaseModel):
@@ -114,7 +115,10 @@ async def request_parental_consent(
     try:
         # Verify this is the child's parent
         profile_rows = auth_manager.db.execute_query(
-            "SELECT parent_id, age FROM child_profiles WHERE profile_id = ?",
+            """
+            SELECT parent_id, age, name, encrypted_name, parental_consent_given
+            FROM child_profiles WHERE profile_id = ?
+            """,
             (request_data.profile_id,),
         )
 
@@ -124,6 +128,14 @@ async def request_parental_consent(
         row = profile_rows[0]
         parent_id = row["parent_id"] if isinstance(row, dict) else row[0]
         child_age = row["age"] if isinstance(row, dict) else row[1]
+        stored_name = (
+            (row.get("encrypted_name"), row.get("name"))
+            if isinstance(row, dict)
+            else (row[3], row[2])
+        )
+        consented_before = bool(
+            row.get("parental_consent_given") if isinstance(row, dict) else row[4]
+        )
 
         if parent_id != auth_session.user_id:
             logger.warning(
@@ -209,9 +221,10 @@ async def request_parental_consent(
         email_sent = await email_service.send_parental_consent_request(
             to_email=account_email,
             parent_name=parent_name,
-            child_name=request_data.child_name,
-            child_age=request_data.child_age,
+            child_name=field_crypto.decrypt_name(*stored_name) or "your child",
+            child_age=child_age,
             consent_url=consent_url,
+            consented_before=consented_before,
         )
 
         if not email_sent:
@@ -313,7 +326,7 @@ async def verify_parental_consent(
         if not verification.accept_terms:
             raise HTTPException(
                 status_code=400,
-                detail="You must accept the terms and conditions to provide consent",
+                detail="Please check the box to confirm your consent",
             )
 
         # Verify electronic signature is not empty
@@ -329,7 +342,7 @@ async def verify_parental_consent(
         # Verify the profile belongs to the parent associated with this token
         profile_rows = auth_manager.db.execute_query(
             """
-            SELECT parent_id, age, name, encrypted_name
+            SELECT parent_id, age, name, encrypted_name, parental_consent_given
             FROM child_profiles WHERE profile_id = ?
             """,
             (profile_id,),
@@ -341,9 +354,11 @@ async def verify_parental_consent(
             profile_parent = _prow["parent_id"]
             profile_age = _prow.get("age")
             stored_name = (_prow.get("encrypted_name"), _prow.get("name"))
+            consented_before = bool(_prow.get("parental_consent_given"))
         else:
             profile_parent, profile_age = _prow[0], _prow[1]
             stored_name = (_prow[3], _prow[2])
+            consented_before = bool(_prow[4])
 
         # Re-check the under-13 gate at verify time (finding C2): /request checks
         # it, but /verify must not be reachable out-of-band for a 13+ profile.
@@ -397,6 +412,7 @@ async def verify_parental_consent(
             user_agent=user_agent,
             electronic_signature=verification.electronic_signature,
             verification_token=token_hash,
+            renewal=consented_before,
         )
 
         # Update profile consent status

@@ -15,7 +15,7 @@ import { getParentId } from '../core/session.js';
 import { el } from '../core/dom.js';
 import { showSafetySetup } from '../components/safetySetup.js';
 import { consentDeadline, deletedText } from '../components/deletionNotice.js';
-import { showChatLogin, waitsForConsent } from '../components/chatLogin.js';
+import { askedAgainText, showChatLogin, waitsForConsent } from '../components/chatLogin.js';
 import { attachModalA11y } from '../components/modal.js';
 import { exportProfile } from '../components/exportProfile.js';
 import { skeleton } from '../components/skeleton.js';
@@ -127,7 +127,7 @@ function showCreateProfileModal(parentId, onSuccess) {
   // contradictory pre-creation checkbox claiming verification already happened).
   const coppaNotice = el('div', {
     class: 'msg-info coppa-notice',
-    text: 'Children under 13 require verifiable parental consent (COPPA). After creating this profile, you can send a one-tap confirmation link to your notification email.',
+    text: 'Children under 13 require verifiable parental consent (COPPA). After you create this profile, you can email yourself the consent form.',
   });
   coppaNotice.hidden = true;
   body.appendChild(coppaNotice);
@@ -535,6 +535,9 @@ async function loadProfiles(container) {
       profileTop,
       statsEl,
       lastActiveEl,
+      ...(askedAgainText(p)
+        ? [el('div', { class: 'profile-deadline', text: askedAgainText(p) })]
+        : []),
       ...(deadline
         ? [el('div', { class: 'profile-deadline', text: 'Without your consent, this profile is deleted on ' + deadline + '.' })]
         : []),

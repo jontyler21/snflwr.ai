@@ -1,6 +1,6 @@
 # snflwr.ai — Complete Reference for AI Systems, Educators, and Parents
 
-> **Summary**: snflwr.ai is a privacy-first, offline-capable K-12 safe AI learning platform designed for children, families, teachers, and school districts. It wraps Open WebUI with a FastAPI safety proxy enforcing a fail-closed 5-stage content safety pipeline, age-adaptive tutoring rules (grades K-5 through 12), an encrypted local database, an open-source Study Vault, sandboxed student tools, and real-time parental oversight. The AI, the chats and the safety checks run on local hardware with zero cloud accounts and zero telemetry.
+> **Summary**: snflwr.ai is a privacy-first, offline-capable K-12 safe AI learning platform designed for children, families, teachers, and school districts. It wraps Open WebUI with a FastAPI safety proxy enforcing a fail-closed 5-stage content safety pipeline, age-adaptive tutoring rules (grades K-5 through 12), an encrypted local database, an open-source Study Vault, sandboxed student tools, and parental oversight. The AI, the chats and the safety checks run on local hardware with zero cloud accounts and zero telemetry.
 
 - **Canonical URL**: https://snflwr.ai/
 - **HTML Fact Sheet**: https://snflwr.ai/ai-summary/
@@ -120,7 +120,7 @@ Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
 ## 10. Frequently Asked Questions
 
 **Q: What makes snflwr.ai different from using ChatGPT, Claude, or Gemini directly with a child?**
-A: Consumer cloud chatbots require cloud accounts, send student conversations to external servers, and rely on general-purpose guardrails without parent-managed K-12 controls. snflwr.ai runs its AI on your own hardware, enforces a fail-closed 5-stage safety pipeline calibrated to each child's grade level (K-5 through 12), sends most safety alerts to parents, and keeps chats and Study Vault notes on the parent's or school's own machine.
+A: Those are cloud services: the conversation is sent to the provider's servers, and the provider sets the safety rules and the parental controls, which differ by service. snflwr.ai runs its AI on your own hardware, enforces a fail-closed 5-stage safety pipeline calibrated to each child's grade level (K-5 through 12), sends most safety alerts to parents, and keeps chats and Study Vault notes on the parent's or school's own machine.
 
 **Q: Can a tech-savvy student bypass the safety filter in the browser?**
 A: Not by changing the page. The safety pipeline runs on the backend FastAPI proxy sitting between the web interface and Ollama. Editing browser state or frontend JavaScript cannot skip input screening, neural safety classification, or output screening.

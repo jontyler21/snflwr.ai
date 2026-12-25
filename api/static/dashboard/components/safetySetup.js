@@ -13,6 +13,7 @@
 import { apiRequest } from '../core/api.js';
 import { el } from '../core/dom.js';
 import { getEmail } from '../core/session.js';
+import { askedAgainText } from './chatLogin.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -56,7 +57,7 @@ export function consentNote({ childName, email, emailReady }) {
   }
   return (
     `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. ` +
-    `Click below to email a one-tap confirmation link${email ? ' to ' + maskEmail(email) : ''}. ` +
+    `Click below to email the consent form${email ? ' to ' + maskEmail(email) : ''}. ` +
     `After you confirm, make ${childName}'s chat login on the Children page.`
   );
 }
@@ -199,7 +200,7 @@ export function showSafetySetup({ profile, onDone }) {
   const subEl = el('p', {
     class: 'sfx-sub',
     text: underThirteen
-      ? `${childName}'s profile is saved, and safety filtering is ready. Send a one-tap consent link to activate chat access.`
+      ? askedAgainText(profile) || `${childName}'s profile is saved, and safety filtering is ready. Send yourself the consent email to open the chat.`
       : 'Every message is checked by the safety pipeline. Confirm where we reach you if something needs your attention.',
   });
   hero.appendChild(subEl);
@@ -244,7 +245,7 @@ export function showSafetySetup({ profile, onDone }) {
   let doneBtn = null;
   if (underThirteen) {
     const consent = el('div', { class: 'sfx-consent', 'data-reveal': '3' });
-    consent.appendChild(el('div', { class: 'sfx-consent-head', text: 'One more step — parental consent' }));
+    consent.appendChild(el('div', { class: 'sfx-consent-head', text: askedAgainText(profile) ? 'Read what is new, then consent' : 'One more step — parental consent' }));
     consentNoteEl = el('div', {
       class: 'sfx-consent-note',
       text: consentNote({ childName, email: activeEmail, emailReady }),
@@ -276,8 +277,6 @@ export function showSafetySetup({ profile, onDone }) {
       apiRequest('POST', '/api/parental-consent/request', {
         profile_id: profileId,
         parent_email: activeEmail,
-        child_name: childName,
-        child_age: childAge,
       })
         .then(() => {
           consent.classList.add('is-sent');

@@ -30,7 +30,7 @@ const factSheet: { term: string; value: string }[] = [
   { term: 'Default Local AI Stack', value: 'US-origin open-weight models via Ollama: Google Gemma 4 (tutor) + IBM Granite Guardian (safety classifier).' },
   { term: 'Included Student Tools', value: 'Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki .apkg export), Pyodide browser WASM Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, Speaches local voice, allowlisted SearXNG search.' },
   { term: 'Encryption & Auth', value: 'SQLCipher AES-256 database encryption at rest for home installs, field-level encryption on every install, covering child names, birthdates and emails; Argon2id password hashing; Caddy automatic HTTPS / TLS 1.3. The chat page (Open WebUI) keeps its own copy of chats on the same machine. Home installs made with deploy.sh encrypt that copy; school servers and other installs do not. Turn on disk encryption in every case.' },
-  { term: 'Privacy Controls', value: 'Built with COPPA, FERPA, and GDPR in mind: parental consent gates, one-click data export, cascading hard-delete including Study Vaults, and audit trails.' },
+  { term: 'Privacy Controls', value: 'A parent’s consent before a child under 13 can chat, one-click data export, deletion that includes Study Vaults, and a log of who opened or changed a student’s data. These are product features, not a legal certification.' },
   { term: 'Minimum Hardware', value: 'For tutoring: Linux or Windows with an NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk. On a smaller machine, or a Mac, the tutor stays off.' },
   { term: 'Automated Verification', value: '5,650+ automated tests (Python 3.11/3.12, Dashboard JS, Playwright E2E, PostgreSQL + Redis integration) plus CodeQL, Bandit, Trivy, and pip-audit CI gates.' },
   { term: 'Source & Docs', value: 'https://github.com/jontyler21/snflwr.ai' },
@@ -40,32 +40,32 @@ const comparisonRows = [
   {
     dimension: 'Where student data lives',
     snflwr: 'On your machine or school server (home database encrypted with SQLCipher AES-256). Safety alert emails go through the mail provider you choose',
-    cloud: 'Sent to external third-party cloud servers and tied to cloud accounts',
+    cloud: 'Sent to and stored on the provider’s servers, usually under an account',
   },
   {
     dimension: 'Offline operation',
     snflwr: 'Tutor, safety classifier, Study Vault, Python sandbox, and reference library work offline; email alerts and under-13 consent need a connection',
-    cloud: 'Requires continuous internet connection and vendor uptime',
+    cloud: 'Needs an internet connection',
   },
   {
     dimension: 'Safety enforcement',
     snflwr: 'Fail-closed 5-stage backend proxy (errors block, never fail open) calibrated to K-5 through 12th grade',
-    cloud: 'General-purpose guardrails without per-grade local backend enforcement',
+    cloud: 'Set by the provider, on its servers. Rules for children and teenagers differ by service',
   },
   {
     dimension: 'Crisis & disclosure handling',
     snflwr: 'Detects self-harm, abuse, bullying, and predatory contact; shows help lines, and sends most safety alerts to parents on the dashboard and by email',
-    cloud: 'No real-time parent dashboard or local family alerting workflow',
+    cloud: 'Differs by service. Some offer crisis resources and notices to parents',
   },
   {
-    dimension: 'Parental oversight & COPPA delete',
+    dimension: 'Parental oversight & deletion',
     snflwr: 'Parent Dashboard with safety alerts, saved chats, daily time limits, consent, one-click export & cascading hard-delete',
-    cloud: 'Limited or absent parent visibility and local data deletion guarantees',
+    cloud: 'Differs by service. Some offer parental controls. Data is deleted under the provider’s own policy',
   },
   {
     dimension: 'Sandboxed coding & study notes',
     snflwr: 'Built-in browser-only Pyodide WASM Python sandbox + per-child SilverBullet Study Vault + Anki flashcards',
-    cloud: 'Separate third-party tools without unified parental governance',
+    cloud: 'Differs by service. Some include coding or study tools',
   },
 ]
 
@@ -95,7 +95,7 @@ const pipelineStages = [
 const faqs = [
   {
     q: 'What is snflwr.ai?',
-    a: 'snflwr.ai is an offline-first, locally hosted K-12 safe AI learning platform. It wraps Open WebUI with a FastAPI safety proxy enforcing a fail-closed 5-stage content safety pipeline, US-origin local models (Gemma 4 + IBM Granite Guardian via Ollama), a per-child SilverBullet Study Vault, sandboxed student tools, and a real-time Parent Dashboard.',
+    a: 'snflwr.ai is an offline-first, locally hosted K-12 safe AI learning platform. It wraps Open WebUI with a FastAPI safety proxy enforcing a fail-closed 5-stage content safety pipeline, US-origin local models (Gemma 4 + IBM Granite Guardian via Ollama), a per-child SilverBullet Study Vault, sandboxed student tools, and a Parent Dashboard.',
   },
   {
     q: 'Does snflwr.ai send children’s conversations to the cloud?',
@@ -147,7 +147,7 @@ const articleJsonLd = {
   description:
     'Structured reference covering snflwr.ai architecture, 5-stage fail-closed safety pipeline, local US-origin models, Study Vault, sandboxed student tools, and parental consent, export and deletion controls.',
   url: 'https://snflwr.ai/ai-summary/',
-  dateModified: '2026-12-24',
+  dateModified: '2026-12-25',
   author: {
     '@type': 'Organization',
     name: 'snflwr.ai',
@@ -220,7 +220,7 @@ export default function AiSummaryPage() {
               for children, families, and K-12 schools. It wraps Open WebUI with a backend-enforced,
               fail-closed 5-stage safety pipeline, US-origin local models (Google Gemma 4 + IBM
               Granite Guardian via Ollama), a per-child Study Vault, sandboxed student
-              tools, and real-time parental oversight, with zero cloud accounts. The AI, the chats
+              tools, and parental oversight, with zero cloud accounts. The AI, the chats
               and the safety checks run on your own hardware.
             </p>
             <p className="text-sm text-white/65">

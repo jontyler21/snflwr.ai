@@ -278,7 +278,7 @@ def create_profile(
                     has_consent,
                     datetime.now(timezone.utc).isoformat() if has_consent else None,
                     "db_verified" if has_consent else None,
-                    age_verification_result.is_compliant,
+                    has_consent,  # not "is 13 or older": the age can be corrected
                     datetime.now(timezone.utc).isoformat(),
                     profile.profile_id,
                 ),

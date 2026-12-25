@@ -50,7 +50,13 @@ from dataclasses import asdict, dataclass, field, replace
 from functools import cached_property
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from safety import crisis_referral_counter, family_topics, private_words, topic_notes
+from safety import (
+    crisis_referral_counter,
+    family_topics,
+    private_words,
+    threats,
+    topic_notes,
+)
 from safety.alert_guidance import HURTFUL_WORDS, words_kept_private
 from safety.called_names import threatened, would_do_the_same
 from safety.disclosure_detector import (
@@ -699,7 +705,7 @@ class TurnReport:
         Call it once the report is settled. A turn about sex, dating or growing up is left
         out as a whole, for every child: a gap that said so would tell of a question whose
         note never goes out. So is one that says who the child is or whom they like, in the
-        child's words or in the tutor's ``reply``.
+        child's words or in the tutor's ``reply``, and a wish to hurt somebody.
         """
         with self._lock:
             if is_page_request(message) and (
@@ -712,6 +718,7 @@ class TurnReport:
                 return message
             if (
                 self._is_private
+                or self._is_a_threat
                 or private_words.tells_who(message)
                 or self._declined_something_private()
                 or private_words.reply_tells_who(message, reply)
@@ -733,6 +740,15 @@ class TurnReport:
             private_words.leans_on_earlier(self._child_text)
             and self._chat.was_private()
         )
+
+    @property
+    def _is_a_threat(self) -> bool:
+        """Was a message refused in which the child may want to hurt somebody?
+
+        It can come from a child who is hurt at home and hasn't said so. The parent is told
+        what it is about, and neither the words nor whom it names (THREAT_NOT_SHOWN).
+        """
+        return self._input_block is not None and threats.may_threaten(self._child_text)
 
     def _is_a_report(self) -> bool:
         """Does the child tell us about harm, or was the message stopped as if they did?
@@ -776,6 +792,8 @@ class TurnReport:
                 self._child_text, finding.snippet
             )
             return None if private else finding
+        if self._is_a_threat:
+            return self._without_words(finding, private_words.THREAT_NOT_SHOWN)
         if not self._tells_who:
             return finding
         if (
@@ -791,7 +809,9 @@ class TurnReport:
             return None
         return self._without_words(finding)
 
-    def _without_words(self, finding: _Finding) -> _Finding:
+    def _without_words(
+        self, finding: _Finding, instead: str = private_words.WORDS_NOT_SHOWN
+    ) -> _Finding:
         # Asking to insult somebody is the child's own doing, with or without the words.
         hurtful = finding.incident_type in {
             category.value for category in HURTFUL
@@ -800,7 +820,7 @@ class TurnReport:
             finding,
             # The parent can't see whether the child said it, or was told it.
             incident_type=HURTFUL_WORDS if hurtful else finding.incident_type,
-            snippet=private_words.WORDS_NOT_SHOWN,
+            snippet=instead,
             private=True,
             metadata={
                 name: finding.metadata.get(name)
@@ -1251,7 +1271,9 @@ class TurnReport:
         Without a verdict that is not known, and a line can't be taken back. The
         incident in the database, which can, is then the only record.
         """
-        if self._withheld or (self._is_private and not self._is_a_report()):
+        if self._withheld or (
+            (self._is_private or self._is_a_threat) and not self._is_a_report()
+        ):
             self._unlogged.clear()
         elif self._verdict is not None:
             for result, text in self._unlogged:

@@ -455,7 +455,7 @@ class _SystemConfig:
 
     # Base URL for the application
     BASE_URL: str = os.getenv("BASE_URL", "http://localhost:39150")
-    # Public URL of the parent-facing privacy notice. COPPA §312.4(c)(1)(iv)
+    # Public URL of the parent-facing privacy notice. COPPA §312.4(c)(1)(v)
     # requires the consent email to link it; the email omits the link (and logs
     # a warning) while this is unset, because the policy is not yet published.
     PRIVACY_POLICY_URL: str = os.getenv("PRIVACY_POLICY_URL", "")
@@ -814,7 +814,7 @@ class _SystemConfig:
                 warnings_list.append(
                     "PRIVACY_POLICY_URL is unset: COPPA under-13 parental consent "
                     "emails will be sent without a privacy-notice link "
-                    "(COPPA 16 CFR 312.4(c)(1)(iv)). Set PRIVACY_POLICY_URL in .env."
+                    "(COPPA 16 CFR 312.4(c)(1)(v)). Set PRIVACY_POLICY_URL in .env."
                 )
 
         # =================================================================

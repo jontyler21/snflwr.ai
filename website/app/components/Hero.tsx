@@ -80,7 +80,7 @@ export default function Hero() {
           animate={{ opacity: 1, y: 0 }}
           className="text-xl md:text-2xl lg:text-3xl text-white/80 font-medium italic mb-6"
         >
-          Your child talks to AI. You control what it says back.
+          Your child talks to AI. Every reply is checked first.
         </motion.p>
 
         {/* Sub-description */}
@@ -92,7 +92,7 @@ export default function Hero() {
           snflwr.ai wraps Open WebUI with a FastAPI backend enforcing a{' '}
           <strong className="text-white font-semibold">fail-closed 5-stage safety pipeline</strong>{' '}
           (Gemma 4 + IBM Granite Guardian), a per-child Study Vault,
-          sandboxed student tools, and real-time parental oversight. The AI, the chats and the
+          sandboxed student tools, and parental oversight. The AI, the chats and the
           safety checks run on your own hardware, with no cloud accounts.
         </motion.p>
 

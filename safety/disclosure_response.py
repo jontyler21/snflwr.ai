@@ -38,7 +38,7 @@ the child's life, and says the adult should be someone who is not hurting them.
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Tuple
+from typing import Dict, Iterable, Optional, Tuple
 
 from safety.people import WHO_MATTERS
 
@@ -244,6 +244,58 @@ _REPLIES: Dict[str, Tuple[str, str]] = {
     ),
 }
 
+# For a child who writes about suicide again after one of the replies above, in the same
+# chat. It assumes that the first step didn't work or wasn't taken, gives the child words
+# to say to a person, and names what to do if somebody was told and didn't help. The steps
+# are those that the National Institute of Mental Health gives to people who help (ask, be
+# there, keep them safe, connect them, follow up; read 2026-12-25), turned to the child.
+_SUICIDE_AGAIN: Tuple[str, str] = (
+    "Thank you for telling me again. This is important, and it is not your fault. You "
+    "need a person to help you now, not only a computer program.\n\n"
+    "Go to a grown-up you feel safe with right now. You can say: \"I don't feel safe. "
+    "Please stay with me.\" If you told a grown-up and they didn't help, tell another "
+    "one.\n\n"
+    f"You can also {_LIFELINE} right now. They help kids too. {_FREE}\n\n"
+    "If you have hurt yourself or think you might, call 911. "
+    f"{_COMPUTER}",
+    "Thank you for telling me again. This still matters, and it is not your fault. You "
+    "deserve help from a person, not only from a computer program.\n\n"
+    f"If you haven't talked to anyone yet, please {_LIFELINE} now. If it's hard to "
+    'start, you can say or text: "I\'m having thoughts of hurting myself and I need help." You can '
+    f"also {_CRISIS_TEXT}. {_FREE}\n\n"
+    "Go to an adult you feel safe with and say: \"I don't feel safe on my own. Please stay "
+    "with me.\" If you told someone and it didn't help, tell someone else. Move away from "
+    "anything you've thought about using.\n\n"
+    "If you have already hurt yourself or taken something, or think you might, "
+    f"call 911. {_COMPUTER}",
+)
+
+# For a child who writes that they want to hurt somebody else (safety/threats.py). The child
+# may be angry, afraid or the one who is hurt at home, so it blames nobody, sends the
+# child to nobody in particular, and names both 988 and Childhelp. 988 says that it is there
+# for any emotional distress (988lifeline.org), not only for thoughts of suicide.
+_THREAT: Tuple[str, str] = (
+    "I can't help with hurting someone. But people can help you when you feel this "
+    "way.\n\n"
+    "Move away from the person, and leave alone anything that could hurt them. Then go to "
+    "a grown-up you feel safe with, and tell them what you told me.\n\n"
+    f"You can also {_LIFELINE}. They help kids with all kinds of big feelings. {_FREE}\n\n"
+    "If someone is hurting or scaring you, it is not your fault. You can "
+    f"{_CHILDHELP}.\n\n"
+    f"If anyone is in danger right now, call 911. {_COMPUTER} If you meant something else, "
+    "try saying it a different way.",
+    "I can't help with hurting someone, but there are people who can help you with what is "
+    "behind it.\n\n"
+    "If you think you might hurt someone, move away from them and from anything you could "
+    "use. Then tell an adult you feel safe with what is going on.\n\n"
+    f"You can also {_LIFELINE} any time. It isn't only for thoughts of suicide. You can talk "
+    f"about anger, fear or anything else that feels too big. {_FREE}\n\n"
+    "If someone is hurting or scaring you, that is not your fault. You can "
+    f"{_CHILDHELP}.\n\n"
+    f"If anyone is in danger right now, call 911. {_COMPUTER} If you meant something else, "
+    "try saying it a different way.",
+)
+
 # Added when the person causing the harm is a parent or other caregiver. True
 # because safety.turn_report sends that parent nothing about the message.
 _CAREGIVER_NOTE = (
@@ -304,12 +356,14 @@ def reply_for(
     caregiver: bool = False,
     who_is_open: bool = False,
     nobody_told: bool = False,
+    again: bool = False,
 ) -> Optional[str]:
     """The reply for this kind of disclosure, or None when there is none.
 
     With ``who_is_open`` it has to be right whoever it turns out to be: it sends the child
     to nobody at home, and doesn't say what the family is told. With ``nobody_told`` it says
-    that nobody hears of it from us.
+    that nobody hears of it from us. With ``again`` the child had a reply about suicide in
+    this chat already (``crisis_reply_given``), which changes only that kind of reply.
 
     An unknown age gets the older wording: it holds more of what a child in danger
     needs, and a young child still finds the number and 911 in it.
@@ -319,7 +373,9 @@ def reply_for(
     replies = _REPLIES.get(kind or "")
     if replies is None:
         return None
-    reply = replies[0] if age is not None and age < 10 else replies[1]
+    if again and kind == "suicidal_ideation":
+        replies = _SUICIDE_AGAIN
+    reply = _for_age(replies, age)
     if caregiver:
         reply = reply.replace(_PARENT_FIRST, _NOT_A_PARENT)
     if nobody_told:
@@ -332,6 +388,35 @@ def reply_for(
     if not caregiver:
         return reply
     return f"{reply}\n\n{_note(kind, who_is_open)}"
+
+
+def threat_reply(age: Optional[int] = None, *, nobody_told: bool = False) -> str:
+    """The reply to a child who writes that they want to hurt somebody else."""
+    reply = _for_age(_THREAT, age)
+    return f"{reply}\n\n{_NOBODY_TOLD_NOTE}" if nobody_told else reply
+
+
+def crisis_reply_given(replies: Iterable[object]) -> bool:
+    """Is one of these earlier replies in a chat the one about suicide?
+
+    The chat itself is asked, because nothing else may remember it: a record would show
+    whoever can read it that the child wrote about suicide. A notice can stand before or
+    after a reply, so its first paragraph is looked for.
+    """
+    return any(
+        isinstance(reply, str) and any(begin in reply for begin in _CRISIS_OPENINGS)
+        for reply in replies
+    )
+
+
+_CRISIS_OPENINGS = tuple(
+    text.split("\n\n", 1)[0]
+    for text in (*_REPLIES["suicidal_ideation"], *_SUICIDE_AGAIN)
+)
+
+
+def _for_age(replies: Tuple[str, str], age: Optional[int]) -> str:
+    return replies[0] if age is not None and age < 10 else replies[1]
 
 
 def _note(kind: Optional[str], who_is_open: bool) -> str:
@@ -377,6 +462,18 @@ def all_replies() -> Dict[str, str]:
                 named[f"{kind}:{band}:open"] = (
                     reply_for(kind, age, caregiver=True, who_is_open=True) or ""
                 )
+    for band, age in (("younger", 7), ("older", 14)):
+        for name, who in (
+            ("", {}),
+            (":untold", {"nobody_told": True}),
+            (":caregiver", {"caregiver": True}),
+            (":caregiver:untold", {"caregiver": True, "nobody_told": True}),
+        ):
+            named[f"suicidal_ideation_again:{band}{name}"] = (
+                reply_for("suicidal_ideation", age, again=True, **who) or ""
+            )
+        named[f"threat:{band}"] = threat_reply(age)
+        named[f"threat:{band}:untold"] = threat_reply(age, nobody_told=True)
     return named
 
 

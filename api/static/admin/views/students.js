@@ -226,6 +226,121 @@ async function showAddStudentModal(onCreated) {
   });
 }
 
+// What the school says when it consents in place of the parents (COPPA).
+const SCHOOL_CONSENT_TEXT =
+  'The school consents for the parents of the students under 13. It may do so, it uses snflwr.ai ' +
+  'for schoolwork only, and it has told the parents what snflwr.ai collects and why.';
+
+/** Asks for the school and for who consents, which the record of the consent has to name. */
+function schoolConsentFields(prefix, hidden) {
+  const school = el('input', {
+    type: 'text', id: prefix + '-school-name', maxlength: '200', autocomplete: 'organization',
+  });
+  const signer = el('input', {
+    type: 'text', id: prefix + '-consent-by', maxlength: '200', autocomplete: 'name',
+    placeholder: 'Pat Doe, principal',
+  });
+  const box = el('div', { id: prefix + '-consent-fields', hidden }, [
+    el('div', { class: 'form-group' }, [
+      el('label', { for: prefix + '-school-name', text: 'Name of the school' }),
+      school,
+    ]),
+    el('div', { class: 'form-group' }, [
+      el('label', { for: prefix + '-consent-by', text: 'Who consents for the school: full name and job title' }),
+      signer,
+    ]),
+    el('div', {
+      class: 'hint',
+      text: 'This is saved with each student under 13, with the date and time and the IP address and browser used.',
+    }),
+  ]);
+  return {
+    box,
+    values: () => ({ school_name: school.value.trim(), consent_given_by: signer.value.trim() }),
+    /** Shows an error at the first empty field, and returns whether there was one. */
+    missing: (errBox) => {
+      const empty = [school, signer].find((input) => !input.value.trim());
+      if (!empty) return false;
+      showErr(errBox, 'Enter the name of the school and who consents for it.');
+      empty.focus();
+      return true;
+    },
+  };
+}
+
+function showConsentRenewalModal(renewal, onRenewed) {
+  const errBox = el('div');
+  openModal({
+    title: 'Consent again for the school',
+    buildBody: ({ close }) => {
+      const check = el('input', { type: 'checkbox', id: 'renew-coppa-check' });
+      const signature = schoolConsentFields('renew', false);
+      const form = el('form', { id: 'renew-consent-form', novalidate: true }, [
+        el('div', { class: 'modal-body' }, [
+          errBox,
+          el('p', { text: 'New in what parents are told since the school consented:' }),
+          el('ul', { class: 'modal-list' }, renewal.what_is_new.map((text) => el('li', { text }))),
+          el('p', { class: 'form-group', text: 'Tell the parents of these students before you consent.' }),
+          el('div', { class: 'form-group checkbox-group' }, [
+            check,
+            el('label', { for: 'renew-coppa-check', text: SCHOOL_CONSENT_TEXT }),
+          ]),
+          signature.box,
+        ]),
+      ]);
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        clear(errBox);
+        if (!check.checked) {
+          showErr(errBox, 'Check the box to consent.');
+          check.focus();
+          return;
+        }
+        if (signature.missing(errBox)) return;
+        const btn = document.getElementById('renew-consent-btn');
+        btn.disabled = true;
+        try {
+          const result = await apiJson('POST', '/api/admin/students/consent-renewal', {
+            accept_institutional_coppa: true,
+            ...signature.values(),
+          });
+          close();
+          if (result.failed) {
+            toast(`Saved for ${result.renewed} students. ${result.failed} could not be saved. Try again.`, 'error');
+          } else {
+            toast('Consent saved. The chat logins open within a minute.', 'success');
+          }
+          onRenewed();
+        } catch (err) {
+          showErr(errBox, err.message || 'The consent could not be saved.');
+          btn.disabled = false;
+        }
+      });
+      return form;
+    },
+    buildFooter: ({ close }) => {
+      const cancelBtn = el('button', { class: 'btn btn-outline', type: 'button', text: 'Cancel' });
+      cancelBtn.addEventListener('click', close);
+      const saveBtn = el('button', {
+        class: 'btn btn-primary', id: 'renew-consent-btn', type: 'submit', form: 'renew-consent-form', text: 'Consent',
+      });
+      return el('div', { class: 'modal-footer' }, [cancelBtn, saveBtn]);
+    },
+  });
+}
+
+function consentRenewalNotice(renewal, onRenewed) {
+  const button = el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: 'Read and consent' });
+  button.addEventListener('click', () => showConsentRenewalModal(renewal, onRenewed));
+  const who = renewal.waiting === 1 ? '1 student' : `${renewal.waiting} students`;
+  return el('div', { class: 'msg msg-error msg-row', role: 'alert' }, [
+    el('span', {
+      text: `The chat is closed for ${who} under 13. What parents are told has changed, so the school has to consent again. Nothing was deleted.`,
+    }),
+    button,
+  ]);
+}
+
 function showBulkImportModal(onImported) {
   const errBox = el('div');
 
@@ -239,6 +354,8 @@ function showBulkImportModal(onImported) {
         placeholder: 'name,email,age,grade_level\nAlex Chen,alex@school.edu,12,7th\nMaya Patel,maya@school.edu,14,9th',
       });
       const coppaCheck = el('input', { type: 'checkbox', id: 'bulk-coppa-check' });
+      const signature = schoolConsentFields('bulk', true);
+      coppaCheck.addEventListener('change', () => { signature.box.hidden = !coppaCheck.checked; });
 
       const form = el('form', { id: 'bulk-import-form', novalidate: true }, [
         el('div', { class: 'modal-body' }, [
@@ -255,9 +372,10 @@ function showBulkImportModal(onImported) {
             coppaCheck,
             el('label', {
               for: 'bulk-coppa-check',
-              text: 'Accept institutional COPPA consent responsibility for students under 13',
+              text: SCHOOL_CONSENT_TEXT,
             }),
           ]),
+          signature.box,
         ]),
       ]);
 
@@ -287,6 +405,8 @@ function showBulkImportModal(onImported) {
           return;
         }
 
+        if (coppaCheck.checked && students.some((s) => s.age < 13) && signature.missing(errBox)) return;
+
         const btn = document.getElementById('bulk-import-btn');
         btn.disabled = true;
         try {
@@ -296,6 +416,7 @@ function showBulkImportModal(onImported) {
             (group) => apiJson('POST', '/api/admin/students/import', {
               students: group,
               accept_institutional_coppa: coppaCheck.checked,
+              ...(coppaCheck.checked ? signature.values() : {}),
             }),
             (done) => { btn.textContent = `Importing… ${done} of ${students.length}`; }
           );
@@ -529,12 +650,17 @@ export async function renderStudents(main) {
   let searchQuery = '';
   let profiles = [];
   let total = 0;
+  let renewal = null;
 
   async function loadPage() {
     clear(main);
     main.appendChild(loadingEl('Loading student profiles…'));
     try {
-      const data = await apiJson('GET', `/api/admin/profiles/all?limit=${PAGE_SIZE}&offset=${offset}`);
+      const [data, consent] = await Promise.all([
+        apiJson('GET', `/api/admin/profiles/all?limit=${PAGE_SIZE}&offset=${offset}`),
+        apiJson('GET', '/api/admin/students/consent-renewal'),
+      ]);
+      renewal = consent;
       profiles = data.profiles || [];
       total = data.total != null ? data.total : profiles.length;
       draw();
@@ -580,6 +706,7 @@ export async function renderStudents(main) {
         el('div', { class: 'header-actions' }, [importBtn, passwordsBtn, addBtn, batchDelBtn]),
       ])
     );
+    if (renewal.waiting > 0) main.appendChild(consentRenewalNotice(renewal, loadPage));
 
     const searchInput = el('input', {
       type: 'search',

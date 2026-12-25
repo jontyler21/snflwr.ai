@@ -545,8 +545,9 @@ python scripts/resend_failed_alerts.py
    - Force password resets
 
 6. **Communicate**
-   - Within 72 hours: Notify affected users (GDPR/COPPA)
-   - Within 24 hours: Notify parents (COPPA)
+   - Tell a school whose students are affected at once. Some laws give a vendor seven days.
+   - Tell parents and authorities within the time in
+     [Parent Breach Notification by State](#parent-breach-notification-by-state)
    - Document timeline for regulators
 
 ---
@@ -676,22 +677,39 @@ VALUES
 
 ### 🟠 HIGH: Parent Breach Notification by State
 
-K-12 student data triggers state-specific notification timelines that are tighter than the GDPR 72-hour floor. The rule of thumb: notify parents *before* regulators, document delivery, do not wait for full forensics.
+The person or company that owns the data has to tell the people affected. For a school that is
+usually the school, and whoever holds the data for it has to tell the school. Neither COPPA nor
+FERPA sets a deadline for telling parents about a breach. State laws do. The time runs from the day
+the breach is found or confirmed, so write that day down.
 
-| State | Deadline | To notify | Key statute / reference |
+| State | Tell the people affected | Tell the state | Source |
 |---|---|---|---|
-| **California** | Without unreasonable delay (typically read as 60 days) | Parents + CA Attorney General | Cal. Civ. Code § 1798.82; AG portal: `oag.ca.gov/privacy/databreach` |
-| **Florida** | 30 days | Parents + Florida AG | Fla. Stat. § 501.171 |
-| **Texas** | 60 days | Parents + Texas AG | Tex. Bus. & Com. Code § 521.053 |
-| **New York** | Most expedient time possible | Parents + NY AG + Dept. of Education (if SED-regulated) | NY Gen. Bus. Law § 899-aa; NY Ed Law § 2-d |
-| **Illinois** | Most expedient time possible | Parents (+ AG if > 500 affected) | 815 ILCS 530/10 |
+| **California** | Within 30 calendar days of finding it. The notice has a set title and headings | Attorney General, within 15 days of telling them, if more than 500 residents are told | [Civil Code 1798.82](https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=CIV&sectionNum=1798.82), as amended for 2026 |
+| **Florida** | Within 30 days | Department of Legal Affairs, within 30 days, from 500 people | [Statutes 501.171](http://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0500-0599/0501/Sections/0501.171.html) |
+| **Texas** | Within 60 days | Attorney General, within 30 days, from 250 residents | [Business & Commerce Code 521.053](https://statutes.capitol.texas.gov/Docs/BC/htm/BC.521.htm) |
+| **New York** | Within 30 days of finding it | Attorney General, Department of State and State Police, whatever the number | [General Business Law 899-aa](https://www.nysenate.gov/legislation/laws/GBS/899-AA) |
+| **Illinois** | As quickly as possible | Attorney General, if more than 500 residents are told | [815 ILCS 530/10](https://www.ilga.gov/legislation/ilcs/ilcs3.asp?ActID=2702&ChapterID=67) |
 
-> The table above is operator guidance, not legal advice. Confirm the current statutory text with your privacy counsel before sending anything; state laws change. The relevant references are also flagged in `legal/LAWYER_REVIEW_CHECKLIST.md`.
+Student data at schools has its own rules in many states:
+
+| State | Rule | Source |
+|---|---|---|
+| **New York** | A vendor tells the school within 7 calendar days, the school tells the state's Chief Privacy Officer within 10 days and the parents within 60 days | [8 NYCRR 121.10](https://www.law.cornell.edu/regulations/new-york/8-NYCRR-121.10) |
+| **Illinois** | A vendor tells the school within 30 calendar days, and the school tells the parents within 30 days of hearing it | [105 ILCS 85/15 and 85/27](https://www.ilga.gov/legislation/ilcs/ilcs3.asp?ActID=3806) |
+
+The general laws count only some kinds of data, such as a name together with health information, or
+an email address together with a password. What a child writes to the tutor can be health
+information. Whether encrypted data counts depends on whether the key was taken too: on a home
+server the keys are on the same machine.
+
+> Read on 2026-12-25 (Illinois 530/10 only in extracts). Other states have laws of their own. This is
+> guidance for operators, not legal advice: check the current text and ask a lawyer before you send
+> anything.
 
 **Practical sequence:**
 
 1. **First 4 hours**: identify scope. Which `profile_id`s were affected, which parent emails, which states.
-2. **Hours 4–24**: draft a parent notification (template below) and send via authenticated email *plus* certified mail to the registered guardian address. The certified-mail receipt is your delivery proof if FERPA standing is challenged.
+2. **Hours 4–24**: draft a notice to parents (template below). Email is enough only where the state's law allows it (New York asks for consent to electronic notice first), so be ready to send it by post, and keep proof of what was sent.
 3. **Hours 24–48**: notify each applicable state AG / DOE in parallel. Most states have an online breach-report portal.
 4. **Within 5 business days**: notify school districts whose data was affected — even if the deadline above hasn't expired, districts will hear about it from parents and you want to be the source.
 
@@ -721,14 +739,11 @@ Steps you can take:
 - Monitor your child's school accounts for unusual activity.
 - Contact us at [PHONE / EMAIL] with any questions.
 
-This notice satisfies our obligations under [STATE STATUTE] and
-34 CFR § 99.12 (FERPA).
-
 [Operator name + role + contact]
-[snflwr.ai mailing address required for certified mail receipt]
+[Mailing address]
 ```
 
-Keep the language plain. Lawyers can pretty it up later; speed beats polish.
+Keep the language plain. California wants the title "Notice of Data Breach" and the headings "What Happened?", "What Information Was Involved?", "What We Are Doing", "What You Can Do" and "For More Information".
 
 ---
 
