@@ -372,6 +372,12 @@ such as "What is contraception?", which the model let pass.
 - **A note could still go out about a child who was trying to tell us something**, if neither the
   words nor the semantic check notices it. The note names the topic only. The reply has a
   help line in every case.
+- **Words that say who a child is, or whom they like, are found by a list** (`safety/private_words.py`)
+  and left out of everything a parent can open. An unusual wording, a misspelling or another language
+  can get past it. Then the words are in the saved chat, and on the safety page if the tutor sent the
+  child to an adult.
+- **An alert about harm still shows such words**, for example when a child is threatened with being
+  outed or writes about suicide.
 - Open WebUI's own copy of the chat still has the child's words.
 
 **Risk level:** Medium. Nobody outside the project has reviewed the replies or the note.

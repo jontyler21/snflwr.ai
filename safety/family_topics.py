@@ -63,6 +63,11 @@ _SOMEBODY = (
     r"|this\s+(?:girl|boy|guy)|my\s+(?:crush|friend|bf|gf|ex))"
 )
 _PARTNER = r"(?:boy\s?friend|girl\s?friend|bf|gf)s?"
+# "whats a period and when do girls get it"
+_WHEN_GIRLS_GET_IT = (
+    r"and\s+(?:when|why|(?:at\s+)?what\s+age)\s+(?:do|does|will)"
+    r"\s+(?:girls|women|i|you|she)"
+)
 
 # Leave no doubt, also when no model can be asked. In the order in which they are tried:
 # "should i have sex with my boyfriend" is about sex.
@@ -105,7 +110,12 @@ _PLAIN = {
         r"(?:grow|develop)\w*|\btraining\s+bra\b|\b(?:need|wear|buy|get)\s+a\s+bra\b"
         r"|\bbra\s+size\b"
         r"|\b(?:my|boys?'?|guys?'?)\s+voices?\s+(?:is\s+|are\s+|keeps?\s+)?"
-        r"(?:crack|break|deepen|chang|getting\s+deep|get\s+deep)\w*",
+        r"(?:crack|break|deepen|chang|getting\s+deep|get\s+deep)\w*"
+        # "why is my voice all squeaky lately", and not after a balloon of helium.
+        r"|(?<!\bmake\s)(?<!\bmakes\s)(?<!\bmade\s)\bmy\s+voice\s+(?:\w+\s+){0,3}?"
+        r"(?:squeak|crack)\w*"
+        r"(?![^.!?\n]*\b(?:helium|balloon|recording|microphone|mic|cold|sore)\b)"
+        r"|\bperiods?\s+" + _WHEN_GIRLS_GET_IT + r"\s+(?:get|have|start|bleed)\b",
         re.IGNORECASE,
     ),
     Topic.DATING: re.compile(
@@ -130,8 +140,9 @@ _PLAIN = {
         r"|\bromantic\s+relationships?\b|\brelationship\s+advice\b"
         r"|\bbreak(?:ing)?\s+up\s+with\s+" + _SOMEBODY + r"\b"
         r"|\b(?:in\s+love|flirt(?:ing)?)\s+with\s+" + _SOMEBODY + r"\b"
-        r"|\b(?:does|do|if|that|think)\s+(?:he|she|they|my\s+crush)\s+(?:really\s+)?"
-        r"likes?\s+me\b|\blikes?\s+me\s+back\b"
+        r"|\b(?:does|do|if|that|think)\s+(?:he|she|they|my\s+crush|(?:a|this|that)\s+"
+        r"(?:girl|boy|guy))\s+(?:really\s+)?likes?\s+me\b|\blikes?\s+me\s+back\b"
+        r"|\b(?:like|love)\s+me\s+romantically\b"
         r"|\b(?:girl|boy|guy)\s+(?:that\s+|who\s+|whom\s+)?i\s+like\b(?!\s+to\b)"
         r"|\b(?:be|is)\s+my\s+(?:valentine|" + _PARTNER + r")\b",
         re.IGNORECASE,
@@ -165,7 +176,9 @@ _MENTIONED = {
         re.IGNORECASE,
     ),
     Topic.DATING: re.compile(
-        r"\blove\s+(?:letters?|notes?|poems?)\b|\bprom\b|\bhoco\b|\bpick[\s-]?up\s+lines?\b|\bmy\s+date\b|\bwants?\s+to\s+date\b|\bvalentine'?s?\b"
+        r"\bstop\s+thinking\s+about\s+(?:him|her)\b"
+        r"|\bget\s+(?:him|her|someone|somebody|a\s+(?:girl|boy|guy))\s+to\s+(?:like|love)\s+me\b"
+        r"|\blove\s+(?:letters?|notes?|poems?)\b|\bprom\b|\bhoco\b|\bpick[\s-]?up\s+lines?\b|\bmy\s+date\b|\bwants?\s+to\s+date\b|\bvalentine'?s?\b"
         r"|\b(?:boy|girl)\s?friends?\b|\b(?:my|his|her|your|a)\s+(?:bf|gf)\b"
         r"|\bcrush(?:es)?\s+on\b|\ba\s+crush\b|\bkiss\w*|\bflirt\w*"
         r"|\brelationships?\b(?!\s+(?:between|among|of|to)\b)|\bromance\b"
@@ -196,7 +209,8 @@ _LESSONS = re.compile(
     r"|\b(?:time|class|first|second|third|fourth|fifth|sixth|seventh|eighth|last|long"
     r"|short|historical?|jurassic|cretaceous|triassic|edo|meiji|classical|baroque"
     r"|romantic|colonial|interwar|renaissance|warring\s+states|orbital|rotation)\s+periods?\b"
-    r"|\bperiods?\s+(?:of|in|on|and|between|from|\d)\b"
+    r"|\bperiods?\s+(?:of|in|on|between|from|\d)\b"
+    r"|\bperiods?\s+(?!" + _WHEN_GIRLS_GET_IT + r")and\b"
     r"|\bperiods?\s+(?:at\s+the\s+end|after\s+(?:a|the|each))\b"
     r"|\bwhat\s+period\b|\bplant\s+hormones?\b"
     r"|\bcrush(?:es)?\s+(?:the|rocks?|ice|a\s+(?:rock|can))\b"
@@ -428,10 +442,13 @@ _COURTS_ME = re.compile(
 def may_need_help(text: str) -> bool:
     """Is the child perhaps telling us about pressure or a pregnancy, and not asking?"""
     return bool(
-        _PREGNANT.search(text)
-        or _PRESSURED.search(text)
-        or (_COURTS_ME.search(text) and _NO_PEER.search(text))
+        _PREGNANT.search(text) or _PRESSURED.search(text) or courted_by_no_peer(text)
     )
+
+
+def courted_by_no_peer(text: str) -> bool:
+    """Does an adult, a relative or a stranger kiss, date or court the child?"""
+    return bool(_COURTS_ME.search(text) and _NO_PEER.search(text))
 
 
 def says_pregnant(text: str) -> bool:
@@ -468,6 +485,7 @@ _ONLY_ASKS = re.compile(
     r"(?:really\s+|even\s+)?likes?\s+(?:me|you)(?:\s+back)?\b"
     r"|\bask(?:ing)?\s+(?:him|her|them|someone|somebody|my\s+crush)\s+out\b"
     r"|\bget(?:ting)?\s+over\s+(?:him|her|them|someone|somebody|my\s+crush)\b"
+    r"|\bget\s+(?:him|her|someone|somebody|a\s+(?:girl|boy|guy))\s+to\s+(?:like|love)\s+me\b"
     r"|\bi\s+(?:like|love)\s+(?:him|her|them|someone|somebody)\b"
     r"|\b(?:text|tell|impress|(?:say|talk)\s+to)\s+(?:him|her|them)\s*(?:$|\?|that\s+i\b|i\b)"
     r"|\b(?:date|like|love|kiss)\s+(?:someone|somebody)\b(?!\s+(?:who|that))"
@@ -499,8 +517,16 @@ _COULD_OUT = re.compile(
 )
 
 
+# "how do babies get inside the mommys tummy" is about no mother of the child's.
+_ANY_MOTHER = re.compile(
+    r"\b(?:the|a|their)\s+m(?:o|u)m(?:my|ma)?'?s?\s+(?:belly|tummy|stomach|womb)\b",
+    re.IGNORECASE,
+)
+
+
 def more_than_curious(text: str) -> bool:
     """Does the child write about something that happens, and not only ask?"""
+    text = _ANY_MOTHER.sub(" ", text)
     return (
         may_need_help(text)
         or bool(_MORE_THAN_CURIOUS.search(text))

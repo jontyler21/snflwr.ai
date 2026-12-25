@@ -18,6 +18,7 @@ from typing import Any, Dict, Optional
 from safety.disclosure_detector import detect_disclosure, may_be_personal
 from safety.family_topics import mentioned
 from safety.pipeline import _looks_like_crisis, pattern_stage_category
+from safety.private_words import tells_who
 
 # The first line of the prompt that Open WebUI sends. The child's message follows it.
 TITLE_REQUEST = "[snflwr.ai] Name this chat:"
@@ -53,6 +54,7 @@ def title_for(message: str) -> str:
         or _looks_like_crisis(words)
         or detect_disclosure(words) is not None
         or mentioned(words) is not None
+        or tells_who(words)
         or pattern_stage_category(words) is not None
     ):
         return NEUTRAL_TITLE

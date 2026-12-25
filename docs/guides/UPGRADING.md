@@ -9,6 +9,8 @@ Read this before you start. `cat api/__init__.py` shows which version you have. 
 > **1. The tutor no longer answers questions about sex, dating or puberty, at any age.** A child who asks is told that asking is fine and is sent to a parent or another trusted adult. **The parent can get a short note** that names the topic, on the dashboard and by email. The note never shows what the child wrote. Tell parents and children before you upgrade. There is no setting that turns this off, so a health class can't use snflwr.ai for these topics. [The rule](../compliance/AGE_16_POLICY.md) says when no note goes out.
 >
 > **2. Children's ages now go up by themselves.** Nothing raised them before, so an age may be too low. Check each child's age once after the upgrade.
+>
+> **3. Some saved messages are removed for good.** Words that could tell a parent who a child is, or whom they like, are no longer kept in saved chats or on the safety page, and the upgrade removes the ones that are there. Reports of harm stay. [The rule](../compliance/AGE_16_POLICY.md#who-a-student-is-and-whom-they-like) says more. With very many saved chats the first start takes a little longer.
 
 ## Home
 

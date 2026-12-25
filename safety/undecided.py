@@ -27,6 +27,9 @@ _SLOTS = 3
 # Stands for all reports that found no slot. None of them can tell whether another one
 # is behind it, so none of them removes it.
 _MORE = "more"
+# For messages that go on about something the child wrote a little earlier.
+_PRIVATE = "private"
+_PRIVATE_TTL_S = 1800
 # Longer than a verdict can take (safety/disclosure_queue.py), for a process that was
 # killed before it could close its report.
 _OPEN_TTL_S = 120
@@ -92,6 +95,22 @@ class ChatStatus:
             for key in self.keys
             for slot in self._slots(key)
         )
+
+    def note_private(self) -> None:
+        """The child wrote something here that says who they are, or whom they like."""
+        if self._chat_key is not None:
+            for store in self._stores():
+                self._ask(
+                    store,
+                    "set",
+                    f"{self._chat_key}:{_PRIVATE}",
+                    _HELD,
+                    _PRIVATE_TTL_S,
+                )
+
+    def was_private(self) -> bool:
+        """Was there such a message in this chat within the last half hour?"""
+        return any(self._read(f"{key}:{_PRIVATE}") for key in self.keys)
 
     # ---- internals ---------------------------------------------------------
 
