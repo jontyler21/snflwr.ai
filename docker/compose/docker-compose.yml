@@ -9,7 +9,7 @@
 services:
   # Nginx - SSL termination, reverse proxy, rate limiting
   nginx:
-    image: nginx:1.27.4-alpine
+    image: nginx:1.30.9-alpine
     container_name: snflwr-nginx
     ports:
       - "80:80"

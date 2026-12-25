@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - **This upgrade is important for security. Install it soon.**
 - The Study Vault's notes editor (SilverBullet) asks for a name and a password. At home `./deploy.sh` makes them and puts them into `.env.home`. At a school the editor stays closed until `VAULT_AUTH_USER` is set. Its version is now fixed at 2.12.1, and `SILVERBULLET_IMAGE_TAG` has no effect any more.
+- The school version's web server is updated from nginx 1.27.4 to 1.30.9, which has the security fixes that nginx published in 2026. Its settings stay the same. Home installs don't use nginx.
 
 ### Added
 - **A parent gets a short note when their child asks about sex, dating or puberty**, on the dashboard and by email, at most once a day for each topic. It names the topic and never shows what the child wrote, and neither does the chat that snflwr.ai saves. No note goes out when the message could be about harm, a pregnancy or who the child is.
