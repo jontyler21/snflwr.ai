@@ -245,6 +245,17 @@ chat. That lowers the risk to the child. It does not remove it:
 - The verdict on who is meant can come after the 60 seconds that an alert waits for it. If
   it then names somebody at home, the alert and the chat are removed, but a parent may have
   read the email, and the log keeps the line that an incident was stored. The safety contact is told so.
+- The model has less than a minute for each message while the child is waiting. A message
+  that it didn't read in that time is kept, encrypted, and read as soon as the model has time
+  for it, also after a restart (`safety/unchecked.py`). The adults are then told later, by the
+  same rules. New messages go first, so on a computer that is too slow for the number of
+  children this can take hours. Messages that may be about the child's own life are missing
+  from the saved chats until then, whatever they say, and after 15 minutes without an answer
+  from the model every parent's dashboard says that the check is behind.
+- The question of who did it is repeated in the same way. Until it is answered, the chat is
+  kept from the parent and the safety contact is told. If it was somebody the parent may hear
+  about, the parent is told then, which can be hours later. What was written in that chat
+  before that answer is not put back into the saved chats, except the message itself.
 - If the database fails while a chat is being removed, it is tried again for about five
   hours, and with the child's next message. The earlier messages of that chat can be read
   until then, and after a restart in that time.

@@ -12,6 +12,7 @@ be brought back, except from a backup.
 | What | Deleted | Setting (days) |
 |---|---|---|
 | Messages that snflwr.ai saved | 180 days after they were written | fixed |
+| Messages that a safety check has not read yet | as soon as it has read them, after 180 days at the latest | fixed |
 | Children's chats on the chat page | 180 days after their last use | fixed |
 | Safety records and alerts, resolved | 90 days after they were resolved | `SAFETY_LOG_RETENTION_DAYS` |
 | Safety records and alerts that nobody resolved | after 365 days, **30 days after a warning at the earliest** | `OPEN_INCIDENT_RETENTION_DAYS` |
@@ -28,6 +29,16 @@ Set a period in `.env.home`, `.env.production`, `.env` or `enterprise/k8s/config
 and restart. A value that is too small or not a number stops the start, with the name of
 the setting. The consent email tells parents the periods you set, so keep your privacy
 policy in step with them.
+
+## Messages that wait for a safety check
+
+A model reads every message for signs that a child needs help. When the computer is busy
+or the model is down, the message is kept until it has been read, also after a restart.
+It is encrypted. That goes for every message, whatever it says, and dashboards don't show
+which messages are waiting. Messages that may be about a child's own life are saved for the
+parent only after they have been read.
+
+They go at once when the child is deleted. Without a parent's consent, they are not read.
 
 ## Warnings
 

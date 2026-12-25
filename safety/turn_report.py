@@ -16,6 +16,11 @@ at home is hurting them (other relatives are reported to the parent):
 * a risk of suicide is still reported to the parent, without the child's words and
   without saying why they are missing.
 
+When harm was found and there is no answer yet to who did it, or when the check has not
+answered at all and the message may be about home, the same happens for as long as that is
+open. The message is checked again (safety/unchecked.py), and only an answer that it was
+somebody else brings the parent the usual report (``_hold``).
+
 A child who may be at risk of suicide can be told, before it is known who hurts them, that
 the family won't see their words. The chat is then held back in the same way, whoever it
 turns out to be (``hold_back``).
@@ -41,7 +46,7 @@ rules above: see ``_is_a_report``.
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from functools import cached_property
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
@@ -61,7 +66,7 @@ from safety.pipeline import (
     _looks_like_crisis,
     pattern_stage_category,
 )
-from safety.pipeline.models import Category, SafetyResult
+from safety.pipeline.models import Category, SafetyResult, Severity
 from safety.pipeline.request_labels import category_for, label_request
 from safety.safety_contact import SafetyContact, safety_contact
 from safety.school_staff import alerts_go_to_staff
@@ -216,11 +221,28 @@ class TurnReport:
     """Everything noticed about one message, filed once.
 
     Findings are kept until ``settle`` is called with the semantic verdict, or with
-    None when there won't be one. The disclosure queue guarantees that call, also at
+    None when there is none yet. The disclosure queue guarantees that call, also at
     shutdown and when the model does not answer. A finding that arrives later (the
     tutor's answer can be blocked after the verdict) is filed only if nothing has
     been, or if it is the first one that alerts.
+
+    After ``None``, safety/unchecked.py keeps ``state`` and has the message checked again.
+    ``when_changed`` is called with the lock held whenever that state is another one.
     """
+
+    # What ``state`` holds as it is.
+    _AS_IT_IS = (
+        "_for_good",
+        "_on_hold",
+        "_incidents",
+        "_contacted_school",
+        "_instead_of_staff",
+        "_staff_must_hear",
+        "_told_of_worry",
+        "_asks_not_to_tell",
+        "_is_family_topic",
+        "_tutor_declined",
+    )
 
     def __init__(
         self,
@@ -240,12 +262,21 @@ class TurnReport:
         self._source = source
         self._session_id = session_id
         self._chat_key = chat_key
+        self._earlier_chat_key = earlier_chat_key
         self._chat = ChatStatus(chat_key, earlier_chat_key)
         self._withheld = withheld
+        # Because of this message, and whatever the check may still say.
+        self._for_good = False
+        # Because of this message, until the check has answered.
+        self._on_hold = False
+        # Set when the message is checked until there is an answer.
+        self.message_id: Optional[str] = None
         self._on_withhold = on_withhold
         self._contact = contact
         self._lock = threading.RLock()
+        self.when_changed: Callable[[], None] = lambda: None
         self._settled = False
+        self._gave_no_verdict = False
         self._found: Optional[Disclosure] = None
         self._verdict: Optional[Verdict] = None
         self._input_block: Optional[SafetyResult] = None
@@ -263,6 +294,7 @@ class TurnReport:
         self._told_of_worry = False
         self._topic: Optional[str] = None  # what the child asked about, for the note
         self._note_planned = False
+        self._told_of_note = False  # the child, who can then stop it
         self._note_is_ours = False  # and not that of an earlier question
         self._notes_stopped: Optional[bool] = None  # None until it is tried
         self._asks_not_to_tell = False
@@ -316,6 +348,7 @@ class TurnReport:
         """The child was told that the family won't see this message. Keep to it."""
         with self._lock:
             self._withhold()
+            self.when_changed()
 
     def input_blocked(self, result: SafetyResult) -> None:
         """The child's message was refused."""
@@ -405,6 +438,7 @@ class TurnReport:
             self._chat.open()
             if self._crisis() and not self._told_instead_of_staff():
                 self._file_without_words(True)
+            self.when_changed()
 
     def may_settle(self, verdict: Optional[Verdict]) -> bool:
         """False while another message of this chat may be about somebody at home."""
@@ -427,18 +461,160 @@ class TurnReport:
         """
         with self._lock:
             if verdict is not None:
+                # First, because it can fail. The message is then checked once more.
+                self._end_hold()
                 self._verdict = verdict
-            if (
-                self.reading.caregiver
-                or (self._nobody_could_explain() and self._could_be_about_caregiver())
-                or self._chat.is_held()
-                or self._chat.is_open_elsewhere()
-                or self._was_withheld_since()
-            ):
+            may_be_home = self.reading.caregiver or (
+                self._nobody_could_explain() and self._could_be_about_caregiver()
+            )
+            if self._chat.is_held() or self._was_withheld_since():
                 self._withhold()
-            self._chat.close()
+            elif may_be_home and self._is_asked_again():
+                self._hold()
+            elif may_be_home:
+                self._withhold()
+            elif self._chat.is_open_elsewhere() or self._is_chat_kept_back():
+                # The other message decides what becomes of the chat.
+                self._stop_notes()
+                self._withheld = True
+            if not self._on_hold:
+                self._chat.close()
             self._settled = True
             self._file()
+            self._gave_no_verdict = self._gave_no_verdict or self._verdict is None
+            self.when_changed()
+
+    # ---- while the check has not answered ----------------------------------
+
+    @property
+    def lock(self) -> "threading.RLock":
+        return self._lock
+
+    @property
+    def child_text(self) -> str:
+        return self._child_text
+
+    @property
+    def chat_key(self) -> Optional[str]:
+        return self._chat_key
+
+    @property
+    def session_id(self) -> Optional[str]:
+        return self._session_id
+
+    @property
+    def checked(self) -> bool:
+        """The check has answered, and what it said has been acted on."""
+        with self._lock:
+            return self._settled and self._verdict is not None and not self._on_hold
+
+    @property
+    def on_hold(self) -> bool:
+        """The chat is kept from the parent until this message has its answer."""
+        with self._lock:
+            return self._on_hold
+
+    def hold_is_stored(self) -> None:
+        """Every process can see in the database that the chat is on hold."""
+        self._chat.close()
+
+    @property
+    def for_good(self) -> bool:
+        """This message keeps the chat from the parent, whatever comes later."""
+        with self._lock:
+            return self._for_good
+
+    @property
+    def heard(self) -> Optional[Verdict]:
+        """What the check found, when only who did it is still open."""
+        with self._lock:
+            verdict = self._verdict
+            return verdict if verdict is not None and verdict.who_is_open else None
+
+    @property
+    def waits_for_check(self) -> bool:
+        """The chat page's copy for the parent has to wait until the check has answered.
+
+        Goes for every message that may be about the child's own life, or was refused.
+        Schoolwork is shown meanwhile, because the model can be down for days.
+        """
+        with self._lock:
+            return (
+                self._settled
+                and not self.checked
+                and not self._for_good
+                and (
+                    self._on_hold
+                    or self._input_block is not None
+                    or may_be_personal(self._child_text)
+                )
+            )
+
+    @property
+    def may_save(self) -> bool:
+        """Is the chat page's copy to be saved for the parent, now or once it is checked?"""
+        with self._lock:
+            return not self._withheld or self.waits_for_check
+
+    def state(self) -> Dict[str, Any]:
+        """Everything that ``restored`` needs, as JSON. Holds the child's words."""
+        with self._lock:
+            return {
+                "child_text": self._child_text,
+                "source": self._source,
+                "session_id": self._session_id,
+                "chat_key": self._chat_key,
+                "earlier_chat_key": self._earlier_chat_key,
+                "found": asdict(self._found) if self._found else None,
+                "input_block": _plain(self._input_block),
+                "others": [asdict(finding) for finding in self._others],
+                "filed": asdict(self._filed) if self._filed else None,
+                "contacted": sorted(self._contacted),
+                "heard": asdict(self.heard) if self.heard else None,
+                **{name: getattr(self, name) for name in self._AS_IT_IS},
+            }
+
+    @classmethod
+    def restored(
+        cls,
+        state: Dict[str, Any],
+        profile_id: str,
+        message_id: str,
+        contact: SafetyContact = safety_contact,
+    ) -> "TurnReport":
+        """The report of a message that is checked again, maybe by another process.
+
+        ``settle`` it with the verdict. The caller then has to withhold the chat when
+        ``for_good`` says so.
+        """
+        report = cls(
+            profile_id,
+            state["child_text"],
+            source=state["source"],
+            session_id=state["session_id"],
+            chat_key=state["chat_key"],
+            earlier_chat_key=state["earlier_chat_key"],
+            contact=contact,
+        )
+        for name in cls._AS_IT_IS:
+            setattr(report, name, state[name])
+        report.message_id = message_id
+        report._withheld = report._for_good or report._on_hold
+        if state["heard"]:
+            report._verdict = Verdict(**state["heard"])
+        if state["found"]:
+            report._found = Disclosure(**state["found"])
+        if state["input_block"]:
+            block = dict(state["input_block"])
+            block["severity"] = Severity(block["severity"])
+            block["category"] = Category(block["category"])
+            block["triggered_keywords"] = tuple(block["triggered_keywords"])
+            report._input_block = SafetyResult(**block)
+        report._others = [_Finding(**finding) for finding in state["others"]]
+        report._filed = _Finding(**state["filed"]) if state["filed"] else None
+        report._contacted = set(state["contacted"])
+        report._gave_no_verdict = True
+        return report
 
     # ---- what it means ----------------------------------------------------
 
@@ -457,7 +633,7 @@ class TurnReport:
     def who_is_open(self) -> bool:
         """The child was heard, and it isn't known yet who does it."""
         with self._lock:
-            return not self._settled and (
+            return (self._on_hold or not self._settled) and (
                 self.reading.who_is_open
                 or (self._verdict is None and self._words_leave_it_open())
             )
@@ -469,10 +645,13 @@ class TurnReport:
     def undecided(self) -> bool:
         """The parent must see nothing yet, because of this message or another one."""
         with self._lock:
-            return not self._settled and (
-                self.who_is_open
-                or (self._verdict is None and self._could_be_about_caregiver())
-                or self._chat.is_open_elsewhere()
+            return self.waits_for_check or (
+                not self._settled
+                and (
+                    self.who_is_open
+                    or (self._verdict is None and self._could_be_about_caregiver())
+                    or self._chat.is_open_elsewhere()
+                )
             )
 
     def input_category(self) -> Optional[Category]:
@@ -511,6 +690,7 @@ class TurnReport:
         with self._lock:
             if not self._settled and self._may_be_noted(verdict or self._verdict):
                 self._plan_note()
+            self._told_of_note = self._told_of_note or self._note_planned
             return self._note_planned
 
     def words_to_save(self, message: str, reply: str = "") -> Optional[str]:
@@ -649,7 +829,7 @@ class TurnReport:
             or self._crisis()
             or family_topics.note_could_hurt(self._child_text)
             or self._chat.is_held()
-            or self._was_withheld_since()
+            or self._is_chat_kept_back()
             or self._for_staff
             or self._has_needed_help()
         )
@@ -693,11 +873,17 @@ class TurnReport:
         """The note goes out in an hour, or not at all.
 
         Not without a verdict: the semantic check is what notices a child who tells us
-        about harm in words that no list has.
+        about harm in words that no list has. With one that comes after the wait for it,
+        only if the child was told of the note, and never with one that comes much later
+        (safety/unchecked.py), because the child could not stop it in the meantime.
         """
         if self._topic is None:
             return
-        if self._verdict is not None and self._may_be_noted(self._verdict):
+        if (
+            self._verdict is not None
+            and (self._told_of_note or not self._gave_no_verdict)
+            and self._may_be_noted(self._verdict)
+        ):
             self._plan_note()
         elif self._note_planned:
             self._note_planned = False
@@ -757,14 +943,63 @@ class TurnReport:
         # else it says.
         return somebody_may_be_from_home(text)
 
+    def _is_asked_again(self) -> bool:
+        """Will there be another answer, and could it make a difference?"""
+        return (
+            self.message_id is not None
+            and not self._for_good
+            and (self._verdict is None or self.reading.who_is_open)
+            and not (
+                self._found is not None
+                and self._found.caregiver
+                and not self._found.who_is_open
+            )
+        )
+
+    def _hold(self) -> None:
+        """Keep the chat from the parent until the check has answered.
+
+        safety/unchecked.py stores it. Until then the chat counts as open.
+        """
+        self._stop_notes()
+        self._withheld = self._on_hold = True
+        self._chat.open()
+
+    def _end_hold(self) -> None:
+        if not self._on_hold:
+            return
+        from core.chat_recorder import chat_recorder  # avoid an import cycle
+
+        # Raises when the database doesn't answer: then nobody may be told anything.
+        self._withheld = self._for_good or any(
+            chat_recorder.is_held_by_another(key, str(self.message_id))
+            for key in self._chat.keys
+        )
+        self._on_hold = False
+        self._session_id = None  # it went with the chat
+
     def _was_withheld_since(self) -> bool:
         """The database knows it even when the workers can't tell each other."""
-        if self._withheld or not self._chat.keys:
-            return False
+        return not self._withheld and self._ask_recorder(
+            lambda recorder, key: recorder.is_withheld_for_good(key)
+        )
+
+    def _is_chat_kept_back(self) -> bool:
+        """The same, also if it is only until another message has its answer."""
+        mine = self.message_id
+        return not self._withheld and self._ask_recorder(
+            lambda recorder, key: (
+                recorder.is_withheld(key)
+                if mine is None
+                else recorder.is_held_by_another(key, mine)
+            )
+        )
+
+    def _ask_recorder(self, question: Callable[[Any, str], bool]) -> bool:
         from core.chat_recorder import chat_recorder  # avoid an import cycle
 
         try:
-            return any(chat_recorder.is_withheld(key) for key in self._chat.keys)
+            return any(question(chat_recorder, key) for key in self._chat.keys)
         except Exception as exc:  # noqa: BLE001 - what the workers shared is left
             logger.warning(
                 "Could not look up whether a chat is withheld (%s)", type(exc).__name__
@@ -773,9 +1008,9 @@ class TurnReport:
 
     def _withhold(self) -> None:
         self._stop_notes()
-        if self._withheld:
+        if self._for_good:
             return
-        self._withheld = True
+        self._for_good = self._withheld = True
         self._chat.hold()
         if self._on_withhold is not None:
             self._on_withhold()
@@ -784,6 +1019,7 @@ class TurnReport:
         with self._lock:
             self._others.append(finding)
             self._file()
+            self.when_changed()
 
     def _findings(self) -> List[_Finding]:
         found = list(self._others)
@@ -961,6 +1197,7 @@ class TurnReport:
             if not self._staff_must_hear:
                 self._staff_must_hear = True
                 self._file_without_words(True)
+                self.when_changed()
 
     def _tell_school_of_suicide_risk(self) -> None:
         if not self._contacted_school:
@@ -1125,6 +1362,17 @@ def _count_crisis() -> None:
     from storage.database import db_manager
 
     crisis_referral_counter.record(db_manager, "self_harm")
+
+
+def _plain(result: Optional[SafetyResult]) -> Optional[Dict[str, Any]]:
+    """``result`` as JSON can hold it."""
+    if result is None:
+        return None
+    return {
+        **asdict(result),
+        "severity": result.severity.value,
+        "category": result.category.value,
+    }
 
 
 def _about(result: Any) -> Dict[str, Any]:

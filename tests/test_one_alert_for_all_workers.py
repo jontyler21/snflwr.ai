@@ -95,50 +95,41 @@ def test_a_failing_mail_server_does_not_stop_the_check(shared, email):
 
 @pytest.fixture
 def healths(shared):
-    record, alert = MagicMock(), MagicMock()
-    workers = [DisclosureCheckHealth(recorder=record, alerter=alert) for _ in range(8)]
-    return workers, record, alert
+    alert = MagicMock()
+    return [DisclosureCheckHealth(alerter=alert) for _ in range(8)], alert
 
 
 def test_a_missing_disclosure_model_sends_one_email_from_all_workers(healths):
-    workers, _record, alert = healths
+    workers, alert = healths
     for w in workers:
         w.model_missing("gemma4:e4b")
     assert alert.call_count == 1
     for w in workers:
         w.turn_checked()
     assert [c.args[0] for c in alert.call_args_list] == [
-        "Disclosure check is missing messages",
+        "Disclosure check is behind",
         "Disclosure check is running again",
     ]
 
 
 def test_every_worker_reports_the_same_state(healths):
     """/health said "available" in 10 of 12 requests with the model removed."""
-    workers, _record, _alert = healths
+    workers, _alert = healths
     for w in workers:
         w.model_present()
-    workers[3].turn_not_checked("p1", "HTTP 404")
+    workers[3].turn_not_checked("HTTP 404")
     assert {w.status()["state"] for w in workers} == {UNAVAILABLE}
     assert len({w.status()["since"] for w in workers}) == 1
     workers[5].turn_checked()
     assert {w.status()["state"] for w in workers} == {AVAILABLE}
 
 
-def test_a_child_gets_one_row_an_hour_from_all_workers(healths):
-    workers, record, _alert = healths
-    for w in workers:
-        w.turn_not_checked("p1", "HTTP 404")
-    workers[0].turn_not_checked("p2", "HTTP 404")
-    assert [c.args[0] for c in record.call_args_list] == ["p1", "p2"]
-
-
 def test_a_check_that_comes_and_goes_sends_one_warning_an_hour(healths):
-    workers, _record, alert = healths
+    workers, alert = healths
     for w in workers:
-        w.turn_not_checked("p1", "timeout")
+        w.turn_not_checked("timeout")
         w.turn_checked()
-    warnings = [c for c in alert.call_args_list if "missing" in c.args[0]]
+    warnings = [c for c in alert.call_args_list if "behind" in c.args[0]]
     assert len(warnings) == 1
 
 
