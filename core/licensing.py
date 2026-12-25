@@ -187,6 +187,8 @@ def current_state(now: int) -> LicenseState:
 def refresh_once(client=None, now=None) -> bool:
     """POST /license/refresh with the stored session; swap in a fresh token.
 
+    The answer also extends the session, so the next refresh can sign in too.
+
     Returns True only on a 200 that yields a new token. Any other outcome
     (no config, no session, 402, network error) returns False and keeps the
     existing token. Never raises.
@@ -210,7 +212,10 @@ def refresh_once(client=None, now=None) -> bool:
             if owns:
                 client.close()
         if resp.status_code == 200:
-            store_token(resp.json()["token"])
+            answer = resp.json()
+            store_token(answer["token"])
+            if answer.get("session"):
+                store_session(answer["session"])
             return True
         logger.info("License refresh returned %s", resp.status_code)
         return False

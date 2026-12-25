@@ -58,7 +58,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Any, Callable, Optional, Protocol
+from typing import Any, Callable, Coroutine, Optional, Protocol, Set
 
 from core.inference.base import EngineOverloaded
 
@@ -403,6 +403,8 @@ class Admission:
         )
         self._waiting = 0
         self._in_flight = 0
+        # Reservations being taken or handed back. Held, or they could be collected.
+        self._unfinished: Set["asyncio.Future[Any]"] = set()
         # One ERROR per process when the box-wide gate is missing, not one
         # per request. See the branch in slot().
         self._warned_no_shared = False
@@ -433,6 +435,58 @@ class Admission:
         while True:
             await asyncio.sleep(self._shared.renew_every_s)
             await asyncio.to_thread(self._shared.renew, slot_id)
+
+    def _start(self, work: Coroutine[Any, Any, Any]) -> "asyncio.Future[Any]":
+        """Run ``work`` so that it goes on when the caller is cancelled.
+
+        A child who closes the page or presses Stop cancels their turn, and with it
+        every await in it, also those in a ``finally``. A slot that is taken or
+        handed back there would stay taken: the local one until the process ends.
+        Await the result through ``asyncio.shield``.
+        """
+        task = asyncio.ensure_future(work)
+        self._unfinished.add(task)
+        task.add_done_callback(self._unfinished.discard)
+        return task
+
+    async def _hand_back(self, slot_id: Optional[SlotId]) -> None:
+        """Release the box-wide slot, if there is one, and then the local one."""
+        try:
+            if self._shared and slot_id is not None:
+                await asyncio.to_thread(self._shared.release, slot_id)
+        finally:
+            self._sem.release()
+
+    async def _give_up(self, reserving: "asyncio.Future[Any]") -> None:
+        """Hand back the local slot, and the box-wide one that may still arrive."""
+        await self._hand_back(await reserving)
+
+    async def _reserve_on_the_box(self, deadline: float) -> SlotId:
+        """Wait until ``deadline`` for a box-wide slot. Without one, or when the turn
+        is cancelled meanwhile, the local slot is handed back too."""
+        while True:
+            reserving = self._start(
+                asyncio.to_thread(self._shared.reserve, self._max_concurrent)
+            )
+            try:
+                slot_id = await asyncio.shield(reserving)
+                if slot_id is not None:
+                    return slot_id
+                if time.perf_counter() >= deadline:
+                    self._rejected += 1
+                    logger.warning(
+                        "inference admission: box at capacity (%d slots) after "
+                        "%.1fs; refusing rather than queueing invisibly",
+                        self._max_concurrent,
+                        self._queue_wait_s,
+                    )
+                    raise EngineOverloaded(
+                        f"no inference capacity within {self._queue_wait_s:.0f}s"
+                    )
+                await asyncio.sleep(0.2)
+            except BaseException:
+                await asyncio.shield(self._start(self._give_up(reserving)))
+                raise
 
     @asynccontextmanager
     async def slot(self):
@@ -517,26 +571,7 @@ class Admission:
                     self._max_concurrent,
                 )
         if self._shared and self._shared.enabled:
-            deadline = started + self._queue_wait_s
-            while True:
-                row_id = await asyncio.to_thread(
-                    self._shared.reserve, self._max_concurrent
-                )
-                if row_id is not None:
-                    break
-                if time.perf_counter() >= deadline:
-                    self._rejected += 1
-                    self._sem.release()
-                    logger.warning(
-                        "inference admission: box at capacity (%d slots) after "
-                        "%.1fs; refusing rather than queueing invisibly",
-                        self._max_concurrent,
-                        self._queue_wait_s,
-                    )
-                    raise EngineOverloaded(
-                        f"no inference capacity within {self._queue_wait_s:.0f}s"
-                    )
-                await asyncio.sleep(0.2)
+            row_id = await self._reserve_on_the_box(started + self._queue_wait_s)
 
         waited = time.perf_counter() - started
         self._wait_time_total += waited
@@ -561,6 +596,4 @@ class Admission:
                 # directly so the semaphore and shared slot always release.
                 _DEPTH.set(max(0, _DEPTH.get() - 1))
             self._in_flight -= 1
-            if self._shared and row_id is not None:
-                await asyncio.to_thread(self._shared.release, row_id)
-            self._sem.release()
+            await asyncio.shield(self._start(self._hand_back(row_id)))

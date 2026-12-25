@@ -11,6 +11,14 @@ _Session = db.make_session_factory(_engine)
 _ENTITLED = {"active", "trialing", "past_due"}
 
 
+def _is_entitled(sub, now: float) -> bool:
+    """A canceled subscription stays paid until its period ends."""
+    if sub is None:
+        return False
+    return sub.status in _ENTITLED or (
+        sub.status == "canceled" and sub.current_period_end > now)
+
+
 def issue_license_token(account_id, plan, status, now, *, trial: bool,
                         current_period_end: int = 0) -> str:
     priv, _ = auth._keys()
@@ -34,12 +42,13 @@ def issue_license_token(account_id, plan, status, now, *, trial: bool,
 async def refresh(account_id: str = Depends(auth.get_session_account)):
     async with _Session() as s:
         sub = await store.get_subscription(s, account_id)
-    if sub is None or sub.status not in _ENTITLED:
+    now = time.time()
+    if not _is_entitled(sub, now):
         raise HTTPException(status_code=402, detail="no active subscription")
     trial = sub.status == "trialing"
-    token = issue_license_token(account_id, sub.plan, sub.status, time.time(),
+    token = issue_license_token(account_id, sub.plan, sub.status, now,
                                trial=trial, current_period_end=sub.current_period_end)
-    return {"token": token}
+    return {"token": token, "session": auth.new_session_token(account_id)}
 
 
 @router.get("/license/status")

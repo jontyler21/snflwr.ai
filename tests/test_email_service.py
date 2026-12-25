@@ -289,3 +289,41 @@ class TestConsentEmailFailsFastWhenDisabled:
             consent_url="https://example.com/consent",
         )
         assert result is False
+
+
+class TestNamesInSubjects:
+    """A subject is plain text: escaped as HTML, O'Neil arrived as O&#x27;Neil."""
+
+    NAME = "Maya O'Neil\r\nBcc: x@example.test"
+    SHOWN = "Maya O'Neil  Bcc: x@example.test"
+
+    @pytest.mark.parametrize("template", ["safety_alert_critical", "safety_alert_moderate"])
+    def test_safety_alerts(self, template):
+        from core.email_service import EmailTemplate
+
+        subject, body = getattr(EmailTemplate, template)(
+            parent_name="Parent",
+            child_name=self.NAME,
+            incident_count=1,
+            severity="high",
+            description="test",
+        )
+        assert subject.endswith(f" for {self.SHOWN}")
+        assert "Maya O&#x27;Neil" in body
+
+    @pytest.mark.asyncio
+    async def test_the_consent_request(self):
+        from core.email_service import EmailService
+
+        service = EmailService()
+        service.enabled = True
+        with patch.object(service, "_send_email", return_value=(True, None)) as send:
+            assert await service.send_parental_consent_request(
+                to_email="parent@example.test",
+                parent_name="Parent",
+                child_name=self.NAME,
+                child_age=9,
+                consent_url="https://example.test/consent",
+            )
+        subject = send.call_args.kwargs["subject"]
+        assert subject == f"Parental Consent Required for {self.SHOWN}'s Profile"
