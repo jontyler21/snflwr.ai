@@ -72,7 +72,7 @@ def test_the_upgrade_closes_and_keeps_what_was_given(older):
     }
     left = older.execute_query("SELECT token_id FROM auth_tokens ORDER BY token_id")
     assert [row["token_id"] for row in left] == ["t1", "t2"]
-    assert runner.upgrade(manager=older) == []
+    assert runner.upgrade("0015", manager=older) == []
 
 
 def test_going_back_opens_the_chats_again(older):
