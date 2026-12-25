@@ -47,6 +47,7 @@
     --emerald-500: #10B981;
     --emerald-600: #059669;
     --emerald-700: #047857;
+    --emerald-800: #065F46;
     --red-50: #FEF2F2;
     --red-100: #FEE2E2;
     --red-500: #EF4444;
@@ -59,8 +60,8 @@
     --violet-500: #8B5CF6;
 
     /* Semantic */
-    --primary: var(--amber-600);
-    --primary-hover: var(--amber-700);
+    --primary: var(--amber-700);
+    --primary-hover: var(--amber-800);
     --primary-light: var(--amber-100);
     --bg-page: var(--stone-50);
     --bg-card: #FFFFFF;
@@ -216,7 +217,7 @@ h1, h2, h3, h4 {
     box-shadow: 0 0 0 3px rgba(217,119,6,0.12);
 }
 
-.form-group input::placeholder { color: var(--stone-400); }
+.form-group input::placeholder { color: var(--stone-500); }
 
 .form-group .hint {
     font-size: 0.75rem;
@@ -274,10 +275,10 @@ h1, h2, h3, h4 {
 .btn-full { width: 100%; }
 
 .btn-success {
-    background: var(--emerald-600);
+    background: var(--emerald-700);
     color: #fff;
 }
-.btn-success:hover:not(:disabled) { background: var(--emerald-700); }
+.btn-success:hover:not(:disabled) { background: var(--emerald-800); }
 
 .btn-danger {
     background: var(--red-600);
@@ -392,7 +393,7 @@ h1, h2, h3, h4 {
 .nav-section-label {
     font-size: 0.625rem;
     font-weight: 700;
-    color: var(--stone-500);
+    color: var(--stone-400);
     text-transform: uppercase;
     letter-spacing: 0.08em;
     padding: 1rem 0.25rem 0.5rem;
@@ -662,7 +663,7 @@ h1, h2, h3, h4 {
     background: #fff;
 }
 
-.search-bar input::placeholder { color: var(--stone-400); }
+.search-bar input::placeholder { color: var(--stone-500); }
 
 /* --- Tables --- */
 .table-wrap { overflow-x: auto; }
@@ -741,17 +742,17 @@ tbody tr:last-child td { border-bottom: none; }
     white-space: nowrap;
 }
 
-.badge-active { background: var(--emerald-50); color: var(--emerald-600); }
-.badge-inactive { background: var(--stone-100); color: var(--stone-500); }
+.badge-active { background: var(--emerald-50); color: var(--emerald-700); }
+.badge-inactive { background: var(--stone-100); color: var(--stone-600); }
 .badge-verified { background: var(--blue-50); color: var(--blue-600); }
 .badge-unverified { background: var(--amber-100); color: var(--amber-700); }
 
-.badge-low { background: var(--emerald-50); color: var(--emerald-600); }
+.badge-low { background: var(--emerald-50); color: var(--emerald-700); }
 .badge-medium { background: var(--amber-100); color: var(--amber-700); }
-.badge-high { background: var(--red-100); color: var(--red-600); }
+.badge-high { background: var(--red-100); color: var(--red-700); }
 .badge-critical { background: var(--red-600); color: #fff; }
-.badge-minor { background: var(--emerald-50); color: var(--emerald-600); }
-.badge-major { background: var(--red-100); color: var(--red-600); }
+.badge-minor { background: var(--emerald-50); color: var(--emerald-700); }
+.badge-major { background: var(--red-100); color: var(--red-700); }
 
 /* --- Alert List Items --- */
 .alert-item {
@@ -879,6 +880,7 @@ tbody tr:last-child td { border-bottom: none; }
     min-height: 0;
     overflow-y: auto;
 }
+.modal-list { margin: 8px 0 16px 20px; }
 
 .modal-footer {
     display: flex;
@@ -900,8 +902,8 @@ tbody tr:last-child td { border-bottom: none; }
     font-weight: 500;
 }
 
-.msg-error { background: var(--red-50); color: var(--red-600); border: 1px solid var(--red-100); }
-.msg-success { background: var(--emerald-50); color: var(--emerald-600); border: 1px solid var(--emerald-100); }
+.msg-error { background: var(--red-50); color: var(--red-700); border: 1px solid var(--red-100); }
+.msg-success { background: var(--emerald-50); color: var(--emerald-700); border: 1px solid var(--emerald-100); }
 .msg-info { background: var(--blue-50); color: var(--blue-600); border: 1px solid #DBEAFE; }
 .msg-warning { background: var(--amber-50); color: var(--amber-700); border: 1px solid var(--amber-200); }
 
@@ -926,7 +928,7 @@ tbody tr:last-child td { border-bottom: none; }
     max-width: 360px;
 }
 
-.toast-success { background: var(--emerald-600); color: #fff; }
+.toast-success { background: var(--emerald-700); color: #fff; }
 .toast-error { background: var(--red-600); color: #fff; }
 
 @keyframes toastIn {
@@ -1183,7 +1185,7 @@ tbody tr:last-child td { border-bottom: none; }
     text-transform: uppercase;
 }
 
-.code-input::placeholder { color: var(--stone-400); }
+.code-input::placeholder { color: var(--stone-500); }
 
 .search-bar-top {
     padding: 1rem 1.5rem;

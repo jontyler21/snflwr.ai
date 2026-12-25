@@ -162,6 +162,27 @@ FALSE_CLAIMS = {
     "guarantees": re.compile(
         r"(safety|privacy|security)\s+guarantees?\b", re.IGNORECASE
     ),
+    # Parents set the age, the time limit and consent. Nobody writes the replies.
+    "parents control the replies": re.compile(
+        r"(you|parents?)\s+(can\s+)?control\s+what\s+(it|the\s+(AI|tutor))\s+says",
+        re.IGNORECASE,
+    ),
+    # Some reports go to somebody else, and the note on a topic waits an hour.
+    "oversight in real time": re.compile(
+        r"real-time\s+(parental\s+oversight|parent\s+dashboard)", re.IGNORECASE
+    ),
+    # A badge or a keyword with the name of a law says more than the engineering does.
+    "a law as a feature": re.compile(
+        r"COPPA(%2F|/|\s)FERPA([-\s](designed|certified|approved|safe|AI)\b|\s+constraint)"
+        r"|(COPPA|FERPA|GDPR),?\s+(and\s+\w+\s+)?in\s+mind",
+        re.IGNORECASE,
+    ),
+    # Other services change, and several have parental controls and crisis notices.
+    "others have no parental controls": re.compile(
+        r"without\s+(unified\s+)?parent(al|-managed)"
+        r"|limited\s+or\s+absent\s+parent|no\s+(real-time\s+)?parent\s+dashboard",
+        re.IGNORECASE,
+    ),
     # The tutor is told not to, and does it now and then (SAFETY_LIMITATIONS.md, 10).
     "homework answers are never given away": re.compile(
         r"enforc\w+\s+socratic"

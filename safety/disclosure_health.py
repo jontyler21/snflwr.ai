@@ -30,7 +30,7 @@ a worker thread.
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, Optional, Set
+from typing import Any, Awaitable, Callable, Dict, Set
 
 from utils import once, shared_state
 

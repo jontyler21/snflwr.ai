@@ -18,6 +18,7 @@ from typing import List, Optional, Tuple
 from urllib.parse import urlparse
 
 from config import safety_config, system_config
+from core.consent_notice import WHAT_IS_NEW
 from core.email_crypto import get_email_crypto
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
@@ -669,6 +670,8 @@ class EmailService:
         child_name: str,
         child_age: int,
         consent_url: str,
+        *,
+        consented_before: bool = False,
     ) -> bool:
         """
         Send parental consent verification email (COPPA compliance)
@@ -679,6 +682,8 @@ class EmailService:
             child_name: Child's name
             child_age: Child's age
             consent_url: URL to consent verification page
+            consented_before: The parent consented to an older notice, so the email says
+                what is new, and nothing is deleted without an answer
 
         Returns:
             True if email sent successfully
@@ -704,8 +709,66 @@ class EmailService:
             safe_parent_name = _clean(parent_name)
             safe_child_name = _clean(child_name)
             safe_child_age = html_escape(str(child_age))
-            subject = f"Parental Consent Required for {safe_child_name}'s Profile"
-            # COPPA §312.4(c)(1)(iv): link the online privacy notice. Unset while
+            if consented_before:
+                title = "Please Consent Again"
+                subject = f"Please consent again for {safe_child_name}'s profile"
+                intro_html = (
+                    "You consented earlier to a profile for "
+                    f"<strong>{safe_child_name}</strong> (age {safe_child_age}) in "
+                    "snflwr.ai. What this email says has changed since then, so we ask you "
+                    "again. Until you answer, the chat is closed. Every family with a "
+                    "child under 13 who consented gets this email with the same rules. It "
+                    f"says nothing about what {safe_child_name} has written."
+                )
+                why = (
+                    "Under the Children's Online Privacy Protection Act (COPPA), we need "
+                    "a parent's consent for children under 13, and again after an "
+                    "important change."
+                )
+                news = "".join(f"<li>{html_escape(item)}</li>" for item in WHAT_IS_NEW)
+                news_html = (
+                    '<h2 style="font-size: 18px; margin: 25px 0 10px 0;">What is new</h2>'
+                    f'<ul style="font-size: 14px;">{news}</ul>'
+                    '<p style="font-size: 14px;">The rest of this email is the whole '
+                    "text.</p>"
+                )
+                collected = "anything new"
+                without_consent = (
+                    "If you do not, the chat stays closed. What was saved until now stays "
+                    "for the periods named above, or until you delete it in your parent "
+                    "dashboard."
+                )
+                ignore = (
+                    "If you do not wish to consent, you can ignore this email. The chat "
+                    'stays closed. "Delete All Data" on the Children page of your parent '
+                    f"dashboard deletes {safe_child_name}'s profile and data."
+                )
+            else:
+                title = "Parental Consent Required"
+                subject = f"Parental Consent Required for {safe_child_name}'s Profile"
+                intro_html = (
+                    "You're receiving this email because a profile was created for "
+                    f"<strong>{safe_child_name}</strong> (age {safe_child_age}) in "
+                    "snflwr.ai."
+                )
+                why = (
+                    "Under the Children's Online Privacy Protection Act (COPPA), we "
+                    "require verifiable parental consent before activating profiles for "
+                    "children under 13 years of age."
+                )
+                news_html = ""
+                collected = "any information"
+                without_consent = (
+                    "If you do not, the profile stays inactive, and we delete it with "
+                    f"everything you entered about {safe_child_name} "
+                    f"{safety_config.CONSENT_WAIT_DAYS} days after this email."
+                )
+                ignore = (
+                    "If you did not create this profile or do not wish to provide consent, "
+                    "you can safely ignore this email. The profile stays inactive and is "
+                    f"deleted {safety_config.CONSENT_WAIT_DAYS} days after this email."
+                )
+            # COPPA §312.4(c)(1)(v): link the online privacy notice. Unset while
             # the policy is unpublished — omit rather than link to nothing.
             _policy_url = getattr(system_config, "PRIVACY_POLICY_URL", "")
             if isinstance(_policy_url, str) and _policy_url.strip():
@@ -718,7 +781,7 @@ class EmailService:
                 privacy_link_html = ""
                 logger.warning(
                     "Consent email sent WITHOUT a privacy-notice link: "
-                    "PRIVACY_POLICY_URL is unset (COPPA 312.4(c)(1)(iv))."
+                    "PRIVACY_POLICY_URL is unset (COPPA 312.4(c)(1)(v))."
                 )
 
             html_body = f"""
@@ -727,11 +790,11 @@ class EmailService:
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Parental Consent Required</title>
+    <title>{title}</title>
 </head>
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
     <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; text-align: center; border-radius: 10px 10px 0 0;">
-        <h1 style="color: white; margin: 0; font-size: 28px;">Parental Consent Required</h1>
+        <h1 style="color: white; margin: 0; font-size: 28px;">{title}</h1>
     </div>
 
     <div style="background: #f8f9fa; padding: 30px; border-radius: 0 0 10px 10px;">
@@ -740,29 +803,51 @@ class EmailService:
         </p>
 
         <p style="font-size: 16px; margin-bottom: 20px;">
-            You're receiving this email because a profile was created for <strong>{safe_child_name}</strong> (age {safe_child_age}) in snflwr.ai.
+            {intro_html}
         </p>
 
         <div style="background: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin: 20px 0; border-radius: 4px;">
             <p style="margin: 0; font-size: 14px; color: #856404;">
                 <strong>Why you are receiving this</strong><br>
-                Under the Children's Online Privacy Protection Act (COPPA), we require verifiable parental consent
-                before activating profiles for children under 13 years of age.
+                {why}
             </p>
         </div>
+        {news_html}
 
         <h2 style="font-size: 18px; margin: 25px 0 10px 0;">What we collect from {safe_child_name}, and why</h2>
         <ul style="font-size: 14px;">
-            <li><strong>First name, date of birth, age and grade</strong> (entered by you) &mdash; to match the tutor's explanations to {safe_child_name}'s level and to know whether your consent is needed.</li>
-            <li><strong>The questions {safe_child_name} asks and the tutor's replies</strong> &mdash; to answer them, to let you review them in your parent dashboard, and to run safety checks on every message.</li>
-            <li><strong>Safety alerts</strong> &mdash; if a message raises a safety concern (for example, self-harm), we keep a record and notify you.</li>
-            <li><strong>Learning activity</strong> (time spent, number of questions and subjects) and <strong>study notes</strong> the tutor saves about schoolwork &mdash; to show you progress and to help {safe_child_name} pick up where they left off.</li>
+            <li><strong>First name, age and grade</strong>, a date of birth if one is entered, and the settings of the profile, such as subjects and the daily time limit &mdash; to match the tutor's explanations to {safe_child_name}'s level and to know whether your consent is needed.</li>
+            <li><strong>The questions {safe_child_name} asks and the tutor's replies</strong>, with anything personal that {safe_child_name} types &mdash; to answer them, to let you review them in your parent dashboard, and to run safety checks on every message.</li>
+            <li><strong>Safety alerts</strong> &mdash; if a message raises a safety concern (for example, self-harm), we keep a record and notify you. The next section says when we don't.</li>
+            <li><strong>Notes about private topics</strong> &mdash; the tutor doesn't teach about sex, dating or puberty. If {safe_child_name} asks, we may tell you which topic it was, without what {safe_child_name} wrote.</li>
+            <li><strong>Learning activity</strong> (time spent, number of questions and subjects) &mdash; to show you progress and to keep to the daily time limit.</li>
+            <li><strong>Study notes</strong> about schoolwork that you or an administrator write &mdash; the tutor reads them when it helps {safe_child_name}.</li>
+            <li><strong>Technical details</strong>: a sign-in name for the chat page, sign-in cookies, and the IP address and times of use in server logs &mdash; to keep {safe_child_name} signed in and to find misuse.</li>
         </ul>
+
+        <h2 style="font-size: 18px; margin: 25px 0 10px 0;">What your dashboard will not show you</h2>
+        <p style="font-size: 14px;">
+            Please read this before you decide. It is the same for every family.
+        </p>
+        <ul style="font-size: 14px;">
+            <li>If a child writes that a parent, grandparent or another adult at home may be hurting
+            them, or it is unclear who did, we leave it out of the parent account and of every
+            export, because telling could put a child at risk. That includes about half of the
+            reports about other people, such as a coach or an uncle. The child sees help lines.
+            You are told if your child may be at risk of suicide.</li>
+            <li>A saved chat leaves out what a child writes about sex, dating, puberty, sexual
+            orientation or gender identity, together with the tutor's answer.</li>
+            <li>If a child writes that they want to hurt somebody, you are told that, and not
+            what they wrote or whom they named.</li>
+        </ul>
+        <h2 style="font-size: 18px; margin: 25px 0 10px 0;">How long we keep it, and your choices</h2>
         <p style="font-size: 14px;">
             <strong>How long we keep it.</strong> Conversations are deleted automatically: the copy
             in your parent dashboard {safety_config.CONVERSATION_RETENTION_DAYS} days after each
             message was written, and the copy in the chat page
-            {safety_config.CONVERSATION_RETENTION_DAYS} days after the chat was last used. Safety
+            {safety_config.CONVERSATION_RETENTION_DAYS} days after the chat was last used. Each
+            message is also stored encrypted until a safety check has read it. That usually takes
+            seconds, and {safety_config.CONVERSATION_RETENTION_DAYS} days at the longest. Safety
             alerts are deleted {safety_config.SAFETY_LOG_RETENTION_DAYS} days after they are
             resolved, or after {safety_config.OPEN_INCIDENT_RETENTION_DAYS} days if nobody resolves
             them, study notes {safety_config.STUDY_NOTE_RETENTION_DAYS} days after they were last
@@ -783,17 +868,34 @@ class EmailService:
         <h2 style="font-size: 18px; margin: 25px 0 10px 0;">Who else receives it</h2>
         <p style="font-size: 14px;">
             {safe_child_name}'s information is <strong>not sold, not used for advertising, and never
-            used to train or develop AI models</strong>. It is shared only with service providers we
-            need to run the service &mdash; for example, the email provider that delivers alerts to
-            you &mdash; and only for that purpose. We will ask for your separate consent before
-            sharing it for any other reason.
+            used to train or develop AI models</strong>. A child can't make it public. Only these
+            others can receive it:
+        </p>
+        <ul style="font-size: 14px;">
+            <li><strong>The email provider</strong> that delivers our messages. Alerts and consent
+            emails carry {safe_child_name}'s name. The service can't run without it.</li>
+            <li><strong>A safety contact</strong>, if one was named for this installation: an adult
+            who doesn't live in the home, such as a school counselor or a doctor. If a report is
+            left out of the parent account as described above, that adult gets an email with
+            {safe_child_name}'s name and word that a child may need help, never what
+            {safe_child_name} wrote. It is used only to protect the child.</li>
+            <li><strong>Services that an administrator turns on</strong>: a store for off-site
+            backups, a service for error reports (without what children write), another computer
+            that runs the tutor, or web search, which sends the search words to search engines
+            and adds no name. They are off unless somebody turns them on.</li>
+        </ul>
+        <p style="font-size: 14px;">
+            Each may use it only for that purpose. The email provider and the safety
+            contact are part of how the service runs and keeps children safe, so you can't
+            consent to the tutor without them. The services that an administrator turns on are
+            not part of it. If you don't want one, ask whoever runs this installation to turn it
+            off before you consent. We will ask for your separate consent before
+            sharing it for any other reason, and you can refuse that and still use the tutor.
         </p>
         {privacy_link_html}
         <p style="font-size: 14px;">
-            <strong>Your consent is required.</strong> We will not collect any information from
-            {safe_child_name} unless you give it. If you do not, the profile stays inactive, and we
-            delete it with everything you entered about {safe_child_name}
-            {safety_config.CONSENT_WAIT_DAYS} days after this email.
+            <strong>Your consent is required.</strong> We will not collect {collected} from
+            {safe_child_name} unless you give it. {without_consent}
         </p>
 
         <p style="font-size: 16px; margin-bottom: 20px;">
@@ -823,8 +925,7 @@ class EmailService:
         </p>
 
         <p style="font-size: 13px; color: #666; margin-top: 20px;">
-            If you did not create this profile or do not wish to provide consent, you can safely ignore this email.
-            The profile stays inactive and is deleted {safety_config.CONSENT_WAIT_DAYS} days after this email.
+            {ignore}
         </p>
 
         <hr style="border: none; border-top: 1px solid #dee2e6; margin: 30px 0;">

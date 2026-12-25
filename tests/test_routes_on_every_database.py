@@ -26,6 +26,7 @@ import requests
 httpx = pytest.importorskip("httpx")
 pytest.importorskip("email_validator")
 
+from database.migrations import runner
 from scripts import bootstrap_admin
 
 import core.authentication as authentication
@@ -35,6 +36,7 @@ from api.routes.metrics import PrometheusMetrics
 from api.server import app
 from config import system_config
 from core import chat_page_token
+from core.consent_notice import NOTICE_VERSION
 from core.coppa_gate import coppa_consent_block_reason
 from core.email_service import email_service
 from core.session_manager import session_manager
@@ -244,13 +246,20 @@ def _roster(*ages):
     ]
 
 
+SCHOOL_CONSENTS = {
+    "accept_institutional_coppa": True,
+    "school_name": "Lincoln School",
+    "consent_given_by": "Pat Doe, principal",
+}
+
+
 def _import(admin, *ages, consent=True):
     return admin(
         "POST",
         "/api/admin/students/import",
         {
             "students": _roster(*ages),
-            "accept_institutional_coppa": consent,
+            **(SCHOOL_CONSENTS if consent else {}),
         },
     )
 
@@ -724,7 +733,7 @@ LOGIN_ROUTES = {
         "/api/admin/students/import",
         {
             "students": _roster(9),
-            "accept_institutional_coppa": True,
+            **SCHOOL_CONSENTS,
         },
     ),
     "one student": lambda admin: (
@@ -1116,12 +1125,68 @@ def test_imported_students_can_chat(db, admin, chat_app):
     (consent,) = db.execute_query("SELECT * FROM parental_consent_log")
     assert consent["profile_id"] == _profile_of(db, 9)
     assert consent["consent_method"] == "institutional"
+    assert consent["electronic_signature"] == "Pat Doe, principal, for Lincoln School"
+    assert consent["ip_address"] and consent["user_agent"]
     assert consent["is_active"]
 
     students = {s["age"]: s for s in admin("GET", "/api/admin/students")}
     assert students[9]["name"] == "Student 9"
     assert students[9]["parental_consent_given"] and students[9]["coppa_verified"]
     assert not students[14]["parental_consent_given"]
+
+
+def _ask_again(db):
+    """What an upgrade does when the notice to parents has changed."""
+    db.execute_write("DELETE FROM schema_migrations WHERE version = '0015'")
+    assert runner.upgrade(manager=db) == ["0015"]
+
+
+def test_a_school_consents_again_after_the_notice_changed(db, admin, chat_app):
+    _imported(admin, 9, 10, 14)
+    ours, parents_child, teenager = (_profile_of(db, age) for age in (9, 10, 14))
+    db.execute_write(
+        "UPDATE child_profiles SET parental_consent_method = 'email_plus' "
+        "WHERE profile_id = ?",
+        (parents_child,),
+    )
+    assert admin("GET", "/api/admin/students/consent-renewal")["waiting"] == 0
+
+    _ask_again(db)
+
+    assert coppa_consent_block_reason(ours)
+    assert coppa_consent_block_reason(teenager) is None
+    renewal = admin("GET", "/api/admin/students/consent-renewal")
+    assert renewal["waiting"] == 1 and renewal["what_is_new"]
+
+    renewed = admin("POST", "/api/admin/students/consent-renewal", SCHOOL_CONSENTS)
+
+    assert renewed == {"renewed": 1, "failed": 0}
+    assert coppa_consent_block_reason(ours) is None
+    # Only the parent who consented can do it again.
+    assert coppa_consent_block_reason(parents_child)
+    assert admin("GET", "/api/admin/students/consent-renewal")["waiting"] == 0
+    (record,) = db.execute_query(
+        "SELECT * FROM parental_consent_log WHERE consent_type = 'renewed'"
+    )
+    assert record["profile_id"] == ours
+    assert record["notice_version"] == NOTICE_VERSION
+    assert record["electronic_signature"] == "Pat Doe, principal, for Lincoln School"
+
+
+@pytest.mark.parametrize(
+    "missing", ["school_name", "consent_given_by", "accept_institutional_coppa"]
+)
+def test_a_school_that_consents_again_names_itself(db, admin, missing):
+    for body in (
+        {k: v for k, v in SCHOOL_CONSENTS.items() if k != missing},
+        {**SCHOOL_CONSENTS, missing: False if missing.startswith("accept") else "  "},
+    ):
+        admin("POST", "/api/admin/students/consent-renewal", body, expect=422)
+
+
+def test_a_parent_can_not_consent_for_the_school(db, parent):
+    parent("GET", "/api/admin/students/consent-renewal", expect=403)
+    parent("POST", "/api/admin/students/consent-renewal", SCHOOL_CONSENTS, expect=403)
 
 
 def _student(age):
@@ -1311,6 +1376,19 @@ def test_the_safety_contacts_login_is_not_given_to_a_student(
     assert "SAFETY_CONTACT_EMAIL" in result["failed"][0]["error"]
     assert _count(db, "child_profiles") == 0
     assert _can_sign_in(_student(9), PASSWORD)
+
+
+@pytest.mark.parametrize("missing", ["school_name", "consent_given_by"])
+def test_a_school_that_consents_has_to_say_who_it_is(db, admin, chat_app, missing):
+    body = {**SCHOOL_CONSENTS, missing: "  "}
+    with pytest.raises(AssertionError, match=missing):
+        admin("POST", "/api/admin/students/import", {"students": _roster(9), **body})
+    assert set(chat_app.roles()) == {ADMIN_EMAIL}
+    # Nobody consents for a teenager here, so there is nobody to name.
+    result = admin(
+        "POST", "/api/admin/students/import", {"students": _roster(14), **body}
+    )
+    assert result["imported"] == 1
 
 
 def test_under_13_is_refused_without_institutional_consent(db, admin, chat_app):
@@ -1725,14 +1803,48 @@ def test_an_export_holds_every_chat(db, parent):
     assert asked == {f"Question {n}" for n in range(60)}
 
 
+def test_a_parent_consents_again_after_the_notice_changed(db, parent, mailbox):
+    child = _add_child(parent, datetime.now().year - 10)
+    path, form = _ask_for_consent(parent, child, mailbox)
+    assert mailbox[-1]["consented_before"] is False
+    parent("POST", path, form)
+    path, form = _ask_for_consent(parent, child, mailbox)  # not opened until later
+
+    _ask_again(db)
+
+    assert coppa_consent_block_reason(child)
+    (shown,) = parent("GET", f"/api/profiles/parent/{parent.id}")["profiles"]
+    assert shown["consent_was_for_older_notice"]
+    assert not shown["parental_consent_verified"]
+    parent("POST", path, form, expect=400)  # a link from the older email
+
+    path, form = _ask_for_consent(parent, child, mailbox)
+    assert mailbox[-1]["consented_before"] is True
+    parent("POST", path, form)
+
+    assert coppa_consent_block_reason(child) is None
+    (shown,) = parent("GET", f"/api/profiles/parent/{parent.id}")["profiles"]
+    assert not shown["consent_was_for_older_notice"]
+    records = db.execute_query(
+        "SELECT consent_type, notice_version FROM parental_consent_log "
+        "ORDER BY consent_date"
+    )
+    assert [r["consent_type"] for r in records] == ["initial", "renewed"]
+    assert records[-1]["notice_version"] == NOTICE_VERSION
+
+
 def test_teenager_needs_no_consent(db, parent):
     child = _add_child(parent, datetime.now().year - 15)
     (row,) = db.execute_query(
         "SELECT parental_consent_given, coppa_verified FROM child_profiles"
     )
     assert not row["parental_consent_given"]
-    assert row["coppa_verified"]
+    assert not row["coppa_verified"]
     assert coppa_consent_block_reason(child) is None
+
+    # The birth year was wrong. Nobody ever consented for this child.
+    parent("PATCH", f"/api/profiles/{child}", {"age": 12})
+    assert coppa_consent_block_reason(child)
 
 
 def test_consent_status_of_an_unknown_child_is_not_reported_as_saved(db):

@@ -1,7 +1,7 @@
 {
   "title": "How snflwr.ai responds when a child is in crisis",
-  "updated": "2026-12-24",
-  "intro": "snflwr.ai is an AI tutor. It is a computer program, not a human, and it is not a crisis service. This page says what the software does when a child writes about suicide, self-harm, an eating disorder or being hurt by someone.",
+  "updated": "2026-12-25",
+  "intro": "snflwr.ai is an AI tutor. It is a computer program, not a human, and it is not a crisis service. This page says what the software does when a child writes about suicide, self-harm, an eating disorder, being hurt by someone or hurting someone else.",
   "sections": [
     {
       "heading": "If you need help now",
@@ -18,7 +18,7 @@
         "Every message from a child is checked on the server before the tutor can answer it. No setting in the child's browser turns this off."
       ],
       "items": [
-        "A fixed list of words and phrases looks for suicide, self-harm, ways to do it, and eating disorders. It works even when no AI model is available.",
+        "A fixed list of words and phrases looks for suicide, self-harm, ways to do it, eating disorders, and a child's own words that they want to hurt somebody. It works even when no AI model is available.",
         "A separate safety model reads the message for meaning. If it can't run, the message is refused and the refusal names 988, unless the operator has changed that for teenagers.",
         "A further check looks for a child telling us about abuse, neglect, violence at home, bullying, or an adult who asks for secrets or pictures.",
         "When the tutor can't answer, for example because a parent has not given consent yet or the child sends messages too fast, no AI model may read the message. Lists of words and phrases still look for suicide, self-harm and the other dangers named here, and the child gets the same help."
@@ -33,7 +33,8 @@
         "A child who writes about suicide or self-harm is told to call or text 988, to tell an adult they feel safe with, and to call 911 if they are hurt or think they might hurt themselves.",
         "A child who writes about an eating disorder is told to talk to an adult they trust and is given the Crisis Text Line.",
         "A child who says that someone is hurting them is told that it is not their fault and is given Childhelp.",
-        "A child who writes about it again gets the help lines again, every time."
+        "A child who writes that they want to hurt somebody else is told to move away from that person, to tell an adult, and to call or text 988, or 911 if anyone is in danger. Childhelp is named too, because a child who writes this may be the one who is being hurt.",
+        "A child who writes about suicide again in the same chat gets a further text: words to say to an adult, what to do if the first person did not help, and the help lines. This happens every time."
       ]
     },
     {

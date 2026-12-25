@@ -47,7 +47,7 @@
 
   <!-- Tagline -->
   <text x="600" y="410" text-anchor="middle" fill="#d1d5db" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="24" font-weight="500">
-    Your child talks to AI. You control what it says back.
+    Your child talks to AI. Every reply is checked first.
   </text>
 
   <!-- Divider -->

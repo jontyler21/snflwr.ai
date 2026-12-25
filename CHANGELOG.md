@@ -14,7 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After going back to 1.4.0, an administrator may have to sign in to the admin page once before adding children.
 - **Children under 13 can sign in to the chat page only after a parent has confirmed consent.** The upgrade closes the chat logins of children under 13 without consent. It doesn't touch children with consent, children of 13 or older, or the logins of adults. The child sees a page that says whom to ask, with the help lines. The login opens again, with the same name and password, within about a minute after consent. Before you upgrade, look on the Children page, or at a school on the Students page, for children who still wait for consent, and tell their parents.
 - **Back up first. The upgrade deletes some chats for good**: those of a child who has no consent and whom the tutor never answered. They are deleted from the chat page, with the folders, files and tags of that account. If the tutor did answer the child at some time, nothing is deleted. A backup from before the upgrade still has the chats until it expires.
-- This version changes the database (migration 0013), and 1.4.0 still works with it. After going back to 1.4.0, closed logins stay closed also when consent comes, because 1.4.0 doesn't open them. Set the role of such an account from "pending" to "user" on the chat page's own Admin Panel, under Users.
+- This version changes the database (migrations 0013 to 0015), and 1.4.0 still works with it. After going back to 1.4.0, children under 13 still need the new consent, and closed logins stay closed also when consent comes, because 1.4.0 doesn't open them. Set the role of such an account from "pending" to "user" on the chat page's own Admin Panel, under Users.
+- **The email that asks a parent for consent says more than before**: what the parent dashboard leaves out and why, who can receive data, and what is collected.
+- **Parents of children under 13 have to consent again, also those who consented before.** What they agreed to has changed. The upgrade closes the chat of every child under 13 until then, and deletes nothing. The parent opens the dashboard, chooses "Complete COPPA Consent" and gets an email that begins with what is new. If the school consented, an administrator does it once for all of its students: the Students page shows a notice with the button "Read and consent". The chat opens within about a minute after that.
+- **Before you upgrade, check that email works**, because a parent can't consent without it (at home: `./deploy.sh --setup-email`), and tell parents or the school when the chat will be closed.
+- Links in consent emails, and in emails that confirm an account's address, stop working with the upgrade. Ask for a new email.
+- **Check `PRIVACY_POLICY_URL` in `.env`.** The setup wizard used to fill in `<your address>/privacy`, a page that snflwr.ai doesn't have. Emails that ask for consent link to it. Put in the address of your published notice, or empty the line.
+- **Schools: a class import with students under 13 now needs the name of the school and of the person who consents for it.** Scripts that call `/api/admin/students/import` have to send `school_name` and `consent_given_by`.
 
 ### Security
 - This version tightens sign-in, first set-up and how sign-in data is stored. Install it soon.
@@ -27,6 +33,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **A child under 13 gets a chat login once a parent has confirmed consent.** The Children page then offers "Create Chat Login". Setting up a family and adding a student make the profile first. A class import with the school's consent makes both at once, as before. A login that exists already closes when a child's age is corrected to below 13 or consent is missing for another reason, and opens again when consent is there. An account that an administrator set to "pending" stays closed.
+- **The consent email** describes notes about private topics, study notes, technical details, the safety contact and the optional services, and has a section on what the parent dashboard doesn't show. It takes the child's name and age from the profile.
+- **The software asks for consent again when the consent email has changed in a way that matters.** Each record says which version of the email it is about.
+- **The consent record of a class import** names the school and the person who consents for it, with the date, time, IP address and browser.
+- **A child who writes about suicide again in the same chat gets a further reply**: words to say to an adult, what to do if the first person didn't help, and the help lines.
+- **A child who writes that they want to hurt somebody gets a reply of its own**, with 988, Childhelp and 911, in place of the general refusal. It works also when no AI model is available. Games, stories and history lessons are left alone. The parent hears that the child may want to hurt somebody, without the words or whom they are about.
+- **The email to a school's safety contact about a risk of suicide** says that the state may set a time limit for telling a parent, and when states make an exception.
+- **Easier to read**: stronger colors for buttons, labels and badges on the administrator's pages.
+- The table of deadlines in `docs/deployment/INCIDENT_RESPONSE_RUNBOOK.md` is up to date.
+- The website and the README say "Every reply is checked first", describe other services without judging them, and no longer use the names of laws as features. The crisis protocol page has the two new replies.
+- The license of the Roboto fonts is in `api/static/fonts/OFL.txt`.
 
 ### Fixed
 - A new password from "Forgot password" also ends the wait after too many wrong ones.

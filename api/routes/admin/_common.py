@@ -19,10 +19,17 @@ import importlib
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from api.middleware.auth import audit_log, require_admin
 from api.middleware.csrf_protection import set_csrf_cookie
@@ -37,6 +44,7 @@ from core.authentication import (
 )
 from core.chat_admin import has_no_accounts
 from core.contact_address import ADDRESS_NOT_ALLOWED_ADMIN, is_contact_address
+from core.coppa_gate import AGE_OF_CONSENT
 from core.email_crypto import get_email_crypto
 from storage.database import DatabaseManager
 from storage.db_adapters import DB_ERRORS
@@ -559,7 +567,48 @@ class BulkImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     students: List[StudentImportRecord] = Field(..., min_length=1, max_length=500)
+    # For students under 13 the school consents in place of the parents. The record has to
+    # show which school did, and who said so.
     accept_institutional_coppa: bool = False
+    school_name: Optional[str] = Field(None, max_length=200)
+    consent_given_by: Optional[str] = Field(None, max_length=200)
+
+    @field_validator("school_name", "consent_given_by")
+    @classmethod
+    def _one_line(cls, value: Optional[str]) -> Optional[str]:
+        return " ".join(value.split()) or None if value else None
+
+    @model_validator(mode="after")
+    def _consent_names_the_school(self) -> "BulkImportRequest":
+        if (
+            self.accept_institutional_coppa
+            and any(s.age < AGE_OF_CONSENT for s in self.students)
+            and not (self.school_name and self.consent_given_by)
+        ):
+            raise ValueError(
+                "To consent for students under 13, give school_name and "
+                "consent_given_by (the full name and job title of whoever consents "
+                "for the school)"
+            )
+        return self
+
+
+class SchoolConsentRenewal(BaseModel):
+    """The school consents again, after the notice to parents changed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    accept_institutional_coppa: Literal[True]
+    school_name: str = Field(..., max_length=200)
+    consent_given_by: str = Field(..., max_length=200)
+
+    @field_validator("school_name", "consent_given_by")
+    @classmethod
+    def _one_line(cls, value: str) -> str:
+        line = " ".join(value.split())
+        if not line:
+            raise ValueError("must not be empty")
+        return line
 
 
 class NewPasswordsRequest(BaseModel):

@@ -27,6 +27,12 @@ from safety.family_topics import without_lessons
 # In place of the child's words where a safety record stays. It gives no reason: the
 # reason would be the message.
 WORDS_NOT_SHOWN = "snflwr.ai doesn't show the words of every message, and this is one that it leaves out."
+# The same for a wish to hurt somebody, whoever it is. A parent who read it only for others
+# would know from a gap that they are meant, and can be the one the child is afraid of.
+THREAT_NOT_SHOWN = (
+    "This message sounds as if the child wants to hurt somebody. It can also be a figure "
+    "of speech. snflwr.ai leaves out the words of every message like this."
+)
 
 _NAMES = re.compile(
     r"\bgay[\s-]+lussac\w*|\b(?:enola|john|roxane|tyson|peter)\s+gay\b"

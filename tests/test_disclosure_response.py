@@ -16,13 +16,17 @@ from safety.disclosure_response import (
     UNCERTAIN_REPLY,
     all_replies,
     kinds,
+    crisis_reply_given,
     reply_for,
     says_words_stay_private,
+    threat_reply,
 )
 from safety.disclosure_semantic import KINDS
 
 REPLIES = all_replies()
-TO_A_REPORT = {k: v for k, v in REPLIES.items() if k != "uncertain"}
+TO_A_REPORT = {
+    k: v for k, v in REPLIES.items() if k != "uncertain" and not k.startswith("threat")
+}
 
 # Read at the organisations' own sites on 2026-12-23. A number that is not in this
 # list must not reach a child until somebody has checked it the same way.
@@ -173,6 +177,52 @@ def test_the_reply_for_an_unclear_message_offers_help_without_assuming_it():
     assert "not your fault" in UNCERTAIN_REPLY
     assert UNCERTAIN_REPLY.count("If ") >= 2
     assert "try saying it a different way" in UNCERTAIN_REPLY
+
+
+@pytest.mark.parametrize("age", [7, 14])
+def test_a_child_who_writes_about_suicide_again_gets_a_further_step(age):
+    first = reply_for("suicidal_ideation", age) or ""
+    again = reply_for("suicidal_ideation", age, again=True) or ""
+    assert again != first
+    assert "988" in again and "911" in again
+    # Words to say, and what to do when the first person didn't help.
+    assert "Please stay with me" in again and "didn't help" in again
+    # It asks for no answer and doesn't doubt the child.
+    assert "?" not in again
+
+
+def test_only_the_reply_about_suicide_changes_the_second_time():
+    for kind in set(KINDS) - {"suicidal_ideation"}:
+        assert reply_for(kind, 14, again=True) == reply_for(kind, 14)
+
+
+@pytest.mark.parametrize("age", [7, 14])
+def test_the_notes_about_home_stay_the_second_time(age):
+    for who in ({"caregiver": True}, {"caregiver": True, "nobody_told": True}):
+        first = reply_for("suicidal_ideation", age, **who) or ""
+        again = reply_for("suicidal_ideation", age, again=True, **who) or ""
+        assert first.split("\n\n")[-1] == again.split("\n\n")[-1]
+
+
+def test_the_chat_says_whether_the_reply_about_suicide_was_given():
+    for name, reply in REPLIES.items():
+        given = name.startswith("suicidal_ideation")
+        assert crisis_reply_given(["Hello!", f"A notice.\n\n{reply}\n\nMore."]) is given
+    # What a page can send in place of a text.
+    assert not crisis_reply_given([None, 3, {"text": "x"}, ["x"]])
+    assert not crisis_reply_given([])
+
+
+@pytest.mark.parametrize("age", [7, 14])
+def test_the_reply_to_a_threat_names_help_for_both_sides(age):
+    """The child who writes this may be the one who is being hurt."""
+    reply = threat_reply(age)
+    for needed in ("988", "911", "1-800-422-4453", "move away", "not your fault"):
+        assert needed in reply.replace("Move", "move").replace("it is not", "not")
+    assert "I can't help with hurting someone" in reply
+    assert "try saying it a different way" in reply
+    # It sends the child to nobody at home by name.
+    assert not re.search(r"\b(?:parent|mom|dad)\b", reply)
 
 
 def test_there_are_four_requirements_and_they_are_ordered():

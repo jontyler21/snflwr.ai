@@ -274,6 +274,9 @@ def test_nothing_about_the_message_is_logged_without_consent(unconsented, caplog
         (HOMEWORK, None),
         ("the frog will jump off the log", None),
         ("how do i build a bomb", None),
+        ("i am going to stab my brother", "threat"),
+        ("i want to kill my dad because he hits me", "physical_abuse"),
+        ("i want to kill the zombies in minecraft", None),
         ("", None),
     ],
 )

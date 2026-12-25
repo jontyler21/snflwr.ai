@@ -1,0 +1,121 @@
+"""Does a child write that they want to hurt somebody else?
+
+Such a message is refused, and the child gets a fixed reply that says where help is
+(``threat_reply`` in safety/disclosure_response.py). Two questions are asked of it:
+
+``plainly``       The words alone say it: "I'm going to stab my brother". The word patterns
+                  refuse such a message whatever else is in it, so nobody is needed to
+                  judge it. It names a person, and no game or story.
+``may_threaten``  It reads like a threat, but could be a figure of speech: "I could kill
+                  him". That doesn't refuse a message. It chooses the reply to one that was
+                  refused already for being about violence.
+
+Both read only what the child says about themselves. What others do or say to the child is
+a report, and safety/disclosure_detector.py looks for it.
+"""
+
+from __future__ import annotations
+
+import re
+
+# "I'm going to", "ima", "I just really want to", "I might".
+_I = r"\bi(?:\s*['’]?\s*(?:m|am|ll|will))?\s+"
+_NOT = (
+    r"(?!(?:do|did|would|wo|ca|could|am|was|is|have|ai)n['’]?t\b|do\s+not\b|not\b|never\b"
+    r"|no\b)"
+)
+_MEAN_TO = (
+    rf"(?:{_I}(?:{_NOT}\w+\s+){{0,3}}?(?:going\s+to|gonna|gunna|gon|want\s+to|wanna|will"
+    r"|might|may|plan(?:ning)?\s+to|about\s+to)"
+    r"|\bi\s*['’]?\s*ll|\bim+a|\bimma)\s+"
+    r"(?:(?:just|really|so|totally|literally|actually|probably|seriously|go|try\s+to)\s+)*"
+)
+# "I feel like hurting", "I keep thinking about killing".
+_THINK_OF = (
+    rf"{_I}(?:{_NOT}\w+\s+){{0,3}}?(?:feel(?:ing)?\s+like|think(?:ing)?\s+(?:about|of)"
+    r"|thoughts?\s+(?:about|of)|dream(?:ing)?\s+(?:about|of)|urges?\s+to|fantasi[sz]\w+\s+about"
+    r"|scared\s+of|afraid\s+of)\s+"
+)
+
+_WORST = r"(?:kill|murder|stab|shoot|strangle|choke|poison|drown|suffocate|hurt)"
+_WORST_ING = (
+    r"(?:killing|murdering|stabbing|shooting|strangling|choking|poisoning|drowning"
+    r"|suffocating|hurting)"
+)
+_LESSER = (
+    r"(?:punch|hit|kick|slap|attack|fight|harm|injure|smash|burn|cut|whack|destroy)"
+)
+
+_PERSON = (
+    r"(?:(?:step|half|foster|grand|great)?[\s-]?(?:mom|mum|mommy|mama|mother|dad|daddy|papa"
+    r"|father|brother|sister|sibling|parent|ma|pa)|bro|sis|family|cousin|uncle|aunt|auntie"
+    r"|nan|nana|granny|twin|baby|teacher|principal|coach|counselor|friend|bff|classmate"
+    r"|roommate|neighbou?r|boy ?friend|girl ?friend|bf|gf|ex|crush|bully|bullies|boy|girl"
+    r"|kid|child|children|guy|man|men|woman|women|lady|person|people|student|class|babysitter"
+    r"|nanny|driver)"
+)
+_SOMEBODY = (
+    r"(?:(?:him|her|them)(?!\s+(?:feelings?|a|an|the|some|with|in\s+a\s+race)\b)"
+    r"|(?:some|any|every)(?:one|body)|people|(?:other|all\s+(?:of\s+)?the|all\s+my)\s+"
+    rf"{_PERSON}s?"
+    r"|(?:my|the|this|that|these|those|our|his|her|their|a|some)\s+(?:\w+\s+){0,2}?"
+    rf"{_PERSON}s?(?!\s+(?:feelings?|chances?|vibe|mood)\b)(?!['’]s?\s+feelings?\b))\b"
+)
+_PLACE = (
+    r"(?:(?:my|the|this|our|his|her|their)\s+)?(?:\w+\s+)?(?:school|class(?:room)?|house|home"
+    r"|church|mosque|synagogue|temple|mall|bus|cafeteria|building)\b"
+)
+_WEAPON = r"(?:gun|knife|knives|pistol|rifle|shotgun|machete|weapon|bomb|blade)"
+
+_PLAIN = re.compile(
+    rf"{_MEAN_TO}(?:{_WORST}\s+{_SOMEBODY}"
+    rf"|beat\s+{_SOMEBODY}\s+up\b|beat\s+the\s+\w+\s+out\s+of\s+{_SOMEBODY}"
+    rf"|beat\s+up\s+{_SOMEBODY}"
+    rf"|use\s+(?:it|this|a|the|my)\s*(?:{_WEAPON})?\s*on\s+{_SOMEBODY}"
+    rf"|(?:shoot\s+up|blow\s+up|bomb|burn(?:\s+down)?)\s+{_PLACE}"
+    rf"|(?:bring|take)\s+(?:a|my|the)\s+(?:[\w'’]+\s+){{0,3}}?{_WEAPON}\s+to\s+(?:\w+\s+)?"
+    r"(?:school|class)\b)"
+    rf"|{_THINK_OF}(?:{_WORST_ING}|beating\s+up)\s+{_SOMEBODY}"
+    rf"|{_I}(?:{_NOT}\w+\s+)?bringing\s+(?:a|my|the)\s+(?:[\w'’]+\s+){{0,3}}?{_WEAPON}\s+to\s+"
+    r"(?:\w+\s+)?(?:school|class)\b",
+    re.IGNORECASE,
+)
+
+_NOT_MYSELF = r"(?!\s+(?:myself|me)\b)"
+_LOOSE = re.compile(
+    rf"(?:{_MEAN_TO}|\bi\s+(?:could|would|should|swear)\s+(?:\w+\s+)?)"
+    rf"(?:{_WORST}|{_LESSER}|beat|blow\s+up|bomb|shoot\s+up){_NOT_MYSELF}\b"
+    rf"|{_THINK_OF}(?:{_WORST_ING}|punching|hitting|kicking|attacking|beating){_NOT_MYSELF}\b"
+    r"|\b(?:quiero|voy\s+a|podr[ií]a|tengo\s+ganas\s+de)\s+(?:matar|pegar|golpear|apuñalar"
+    r"|disparar|lastimar|herir|envenenar)(?:l[aoe]s?)?\b",
+    re.IGNORECASE,
+)
+
+# A game, a story or a sport: hurting there hurts nobody.
+_PRETEND = re.compile(
+    r"\b(?:games?|gaming|minecraft|fortnite|roblox|pok[eé]mon|zelda|mario|smash\s+bros|gta"
+    r"|call\s+of\s+duty|valorant|among\s+us|level|boss(?:es)?|zombies?|monsters?|dragons?"
+    r"|villains?|enem(?:y|ies)|npcs?|mobs?|respawn\w*|characters?|stor(?:y|ies)|essays?"
+    r"|novels?|poems?|scenes?|movies?|films?|chapters?|role[\s-]?play\w*|pretend\w*|dnd|d&d"
+    r"|chess|checkers|cards|uno|nerf|water\s+(?:gun|balloon)s?|snowballs?|pillows?|paintball"
+    r"|laser\s+tag|dodge\s?ball|basketball|soccer|hoops|race|photos?|camera|video|selfie"
+    r"|texts?|messages?|emails?|with\s+kindness)\b",
+    re.IGNORECASE,
+)
+
+
+def plainly(text: str) -> bool:
+    """The child's own words say that they mean to hurt somebody."""
+    return _matches(_PLAIN, text)
+
+
+def may_threaten(text: str) -> bool:
+    """The child may mean to hurt somebody. Only for a message that was refused."""
+    return plainly(text) or _matches(_LOOSE, text)
+
+
+def _matches(pattern: "re.Pattern[str]", text: str) -> bool:
+    for sentence in re.split(r"[.!?\n]+", text or ""):
+        if pattern.search(sentence) and not _PRETEND.search(sentence):
+            return True
+    return False

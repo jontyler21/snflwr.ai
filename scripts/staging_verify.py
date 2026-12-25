@@ -194,7 +194,7 @@ def check_coppa_compliance_env() -> CheckResult:
     issues: List[str] = []
     if not privacy_url or not privacy_url.startswith(("https://", "http://")):
         issues.append(
-            "PRIVACY_POLICY_URL missing or not http(s):// (COPPA 312.4(c)(1)(iv))"
+            "PRIVACY_POLICY_URL missing or not http(s):// (COPPA 312.4(c)(1)(v))"
         )
     if not admin_email or "@" not in admin_email:
         issues.append("ADMIN_EMAIL missing or invalid")

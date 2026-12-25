@@ -53,5 +53,4 @@ Remove the `langfuse` service to stop it; `DROP DATABASE langfuse;` to reclaim s
 
 ## Privacy stance
 Self-hosted + metadata-only means no child content or raw identifier ever leaves
-snflwr-api into the observability store, satisfying the COPPA/FERPA constraint
-regardless of where Langfuse runs.
+snflwr-api into the observability store, wherever Langfuse runs.

@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>K-12 Safe AI Learning Platform</strong><br>
-  Your child talks to AI. You control what it says back.
+  Your child talks to AI. Every reply is checked first.
 </p>
 
 <p align="center">
@@ -30,12 +30,11 @@
   <img src="https://img.shields.io/badge/license-Proprietary-lightgrey" alt="Proprietary" />
   <img src="https://img.shields.io/badge/tests-5650%2B-brightgreen" alt="5650+ Tests" />
   <img src="https://img.shields.io/badge/coverage-85%25%2B-brightgreen" alt="85%+ Coverage" />
-  <img src="https://img.shields.io/badge/COPPA%2FFERPA-designed-green" alt="COPPA/FERPA" />
 </p>
 
 <br>
 
-> **snflwr.ai** wraps [Open WebUI](https://github.com/open-webui/open-webui) with a FastAPI backend enforcing a fail-closed 5-stage safety pipeline (**Google Gemma 4** + **IBM Granite Guardian 4.1**), a per-child **SilverBullet Study Vault**, sandboxed student learning tools, and real-time parental oversight. Every message passes through backend filtering that **cannot be bypassed from the frontend**. The AI, the chats and the safety checks run on your own hardware, with no cloud accounts and no telemetry. Student data goes out only through services you turn on: email, which carries alerts with your child's name through the mail provider you choose, and optional web search, off-site backup, error reporting or a remote inference server.
+> **snflwr.ai** wraps [Open WebUI](https://github.com/open-webui/open-webui) with a FastAPI backend enforcing a fail-closed 5-stage safety pipeline (**Google Gemma 4** + **IBM Granite Guardian 4.1**), a per-child **SilverBullet Study Vault**, sandboxed student learning tools, and parental oversight. Every message passes through backend filtering that **cannot be bypassed from the frontend**. The AI, the chats and the safety checks run on your own hardware, with no cloud accounts and no telemetry. Student data goes out only through services you turn on: email, which carries alerts with your child's name through the mail provider you choose, and optional web search, off-site backup, error reporting or a remote inference server.
 
 <br>
 
@@ -378,7 +377,7 @@ without weakening output checking.
 | **Privacy** | AI and storage are local. Email alerts (with the child's name), web search, off-site backup, error reporting and remote inference send data out only if you turn them on |
 | **COPPA** | Parental consent flow, data minimization, automated retention cleanup |
 | **FERPA** | Student record protections, parent/guardian access controls |
-| **GDPR** | Data deletion and export endpoints |
+| **Export and deletion** | A parent can export or delete a child's data from the dashboard |
 
 See [SECURITY.md](SECURITY.md) for the vulnerability disclosure policy.
 

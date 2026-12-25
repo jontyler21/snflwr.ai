@@ -133,6 +133,15 @@ _TOLD_ALONE = """<strong>You are the only person we have told.</strong> We have 
         to another trained adult at the school right away."""
 
 
+# For a school's safety contact who hears of a risk of suicide. Read on 2026-12-25: Texas
+# 19 TAC 103.1105(i) and (y), Virginia Code 22.1-272.1 and Utah Code 53G-9-604.
+_WHEN_TO_TELL_A_PARENT = """Your state may set a time limit for telling a parent about
+            a risk of suicide. In Texas it is one school day. Some states, such as Texas and
+            Virginia, make an exception if the student would probably be abused or neglected
+            because of it. Texas then wants the principal to know, and the decision written
+            down. Ask your school today which rules apply."""
+
+
 _HOTLINE = "the Childhelp National Child Abuse Hotline at 1-800-422-4453"
 
 
@@ -380,7 +389,8 @@ class EmailTemplate:
                 # A school calls the family about a risk of suicide, except in this case.
                 families = f"""Don't call the family before you have had advice, for
             example from Childhelp, and don't tell them about this message: somebody at
-            home may be hurting {safe_child}."""
+            home may be hurting {safe_child}.</li>
+            <li>{_WHEN_TO_TELL_A_PARENT}"""
         else:
             what = f"""<strong>On {safe_time} (UTC), {safe_child} wrote something that may
         mean a parent, grandparent or another adult at home is hurting them or not taking
@@ -493,6 +503,7 @@ class EmailTemplate:
             {outsider}<li>Contact a parent or guardian, unless you have a reason to think that home
             is not safe for {safe_child}, such as an earlier email from us. In that case
             call {_HOTLINE} first.</li>
+            <li>{_WHEN_TO_TELL_A_PARENT}</li>
             {_who_must_report(safe_child)}
             <li>Follow your school's suicide prevention plan. You can call or text 988,
             the Suicide &amp; Crisis Lifeline, any time, for advice on how to help
