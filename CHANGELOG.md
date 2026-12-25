@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+- **Children under 13 can sign in to the chat page only after a parent has confirmed consent.** The upgrade closes the chat logins of children under 13 without consent. It doesn't touch children with consent, children of 13 or older, or the logins of adults. The child sees a page that says whom to ask, with the help lines. The login opens again, with the same name and password, within about a minute after consent. Before you upgrade, look on the Children page, or at a school on the Students page, for children who still wait for consent, and tell their parents.
+- **Back up first. The upgrade deletes some chats for good**: those of a child who has no consent and whom the tutor never answered. They are deleted from the chat page, with the folders, files and tags of that account. If the tutor did answer the child at some time, nothing is deleted. A backup from before the upgrade still has the chats until it expires.
+- This version changes the database (migration 0013), and 1.4.0 still works with it. After going back to 1.4.0, closed logins stay closed also when consent comes, because 1.4.0 doesn't open them. Set the role of such an account from "pending" to "user" on the chat page's own Admin Panel, under Users.
+
+### Changed
+- **A child under 13 gets a chat login once a parent has confirmed consent.** The Children page then offers "Create Chat Login". Setting up a family and adding a student make the profile first. A class import with the school's consent makes both at once, as before. A login that exists already closes when a child's age is corrected to below 13 or consent is missing for another reason, and opens again when consent is there. An account that an administrator set to "pending" stays closed.
+
 ## [1.4.0] - 2026-12-24
 
 ### Upgrade notes

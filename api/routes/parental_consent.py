@@ -430,7 +430,9 @@ async def verify_parental_consent(
             "status": "success",
             "message": (
                 "Your consent is confirmed and the profile is active. We emailed you a "
-                "confirmation that explains how to withdraw it."
+                "confirmation that explains how to withdraw it. If your child has no "
+                "chat login yet, make one on the Children page of your dashboard. One "
+                "that they have already opens within a minute."
             ),
             "consent_id": consent_id,
             "profile_id": profile_id,

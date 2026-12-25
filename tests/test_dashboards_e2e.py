@@ -396,8 +396,9 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         assert page.is_visible(".coppa-notice")
         page.select_option("#new-grade", "4th")
         page.click('.modal button[type="submit"]')
-        page.click('.modal button:has-text("Continue")')
+        # The chat login waits for the parent's consent, so there is none to show yet.
         page.wait_for_selector(".sfx-modal", timeout=10000)
+        assert page.locator(".chat-credentials").count() == 0
         # Email is off here, as on a fresh home install: the parent is told what to
         # set up, and is not offered a button that can only fail.
         page.wait_for_selector(
@@ -407,6 +408,9 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         page.keyboard.press("Escape")
         page.wait_for_selector(".sfx-modal", state="detached", timeout=5000)
         page.wait_for_selector("text=Maya Rivera", timeout=10000)
+        maya = page.locator(".profile-card", has_text="Maya Rivera")
+        assert "consent" in maya.inner_text().lower()
+        assert maya.locator('button:has-text("Chat Login")').count() == 0
 
         # 4. Seed a real safety alert + incident -> acknowledge & resolve in UI
         profile_id, _ = _seed_safety_alert_and_incident(db_path)

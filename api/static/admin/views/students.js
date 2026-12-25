@@ -152,7 +152,8 @@ async function showAddStudentModal(onCreated) {
           el('div', { class: 'modal-section-label', text: 'Chat Account Login (Open WebUI)' }),
           el('div', {
             class: 'hint',
-            text: 'Optional: provide email & password to automatically create a linked chat login.',
+            text: 'Optional: provide email & password to automatically create a linked chat login. ' +
+              'For a student under 13, make it with "Create Login" after a parent has confirmed consent.',
           }),
           mkInput('Student Chat Email', 'email', 'add-st-email', ''),
           mkInput('Student Chat Password', 'password', 'add-st-pass', '', { minlength: 8 }),
@@ -198,9 +199,9 @@ async function showAddStudentModal(onCreated) {
             payload.email = email;
             payload.password = password;
           }
-          await apiJson('POST', '/api/admin/profiles', payload);
+          const created = await apiJson('POST', '/api/admin/profiles', payload);
           close();
-          toast('Student profile created', 'success');
+          toast(created.message || 'Student profile created', 'success');
           onCreated();
         } catch (err) {
           showErr(errBox, err.message || 'Creation failed.');

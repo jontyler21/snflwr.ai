@@ -25,6 +25,7 @@ from api.routes.profiles import check_profile_rate_limit
 from config import system_config
 from core import child_login
 from core.authentication import AuthSession, auth_manager
+from core.coppa_gate import needs_consent
 from core.profile_manager import ChildProfile, ProfileManager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, sanitize_log_value
@@ -170,7 +171,16 @@ def _issue_login(
     session: AuthSession,
     ends_sign_ins: Optional[bool] = None,
 ) -> dict:
-    """Make the child's login, or give the one they have a new password."""
+    """Make the child's login, or give the one they have a new password.
+
+    Not before consent: the chat page saves what a child writes, also when the tutor
+    doesn't answer. core/closed_logins.py closes logins that exist already.
+    """
+    if needs_consent(profile.age, profile.parental_consent_verified):
+        raise _refuse(
+            f"{profile.name} is under 13, so a parent has to confirm consent first. "
+            "After that, the chat login can be made here."
+        )
     row = auth_manager.db.execute_query(
         "SELECT owui_user_id FROM child_profiles WHERE profile_id = ?",
         (profile.profile_id,),

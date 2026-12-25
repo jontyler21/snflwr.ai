@@ -31,6 +31,7 @@ class FakeChatPage:
         self.stuck = False  # says that it deleted a chat, and keeps it
         self.listed = []  # accounts whose chats were asked for
         self.administrators_used = set()
+        self.oldest = None  # the account that nobody else may change
         self.server = None
         self.start(0)
 
@@ -164,6 +165,10 @@ class FakeChatPage:
         if method == "DELETE":
             return self._delete(kind, item)
         if kind == "users" and item in self.users:
+            if path.endswith("/update"):
+                if item == self.oldest:
+                    return 403, {"detail": "This action is prohibited."}
+                self.users[item] = body["role"]
             return 200, {"id": item, "role": self.users[item]}
         return 400, {"detail": "We could not find what you're looking for :/"}
 

@@ -511,8 +511,8 @@ LOGIN_ROUTES = {
         {
             "parent_id": admin.id,
             "name": "Elena",
-            "age": 9,
-            "grade_level": "4th",
+            "age": 14,
+            "grade_level": "8th",
             "email": "elena@school.example.com",
             "password": PASSWORD,
         },
@@ -521,7 +521,7 @@ LOGIN_ROUTES = {
         "/api/admin/families",
         {
             "parent": {"name": "Ana", "email": PARENT_EMAIL},
-            "children": [{"name": "Elena", "birthdate": "2015-03-02", "grade": "4th"}],
+            "children": [{"name": "Elena", "birthdate": "2010-03-02", "grade": "8th"}],
         },
     ),
 }
