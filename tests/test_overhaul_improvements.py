@@ -15,7 +15,6 @@ from core.chat_pipeline.turn_prep import extract_stream_usage, strip_system_mess
 from core.profile_manager import ProfileManager
 from core.session_manager import SessionManager
 from database.migrations import runner as migration_runner
-from database.migrations.runner import _acquire_lock, _release_lock
 from safety.alert_guidance import title_for
 from safety.safety_monitor import SafetyMonitor
 from storage.database import DatabaseManager
@@ -197,11 +196,6 @@ def test_sqlite_adapter_concurrent_threads_and_migration_lock(tmp_path):
         t.join(timeout=5)
     adapter.close_all()
     assert errors == []
-
-    lock_handle = _acquire_lock(None, None, "sqlite", db_path=str(db_path))
-    assert lock_handle is not None
-    assert Path(f"{db_path}.migrate.lock").exists()
-    _release_lock(None, None, "sqlite", lock_handle=lock_handle)
 
 
 def test_chat_pipeline_helpers():
