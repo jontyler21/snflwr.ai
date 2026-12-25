@@ -82,7 +82,9 @@ function showFamilyCredentialsModal(result) {
     '',
     'Student Chat Logins:',
     ...(result.children || []).map(
-      (c) => `  - ${c.name}: ${c.owui_email || c.owui_username} / ${c.owui_password}`
+      (c) => c.owui_password
+        ? `  - ${c.name}: ${c.owui_email || c.owui_username} / ${c.owui_password}`
+        : `  - ${c.name}: under 13. The parent confirms consent in the dashboard, then makes the login there.`
     ),
   ];
   const summaryText = lines.join('\n');

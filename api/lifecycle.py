@@ -331,6 +331,16 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Email alert worker could not start: {e}")
 
+    # Without this, a mail server that stops working silences every alert.
+    try:
+        from utils import email_health
+
+        background["Email server check"] = asyncio.create_task(
+            email_health.keep_checking()
+        )
+    except Exception as exc:
+        logger.warning("Could not start checking the email server: %s", exc)
+
     # Delete old logs, and run the nightly jobs where nothing else does
     upkeep = None
     try:
@@ -340,6 +350,17 @@ async def lifespan(app: FastAPI):
         upkeep.start()
     except Exception as exc:
         logger.error("The nightly cleanup could not be started: %s", exc)
+
+    # Close chat logins of children who wait for consent, and open them after it
+    closed_logins = None
+    try:
+        from api import closed_logins_worker
+        from storage.database import db_manager
+
+        closed_logins = closed_logins_worker.ClosedLogins(db_manager)
+        closed_logins.start()
+    except Exception as exc:
+        logger.error("Chat logins can't be compared with consents: %s", exc)
 
     # License refresh background task (only when a license server is configured)
     try:
@@ -358,6 +379,8 @@ async def lifespan(app: FastAPI):
 
     if upkeep is not None:
         upkeep.stop()
+    if closed_logins is not None:
+        closed_logins.stop()
     await _shut_down(app, background)
 
 

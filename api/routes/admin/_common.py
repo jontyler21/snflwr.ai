@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from api.middleware.auth import audit_log, require_admin
 from api.middleware.csrf_protection import set_csrf_cookie
 from config import system_config
-from core import chat_page_copy, child_login
+from core import chat_page_copy, chat_page_token, child_login
 from core.age_verification import AgeVerificationManager
 from core.authentication import (
     NOT_A_CHILDS_ACCOUNT,
@@ -75,8 +75,7 @@ def _get_owui_token(session: "AuthSession") -> str:
             (session.user_id,),
         )
         if rows:
-            val = rows[0]["owui_token"]
-            return val or ""
+            return chat_page_token.from_storage(rows[0]["owui_token"])
         return ""
     except Exception as e:
         logger.warning(f"Failed to retrieve owui_token from DB: {e}")
@@ -107,7 +106,7 @@ def _owui_admin_token(session: "AuthSession") -> str:
         )
     )
     own = _pkg()._get_owui_token(session)
-    stored = [_to_dict(row)["owui_token"] for row in rows]
+    stored = [chat_page_token.from_storage(_to_dict(row)["owui_token"]) for row in rows]
     for token in dict.fromkeys(t for t in [own, *stored] if t):
         resp = http_client.get(
             f"{system_config.OPEN_WEBUI_INTERNAL_URL.rstrip('/')}/api/v1/auths/",

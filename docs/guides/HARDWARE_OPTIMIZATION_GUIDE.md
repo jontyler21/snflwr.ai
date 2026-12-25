@@ -46,9 +46,9 @@ The tutor was tested with a window of 16384 tokens, and later with 24576. The in
 
 ## How many children at once
 
-One card answers one question at a time. Measured on a 24 GB card on 2026-09-17, it gave about 6 answers a minute, no matter how many children asked. With three children asking at the same moment, nine of ten answers came within 29 seconds. With more, they wait longer. The check for homework answers given away uses the card a second time for homework questions, so a class that does homework gets fewer.
+One card answers one question at a time. Measured on a 24 GB card on 2026-09-17, it gave about 6 answers a minute, no matter how many children asked. With three children asking at the same moment, nine of ten answers came within 29 seconds. With more, they wait longer, and some are told to try again in a moment: 4 of 9 with four messages at the same moment, and 15 of 21 with eight. The check for homework answers given away uses the card a second time for homework questions, so a class that does homework gets fewer.
 
-More children at once need more cards, not a faster processor. See the [Scaling Guide](../deployment/SCALING_GUIDE.md) for a school with several.
+More children at once need more cards, not a faster processor. Read [How Many Children at Once](../deployment/SCALING_GUIDE.md#how-many-children-at-once) before you choose hardware for a class.
 
 To measure your own machine, run `tests/load/gpu_load_test.py` against it. Its first lines explain how.
 

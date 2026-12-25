@@ -4,6 +4,9 @@
  * With email off, an incident is recorded and nobody is told. A parent who does
  * not know that reads silence as "nothing happened". Nor can the adult outside the home
  * be told, who is reached by email only, and setup asks for that adult after email.
+ *
+ * The same goes while the mail server can't be used. The server tries it regularly,
+ * whether or not there is an alert (utils/email_health.py).
  */
 
 import { el } from '../core/dom.js';
@@ -16,15 +19,40 @@ export function emailAlertsOff(account) {
   return !!account && account.email_ready === false;
 }
 
-export function emailAlertsNotice() {
+const REASONS = {
+  certificate: "The email server's security certificate could not be verified, so snflwr.ai does not send anything through it.",
+  sign_in: 'The email server did not accept the user name and password.',
+  connection: 'snflwr.ai could not connect to the email server.',
+};
+
+export const EMAIL_FAILING_TEXT =
+  'Until this is fixed, no alert reaches you by email, and no other adult is told by email either. Check this dashboard often. This note is about the email server and does not mean that a child reported something.';
+
+/** Why emails can't go out right now, or '' when nothing is known to be wrong. */
+export function emailFailingReason(account) {
+  if (!account || !account.email_problem || account.email_ready === false) return '';
+  return REASONS[account.email_problem] || REASONS.connection;
+}
+
+function notice(title, details) {
   return el('div', { class: 'alert-card severity-high', role: 'status' }, [
     el('div', { class: 'alert-content' }, [
-      el('div', { class: 'alert-type', text: 'Email alerts are off' }),
-      el('div', { class: 'alert-detail', text: EMAIL_OFF_TEXT }),
-      el('div', {
-        class: 'alert-detail',
-        text: 'To turn them on for a home server, run ./deploy.sh --setup-email on the computer that runs snflwr.ai. It then asks for an adult outside the family.',
-      }),
+      el('div', { class: 'alert-type', text: title }),
+      ...details.map((text) => el('div', { class: 'alert-detail', text })),
     ]),
+  ]);
+}
+
+export function emailAlertsNotice() {
+  return notice('Email alerts are off', [
+    EMAIL_OFF_TEXT,
+    'To turn them on for a home server, run ./deploy.sh --setup-email on the computer that runs snflwr.ai. It then asks for an adult outside the family.',
+  ]);
+}
+
+export function emailFailingNotice(account) {
+  return notice('Email alerts are not going out', [
+    emailFailingReason(account) + ' ' + EMAIL_FAILING_TEXT,
+    'On a home server, run ./deploy.sh --setup-email on the computer that runs snflwr.ai to check the settings. At a school, tell the person who runs snflwr.ai. This note goes away within 20 minutes after email works again.',
   ]);
 }

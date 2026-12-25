@@ -176,12 +176,17 @@ def _account(role="parent", owui_token=None):
     return parent_id, {"Authorization": f"Bearer {session['session_token']}"}
 
 
-def _child(parent_id, name="Maya", age=8):
-    return (
+def _child(parent_id, name="Maya", age=8, consent=True):
+    profile_id = (
         ProfileManager(auth_manager.db)
         .create_profile(parent_id=parent_id, name=name, age=age, grade="3rd")
         .profile_id
     )
+    auth_manager.db.execute_write(
+        "UPDATE child_profiles SET coppa_verified = ? WHERE profile_id = ?",
+        (consent, profile_id),
+    )
+    return profile_id
 
 
 def _linked(profile_id):
@@ -378,6 +383,45 @@ class TestParentCreatesLogin:
         assert password not in caplog.text
 
 
+class TestConsentComesFirst:
+    def test_no_login_before_consent(self, client, owui, owner):
+        parent_id, headers = _account()
+        profile_id = _child(parent_id, consent=False)
+
+        for who in (headers, owner[1]):
+            response = _ask(client, profile_id, who)
+            assert response.status_code == 409
+            assert "consent" in response.json()["detail"]
+
+        assert owui.users == {}
+        assert not _linked(profile_id)
+
+    def test_and_no_new_password_for_an_existing_one(self, client, owui, owner):
+        parent_id, headers = _account()
+        profile_id = _child(parent_id)
+        password = _ask(client, profile_id, headers).json()["password"]
+        auth_manager.db.execute_write(
+            "UPDATE child_profiles SET coppa_verified = FALSE WHERE profile_id = ?",
+            (profile_id,),
+        )
+
+        assert _ask(client, profile_id, headers).status_code == 409
+        many = client.post(
+            "/api/admin/students/passwords",
+            json={"profile_ids": [profile_id]},
+            headers=owner[1],
+        ).json()
+
+        assert many["logins"] == []
+        assert "consent" in many["failed"][0]["error"]
+        assert owui.users[_linked(profile_id)]["password"] == password
+
+    def test_a_teenager_needs_none(self, client, owui, owner):
+        parent_id, headers = _account()
+        profile_id = _child(parent_id, age=13, consent=False)
+        assert _ask(client, profile_id, headers).status_code == 200
+
+
 class TestWhoMayCreateOne:
     def test_not_another_parent(self, client, owui, owner):
         parent_id, _ = _account()
@@ -557,8 +601,8 @@ class TestProvisionFamily:
             OWNER_TOKEN,
             ParentInput(name="Sam Lee", email=f"{uuid.uuid4().hex}@example.com"),
             [
-                ChildInput(name="Maya", birthdate="2016-03-02", grade="3rd"),
-                ChildInput(name="Maya Rose", birthdate="2012-03-02", grade="7th"),
+                ChildInput(name="Maya", birthdate="2009-03-02", grade="9th"),
+                ChildInput(name="Maya Rose", birthdate="2010-03-02", grade="8th"),
             ],
         )
 

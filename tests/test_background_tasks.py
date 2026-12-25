@@ -7,6 +7,7 @@ maintenance. All external services (DB, SMTP, Redis) are mocked.
 """
 
 import json
+import os
 import pytest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch, MagicMock, call
@@ -387,7 +388,8 @@ class TestExportUserData:
 
         mock_db.execute_read.side_effect = [
             # User account
-            [{"parent_id": "u1", "username": "parent1"}],
+            [{"parent_id": "u1", "username": "parent1",
+              "password_hash": "$argon2id$secret", "owui_token": "a.b.c"}],
             # Child profiles
             [{"profile_id": "p1", "name": "Child1"}],
             # Messages for profile p1
@@ -405,7 +407,9 @@ class TestExportUserData:
         # Verify file was written with correct structure
         with open(result) as f:
             data = json.load(f)
-        assert data["user"]["parent_id"] == "u1"
+        assert data["user"] == {"parent_id": "u1", "username": "parent1"}
+        if os.name == "posix":
+            assert os.stat(result).st_mode & 0o077 == 0
         assert data["note"] == EXPORT_NOTE
         assert len(data["profiles"]) == 1
         assert data["profiles"][0]["profile"]["name"] == "Child1"

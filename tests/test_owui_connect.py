@@ -790,6 +790,16 @@ class TestDisclosureWording:
             for line in compose["services"]["open-webui"]["environment"]
         )
         assert json.loads(env["WEBUI_BANNERS"]) == [owui_connect._DISCLOSURE_BANNER]
+        assert env["PENDING_USER_OVERLAY_TITLE"] == owui_connect._WAITING_TITLE
+        assert env["PENDING_USER_OVERLAY_CONTENT"] == owui_connect._WAITING_TEXT
+
+    def test_a_child_who_waits_for_consent_sees_where_to_get_help(self, owui_connect):
+        config = owui_connect._apply_ui_settings({})
+        assert owui_connect._ui_settings_ok(config)
+        text = config["ui"]["pending_user_overlay_content"]
+        assert "parent" in text
+        for line in ("988", "1-800-422-4453", "911"):
+            assert line in text
 
     def test_dashboard_says_it_is_not_human(self):
         source = (

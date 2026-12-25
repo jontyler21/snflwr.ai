@@ -189,9 +189,11 @@ class _PasswordMixin:
                 logger.error(f"Password hashing failed during reset: {e}")
                 return False, "Password reset failed. Please try again."
 
-            # Update password (note: modern hashers include salt in the hash)
+            # Update password (note: modern hashers include salt in the hash). Wrong
+            # tries at the old one no longer matter, so a lock ends with it.
             self.db.execute_write(
-                "UPDATE accounts SET password_hash = ? WHERE parent_id = ?",
+                "UPDATE accounts SET password_hash = ?, failed_login_attempts = 0, "
+                "account_locked_until = NULL WHERE parent_id = ?",
                 (new_hash, user_id),
             )
 

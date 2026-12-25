@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Response
 from api.middleware.auth import require_admin
 from config import system_config
 from core.authentication import AuthSession
+from safety.alert_guidance import NO_TOPIC_NOTES, TOPIC_NOTES
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, logger_manager, sanitize_log_value
@@ -260,8 +261,9 @@ class PrometheusMetrics:
             # Count safety incidents (last 24 hours)
             since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
             incidents_24h = db_manager.execute_read(
-                "SELECT COUNT(*) as count FROM safety_incidents WHERE timestamp > ?",
-                (since,),
+                "SELECT COUNT(*) as count FROM safety_incidents WHERE timestamp > ? "
+                f"AND {NO_TOPIC_NOTES}",  # nosec B608 - only fixed text
+                (since, TOPIC_NOTES),
             )
             incident_count = incidents_24h[0]["count"] if incidents_24h else 0
 
@@ -277,12 +279,9 @@ class PrometheusMetrics:
             # Count by severity (last 24 hours)
             for severity in ["minor", "major", "critical"]:
                 severity_incidents = db_manager.execute_read(
-                    """
-                    SELECT COUNT(*) as count FROM safety_incidents
-                    WHERE timestamp > ?
-                    AND severity = ?
-                    """,
-                    (since, severity),
+                    "SELECT COUNT(*) as count FROM safety_incidents WHERE timestamp > ? "
+                    f"AND severity = ? AND {NO_TOPIC_NOTES}",  # nosec B608
+                    (since, severity, TOPIC_NOTES),
                 )
                 count = severity_incidents[0]["count"] if severity_incidents else 0
 
@@ -298,7 +297,11 @@ class PrometheusMetrics:
 
             # Count unacknowledged alerts
             unack_alerts = db_manager.execute_read(
-                "SELECT COUNT(*) as count FROM parent_alerts WHERE acknowledged = FALSE"
+                "SELECT COUNT(*) as count FROM parent_alerts pa LEFT JOIN "
+                "safety_incidents si ON pa.related_incident_id = si.incident_id "
+                "WHERE pa.acknowledged = FALSE AND (si.incident_type IS NULL "
+                f"OR si.{NO_TOPIC_NOTES})",  # nosec B608 - only fixed text
+                (TOPIC_NOTES,),
             )
             alert_count = unack_alerts[0]["count"] if unack_alerts else 0
 

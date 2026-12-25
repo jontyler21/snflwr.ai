@@ -12,7 +12,12 @@ import { emptyState } from '../components/emptyState.js';
 import { showSafetySetup } from '../components/safetySetup.js';
 import { uncheckedNotice } from '../components/uncheckedNotice.js';
 import { deletionNotice, deletionNotices } from '../components/deletionNotice.js';
-import { emailAlertsNotice, emailAlertsOff } from '../components/emailAlertsNotice.js';
+import {
+  emailAlertsNotice,
+  emailAlertsOff,
+  emailFailingNotice,
+  emailFailingReason,
+} from '../components/emailAlertsNotice.js';
 import { safetyContactMissing, safetyContactNotice } from '../components/safetyContactNotice.js';
 
 function timeAgo(iso) {
@@ -135,6 +140,7 @@ export async function render(container) {
   }
 
   if (emailAlertsOff(account)) container.appendChild(emailAlertsNotice());
+  if (emailFailingReason(account)) container.appendChild(emailFailingNotice(account));
   if (safetyContactMissing(account)) container.appendChild(safetyContactNotice(account));
 
   if (profilesError) {

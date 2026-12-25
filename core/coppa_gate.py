@@ -20,11 +20,21 @@ from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
 
+AGE_OF_CONSENT = 13
+
+# The same rule as SQL, for child_profiles.
+NEEDS_CONSENT = f"(age < {AGE_OF_CONSENT} AND COALESCE(coppa_verified, FALSE) = FALSE)"
+
 COPPA_BLOCK_MESSAGE = (
     "A parent needs to confirm permission before this account can chat. "
     "Please ask a parent to complete the consent step in the parent dashboard. "
     + HELP_ANY_TIME
 )
+
+
+def needs_consent(age: Optional[int], coppa_verified: Optional[bool]) -> bool:
+    """Whether a parent has to consent before this child may use the tutor."""
+    return isinstance(age, int) and age < AGE_OF_CONSENT and not coppa_verified
 
 
 def coppa_consent_block_reason(
@@ -62,7 +72,7 @@ def coppa_consent_block_reason(
 
     # isinstance guard: a non-int age (malformed row) is treated as unknown and
     # falls through to the safety pipeline rather than raising on the comparison.
-    if isinstance(gate_age, int) and gate_age < 13 and not coppa_verified:
+    if needs_consent(gate_age, coppa_verified):
         logger.info(
             "COPPA gate blocked under-13 profile %s (consent not verified)",
             sanitize_log_value(profile_id),

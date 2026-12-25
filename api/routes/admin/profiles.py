@@ -12,6 +12,7 @@ from config import system_config
 from core import child_deletion, child_login
 from core.age_verification import AgeVerificationManager
 from core.authentication import AuthSession
+from core.coppa_gate import needs_consent
 from storage.database import DatabaseManager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import mask_email, sanitize_log_value
@@ -36,7 +37,11 @@ router = APIRouter()
 async def create_profile(
     request: CreateProfileRequest, session: AuthSession = Depends(require_admin)
 ):
-    """Create a new student profile with Open WebUI login"""
+    """Create a new student profile, with an Open WebUI login if one is asked for.
+
+    A child under 13 gets no login here. It is made after a parent consents, with "Chat
+    Login" (api/routes/chat_login.py).
+    """
 
     try:
         db = _pkg().DatabaseManager()
@@ -52,7 +57,9 @@ async def create_profile(
 
         # Create Open WebUI account for the student (so they can log in)
         owui_user_id = None
-        if request.email and request.password:
+        wants_login = bool(request.email and request.password)
+        login_waits = wants_login and needs_consent(request.age, False)
+        if wants_login and not login_waits:
             owui_token = _require_chat_administrator(session)
             owui_user_id, error = _pkg()._owui_create_user(
                 open_webui_url,
@@ -102,6 +109,11 @@ async def create_profile(
         msg = "Student profile created"
         if owui_user_id:
             msg += " with Open WebUI login"
+        elif login_waits:
+            msg += (
+                ". The student is under 13, so the chat login can be made once a parent "
+                "has confirmed consent"
+            )
 
         return {
             "success": True,

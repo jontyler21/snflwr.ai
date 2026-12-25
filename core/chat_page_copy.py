@@ -34,6 +34,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 import requests  # type: ignore[import-untyped]
 
 from config import system_config
+from core import chat_page_token
 from core.authentication import NOT_A_CHILDS_ACCOUNT
 from utils.logger import get_logger, sanitize_log_value
 
@@ -117,7 +118,10 @@ class ChatPage:
             f"AND {NOT_A_CHILDS_ACCOUNT.format(account='accounts.parent_id')} "
             "ORDER BY last_login DESC"
         )
-        accounts = [(row["parent_id"], row["owui_token"] or "") for row in rows]
+        accounts = [
+            (row["parent_id"], chat_page_token.from_storage(row["owui_token"]))
+            for row in rows
+        ]
         candidates = [(user_id, "") for user_id, _ in accounts]
         candidates += [(user_id, token) for user_id, token in accounts if token]
         for user_id, stored in candidates:
@@ -177,6 +181,18 @@ class ChatPage:
             )
         return _json(response)
 
+    def set_role(self, user_id: str, role: str) -> None:
+        """Let an account in ("user") or keep it out ("pending")."""
+        response = self._as_administrator(
+            "POST", f"/api/v1/users/{user_id}/update", json={"role": role}
+        )
+        if response.status_code != 200 or _json(response).get("role") != role:
+            raise ChatPageError(
+                f"The chat page would not change an account ({response.status_code}). "
+                "If it is the oldest account, docs/guides/ADMIN_BOOTSTRAP.md says what "
+                'to do, under "A student has the oldest account".'
+            )
+
     def _own(
         self,
         user_id: str,
@@ -214,7 +230,11 @@ class ChatPage:
                 "docs/guides/ADMIN_BOOTSTRAP.md."
             )
         if account:
-            self._empty_account(user_id)
+            if account.get("role") == "pending":
+                # Closed (core/closed_logins.py), and only an open account can say what
+                # it holds.
+                self.set_role(user_id, "user")
+            self._empty_what_can_be(user_id)
         # Also without an account: this removes chats that lost theirs.
         self._delete(f"/api/v1/users/{user_id}")
         if self.account(user_id):
@@ -235,17 +255,21 @@ class ChatPage:
                 f"The chat page refused to delete chats ({response.status_code})."
             )
 
-    def _empty_account(self, user_id: str) -> None:
+    def empty_account(self, user_id: str) -> None:
+        """Delete every chat, folder, file and tag of an open account that stays."""
+        # First, because a tag goes only once no chat has it.
+        self.delete_chats_before(user_id, float("inf"))
+        for folder in self._own(user_id, "/api/v1/folders/"):
+            self._delete(f"/api/v1/folders/{folder['id']}")
+        for item in self._files(user_id):
+            self._delete(f"/api/v1/files/{item['id']}")
+        self._delete_unused_tags(user_id)
+
+    def _empty_what_can_be(self, user_id: str) -> None:
         """Delete what Open WebUI keeps when it deletes a user: the names of folders
         and tags, which say what the child wrote about, and files."""
         try:
-            # First, because a tag goes only once no chat has it.
-            self.delete_chats_before(user_id, float("inf"))
-            for folder in self._own(user_id, "/api/v1/folders/"):
-                self._delete(f"/api/v1/folders/{folder['id']}")
-            for item in self._files(user_id):
-                self._delete(f"/api/v1/files/{item['id']}")
-            self._delete_unused_tags(user_id)
+            self.empty_account(user_id)
         except ChatPageError as exc:
             # Folders can be switched off, and an install may not share the key. The
             # chats matter most, and deleting the account removes all of them.
@@ -525,9 +549,17 @@ def delete_expired(db: Any, retention_days: int) -> int:
 def _clean_account(
     chat_page: ChatPage, user_id: str, cutoff: float
 ) -> Tuple[int, Optional[float]]:
-    if not chat_page.account(user_id):
+    account = chat_page.account(user_id)
+    if not account:
         return 0, None
-    return chat_page.delete_chats_before(user_id, cutoff)
+    if account.get("role") != "pending":
+        return chat_page.delete_chats_before(user_id, cutoff)
+    # Closed (core/closed_logins.py), and only an open account can say what it holds.
+    chat_page.set_role(user_id, "user")
+    try:
+        return chat_page.delete_chats_before(user_id, cutoff)
+    finally:
+        chat_page.set_role(user_id, "pending")
 
 
 def _check_again(

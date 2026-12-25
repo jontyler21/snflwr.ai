@@ -71,7 +71,8 @@ async def create_family(
 ):
     """Atomically provision a parent account + per-child OWUI logins + profiles.
 
-    Returns parent credentials and each child's Open WebUI login on success.
+    Returns parent credentials and each child's Open WebUI login on success. A child
+    under 13 has none yet (null): it is made after a parent consents.
     Raises HTTP 400 with ``{detail}`` if provisioning fails (all work rolled back),
     and 409 until an adult is the chat page's administrator.
     """

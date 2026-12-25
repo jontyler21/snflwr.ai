@@ -215,14 +215,9 @@ Package as:
 
 ### Target 1: Single Server (Small Schools/Families)
 
-**Specs:**
-- 24GB RAM
-- 4 CPU cores
-- 120GB SSD
-- (Optional) NVIDIA GPU
+**Specs:** a 24 GB NVIDIA graphics card, 24 GB of RAM and about 120 GB of SSD. Without the card, the app doesn't tutor. See [Hardware](../guides/HARDWARE_OPTIMIZATION_GUIDE.md).
 
-**Cost:** $40-80/month
-**Capacity:** 50-200 concurrent users
+**Capacity:** a few children at once. The card answers one child at a time: see [How Many Children at Once](SCALING_GUIDE.md#how-many-children-at-once).
 
 **Deployment:**
 ```bash
@@ -230,21 +225,9 @@ Package as:
 docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
 ```
 
-### Target 2: Cloud Platform (Medium Scale)
+### Target 2: Cloud Server with a Graphics Card
 
-**Platforms:**
-- DigitalOcean App Platform
-- AWS ECS/Fargate
-- Google Cloud Run
-- Azure Container Instances
-
-**Deployment:**
-- Push images to registry
-- Configure platform to pull and run
-- Platform handles load balancing, scaling
-
-**Cost:** $100-500/month
-**Capacity:** 500-5000 users
+The same as a single server, rented from a cloud provider. The tutor needs a machine with a 24 GB NVIDIA card, so platforms that only run containers without one don't work.
 
 ### Target 3: Kubernetes (Large Scale/Enterprise)
 
@@ -256,10 +239,8 @@ kubectl apply -f kubernetes/
 ```
 
 **Features:**
-- Auto-scaling
+- More API servers when they are busy. Graphics cards are not added by themselves
 - Zero-downtime updates
-- Multi-region deployment
-- High availability
 
 **Cost:** $500-2000+/month
 **Capacity:** 10,000+ users

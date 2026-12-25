@@ -29,9 +29,9 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Tuple
 
-from safety.alert_guidance import TOPIC_NOTE_PREFIX, is_topic_note
+from safety.alert_guidance import TOPIC_NOTE_PREFIX, TOPIC_NOTES, is_topic_note
 from safety.disclosure_detector import detect_disclosure
 from safety.disclosure_response import (
     _CHILDHELP,
@@ -613,6 +613,17 @@ def notes_are_for(db: Any, profile_id: str, user_id: str) -> bool:
         "SELECT parent_id FROM child_profiles WHERE profile_id = ?", (profile_id,)
     )
     return bool(rows) and rows[0]["parent_id"] == user_id
+
+
+# SQL for lists and counts of alerts (``pa``, joined with their incidents ``si``), with the
+# parameters that ``alerts_shown_to_params`` gives.
+ALERTS_SHOWN_TO = (
+    "(si.incident_type IS NULL OR si.incident_type NOT LIKE ? OR pa.parent_id = ?)"
+)
+
+
+def alerts_shown_to_params(user_id: str) -> Tuple[str, str]:
+    return TOPIC_NOTES, user_id
 
 
 # After one of these the parent gets no note for a while: the child is having a hard time,

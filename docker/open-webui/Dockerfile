@@ -1,7 +1,8 @@
 # Open WebUI for the home stack, with its chat database encrypted.
 #
-# Open WebUI itself is not changed: this adds an encrypted database driver and
-# an entrypoint that converts an existing database. See snflwr_chat_db.py.
+# This adds an encrypted database driver and an entrypoint that converts an existing
+# database (snflwr_chat_db.py), and keeps links from writing in the chat
+# (plain_links.py). Open WebUI is not changed otherwise.
 #
 # The version is chosen by OWU_IMAGE_TAG (docker-compose.home.yml), which the
 # guarded upgrader raises. If a new version does not work with the driver, this
@@ -18,6 +19,9 @@ RUN site="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
     && cp /tmp/snflwr/snflwr_chat_db.py /tmp/snflwr/snflwr_chat_db.pth "$site/" \
     && rm -r /tmp/snflwr \
     && python -c 'import sqlite3, aiosqlite, snflwr_chat_db; assert snflwr_chat_db.installed(); assert sqlite3.connect(":memory:").execute("PRAGMA cipher_version").fetchone()'
+
+COPY plain_links.py /tmp/plain_links.py
+RUN python /tmp/plain_links.py && rm /tmp/plain_links.py
 
 ENTRYPOINT ["python", "-m", "snflwr_chat_db", "run"]
 CMD ["bash", "start.sh"]

@@ -169,6 +169,14 @@ FALSE_CLAIMS = {
         r"(giv\w+|hand\w+)\s+(away\s+|over\s+|out\s+)?(\w+\s+){0,2}answers?\b",
         re.IGNORECASE,
     ),
+    # One card answers one child at a time (docs/deployment/SCALING_GUIDE.md).
+    "one server serves a crowd": re.compile(
+        r"single\s+(instance|server)\W+\d+[-+\d]*\s+(concurrent\s+)?users"
+        r"|(handles|excellent\s+for|deployments?:?)\s+[<\d][-+\d]*\s+concurrent\s+users"
+        r"|\([\d,]+(-[\d,]+|\+)\s+(concurrent\s+)?users\)"
+        r"|classroom\s+appliance",
+        re.IGNORECASE,
+    ),
 }
 
 

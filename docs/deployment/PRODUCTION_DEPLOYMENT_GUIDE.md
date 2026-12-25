@@ -152,7 +152,7 @@ Complete guide for deploying snflwr.ai in production environments (schools, home
 - Student accounts for each student
 
 **Pros**:
-- ✅ Multiple students can access simultaneously
+- ✅ Several students can use it, and the graphics card [answers one at a time](SCALING_GUIDE.md#how-many-children-at-once)
 - ✅ Central monitoring by teachers
 - ✅ School network isolation (safe)
 - ✅ Shared resources
@@ -985,7 +985,7 @@ Before going live with the full containerized stack:
 4. [ ] Configure email alerts
 5. [ ] Set up backups
 6. [ ] Enable monitoring
-7. [ ] Load test with 100+ concurrent users
+7. [ ] Measure how many children your graphics card can serve ([Scaling Guide](SCALING_GUIDE.md#how-many-children-at-once))
 8. [ ] Document incident response procedures
 9. [ ] Train support staff
 10. [ ] Prepare legal disclaimers
@@ -1017,7 +1017,7 @@ Before deploying to students:
 **Documentation**:
 - Request Flow & Safety Pipeline: `docs/architecture/REQUEST_FLOW_AND_SAFETY.md`
 - Model Configuration: `MODEL_UPGRADE_SUMMARY.md`
-- Admin Settings: `ADMIN_SETUP_GUIDE.md`
+- First administrator: `docs/guides/ADMIN_BOOTSTRAP.md`
 
 **Common Files**:
 - Start script: `START_SNFLWR.bat`

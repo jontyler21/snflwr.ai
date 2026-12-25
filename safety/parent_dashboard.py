@@ -12,6 +12,7 @@ from functools import wraps
 
 from flask import Flask, jsonify, render_template_string, request
 
+from safety.alert_guidance import TOPIC_NOTES
 from safety.incident_logger import incident_logger
 
 logger = logging.getLogger(__name__)
@@ -266,9 +267,11 @@ def get_unreviewed_incidents():
                    severity, content_snippet, timestamp, parent_notified,
                    resolved, metadata
             FROM safety_incidents
-            WHERE resolved = FALSE
+            WHERE resolved = FALSE AND incident_type NOT LIKE ?
         """
-        params: list = []  # mixed SQL bind params (str severity + int limit)
+        # mixed SQL bind params (str severity + int limit). A note about sex, dating or
+        # puberty is for the parent alone, and nobody here has said who they are.
+        params: list = [TOPIC_NOTES]
 
         if severity:
             query += " AND severity = ?"
@@ -338,8 +341,8 @@ def export_incidents():
     from storage.db_adapters import DB_ERRORS
 
     try:
-        query = "SELECT * FROM safety_incidents WHERE 1=1"
-        params = []
+        query = "SELECT * FROM safety_incidents WHERE incident_type NOT LIKE ?"
+        params = [TOPIC_NOTES]
 
         if start_date:
             query += " AND timestamp >= ?"
