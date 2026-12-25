@@ -176,15 +176,17 @@ def _issue_login(
     Not before consent: the chat page saves what a child writes, also when the tutor
     doesn't answer. core/closed_logins.py closes logins that exist already.
     """
-    if needs_consent(profile.age, profile.parental_consent_verified):
+    # Not from ``profile``, which can be two minutes old.
+    row = auth_manager.db.execute_query(
+        "SELECT owui_user_id, age, coppa_verified FROM child_profiles "
+        "WHERE profile_id = ?",
+        (profile.profile_id,),
+    )[0]
+    if needs_consent(row["age"], row["coppa_verified"]):
         raise _refuse(
             f"{profile.name} is under 13, so a parent has to confirm consent first. "
             "After that, the chat login can be made here."
         )
-    row = auth_manager.db.execute_query(
-        "SELECT owui_user_id FROM child_profiles WHERE profile_id = ?",
-        (profile.profile_id,),
-    )[0]
     old_id = row["owui_user_id"] or ""
     account = _chat_account(old_id, token) if old_id else {}
     signed_out = None
