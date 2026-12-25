@@ -1,68 +1,81 @@
 ---
-title: Upgrading to 1.4.0
+title: Upgrading to 1.5.0
 ---
 
-# Upgrading from 1.3.0 to 1.4.0
+# Upgrading from 1.4.0 to 1.5.0
 
-Read this before you start. `cat api/__init__.py` shows which version you have. On 1.2.0, follow the [1.3.0 guide](https://github.com/jontyler21/snflwr.ai/blob/v1.3.0/docs/guides/UPGRADING.md) first, and then this one. On 1.1.0, start with the [1.2.0 guide](https://github.com/jontyler21/snflwr.ai/blob/v1.2.0/docs/guides/UPGRADING.md).
+Read this before you start. `cat api/__init__.py` shows which version you have. From an older version, go one version at a time, with the guide of each: [1.4.0](https://github.com/jontyler21/snflwr.ai/blob/v1.4.0/docs/guides/UPGRADING.md), [1.3.0](https://github.com/jontyler21/snflwr.ai/blob/v1.3.0/docs/guides/UPGRADING.md), [1.2.0](https://github.com/jontyler21/snflwr.ai/blob/v1.2.0/docs/guides/UPGRADING.md).
 
-> **1. The tutor no longer answers questions about sex, dating or puberty, at any age.** A child who asks is told that asking is fine and is sent to a parent or another trusted adult. **The parent can get a short note** that names the topic, on the dashboard and by email. The note never shows what the child wrote. Tell parents and children before you upgrade. There is no setting that turns this off, so a health class can't use snflwr.ai for these topics. [The rule](../compliance/AGE_16_POLICY.md) says when no note goes out.
+> **1. The chat of every child under 13 closes until a parent consents again.** What parents agree to has changed, so an earlier consent isn't enough. If the school consented for its students, an administrator does it once for all of them. Nothing is deleted for these children. The chat opens within about a minute after the consent. Children of 13 or older aren't affected.
 >
-> **2. Children's ages now go up by themselves.** Nothing raised them before, so an age may be too low. Check each child's age once after the upgrade.
+> **2. Email has to work before you upgrade,** because a parent consents through an email. Consent emails that you sent before the upgrade stop working, and so do emails that confirm an account's address.
 >
-> **3. Some saved messages are removed for good.** Words that could tell a parent who a child is, or whom they like, are no longer kept in saved chats or on the safety page, and the upgrade removes the ones that are there. Reports of harm stay. [The rule](../compliance/AGE_16_POLICY.md#who-a-student-is-and-whom-they-like) says more. With very many saved chats the first start takes a little longer.
+> **3. Some chats are deleted for good:** those of a child under 13 who has no parent's consent and whom the tutor never answered. Only the backup from step 1 still has them.
+>
+> **4. This upgrade is important for security and privacy.** Install it soon.
 
-> **4. This upgrade is important for security.** Install it soon, also if the changes above don't matter to you.
+**Did you make a separate chat page for students** from the old "Admin Setup" or "Model Restriction" guide? Stop it (its container is often called `snflwr-k12`). It was connected straight to the AI model, so its chats skip the safety checks and no parent sees them. Students use the normal chat page.
 
 ## Home
 
 1. In the snflwr.ai folder, while snflwr.ai is running, back everything up into a new folder beside it:
 
    ```bash
-   mkdir -m 700 ../snflwr-backup-1.3.0
+   mkdir -m 700 ../snflwr-backup-1.4.0
    docker exec -u snflwr snflwr-backup-cron python /app/scripts/backup_database.py backup
-   docker cp snflwr-api:/app/data/backups ../snflwr-backup-1.3.0/backups
-   cp .env.home ../snflwr-backup-1.3.0/env.home
+   docker cp snflwr-api:/app/data/backups ../snflwr-backup-1.4.0/backups
+   cp .env.home ../snflwr-backup-1.4.0/env.home
    ```
 
    Stop if a command prints an error. Copy the folder to another computer or a USB stick and keep it safe: anyone who has it can read everything.
 
-2. Get the new version and deploy it:
+2. Check that email works. This sends you a test email:
+
+   ```bash
+   ./deploy.sh --setup-email
+   ```
+
+3. Tell your children that the chat of the ones under 13 will be closed for a short time. Then get the new version and deploy it:
 
    ```bash
    git fetch --tags
-   git checkout v1.4.0
+   git checkout v1.5.0
    ./deploy.sh
    ```
 
-3. If you use the notes editor (SilverBullet, `http://localhost:3001`), sign in with the name and password that `./deploy.sh` put into `.env.home`, in the line `VAULT_AUTH_USER`. The notes are still there, also on the **Study Vault** page of the dashboard. If some are missing, see [below](#study-notes-that-are-missing).
-4. [Check the children's ages](#check-the-childrens-ages).
-5. Tell your children what changed. The notice above a new chat says it too.
+4. [Consent again](#consent-again) for each child under 13.
+5. Look at the top of the dashboard about 20 minutes later. If it says that no emails can go out, [fix that first](#if-the-dashboard-says-that-no-emails-can-go-out).
+6. If nobody outside the home is named for reports about home, name an adult with `./deploy.sh --setup-safety-contact`. [Notes about sex, dating and puberty](#what-you-will-notice) say why that matters now.
 
 ## School
 
-The old version keeps running while the new one is built, so students are interrupted only during step 3. An address in `SAFETY_CONTACT_EMAIL` that is already confirmed stays confirmed.
+The old version keeps running while the new one is built, so students are interrupted only during step 4, and those under 13 until step 5. Choose a time for that, and tell teachers and parents.
 
 1. Back up both databases, the notes, the key and the settings, then copy these files off the server. Without the key and `.env.production`, names, emails and chats in the backup can't be read.
 
    ```bash
-   mkdir -m 700 ../snflwr-backup-1.3.0
-   docker exec snflwr-db pg_dump -U snflwr -Fc snflwr_db > ../snflwr-backup-1.3.0/snflwr_db.dump
-   docker exec snflwr-db pg_dump -U snflwr -Fc openwebui > ../snflwr-backup-1.3.0/openwebui.dump
-   docker cp snflwr-api:/app/data/.encryption_key ../snflwr-backup-1.3.0/encryption_key
-   docker cp snflwr-api:/app/data/vault ../snflwr-backup-1.3.0/vault
-   cp .env.production enterprise/nginx/nginx.conf ../snflwr-backup-1.3.0/
+   mkdir -m 700 ../snflwr-backup-1.4.0
+   docker exec snflwr-db pg_dump -U snflwr -Fc snflwr_db > ../snflwr-backup-1.4.0/snflwr_db.dump
+   docker exec snflwr-db pg_dump -U snflwr -Fc openwebui > ../snflwr-backup-1.4.0/openwebui.dump
+   docker cp snflwr-api:/app/data/.encryption_key ../snflwr-backup-1.4.0/encryption_key
+   docker cp snflwr-api:/app/data/vault ../snflwr-backup-1.4.0/vault
+   cp .env.production enterprise/nginx/nginx.conf ../snflwr-backup-1.4.0/
    ```
 
-2. Get the new version and build it. Nothing in `.env.production` has to change, and your domain in `enterprise/nginx/nginx.conf` stays. **Don't run the setup wizard again:** it makes new passwords and keys, and your data can't be opened with them.
+2. Look at `PRIVACY_POLICY_URL` in `.env.production`. The setup wizard used to fill in `<your address>/privacy`, a page that snflwr.ai doesn't have, and the consent emails link to it. Put in the address of your own published notice, or empty the line.
+
+3. Get the new version and build it. **`git checkout` needs `-m` this time**, because `nginx.conf` has changed and your copy has your domain in it. **Don't run the setup wizard again:** it makes new passwords and keys, and your data can't be opened with them.
 
    ```bash
    git fetch --tags
-   git checkout v1.4.0
+   git checkout -m v1.5.0
+   git diff enterprise/nginx/nginx.conf
    enterprise/build.sh
    ```
 
-3. Start it with the command that you used before. Leave out the `gpu.yml` line on a server without a GPU.
+   The third command shows how your `nginx.conf` differs from the new one. It should show only your own changes, usually the two lines with `server_name`. If it shows lines that begin with `<<<<<<<`, you and the new version changed the same place: edit the file there until it has the new lines and your domain.
+
+4. Start it with the command that you used before. Leave out the `gpu.yml` line on a server without a GPU. PostgreSQL moves from 16.8 to 16.16 by itself.
 
    ```bash
    docker compose --env-file .env.production \
@@ -71,13 +84,13 @@ The old version keeps running while the new one is built, so students are interr
      up -d --wait
    ```
 
-4. The notes editor (SilverBullet, port 3001 on the server) is closed after the upgrade. The dashboards still show the notes. To open the editor, add `VAULT_AUTH_USER=name:password` to `.env.production` and run the start command again. Use only letters, digits and dashes in both, because Docker Compose changes a value with `$`.
-5. [Check the students' ages](#check-the-childrens-ages).
-6. Tell teachers, students and parents what changed. A notice to parents that describes the old behavior needs the new text. For students from your class list, whose accounts belong to the administrator, nobody gets a note about sex, dating or puberty, and that part of the chat isn't saved. The administrator doesn't see the notes that go to parents with an account of their own.
+5. [Consent again](#consent-again) for the students under 13.
+6. Scripts that call `/api/admin/students/import` have to send `school_name` and `consent_given_by` when a student is under 13.
+7. Tell teachers, students and parents [what changed](#what-you-will-notice). A notice to parents that describes the old behavior needs the new text.
 
 ## Kubernetes
 
-Back up both databases and the encryption key. Build and push the new image and run `scripts/k8s_deploy.sh` as `enterprise/k8s/README.md` describes. `enterprise/k8s/configmap.yaml` has not changed since 1.3.0.
+Back up both databases and the encryption key. Build and push the new image and run `scripts/k8s_deploy.sh` as `enterprise/k8s/README.md` describes. `configmap.yaml` and `ingress.yaml` have changed: apply both again, with your own values in them. We haven't tried this upgrade on a cluster.
 
 ## Without Docker
 
@@ -87,43 +100,39 @@ This is for installs that start with `start_snflwr.sh`, `start_snflwr.ps1` or `S
 python scripts/backup_database.py backup
 ```
 
-Save a copy of the `.env` file too, but not together with the backup. It holds the key that opens the data.
+Save a copy of the `.env` file too, but not together with the backup. It holds the key that opens the data. Look at `PRIVACY_POLICY_URL` in it, as in step 2 for schools.
 
-Then get the new version with `git fetch --tags` and `git checkout v1.4.0`, start snflwr.ai as before, and [check the children's ages](#check-the-childrens-ages).
+Then get the new version with `git fetch --tags` and `git checkout v1.5.0`, start snflwr.ai as before, and [consent again](#consent-again).
 
-## Check the children's ages
+## Consent again
 
-The age decides how the tutor talks to a child, and whether a parent's consent is needed. Until now it stayed as it was entered. Correct an age that is too low in the child's profile.
+- **A parent** opens the dashboard, chooses **Complete COPPA Consent** for the child, and gets an email that begins with what is new. The link in it leads to the consent. Every parent does this for their own children.
+- **A school that consented for its students:** an administrator opens the Students page, which shows a notice with the button **Read and consent**. One consent covers all of them.
 
-From this version it goes up by one:
+Name and password of the chat login stay as they are. Until then the child sees a page that says whom to ask, with help lines.
 
-- a year after the first night with the new version, or a year after somebody last changed the age
-- or the day after the birthday, if a date of birth was entered for the child and agrees with the age
+## If the dashboard says that no emails can go out
 
-A child without a parent's consent stays at 12. The grade doesn't go up by itself.
-
-## Study notes that are missing
-
-This only concerns you if somebody finished the "SilverBullet Migration" page of the notes editor, which asked for a setup code. It moved the notes to a folder where snflwr.ai doesn't look. After the upgrade, this moves them back:
-
-```bash
-docker exec snflwr-vault sh -c 'cd /space/spaces/notes && for f in *; do [ -e "/space/$f" ] || mv "$f" /space/; done'
-```
-
-If it answers that there is no such folder, nothing was moved.
+Alerts now go only to a mail server with a valid certificate, as the other emails already did. The notice says whether the certificate, the sign-in or the connection is the problem. At home, `./deploy.sh --setup-email` checks new settings at once. The notice goes away by itself within about 20 minutes after emails work again. Until then, look at the dashboard often: alerts are always there.
 
 ## What you will notice
 
-- Lessons with words such as "fatty acids", "guinea pig" or "vote" are answered. 1.3.0 refused some of them and sent parents an alert.
-- "What is sex?" brings a parent a calm note in place of a safety alert.
-- Children who write that somebody pressures them, or about a pregnancy, get a supportive reply with a help line.
-- Parents can delete their own account with all its children in **Settings**. Administrators can't, which at home includes the parent who installed snflwr.ai. They use **Delete All Data**.
-- The notes editor asks for a name and a password.
-- The emails to the safety contact say that in some states every adult has to report suspected child abuse, and where to find the number.
+- **Replies take longer.** The app now checks whether the tutor gave away the answer to a homework question. With a 24 GB graphics card, a typical homework reply took 20 seconds in place of 11, and other replies 11 in place of 7. `GUIDANCE_ENFORCEMENT_ENABLED=false` in the settings file turns the check off.
+- **The note about sex, dating or puberty comes about an hour after the question.** The child is told so, and can stop the note by writing "not safe". Then the rules for reports about home decide who hears of it: at home that is the adult you named outside the family. Without one, nobody does.
+- Children who write about suicide again, or that they want to hurt somebody, get their own replies.
+- When the safety model is busy or down, messages are kept encrypted and checked later. Every parent's dashboard says so in the meantime, and alerts can come later than the message. An alert that goes out before the check has finished doesn't show the child's words. A second one follows if there is something to report.
+- Changing the email address of an account asks for the password.
+- Schools: administrators see notes about sex, dating and puberty only for their own children.
 
 ## Going back
 
-The upgrade changes the database, and 1.3.0 works with the change, so going back needs no restore. Ages that went up stay. Version 1.3.0 answers questions about sex, dating and puberty again.
+The upgrade changes the database, and 1.4.0 works with the change, so going back needs no restore.
 
-- **Home:** `git checkout v1.3.0`, then `./deploy.sh`.
-- **School:** `git checkout v1.3.0`, `enterprise/build.sh`, and the start command.
+- **Home:** `git checkout v1.4.0`, then `./deploy.sh`.
+- **School:** `git checkout -m v1.4.0`, `enterprise/build.sh`, and the start command.
+
+After that:
+
+- Children under 13 still need the new consent, and 1.4.0 doesn't open their closed chat logins. An administrator of the chat page sets the role of such an account from "pending" to "user" under **Admin Panel > Users**, only for children whose parent has consented.
+- An administrator may have to sign in to the admin page once before adding children.
+- Notes and messages that were waiting stay where they are until you upgrade again.

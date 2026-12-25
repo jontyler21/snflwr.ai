@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-25
+
 ### Upgrade notes
 - **Replies take longer, because the check for homework answers given away is now on**, also after an upgrade. On our test PC it was typically 20 seconds instead of 11 for homework, and 11 instead of 7 for other questions. To turn it off, set `GUIDANCE_ENFORCEMENT_ENABLED=false` in `.env.home`, `.env.production` or the Kubernetes config map and start the API again. A settings file that already has this line keeps its choice.
 - **Schools:** the first administrator now comes only from `scripts/bootstrap_admin.py`. An installation that already has one needs nothing. `WEB_SETUP_ENABLED=true` turns the web wizard on again. The database moves from PostgreSQL 16.8 to 16.16 by itself, and going back works too.
@@ -32,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - A check reads the tutor's replies to homework questions a second time and has it rewrite those that give the answer away. In our test, 26 of 60 children who asked for the finished answer got it without the check, and 1 with it. Eleven more replies came close. `docs/safety/SAFETY_LIMITATIONS.md` says what it misses. The tutor also decides what is homework. `GUIDANCE_GATE_MODEL=none` leaves that to word patterns.
 - **The dashboard and the admin page say when no emails can go out**, and why: the certificate, the sign-in or the connection. snflwr.ai tries the mail server every 15 minutes without sending an email.
+- **Safety checks that couldn't finish are done again.** When the safety model is busy or down, or snflwr.ai restarts, messages are kept encrypted and checked as soon as it can. Alerts then come later, by the same rules. That includes the question of who did it after a report of harm.
 
 ### Changed
 - **A child under 13 gets a chat login once a parent has confirmed consent.** The Children page then offers "Create Chat Login". Setting up a family and adding a student make the profile first. A class import with the school's consent makes both at once, as before. A login that exists already closes when a child's age is corrected to below 13 or consent is missing for another reason, and opens again when consent is there. An account that an administrator set to "pending" stays closed.
@@ -45,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The table of deadlines in `docs/deployment/INCIDENT_RESPONSE_RUNBOOK.md` is up to date.
 - The website and the README say "Every reply is checked first", describe other services without judging them, and no longer use the names of laws as features. The crisis protocol page has the two new replies.
 - The license of the Roboto fonts is in `api/static/fonts/OFL.txt`.
+- **The note to a parent about sex, dating or puberty goes out about an hour after the question.** The child is told how to stop it if it could put them in danger at home. That counts as a report about home: the child gets help lines, and the usual rules decide who is told. "Please don't tell my mom" alone doesn't stop it. Saved chats leave out the whole turn about these topics, for every child.
+- **Alerts that go out before the safety check has finished don't show the child's words.** If the finished check finds something to report, a second alert follows.
+- While the safety model isn't answering, every parent's dashboard says so. This replaces the note about one child's messages.
 
 ### Fixed
 - **Windows:** after an update, snflwr.ai could fail to start because several of its processes changed the database at once.
@@ -56,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A new password from "Forgot password" also ends the wait after too many wrong ones.
 - The Study Vault and Apps pages count only your own children's notes.
 - The chat page no longer asks huggingface.co for a newer search model at each start, so it starts just as fast without the internet.
+- Administrators see notes about sex, dating and puberty only for their own children, also in the list of all alerts and in its numbers.
+- The tutor no longer stays "busy" until a restart when a child closes the page during an answer, and it recovers by itself after the AI service was down.
+- With Redis, a client that was refused for sending too much is let back in after the wait, and changes to a child's profile count at once.
+- The subject of an email shows a name such as O'Neil correctly.
 
 ## [1.4.0] - 2026-12-24
 
