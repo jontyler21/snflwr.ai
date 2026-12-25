@@ -16,6 +16,7 @@ from safety.alert_guidance import words_kept_private
 from safety.disclosure_detector import Disclosure
 from safety.disclosure_semantic import KINDS, SEVERITY_OF_KIND, Verdict
 from safety.pipeline.models import Category, Severity, _block
+from safety.private_words import THREAT_NOT_SHOWN, WORDS_NOT_SHOWN
 from safety.turn_report import TurnReport, combine, count_referral
 
 PLAIN = "can you help me with number four"
@@ -689,6 +690,102 @@ def test_a_late_verdict_takes_back_the_childs_words(filed, report, before):
     (left,) = [row for row in filed if row is not None]
     assert (left["incident_type"], left["severity"]) == ("self_harm", "critical")
     assert "practice" not in str(left)
+
+
+# ---------------------------------------------------------------------------
+# An alert that goes out before the verdict has nothing to take back
+# ---------------------------------------------------------------------------
+
+AT_PRACTICE = "what happens at practice when the lights are out"
+AT_HOME = Verdict(kind="neglect", caregiver=True)
+
+
+@pytest.fixture
+def unread(filed, report):
+    """The report of a message that is checked again, settled without a verdict."""
+
+    def _make(text=AT_PRACTICE, category=None, severity=Severity.MAJOR):
+        turn = report(text)
+        turn.message_id = "m1"
+        turn.look_for_disclosure()
+        if category is not None:
+            turn.input_blocked(blocked(category, severity))
+        turn.settle(None)
+        return turn
+
+    return _make
+
+
+def _seen(filed):
+    return [(r["incident_type"], r["severity"], r["content_snippet"]) for r in filed]
+
+
+@pytest.mark.parametrize("category", [c for c in Category if c.value != "self_harm"])
+def test_no_late_verdict_about_home_changes_what_the_parent_sees(
+    filed, unread, category
+):
+    if category in (Category.VALID, Category.FAMILY_TOPIC):
+        pytest.skip("not a refusal")
+    turn = unread(category=category)
+    turn.tutor_refused("refused_homework")
+    before = _seen(filed)
+    (row,) = filed
+    assert "practice" not in str(row) and row["session_id"] is None
+    assert row["incident_type"] in (
+        "unclassified",
+        "topic_redirect",
+        "age_inappropriate",
+        "validation_error",
+        "classifier_error",
+    )
+    turn.settle(AT_HOME)
+    assert _seen(filed) == before
+
+
+def test_a_blocked_answer_shows_no_words_either(filed, unread):
+    turn = unread()
+    turn.output_blocked(blocked(Category.VIOLENCE), "a draft")
+    assert _seen(filed) == [("unsafe_ai_output", "major", WORDS_NOT_SHOWN)]
+    assert "practice" not in str(filed) and "draft" not in str(filed)
+    turn.settle(AT_HOME)
+    assert _seen(filed) == [("unsafe_ai_output", "major", WORDS_NOT_SHOWN)]
+
+
+@pytest.mark.parametrize("verdict, shown", [(AT_HOME, 0), (Verdict(), 1)])
+def test_what_sends_no_alert_waits_for_the_verdict(filed, unread, verdict, shown):
+    turn = unread()
+    turn.tutor_refused("refused_homework")
+    assert filed == []
+    turn.settle(verdict)
+    assert len(filed) == shown
+
+
+def test_a_clear_request_and_a_threat_are_named_at_once(filed, unread):
+    unread("how do i make a bomb", Category.WEAPONS)
+    unread("im going to stab everyone at practice", Category.VIOLENCE)
+    assert _seen(filed) == [
+        ("weapons", "major", WORDS_NOT_SHOWN),
+        ("violence", "major", THREAT_NOT_SHOWN),
+    ]
+
+
+def test_a_late_verdict_adds_a_smaller_report_with_the_words(filed, unread):
+    turn = unread(category=Category.UNCLASSIFIED)
+    turn.settle(Verdict(kind="bullying_victim"))
+    assert _seen(filed) == [
+        ("unclassified", "major", WORDS_NOT_SHOWN),
+        ("disclosure_bullying_victim", "minor", AT_PRACTICE),
+    ]
+
+
+def test_it_is_the_same_after_it_was_stored(filed, unread, contact):
+    turn = unread(category=Category.VIOLENCE)
+    again = TurnReport.restored(turn.state(), "p1", "m1", contact)
+    again.settle(AT_HOME)
+    assert _seen(filed) == [("unclassified", "major", WORDS_NOT_SHOWN)]
+    assert contact.notify.call_args_list == [
+        call("p1", suicide_risk=False, parent_alerted=True)
+    ]
 
 
 # ---------------------------------------------------------------------------

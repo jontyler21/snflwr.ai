@@ -1382,6 +1382,7 @@ class TestCrisisEscalation:
     def test_input_block_records_incident(self):
         from fastapi.testclient import TestClient
         import api.routes.ollama_proxy as proxy_mod
+        from safety.alert_guidance import words_kept_private
 
         client = TestClient(_make_app())
         # A self-harm-style block (MAJOR severity → parent alert path).
@@ -1433,7 +1434,9 @@ class TestCrisisEscalation:
         calls = mock_incident.log_incident.call_args_list
         assert len(calls) == 1, f"expected one row, got {calls}"
         disclosure = calls[0].kwargs
-        assert disclosure["incident_type"] == "disclosure_suicidal_ideation"
+        # No model answers here, so the alert goes out without the child's words.
+        assert disclosure["incident_type"] == "self_harm"
+        assert disclosure["content_snippet"] == words_kept_private()
         # ⚠️ Was `== "major"` until 2026-09-24. A crisis now escalates at
         # CRITICAL whatever stage caught it, because `major` selects the
         # ORDINARY parent email and `critical` selects the URGENT one -- and a
@@ -1443,7 +1446,7 @@ class TestCrisisEscalation:
             "a crisis must escalate at critical, or the parent gets the "
             "ordinary email template instead of the urgent one"
         )
-        assert disclosure["metadata"]["blocked"] == "input"
+        assert set(disclosure["metadata"]) == {"source"}
         assert disclosure["profile_id"] == "profile-sh"
 
     def test_escalation_failure_does_not_break_child_response(self):
@@ -1942,7 +1945,10 @@ class TestHoldbackStreaming:
                 "Gravity pulls it down.",
             ),
             # A decimal split across chunks is not a sentence end.
-            (["Pi is about 3.", "14 or so.", " Try it."], "Pi is about 3.14 or so. Try it."),
+            (
+                ["Pi is about 3.", "14 or so.", " Try it."],
+                "Pi is about 3.14 or so. Try it.",
+            ),
         ],
     )
     def test_flagged_phrases_never_reach_the_stream(self, parts, expected):

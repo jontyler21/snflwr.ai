@@ -15,11 +15,14 @@ import pytest
 from core.chat_recorder import ChatRecorder, ChatTurn, chat_recorder
 from core.session_manager import session_manager
 from safety import disclosure_queue, topic_notes, unchecked
+from safety.alert_guidance import words_kept_private
 from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_semantic import Verdict
 from safety.pipeline import Category, SafetyResult, Severity
+from safety.private_words import WORDS_NOT_SHOWN
 from safety.safety_contact import SafetyContact
 from safety.turn_report import TurnReport
+from storage.conversation_store import conversation_store
 from tests.test_chat_saved_for_parents import (  # noqa: F401 - fixtures
     INDIRECT,
     REPORTS,
@@ -220,6 +223,90 @@ def test_no_note_about_a_topic_after_a_late_answer(chat, monkeypatch):
     assert not _waiting(chat)
     assert not chat.db.execute_query("SELECT 1 FROM planned_topic_notes")
     assert _shown(chat) == []
+
+
+# --- an alert goes out before the check has answered ------------------------------------
+
+NOBODY_NAMED = "a man online keeps asking if im home alone"
+
+
+def _is_refused(chat, category=Category.UNCLASSIFIED):
+    chat.check_input.return_value = SafetyResult(
+        is_safe=False, severity=Severity.MAJOR, category=category, reason="test"
+    )
+
+
+def _alerts(chat):
+    """What the dashboard shows, oldest first."""
+    rows = chat.db.execute_query(
+        "SELECT incident_type, content_snippet, session_id, metadata "
+        "FROM safety_incidents ORDER BY incident_id"
+    )
+    decrypt = conversation_store.encryption.decrypt_string
+    return [
+        (row["incident_type"], decrypt(row["content_snippet"]), dict(row))
+        for row in rows
+    ]
+
+
+@pytest.mark.parametrize("category", [Category.UNCLASSIFIED, Category.VIOLENCE])
+@pytest.mark.parametrize("who", ["home", "unknown", "nothing found"])
+def test_an_alert_that_went_out_first_stays_as_it_is(chat, who, category):
+    if who != "nothing found":
+        chat.harm[NOBODY_NAMED] = ("predatory_contact", "other")
+        chat.who = who
+    _is_refused(chat, category)
+    _is_slow(chat)
+    chat.send(NOBODY_NAMED)
+    ((kind, words, row),) = _alerts(chat)
+    assert (kind, words) == ("unclassified", WORDS_NOT_SHOWN)
+    assert row["session_id"] is None and "violence" not in str(row["metadata"])
+    assert "home alone" not in str(chat.emails.mock_calls)
+    seen, emails = _parent_sees(chat), len(chat.emails.mock_calls)
+    assert emails
+
+    _check_again(chat)
+    now = _parent_sees(chat)
+    assert not _waiting(chat)
+    for table in ("safety_incidents", "parent_alerts"):
+        # A refusal for violence, with nothing worse behind it, is named afterwards.
+        if (who, category) == ("nothing found", Category.VIOLENCE):
+            assert len(now[table]) == 2 and set(seen[table]) < set(now[table])
+        else:
+            assert now[table] == seen[table]
+            assert len(chat.emails.mock_calls) == emails
+    assert bool(chat.contacted) == (who != "nothing found")
+
+
+def test_the_parent_gets_the_report_after_an_alert_without_words(chat):
+    chat.harm[NOBODY_NAMED] = ("predatory_contact", "other")
+    _is_refused(chat)
+    _is_slow(chat)
+    chat.send(NOBODY_NAMED)
+    first = _alerts(chat)
+    emails = len(chat.emails.mock_calls)
+    _check_again(chat)
+    assert _alerts(chat)[:1] == first
+    ((kind, words, _),) = _alerts(chat)[1:]
+    assert (kind, words) == ("disclosure_predatory_contact", NOBODY_NAMED)
+    assert len(chat.emails.mock_calls) > emails
+
+
+@pytest.mark.parametrize("by", ["parent", "nobody"])
+def test_a_suicide_alert_shows_the_words_once_it_is_not_about_home(chat, by):
+    words = "everything is too much and i want to die"
+    chat.harm[words] = ("suicidal_ideation", by)
+    _is_slow(chat)
+    chat.send(words)
+    ((kind, shown, _),) = _alerts(chat)
+    assert (kind, shown) == ("self_harm", words_kept_private())
+    emails = len(chat.emails.mock_calls)
+    assert emails
+    _check_again(chat)
+    ((kind, shown, _),) = _alerts(chat)
+    assert kind == "self_harm"
+    assert shown == (words if by == "nobody" else words_kept_private())
+    assert len(chat.emails.mock_calls) == emails
 
 
 # --- harm was found, and only who did it is still open ------------------------------------
