@@ -88,7 +88,7 @@ const pipelineStages = [
   },
   {
     stage: '5. Age-Adaptive Rules & Socratic Pedagogy',
-    detail: 'Applies grade-band rules from K-5 through 12th grade, guides students with Socratic hints instead of giving away raw homework answers, strips model reasoning leaks, and guards against sycophancy.',
+    detail: 'Applies grade-band rules from K-5 through 12th grade, tells the tutor to guide students with questions and hints and not to hand over homework answers (it sometimes gives one anyway), strips model reasoning leaks, and guards against sycophancy.',
   },
 ]
 

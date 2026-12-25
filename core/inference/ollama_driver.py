@@ -121,6 +121,8 @@ class OllamaDriver:
                 json=body,
                 timeout=timeout_s,
             ) as resp:
+                if resp.status_code >= 400:
+                    await resp.aread()  # a streamed body is not there to quote yet
                 self._raise_for_status(resp)
                 async for line in resp.aiter_lines():
                     if not line.strip():

@@ -25,9 +25,11 @@ learns nothing about this machine.
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import os
+from typing import AsyncIterator, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -36,6 +38,12 @@ from pydantic import BaseModel
 from api.routes.ollama_proxy import admission
 from core import serving_plan
 from core.inference import client as inference_client
+from core.inference.base import (
+    EngineOverloaded,
+    EngineTimeout,
+    InferenceError,
+    ModelNotAvailable,
+)
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -145,6 +153,90 @@ def _require_servable_plan() -> None:
         )
 
 
+def _as_http_error(exc: InferenceError) -> HTTPException:
+    """The status that tells the other server what went wrong with our engine."""
+    logger.warning("remote inference: the engine failed a turn: %s", exc)
+    if isinstance(exc, EngineOverloaded):
+        return HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The engine is busy",
+            headers={"Retry-After": "5"},
+        )
+    if isinstance(exc, EngineTimeout):
+        return HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="The engine did not answer in time",
+        )
+    if isinstance(exc, ModelNotAvailable):
+        return HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="This server does not have that model",
+        )
+    return HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY, detail="The engine failed"
+    )
+
+
+async def _from_the_first_word(lines: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """``lines`` again, once the first has come. Raises what the engine raised.
+
+    The status goes out before the first line does. Sent sooner, it would say that
+    all is well while the tutor is still loading or has failed, and the other server
+    could not tell the child so.
+
+    A task of its own reads ``lines`` from start to end. They hold a slot in a
+    context variable, which only the context that took it can give back, and the
+    response may be sent from another one than the route runs in.
+    """
+    queue: asyncio.Queue[Optional[bytes]] = asyncio.Queue(maxsize=16)
+
+    async def _read() -> None:
+        try:
+            async for line in lines:
+                await queue.put(line)
+        finally:
+            closing = getattr(lines, "aclose", None)
+            if closing is not None:
+                await closing()
+
+    reading = asyncio.create_task(_read())
+
+    async def _next() -> Optional[bytes]:
+        """The next line, or None at the end."""
+        waiting = asyncio.ensure_future(queue.get())
+        try:
+            await asyncio.wait({waiting, reading}, return_when=asyncio.FIRST_COMPLETED)
+            if waiting.done():
+                return waiting.result()
+        finally:
+            waiting.cancel()
+        if not queue.empty():
+            return queue.get_nowait()
+        reading.result()  # raises what ended it
+        return None
+
+    async def _stop() -> None:
+        reading.cancel()
+        await asyncio.wait({reading})
+
+    try:
+        first = await _next()
+    except BaseException:
+        await _stop()
+        raise
+
+    async def _all() -> AsyncIterator[bytes]:
+        line = first
+        try:
+            while line is not None:
+                yield line
+                line = await _next()
+        finally:
+            await _stop()
+
+    return _all()
+
+
 @router.post(
     "/chat",
     dependencies=[
@@ -173,10 +265,13 @@ async def serve_turn(request: Request):
         ) from None
 
     engine_client = inference_client.get_client()
-    if stream:
-        return StreamingResponse(
-            engine_client.stream_ollama_ndjson(body, timeout_s=_TURN_TIMEOUT_S),
-            media_type="application/x-ndjson",
-        )
-    payload = await engine_client.chat_ollama_bytes(body, timeout_s=_TURN_TIMEOUT_S)
+    try:
+        if stream:
+            lines = engine_client.stream_ollama_ndjson(body, timeout_s=_TURN_TIMEOUT_S)
+            return StreamingResponse(
+                await _from_the_first_word(lines), media_type="application/x-ndjson"
+            )
+        payload = await engine_client.chat_ollama_bytes(body, timeout_s=_TURN_TIMEOUT_S)
+    except InferenceError as exc:
+        raise _as_http_error(exc) from exc
     return JSONResponse(content=json.loads(payload))

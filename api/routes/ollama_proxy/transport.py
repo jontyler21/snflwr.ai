@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json as _json
-from typing import Set
+from typing import Dict, Optional, Set
 
 import httpx
 from fastapi import Request, Response
@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from config import system_config
 from core import gpu_placement, serving_plan
 from core.inference import client as inference_client
+from core.inference.remote_driver import CHAT_PATH as _REMOTE_CHAT_PATH
 from utils.circuit_breaker import ollama_circuit
 from utils.logger import get_logger
 
@@ -142,9 +143,37 @@ def _inject_gpu_placement(path: str, content):
         return content
 
 
+def _name_the_remote_tutor(path: str, content, tutor: Optional[str]):
+    """Ask a tutor server for the model that it was verified to serve.
+
+    This server's own name for the tutor may differ, or may belong to another
+    model over there. Calls to the checking models keep their names.
+    """
+    if path != "/api/chat" or not content or not tutor:
+        return content
+    try:
+        body = _json.loads(content)
+    except (TypeError, ValueError):
+        return content
+    if not isinstance(body, dict):
+        return content
+    here = (system_config.OLLAMA_DEFAULT_MODEL or "snflwr.ai").strip()
+    if str(body.get("model") or "").removesuffix(":latest") != here.removesuffix(
+        ":latest"
+    ):
+        return content
+    body["model"] = tutor
+    return _json.dumps(body).encode()
+
+
 def _as_we_send_it(path: str, content):
     """A request body with everything set that this server decides for a model."""
     sized = _inject_context_length(path, _drop_keep_alive(content))
+    plan = _remote_plan()
+    if plan is not None:
+        # Which card is free is for the tutor server to say. Placement chosen here
+        # would describe this machine, and can pin the tutor to that processor.
+        return _name_the_remote_tutor(path, sized, plan.tutor_model)
     return _inject_gpu_placement(path, sized)
 
 
@@ -200,28 +229,27 @@ def _engine_is_vllm() -> bool:
         return False
 
 
+def _remote_plan() -> Optional[serving_plan.ServingPlan]:
+    """The serving plan when a tutor server answers for this one, else None."""
+    try:
+        plan = serving_plan.get_plan()
+    except Exception as exc:  # noqa: BLE001 - never let planning break a turn
+        logger.warning("transport: serving plan unavailable (%s); using ollama", exc)
+        return None
+    return plan if plan.engine == "remote" else None
+
+
 def _upstream() -> tuple[str, dict]:
-    """(base_url, extra headers) for this hop -- the ONE place that decides.
+    """(base_url, credential headers) for a turn -- the ONE place that decides.
 
-    Until now all three request builders in this module pasted
-    ``system_config.OLLAMA_PROXY_TARGET`` inline, so remote inference was
-    architecturally complete and physically impossible: `RemoteDriver` verified
-    a server that no child's turn could reach, and the proxy forwarded to the
-    local Ollama regardless of what the plan said.
-
-    EVERY path routes remotely when the plan is remote, not just /api/chat. The
-    remote runs snflwr's own API, and a thin client has no local model -- so
-    keeping /api/tags or /api/show local would serve an empty model list to the
-    UI while chat worked, which is a confusing half-configured state.
-
-    The target now comes from the PLAN, which is the object that verified it --
-    its TLS, its credential, and that the (engine, model, num_ctx) triple it
+    The target comes from the PLAN, which is the object that verified it -- its
+    TLS, its credential, and that the (engine, model, num_ctx) triple it
     advertises has a sealed tutoring run. Reading the URL from the environment
     here instead would let traffic go somewhere the plan never checked, which is
     the guard-one-thing-operate-on-another shape this wiring exists to remove.
 
-    FAIL-CLOSED ON REMOTE, and this is the important part. A thin client with no
-    usable GPU has no local model to fall back to, so silently forwarding to
+    FAIL-CLOSED ON REMOTE, and this is the important part. A thin client has no
+    tutor of its own to fall back to, so silently forwarding to
     ``localhost:11434`` would turn "the tutor server is down" into "the tutor
     answered oddly". When the plan is remote and not serving, this raises, and
     every caller in this module already maps a transport error to a graceful
@@ -230,13 +258,8 @@ def _upstream() -> tuple[str, dict]:
     Non-remote engines are untouched: local Ollama and vLLM keep the exact path
     the sealed run was measured on.
     """
-    try:
-        plan = serving_plan.get_plan()
-    except Exception as exc:  # noqa: BLE001 - never let planning break a turn
-        logger.warning("transport: serving plan unavailable (%s); using ollama", exc)
-        return system_config.OLLAMA_PROXY_TARGET.rstrip("/"), {}
-
-    if plan.engine != "remote":
+    plan = _remote_plan()
+    if plan is None:
         return system_config.OLLAMA_PROXY_TARGET.rstrip("/"), {}
 
     base = str((plan.engine_args or {}).get("base_url") or "").rstrip("/")
@@ -255,6 +278,72 @@ def _upstream() -> tuple[str, dict]:
     token = serving_plan.remote_token()
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     return base, headers
+
+
+def _address(path: str, headers: Optional[Dict[str, str]]) -> tuple[str, dict]:
+    """(url, headers) for a request to ``path``, wherever it is answered.
+
+    A tutor server takes turns at its own route: its ``/api/chat`` is for the
+    children who sign in there. It gets our credential and nothing from the
+    child's request, whose headers hold their session, name and email address.
+
+    A tutor server only takes turns. Everything else is about the Ollama that runs
+    here for the safety models.
+    """
+    if _remote_plan() is None or path != "/api/chat":
+        local = system_config.OLLAMA_PROXY_TARGET.rstrip("/")
+        return f"{local}{path}", dict(headers or {})
+    base, credential = _upstream()
+    return (
+        f"{base}{_REMOTE_CHAT_PATH}",
+        {"Content-Type": "application/json", **credential},
+    )
+
+
+def _refuse_a_failed_remote_turn(resp: httpx.Response) -> None:
+    """Raise when a tutor server answered a turn with an error.
+
+    Its error body is not a reply. Read as one, a child would get an empty bubble
+    and a check would get an empty verdict.
+    """
+    if _remote_plan() is None or resp.status_code < 400:
+        return
+    logger.warning("transport: the tutor server answered %s", resp.status_code)
+    raise httpx.ConnectError(f"tutor server answered {resp.status_code}")
+
+
+def _about_the_remote_tutor(path: str) -> Optional[httpx.Response]:
+    """What Ollama would say about the tutor, had it been installed here.
+
+    The chat page asks for the models and their details before it lets anybody
+    write. The tutor runs on another server, which doesn't list its models.
+    """
+    if path not in ("/api/tags", "/api/show"):
+        return None
+    if _remote_plan() is None:
+        return None
+    _upstream()  # raises when that server doesn't serve the tutor
+    details = {"format": "gguf", "family": "", "families": []}
+    if path == "/api/show":
+        return httpx.Response(
+            200,
+            json={
+                "details": details,
+                "model_info": {},
+                "capabilities": ["completion"],
+            },
+        )
+    name = (system_config.OLLAMA_DEFAULT_MODEL or "snflwr.ai").strip()
+    name = name if ":" in name else f"{name}:latest"
+    tutor = {
+        "name": name,
+        "model": name,
+        "modified_at": "1970-01-01T00:00:00Z",
+        "size": 0,
+        "digest": "",
+        "details": details,
+    }
+    return httpx.Response(200, json={"models": [tutor]})
 
 
 async def _forward_request(method: str, path: str, **kwargs) -> httpx.Response:
@@ -277,14 +366,17 @@ async def _forward_request(method: str, path: str, **kwargs) -> httpx.Response:
             200, content=payload, headers={"content-type": "application/json"}
         )
 
+    described = _about_the_remote_tutor(path)
+    if described is not None:
+        return described
+
     if not ollama_circuit.can_execute():
         raise httpx.ConnectError("Ollama circuit breaker open")
     if "content" in kwargs:
         kwargs["content"] = _as_we_send_it(path, kwargs["content"])
-    _base, _auth = _upstream()
-    url = f"{_base}{path}"
-    if _auth:
-        kwargs["headers"] = {**(kwargs.get("headers") or {}), **_auth}
+    url, headers = _address(path, kwargs.get("headers"))
+    if headers:
+        kwargs["headers"] = headers
     try:
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(None, read=_OLLAMA_READ_TIMEOUT)
@@ -319,6 +411,8 @@ async def _forward_request(method: str, path: str, **kwargs) -> httpx.Response:
             ollama_circuit.record_failure(exc)
             raise
         ollama_circuit.record_success()
+    if path == "/api/chat":
+        _refuse_a_failed_remote_turn(resp)
     return resp
 
 
@@ -377,9 +471,7 @@ async def _stream_chunks_from_ollama(body: bytes, headers: dict):
 
     if not ollama_circuit.can_execute():
         raise httpx.ConnectError("Ollama circuit breaker open")
-    _base, _auth = _upstream()
-    url = f"{_base}/api/chat"
-    req_headers = {**headers, **_auth} if _auth else headers
+    url, req_headers = _address("/api/chat", headers)
     client = httpx.AsyncClient(timeout=httpx.Timeout(None, read=_OLLAMA_READ_TIMEOUT))
     # STUDENT path. Same placement injection as _forward_request; this helper
     # builds its own request so it bypasses that choke point. This is the one
@@ -434,6 +526,7 @@ async def _stream_chunks_from_ollama(body: bytes, headers: dict):
     ollama_circuit.record_success()
     buffer = b""
     try:
+        _refuse_a_failed_remote_turn(resp)
         async for chunk in resp.aiter_bytes():
             buffer += chunk
             while b"\n" in buffer:
@@ -460,9 +553,13 @@ async def _stream_chat_from_ollama(
             status_code=503,
             content={"detail": "Ollama backend unreachable"},
         )
-    _base, _auth = _upstream()
-    url = f"{_base}/api/chat"
-    req_headers = {**headers, **_auth} if _auth else headers
+    try:
+        url, req_headers = _address("/api/chat", headers)
+    except httpx.ConnectError:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Ollama backend unreachable"},
+        )
     client = httpx.AsyncClient(timeout=httpx.Timeout(None, read=_OLLAMA_READ_TIMEOUT))
     try:
         # Same placement injection as _forward_request. These streaming helpers

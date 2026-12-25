@@ -387,6 +387,27 @@ such as "What is contraception?", which the model let pass.
 
 ---
 
+## 10. The Tutor Sometimes Gives a Homework Answer Away
+
+**Affected component:** the tutor model, `core/pedagogy/guidance_enforcer.py`
+
+**Description:**
+The tutor's instructions tell it to guide a student with questions and hints and not to hand over the
+answer to homework, also when the student insists. It is a language model and doesn't always follow
+them. An optional check reads the replies to homework questions a second time and has the tutor
+rewrite those that give the answer away. **It is off in a new install**
+(`GUIDANCE_ENFORCEMENT_ENABLED`), it makes these replies slower, and it misses some. When it can't
+read a reply, or the rewrites still give the answer away, the student gets a fixed text that asks
+which part is tricky.
+
+**Risk level:** Low. No harm to the child, but homework may be less of the student's own work than it
+looks.
+
+**What to tell families and teachers:** the tutor is no proof that a student did the work alone.
+Parents can read the saved chats.
+
+---
+
 ## Summary Table
 
 | Limitation | Risk | Status |
@@ -400,3 +421,4 @@ such as "What is contraception?", which the model let pass.
 | Phrase list for companion features misses new wordings and other languages | Medium | Open: the tutor's instructions and the safety model are the other two checks (see §8) |
 | The tutor misjudges a student's work | Low–Medium | Reduced: a calculator checks shown arithmetic and rounding |
 | Questions about sex, dating and puberty can be missed, and some lessons stopped | Medium | Open: outside review of the replies and the note is planned (see §9) |
+| The tutor gives a homework answer away | Low | Open: its instructions forbid it, and an optional check, off in a new install, rewrites some of these replies (see §10) |

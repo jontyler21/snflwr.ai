@@ -132,6 +132,19 @@ class TestContract:
         assert chunks[-1].done is True
         assert chunks[-1].usage == {"input": 7700, "output": 42}
 
+    async def test_a_refused_stream_says_why(self, kind):
+        """Its body has to be read first, or httpx raises an error of its own."""
+
+        async def body():
+            yield b"model not found"
+
+        def handler(request):
+            return httpx.Response(404, content=body())
+
+        with pytest.raises(ModelNotAvailable, match="model not found"):
+            async for _ in _driver(kind, handler).stream(REQ, timeout_s=5):
+                pass
+
     async def test_health_reports_reachability(self, kind):
         driver = _driver(kind, _ok_handler(kind))
 
