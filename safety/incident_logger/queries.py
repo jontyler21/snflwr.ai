@@ -7,6 +7,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from safety.alert_guidance import TOPIC_NOTES, is_topic_note
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger
 
@@ -383,9 +384,10 @@ class _IncidentQueryMixin:
                            SUM(CASE WHEN parent_notified = FALSE THEN 1 ELSE 0 END) as not_notified
                     FROM safety_incidents
                     WHERE profile_id = ? AND timestamp >= ?
+                      AND incident_type NOT LIKE ?
                     GROUP BY severity
                     """,
-                    (profile_id, cutoff_date),
+                    (profile_id, cutoff_date, TOPIC_NOTES),
                 )
             else:
                 results = self.db.execute_query(
@@ -394,10 +396,10 @@ class _IncidentQueryMixin:
                            SUM(CASE WHEN resolved = FALSE THEN 1 ELSE 0 END) as unresolved,
                            SUM(CASE WHEN parent_notified = FALSE THEN 1 ELSE 0 END) as not_notified
                     FROM safety_incidents
-                    WHERE timestamp >= ?
+                    WHERE timestamp >= ? AND incident_type NOT LIKE ?
                     GROUP BY severity
                     """,
-                    (cutoff_date,),
+                    (cutoff_date, TOPIC_NOTES),
                 )
 
             # Process results
@@ -431,23 +433,24 @@ class _IncidentQueryMixin:
                     SELECT incident_type, COUNT(*) as count
                     FROM safety_incidents
                     WHERE profile_id = ? AND timestamp >= ?
+                      AND incident_type NOT LIKE ?
                     GROUP BY incident_type
                     ORDER BY count DESC
                     LIMIT 5
                     """,
-                    (profile_id, cutoff_date),
+                    (profile_id, cutoff_date, TOPIC_NOTES),
                 )
             else:
                 type_results = self.db.execute_query(
                     """
                     SELECT incident_type, COUNT(*) as count
                     FROM safety_incidents
-                    WHERE timestamp >= ?
+                    WHERE timestamp >= ? AND incident_type NOT LIKE ?
                     GROUP BY incident_type
                     ORDER BY count DESC
                     LIMIT 5
                     """,
-                    (cutoff_date,),
+                    (cutoff_date, TOPIC_NOTES),
                 )
 
             stats["top_incident_types"] = [
@@ -494,9 +497,10 @@ class _IncidentQueryMixin:
                     FROM safety_incidents si
                     JOIN child_profiles cp ON si.profile_id = cp.profile_id
                     WHERE cp.parent_id = ? AND si.timestamp >= ? AND si.profile_id = ?
+                      AND si.incident_type NOT LIKE ?
                     GROUP BY si.profile_id, cp.name
                     """,
-                    (parent_id, cutoff_date, profile_id),
+                    (parent_id, cutoff_date, profile_id, TOPIC_NOTES),
                 )
             else:
                 results = self.db.execute_query(
@@ -510,9 +514,10 @@ class _IncidentQueryMixin:
                     FROM safety_incidents si
                     JOIN child_profiles cp ON si.profile_id = cp.profile_id
                     WHERE cp.parent_id = ? AND si.timestamp >= ?
+                      AND si.incident_type NOT LIKE ?
                     GROUP BY si.profile_id, cp.name
                     """,
-                    (parent_id, cutoff_date),
+                    (parent_id, cutoff_date, TOPIC_NOTES),
                 )
 
             report: Dict[str, Any] = {
@@ -536,9 +541,13 @@ class _IncidentQueryMixin:
                 }
 
                 # Get recent incidents for this profile
-                recent_incidents = self.get_profile_incidents(
-                    row["profile_id"], days=days, unresolved_only=True
-                )
+                recent_incidents = [
+                    inc
+                    for inc in self.get_profile_incidents(
+                        row["profile_id"], days=days, unresolved_only=True
+                    )
+                    if not is_topic_note(inc.incident_type)
+                ]
 
                 profile_report["unresolved_incidents"] = [
                     {

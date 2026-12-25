@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 import core.profile_manager.field_crypto as field_crypto
 from api.middleware.auth import require_admin
 from core.authentication import AuthSession
+from safety.family_topics import ALERTS_SHOWN_TO, alerts_shown_to_params
 from storage.db_adapters import DB_ERRORS
 from storage.encryption import encryption_manager
 
@@ -72,40 +73,29 @@ async def list_all_alerts(
     include_acknowledged: bool = False,
     limit: int = Query(100, le=1000),
 ):
-    """List all safety alerts across all parents"""
+    """List all safety alerts across all parents, without other families' topic notes"""
     try:
         db = _pkg().DatabaseManager()
         email_crypto = _pkg().get_email_crypto()
 
-        if include_acknowledged:
-            alerts = db.execute_query(
-                "SELECT pa.*, si.profile_id as profile_id, "
-                "si.content_snippet as content_snippet, "
-                "cp.name as child_name, cp.encrypted_name as child_encrypted_name, "
-                "a.name as parent_name, "
-                "a.encrypted_email as parent_encrypted_email "
-                "FROM parent_alerts pa "
-                "LEFT JOIN safety_incidents si ON pa.related_incident_id = si.incident_id "
-                "LEFT JOIN child_profiles cp ON si.profile_id = cp.profile_id "
-                "LEFT JOIN accounts a ON pa.parent_id = a.parent_id "
-                "ORDER BY pa.timestamp DESC LIMIT ?",
-                (limit,),
-            )
-        else:
-            alerts = db.execute_query(
-                "SELECT pa.*, si.profile_id as profile_id, "
-                "si.content_snippet as content_snippet, "
-                "cp.name as child_name, cp.encrypted_name as child_encrypted_name, "
-                "a.name as parent_name, "
-                "a.encrypted_email as parent_encrypted_email "
-                "FROM parent_alerts pa "
-                "LEFT JOIN safety_incidents si ON pa.related_incident_id = si.incident_id "
-                "LEFT JOIN child_profiles cp ON si.profile_id = cp.profile_id "
-                "LEFT JOIN accounts a ON pa.parent_id = a.parent_id "
-                "WHERE pa.acknowledged = FALSE "
-                "ORDER BY pa.timestamp DESC LIMIT ?",
-                (limit,),
-            )
+        # Another family's notes about sex, dating and puberty are not for staff.
+        shown = ALERTS_SHOWN_TO
+        if not include_acknowledged:
+            shown += " AND pa.acknowledged = FALSE"
+        alerts = db.execute_query(
+            "SELECT pa.*, si.profile_id as profile_id, "
+            "si.content_snippet as content_snippet, "
+            "cp.name as child_name, cp.encrypted_name as child_encrypted_name, "
+            "a.name as parent_name, "
+            "a.encrypted_email as parent_encrypted_email "
+            "FROM parent_alerts pa "
+            "LEFT JOIN safety_incidents si ON pa.related_incident_id = si.incident_id "
+            "LEFT JOIN child_profiles cp ON si.profile_id = cp.profile_id "
+            "LEFT JOIN accounts a ON pa.parent_id = a.parent_id "
+            f"WHERE {shown} "  # nosec B608 - only fixed text
+            "ORDER BY pa.timestamp DESC LIMIT ?",
+            (*alerts_shown_to_params(session.user_id), limit),
+        )
 
         result = []
         for row in alerts:
