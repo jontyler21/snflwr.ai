@@ -10,6 +10,7 @@ the child writes, in the hour before it goes out, that it wouldn't be safe
 import asyncio
 import json
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
@@ -627,6 +628,16 @@ def test_without_a_note_these_words_mean_nothing_special(home, message):
     reply = home.send(message)
     assert NOTE_STOPPED not in reply and reply != about_the_note(14)
     assert home.contacted == []
+
+
+@pytest.mark.parametrize("filler", ["not safe,-", "i am ", "yes ", " ", "\n"])
+def test_a_huge_message_costs_no_time(filler):
+    """The chat page accepts megabytes, and every other child waits meanwhile."""
+    message = "please! it is not safe\n" + filler * (2_000_000 // len(filler)) + "x"
+    started = time.perf_counter()
+    assert topic_notes.not_safe(message) is not None
+    assert not topic_notes.asks_not_to_tell(message, goes_on=lambda: True)
+    assert time.perf_counter() - started < 2
 
 
 def test_a_report_about_home_in_that_hour_stops_the_note(home):

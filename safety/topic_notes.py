@@ -231,13 +231,14 @@ _IN_DANGER = re.compile(
 # "The bridge was not safe" is about something else, and so is "why is it not safe to mix
 # them". Whoever answers us writes about themselves, about home or the note, or nothing more.
 _ABOUT_THE_CHILD = re.compile(rf"\b(?:{_I}|my|home|note|{_PARENT})\b")
-_NOTHING_MORE = re.compile(
-    r"(?:\W*\b(?:no|yes|yeah|nope|please|pls|plz|stop|don'?t|it|it'?s|its|that|that'?s"
-    r"|this|would|will|be|is|isn'?t|wouldn'?t|won'?t|not|never|really|very|so|at|all|for"
-    r"|because|cause|cuz|bc|safe|unsafe|here|sorry)\b\W*)+"
+_WORD = re.compile(r"\w+(?:'\w+)?")
+_NOTHING_MORE = frozenset(
+    "no yes yeah nope please pls plz stop don't dont it it's its that that's thats this "
+    "would will be is isn't isnt wouldn't wouldnt won't wont not never really very so at "
+    "all for because cause cuz bc safe unsafe here sorry".split()
 )
-_A_QUESTION = re.compile(
-    r"\W*(?:why|what|how|when|where|which|who|explain|is|are|can|does|do|should)\b"
+_ASKS = frozenset(
+    "why what how when where which who explain is are can does do should".split()
 )
 _SENTENCE = re.compile(r"[^.!?\n]+[.!?]*")
 
@@ -271,6 +272,8 @@ _AN_ANSWER = re.compile(
     rf"\W*(?:(?:yes|yeah|yea|yep|yup)|(?:(?:yes|yeah|yea|yep|yup)\W+)?(?:it|that|{_THEY})"
     r" (?:could|would|might|will|can|does|do))\W*"
 )
+# The child's own words stand at one end of a long text that was pasted.
+_LONGEST_PART = 2000
 # A longer message is about something else, with such words in it.
 _LONGEST_PLEA = 160
 
@@ -285,16 +288,18 @@ def not_safe(text: str) -> Optional[Disclosure]:
     Only where ``may_answer`` says so. In any other message, "it's not safe" can be about
     anything.
     """
-    for sentence in _SENTENCE.findall(_plain(text)):
+    text = _plain(text)
+    if len(text) > 2 * _LONGEST_PART:
+        text = f"{text[:_LONGEST_PART]}\n{text[-_LONGEST_PART:]}"
+    for sentence in _SENTENCE.findall(text):
         found = _IN_DANGER.search(sentence)
         if found is None:
             found = _NOT_SAFE.search(sentence)
-            if found is None or not (
-                _NOTHING_MORE.fullmatch(sentence)
-                or (
-                    _ABOUT_THE_CHILD.search(sentence)
-                    and not _A_QUESTION.match(sentence)
-                )
+            if found is None:
+                continue
+            words = _WORD.findall(sentence)
+            if not _NOTHING_MORE.issuperset(words) and (
+                words[0] in _ASKS or not _ABOUT_THE_CHILD.search(sentence)
             ):
                 continue
         return Disclosure(
