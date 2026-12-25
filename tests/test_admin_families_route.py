@@ -101,7 +101,7 @@ def test_admin_can_provision(mock_provision, admin_session):
         parent_temp_password="TMP",
         children=[
             ProvisionedChild(
-                "Mia", "fam-mia", "fam-mia@snflwr.local", "CPW", "owui-1", "prof-1"
+                "Mia", "prof-1", "fam-mia", "fam-mia@snflwr.local", "CPW", "owui-1"
             )
         ],
     )
@@ -205,7 +205,7 @@ def test_owui_create_failure_rolls_back_and_returns_400(admin_session):
             "/api/admin/families",
             json={
                 "parent": {"name": "A4 Fam", "email": email},
-                "children": [{"name": "Kid", "birthdate": "2014-01-01", "grade": "5"}],
+                "children": [{"name": "Kid", "birthdate": "2010-01-01", "grade": "8"}],
             },
             headers={"Authorization": "Bearer admin-token"},
         )

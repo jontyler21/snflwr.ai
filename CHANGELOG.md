@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Alert emails go only to a mail server with a valid certificate.** The other emails already needed one. If yours has a self-signed, expired or wrong certificate, alerts stop until that is fixed, and the dashboard and the admin page say so.
 - **If you made a separate chat page for students from the old "Admin Setup" or "Model Restriction" guide, stop it.** Those guides connected it straight to Ollama, so its chats skip the safety checks and no parent sees them. Both guides are gone. One chat page is enough: snflwr.ai decides which models a child sees.
 - After going back to 1.4.0, an administrator may have to sign in to the admin page once before adding children.
+- **Children under 13 can sign in to the chat page only after a parent has confirmed consent.** The upgrade closes the chat logins of children under 13 without consent. It doesn't touch children with consent, children of 13 or older, or the logins of adults. The child sees a page that says whom to ask, with the help lines. The login opens again, with the same name and password, within about a minute after consent. Before you upgrade, look on the Children page, or at a school on the Students page, for children who still wait for consent, and tell their parents.
+- **Back up first. The upgrade deletes some chats for good**: those of a child who has no consent and whom the tutor never answered. They are deleted from the chat page, with the folders, files and tags of that account. If the tutor did answer the child at some time, nothing is deleted. A backup from before the upgrade still has the chats until it expires.
+- This version changes the database (migration 0013), and 1.4.0 still works with it. After going back to 1.4.0, closed logins stay closed also when consent comes, because 1.4.0 doesn't open them. Set the role of such an account from "pending" to "user" on the chat page's own Admin Panel, under Users.
 
 ### Security
 - This version tightens sign-in, first set-up and how sign-in data is stored. Install it soon.
@@ -21,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **The dashboard and the admin page say when no emails can go out**, and why: the certificate, the sign-in or the connection. snflwr.ai tries the mail server every 15 minutes without sending an email.
+
+### Changed
+- **A child under 13 gets a chat login once a parent has confirmed consent.** The Children page then offers "Create Chat Login". Setting up a family and adding a student make the profile first. A class import with the school's consent makes both at once, as before. A login that exists already closes when a child's age is corrected to below 13 or consent is missing for another reason, and opens again when consent is there. An account that an administrator set to "pending" stays closed.
 
 ### Fixed
 - A new password from "Forgot password" also ends the wait after too many wrong ones.

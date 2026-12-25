@@ -1,6 +1,9 @@
 """Atomic family provisioning: parent dashboard account + per-child OWUI chat
 login + linked child profile, with compensating rollback.
 
+A child under 13 gets the profile only. The parent makes the login on the dashboard
+after confirming consent (api/routes/chat_login.py).
+
 Parents have NO OWUI account (they don't chat). Each child gets one OWUI login
 whose user id is stored on child_profiles.owui_user_id; the safety proxy
 resolves the child's profile from that.  child_profiles.parent_id groups
@@ -17,6 +20,7 @@ from typing import Callable, List, Optional
 from core import child_login
 from core.age_verification import calculate_age_from_birthdate
 from core.authentication import auth_manager
+from core.coppa_gate import needs_consent
 from core.profile_manager import ProfileManager
 from utils.logger import get_logger, sanitize_log_value
 
@@ -44,11 +48,12 @@ class ChildInput:
 @dataclass
 class ProvisionedChild:
     name: str
-    owui_username: str
-    owui_email: str
-    owui_password: str
-    owui_user_id: str
     profile_id: str
+    # None until a parent consents, for a child under 13.
+    owui_username: Optional[str] = None
+    owui_email: Optional[str] = None
+    owui_password: Optional[str] = None
+    owui_user_id: Optional[str] = None
 
 
 @dataclass
@@ -176,19 +181,21 @@ def provision_family(
             parent_temp_password=temp_password,
         )
         for child in children:
-            uid, cemail, cpw, cerr = child_login.create_login(
-                partial(owui_create, open_webui_url, owui_token, child.name),
-                child.name,
-            )
-            if not uid:
-                raise FamilyProvisioningError(
-                    f"OWUI login for {sanitize_log_value(child.name)!r}: {cerr}"
-                )
-            created_owui_ids.append(uid)
-
             # calculate_age_from_birthdate raises ValueError on bad birthdate —
             # caught by the outer except and converted to FamilyProvisioningError.
             age = calculate_age_from_birthdate(child.birthdate)
+            uid = cemail = cpw = None
+            if not needs_consent(age, False):
+                uid, cemail, cpw, cerr = child_login.create_login(
+                    partial(owui_create, open_webui_url, owui_token, child.name),
+                    child.name,
+                )
+                if not uid:
+                    raise FamilyProvisioningError(
+                        f"OWUI login for {sanitize_log_value(child.name)!r}: {cerr}"
+                    )
+                created_owui_ids.append(uid)
+
             profile = pm.create_profile(
                 parent_id=parent_id,
                 name=child.name,
@@ -201,11 +208,11 @@ def provision_family(
             result.children.append(
                 ProvisionedChild(
                     name=child.name,
+                    profile_id=profile.profile_id,
                     owui_username=cemail,
                     owui_email=cemail,
                     owui_password=cpw,
                     owui_user_id=uid,
-                    profile_id=profile.profile_id,
                 )
             )
 

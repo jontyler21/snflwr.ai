@@ -351,6 +351,17 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.error("The nightly cleanup could not be started: %s", exc)
 
+    # Close chat logins of children who wait for consent, and open them after it
+    closed_logins = None
+    try:
+        from api import closed_logins_worker
+        from storage.database import db_manager
+
+        closed_logins = closed_logins_worker.ClosedLogins(db_manager)
+        closed_logins.start()
+    except Exception as exc:
+        logger.error("Chat logins can't be compared with consents: %s", exc)
+
     # License refresh background task (only when a license server is configured)
     try:
         if system_config.LICENSE_SERVER_URL and system_config.LICENSE_ENFORCED:
@@ -368,6 +379,8 @@ async def lifespan(app: FastAPI):
 
     if upkeep is not None:
         upkeep.stop()
+    if closed_logins is not None:
+        closed_logins.stop()
     await _shut_down(app, background)
 
 
