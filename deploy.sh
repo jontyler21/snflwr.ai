@@ -40,6 +40,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 ENV_FILE=".env.home"
+# The version of the chat page (Open WebUI) that this release was tested with.
+OWU_RELEASE="v0.14.3"
 COMPOSE_BASE="docker/compose/docker-compose.home.yml"
 COMPOSE_GPU="docker/compose/docker-compose.gpu.yml"
 API_HEALTH_URL="http://localhost:39150/health"
@@ -586,7 +588,7 @@ WEBUI_BIND=127.0.0.1
 # Image tags for externally-maintained components. Pinned for reproducibility
 # and safety review. The guarded upgrader (./deploy.sh --upgrade <component>)
 # bumps these, smoke-tests the new version, and rolls back on failure.
-OWU_IMAGE_TAG=v0.11.3
+OWU_IMAGE_TAG=${OWU_RELEASE}
 OLLAMA_IMAGE_TAG=0.30.9
 
 # Security keys (auto-generated — do not share these)
@@ -717,6 +719,14 @@ if ! grep -Eq '^SNFLWR_TIMEZONE=.' "$ENV_FILE"; then
         warn "Could not tell this computer's time zone, so daily limits will start again at"
         warn "midnight UTC. Set SNFLWR_TIMEZONE in $ENV_FILE, e.g. America/New_York."
     fi
+fi
+
+# Installs from before the version was written down: keep the one that runs until the
+# guarded upgrade below.
+if ! grep -Eq '^OWU_IMAGE_TAG=.' "$ENV_FILE"; then
+    RUNNING_OWU=$(docker inspect snflwr-frontend --format '{{.Config.Image}}' 2>/dev/null || true)
+    [[ "$RUNNING_OWU" == *open-webui:v* ]] || RUNNING_OWU=":$OWU_RELEASE"
+    printf '\nOWU_IMAGE_TAG=%s\n' "${RUNNING_OWU##*:}" >> "$ENV_FILE"
 fi
 
 # The chat page keeps its own copy of every chat, in a database with its own key.
@@ -1295,6 +1305,31 @@ else
         warn "Could not seed proxy credential into Open WebUI (rc=${SEED_RC})."
         warn "The model dropdown may be empty; see ./deploy.sh --logs."
     fi
+fi
+
+# --- Newer chat page ---------------------------------------------------------
+# $ENV_FILE keeps the version of the chat page that is installed. A release that brings a
+# newer one changes how the chats are stored, so that step goes through the guarded
+# upgrade: it keeps a copy to go back to, tests the new version, and goes back by itself.
+if [[ -n "$CERT_MODEL" ]] && python3 - "$OWU_IMAGE_TAG" "$OWU_RELEASE" <<'PYTHON'
+import re, sys
+installed, release = (re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag) for tag in sys.argv[1:])
+# Another kind of tag was chosen by hand, so it stays.
+older = installed and [int(n) for n in installed.groups()] < [int(n) for n in release.groups()]
+sys.exit(0 if older else 1)
+PYTHON
+then
+    section "Updating the chat page"
+    # Without its value from here, which would win over the one the upgrade writes.
+    if env -u OWU_IMAGE_TAG "$SCRIPT_DIR/scripts/guarded_upgrade.sh" owui "$OWU_RELEASE"; then
+        info "The chat page is now $OWU_RELEASE."
+    else
+        warn "The chat page could not be updated to $OWU_RELEASE. The reason is above."
+        warn "Run ./deploy.sh again to try once more."
+    fi
+    # The rest of this script must not start the version from before.
+    OWU_IMAGE_TAG=$(grep '^OWU_IMAGE_TAG=' "$ENV_FILE" | head -1 | cut -d= -f2-)
+    export OWU_IMAGE_TAG
 fi
 
 # --- Let other devices in ----------------------------------------------------

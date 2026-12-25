@@ -160,9 +160,19 @@ unsafe one.
 1. Build and push the new version, and set it in `image/kustomization.yaml`.
 2. Run `scripts/k8s_deploy.sh`.
 
-Pods are replaced one after another, and running answers are finished first. To go
-back, set the previous version and run the script again. Database changes are not
-undone, so make a backup before an update.
+Pods are replaced one after another, and running answers are finished first. Make a
+backup before an update.
+
+To go back, set the previous version and run the script again. If that version has an
+older Open WebUI (`image:` in `open-webui-deployment.yaml`), first run this from the
+version in use, with the older Open WebUI version at the end:
+
+```bash
+scripts/chat_page_back.sh k8s v0.11.3
+```
+
+It stops the student chat and changes its database so that the older version can read
+it. All chats stay. Without it the older student chat doesn't start.
 
 ### Look at logs
 

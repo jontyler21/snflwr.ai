@@ -26,25 +26,24 @@ import requests
 httpx = pytest.importorskip("httpx")
 pytest.importorskip("email_validator")
 
-from scripts import bootstrap_admin
-
 import core.authentication as authentication
 import core.retention as retention
 from api.routes import auth as auth_routes
 from api.routes.metrics import PrometheusMetrics
 from api.server import app
 from config import system_config
-from core import chat_page_token
 from core.coppa_gate import coppa_consent_block_reason
+from core.email_crypto import get_email_crypto
 from core.email_service import email_service
 from core.session_manager import session_manager
 from core.study_vault import study_vault
 from core.system_setup import SetupAlreadyCompletedError, execute_first_run_setup
 from safety.incident_logger import incident_logger
 from safety.safety_monitor import safety_monitor
+from scripts import bootstrap_admin
 from storage.conversation_store import conversation_store
 from storage.database import DatabaseManager, db_manager
-from tests.fake_chat_page import KEY, FakeChatPage
+from tests.fake_chat_page import FakeChatPage
 from tests.fake_open_webui import FakeOpenWebUI
 from utils.cache import cache
 from utils.rate_limiter import RateLimiter
@@ -123,8 +122,10 @@ def chat_app(monkeypatch):
     fake = FakeOpenWebUI(monkeypatch)
     fake.add(ADMIN_EMAIL, "admin", PASSWORD, "Head Teacher")
     fake.chats = FakeChatPage(_Roles(fake))
+    fake.chats.email_of = lambda user_id: next(
+        user["email"] for user in fake.users if user["id"] == user_id
+    )
     monkeypatch.setenv("OPEN_WEBUI_INTERNAL_URL", fake.chats.url)
-    monkeypatch.setattr(system_config, "WEBUI_SECRET_KEY", KEY)
     yield fake
     fake.chats.stop()
 
@@ -819,11 +820,10 @@ def test_a_students_rights_are_never_used_to_add_children(
     db, student_admin, admin, chat_app
 ):
     db.execute_write(
-        "UPDATE accounts SET owui_token = NULL WHERE parent_id = ?", (admin.id,)
+        "UPDATE accounts SET encrypted_email = ? WHERE parent_id = ?",
+        (get_email_crypto().encrypt_email("nobody@school.example.com"), admin.id),
     )
-    authentication.auth_manager._delete_session_from_cache(
-        admin.http.headers["Authorization"].removeprefix("Bearer ")
-    )
+    chat_app.linked.clear()
     admin("POST", *LOGIN_ROUTES["one student"](admin), expect=409)
     assert _count(db, "child_profiles") == 1
 
@@ -1080,26 +1080,11 @@ def test_bootstrap_with_a_wrong_password_changes_nothing(
 # ---------------------------------------------------------------------------
 
 
-def test_admin_sign_in_keeps_the_chat_app_token(db, admin):
+def test_admin_sign_in_keeps_no_chat_app_token(db, admin):
     (account,) = db.execute_query("SELECT is_active, owui_token FROM accounts")
-    # Encrypted, because a dump of the database goes into every backup.
-    assert "jwt" not in account["owui_token"]
-    assert chat_page_token.from_storage(account["owui_token"]) == "jwt-owui-1"
+    assert not account["owui_token"]
     assert account["is_active"]
     assert _count(db, "auth_tokens") == 1
-
-
-@pytest.mark.parametrize(
-    "stored, token",
-    [
-        ("eyJhbGciOiJIUzI1NiJ9.e30.c2ln", "eyJhbGciOiJIUzI1NiJ9.e30.c2ln"),  # 1.4.0
-        (None, ""),
-        ("", ""),
-        ("Z0FBQUFBmade-with-another-key", ""),
-    ],
-)
-def test_a_stored_chat_app_token(stored, token):
-    assert chat_page_token.from_storage(stored) == token
 
 
 def test_imported_students_can_chat(db, admin, chat_app):

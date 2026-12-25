@@ -443,7 +443,7 @@ class TestKeySource:
 
 
 def _make_kv_db(tmp_path: Path, rows: dict | None = None) -> Path:
-    """Build the 0.10+ schema exactly as OWUI 0.11.3 creates it."""
+    """Build the 0.10+ schema as OWUI has it since 0.10."""
     db_path = tmp_path / "webui.db"
     con = sqlite3.connect(str(db_path))
     con.execute(
@@ -583,7 +583,7 @@ class TestKeyValueSchemaOnPostgres:
         assert owui_connect.main() == 0
         first = saved()
         assert set(first) == set(owui_connect._KV_KEYS)
-        assert isinstance(first["task.title.prompt_template"], str)
+        assert isinstance(first["system_model.title.prompt_template"], str)
 
         assert owui_connect.main() == 2
         assert saved() == first
@@ -612,20 +612,20 @@ class TestBackgroundTasksOff:
         db_path = _make_kv_db(
             tmp_path,
             {
-                "task.title.enable": True,
-                "task.tags.enable": True,
-                "task.follow_up.enable": True,
-                "task.autocomplete.enable": False,
+                "system_model.title.enable": True,
+                "system_model.tags.enable": True,
+                "system_model.follow_up.enable": True,
+                "system_model.autocomplete.enable": False,
             },
         )
         monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
         assert owui_connect.main() == 0
         kv = _kv(db_path)
-        assert kv["task.title.enable"] is True
-        assert kv["task.title.prompt_template"].startswith("[snflwr.ai]")
-        assert kv["task.tags.enable"] is False
-        assert kv["task.follow_up.enable"] is False
-        assert kv["task.autocomplete.enable"] is False  # unmanaged, untouched
+        assert kv["system_model.title.enable"] is True
+        assert kv["system_model.title.prompt_template"].startswith("[snflwr.ai]")
+        assert kv["system_model.tags.enable"] is False
+        assert kv["system_model.follow_up.enable"] is False
+        assert kv["system_model.autocomplete.enable"] is False  # unmanaged, untouched
 
     def test_banner_present_but_tasks_on_is_not_already_ok(
         self, owui_connect, tmp_path, monkeypatch
@@ -634,11 +634,13 @@ class TestBackgroundTasksOff:
         monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
         assert owui_connect.main() == 0  # seeds everything
         con = sqlite3.connect(str(db_path))
-        con.execute("UPDATE config SET value = 'true' WHERE key = 'task.tags.enable'")
+        con.execute(
+            "UPDATE config SET value = 'true' WHERE key = 'system_model.tags.enable'"
+        )
         con.commit()
         con.close()
         assert owui_connect.main() == 0  # re-applies, does not report "already ok"
-        assert _kv(db_path)["task.tags.enable"] is False
+        assert _kv(db_path)["system_model.tags.enable"] is False
         assert owui_connect.main() == 2  # now genuinely already ok
 
 
@@ -695,7 +697,7 @@ class TestProxyIsTheOnlyModelProvider:
             {
                 "openai.enable": True,
                 "openai.api_keys": ["sk-family"],
-                "direct.enable": True,
+                "tether.enable": True,
             },
         )
         monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
@@ -703,7 +705,7 @@ class TestProxyIsTheOnlyModelProvider:
         assert owui_connect.main() == 0
         kv = _kv(db_path)
         assert kv["openai.enable"] is False
-        assert kv["direct.enable"] is False
+        assert kv["tether.enable"] is False
         assert kv["openai.api_keys"] == ["sk-family"]  # the family's, not ours
         out = capsys.readouterr().out
         assert "Turned off Open WebUI's OpenAI connection" in out
@@ -722,7 +724,7 @@ class TestProxyIsTheOnlyModelProvider:
         assert _kv(db_path)["openai.enable"] is False
         assert "Turned off" not in capsys.readouterr().out
 
-    @pytest.mark.parametrize("setting", ["openai.enable", "direct.enable"])
+    @pytest.mark.parametrize("setting", ["openai.enable", "tether.enable"])
     def test_turned_back_on_is_corrected_by_the_next_run(
         self, owui_connect, tmp_path, monkeypatch, setting
     ):
@@ -754,7 +756,7 @@ class TestProxyIsTheOnlyModelProvider:
         config = json.loads(con.execute("SELECT data FROM config").fetchone()[0])
         con.close()
         assert config["openai"] == {"enable": False, "api_keys": ["sk-family"]}
-        assert config["direct"]["enable"] is False
+        assert config["tether"]["enable"] is False
 
 
 class TestDisclosureWording:

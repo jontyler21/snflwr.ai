@@ -134,6 +134,8 @@ COPY --chown=snflwr:snflwr scripts/validate_env.py ./scripts/validate_env.py
 # Asked by home setup and `deploy.sh --status` whether the adult who hears about reports
 # from home has an account here. Only the API can read the accounts.
 COPY --chown=snflwr:snflwr scripts/check_safety_contact.py ./scripts/check_safety_contact.py
+# The guarded upgrade asks it whether snflwr.ai can work with another chat page.
+COPY --chown=snflwr:snflwr scripts/check_chat_page_access.py ./scripts/check_chat_page_access.py
 # Asked by enterprise/build.sh which tutor to build.
 COPY --chown=snflwr:snflwr scripts/certified_tutor.py ./scripts/certified_tutor.py
 

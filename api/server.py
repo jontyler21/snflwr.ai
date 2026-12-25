@@ -142,6 +142,7 @@ from api.routes import (
     billing,
     chat,
     chat_login,
+    chat_page_access,
     dashboard,
     health,
     inference,
@@ -161,6 +162,9 @@ app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
 app.include_router(profiles.router, prefix="/api/profiles", tags=["profiles"])
 app.include_router(chat_login.router, prefix="/api/profiles", tags=["profiles"])
 app.include_router(chat_login.admin_router, prefix="/api/admin", tags=["admin"])
+app.include_router(
+    chat_page_access.router, prefix="/api/chat-page", tags=["chat-page-access"]
+)
 app.include_router(safety.router, prefix="/api/safety", tags=["safety"])
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(account_deletion.router, prefix="/api/auth", tags=["auth"])

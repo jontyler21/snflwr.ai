@@ -30,12 +30,16 @@ on:
       - "config.py"
       - "api/server.py"
       - "core/serving_plan.py"
+      - "core/chat_page_access.py"
+      - "core/chat_page_copy.py"
+      - "api/routes/chat_page_access.py"
       - "utils/celery_config.py"
       - "storage/db_adapters.py"
       - "storage/schema.py"
       - "database/**"
       # This check
       - "scripts/ci/school_stack_smoke.sh"
+      - "scripts/ci/owui_access_check.py"
       - "scripts/ci/owui_privacy_check.py"
       - ".github/workflows/school-stack-ci.yml"
   workflow_dispatch: {}

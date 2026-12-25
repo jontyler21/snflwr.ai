@@ -94,8 +94,7 @@ def _authenticate(email: str, password: str):
         ) from e
     if session_data is None:
         return False, "Invalid username or password"
-    # The browser has no use for the administrator's chat token.
-    return True, {k: v for k, v in session_data.items() if k != "owui_token"}
+    return True, session_data
 
 
 class LoginRequest(BaseModel):

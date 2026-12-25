@@ -8,6 +8,7 @@ password and every child's OWUI login credentials.  On any failure
 rolled back by the provisioning layer).
 """
 
+import asyncio
 import importlib
 from typing import List, Optional
 
@@ -15,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from api.middleware.auth import require_admin
-from api.routes.admin._common import _get_owui_token, _require_chat_administrator
+from api.routes.admin._common import _require_chat_administrator
 from config import system_config
 from core.authentication import AuthSession
 from core.family_provisioning import (
@@ -81,10 +82,9 @@ async def create_family(
     db = _pkg.DatabaseManager()
 
     open_webui_url = system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/")
+    # Without children nothing is done on the chat page.
     owui_token = (
-        _require_chat_administrator(session)
-        if payload.children
-        else _get_owui_token(session)
+        await asyncio.to_thread(_require_chat_administrator) if payload.children else ""
     )
 
     logger.info(

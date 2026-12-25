@@ -23,6 +23,8 @@
 #  10. SETTINGS: a password with shell characters reaches the API unchanged.
 #  11. PRIVATE CHATS: Open WebUI refuses its administrator a child's chats, and a
 #      new password signs the child out.
+#  12. ACCESS: deleting a child, the retention period and closing a login work on the
+#      real Open WebUI.
 #
 # The real tutor is a 19 GB download that needs a 22 GB GPU, so this builds the
 # image on a tiny model. build.sh gives that an uncertified name and the app
@@ -304,6 +306,10 @@ done
 step "Settings arrive unchanged"
 [ "$(docker exec snflwr-api printenv SMTP_PASSWORD)" = "$SMTP_TEST_PASSWORD" ] \
     || fail "the SMTP password was altered on its way to the API"
+
+step "snflwr.ai can delete chats and close logins in the chat page"
+docker exec -i -u snflwr snflwr-api python - < scripts/ci/owui_access_check.py \
+    || fail "deleting a child, the retention period or closing a login would not work"
 
 step "The chat page keeps a child's chats from its administrator"
 docker exec -i -e OWUI_ADMIN_TOKEN="$chat_token" snflwr-frontend python - < scripts/ci/owui_privacy_check.py \

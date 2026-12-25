@@ -190,6 +190,10 @@ def _apply_waiting_page(config: dict) -> dict:
 # answers it itself, without a model (api/routes/ollama_proxy/chat_title.py). With
 # titles off, Open WebUI names a chat after the child's first message, and "my dad hits
 # me" stood in the chat list and the browser tab for anyone to read.
+#
+# Open WebUI 0.14 calls them "system_model". It moves an existing database's "task"
+# settings there by itself when it starts, unless they are there already.
+_TASKS = "system_model"
 _TASKS_OFF = ("tags", "follow_up")
 _TITLE_TASK = {
     "enable": True,
@@ -198,7 +202,7 @@ _TITLE_TASK = {
 
 
 def _tasks_ok(config: dict) -> bool:
-    task = config.get("task") or {}
+    task = config.get(_TASKS) or {}
     title = task.get("title") or {}
     return all(
         (task.get(name) or {}).get("enable") is False for name in _TASKS_OFF
@@ -206,11 +210,11 @@ def _tasks_ok(config: dict) -> bool:
 
 
 def _apply_tasks(config: dict) -> dict:
-    task = config.get("task") or {}
+    task = config.get(_TASKS) or {}
     for name in _TASKS_OFF:
         task[name] = {**(task.get(name) or {}), "enable": False}
     task["title"] = {**(task.get("title") or {}), **_TITLE_TASK}
-    config["task"] = task
+    config[_TASKS] = task
     return config
 
 
@@ -275,11 +279,12 @@ def _apply_suggestions(config: dict) -> dict:
 # The safety pipeline runs in the snflwr-api proxy, so a chat that reaches a model
 # any other way is unchecked and never shows up for a parent. Open WebUI has two
 # such ways: its own OpenAI connection, on by default and live as soon as someone
-# saves a key, and "direct connections", which let each user add a provider. With
-# BYPASS_MODEL_ACCESS_CONTROL every student sees every connected model. Open WebUI
-# reads ENABLE_OPENAI_API / ENABLE_DIRECT_CONNECTIONS only when its database is
-# created, so existing installs are corrected here. Saved keys are left in place.
-_OTHER_PROVIDERS = ("openai", "direct")
+# saves a key, and "Tether" ("direct connections" before 0.13), which lets each user
+# add models of their own. With BYPASS_MODEL_ACCESS_CONTROL every student sees every
+# connected model. Open WebUI reads ENABLE_OPENAI_API and ENABLE_TETHER only when it
+# first writes that setting to its database, so existing installs are corrected here.
+# Saved keys are left in place.
+_OTHER_PROVIDERS = ("openai", "tether")
 
 
 def _only_proxy_models(config: dict) -> bool:
@@ -347,12 +352,12 @@ _KV_KEYS = (
     "ui.enable_message_rating",
     "ui.pending_user_overlay_title",
     "ui.pending_user_overlay_content",
-    "task.title.enable",
-    "task.title.prompt_template",
-    "task.tags.enable",
-    "task.follow_up.enable",
+    "system_model.title.enable",
+    "system_model.title.prompt_template",
+    "system_model.tags.enable",
+    "system_model.follow_up.enable",
     "openai.enable",
-    "direct.enable",
+    "tether.enable",
 )
 
 # Read to tell an unused OpenAI connection from a working one; never written.

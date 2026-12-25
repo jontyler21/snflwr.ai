@@ -56,6 +56,12 @@
 	tls internal
 	encode zstd gzip
 	import common_headers
+
+	# Only snflwr-api uses this, from inside (core/chat_page_access.py).
+	handle /api/v1/auths/oauth/* {
+		respond "Not found" 404
+	}
+
 	reverse_proxy open-webui:8080 {
 		import secure_cookies
 	}
