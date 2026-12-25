@@ -186,9 +186,25 @@ tutor. Setting `INFERENCE_REMOTE_URL` points it at another snflwr install that
 has the GPU, and **local hardware detection is skipped entirely** — a machine
 with no GPU must not be asked about a remote one.
 
-**Only inference turns cross the network.** Accounts, conversation history,
-parental controls, the safety pipeline, COPPA handling and the guidance enforcer
-all stay on the local box. The remote sees a prompt and returns text.
+**Only model calls cross the network.** Accounts, saved chats, parental controls,
+COPPA handling, the safety model that reads every message and reply, and the guidance
+enforcer stay on the local box, which still needs its own Ollama for that safety model.
+
+The tutor server gets the text of the conversation, including the child's age range
+and any Study Vault notes that go with the question. It also gets the short calls to
+the checking models (the homework checks, and the check for a child disclosing harm),
+so it needs those models too. Unless the child writes them, it gets no name and no
+email address, and never the child's session: a turn goes to `POST /api/inference/chat` with
+this box's credential and nothing else. Whoever runs the tutor server can read those
+conversations, so choose them as carefully as any other holder of children's data.
+
+Limits:
+
+- `deploy.sh` does not set this up. Both settings below are made by hand.
+- It was tested with two real servers and a stand-in for the model, not yet with a
+  certified tutor on a graphics card.
+- `POST /api/chat/send` and the topic gate (`TOPIC_GATE_ENABLED`, off by default)
+  still ask the local Ollama, so they don't work on a box without a tutor of its own.
 
 On the client:
 
@@ -204,7 +220,8 @@ INFERENCE_SERVER_TOKEN=<the same credential>
 ```
 
 A server with no `INFERENCE_SERVER_TOKEN` is not offering remote inference and
-answers `404`.
+answers `404`. One whose slots are all in use answers `503`, and the child is told to
+try again.
 
 ### What the client checks before it will tutor
 

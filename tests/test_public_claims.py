@@ -162,6 +162,13 @@ FALSE_CLAIMS = {
     "guarantees": re.compile(
         r"(safety|privacy|security)\s+guarantees?\b", re.IGNORECASE
     ),
+    # The tutor is told not to, and does it now and then (SAFETY_LIMITATIONS.md, 10).
+    "homework answers are never given away": re.compile(
+        r"enforc\w+\s+socratic"
+        r"|(instead\s+of|rather\s+than|without|never)\s+(ever\s+)?"
+        r"(giv\w+|hand\w+)\s+(away\s+|over\s+|out\s+)?(\w+\s+){0,2}answers?\b",
+        re.IGNORECASE,
+    ),
 }
 
 
@@ -209,6 +216,20 @@ def test_the_real_exception_is_stated_where_the_privacy_claim_is_made():
     ):
         text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
         assert "child's name" in text, f"{name} must say alert email names the child"
+
+
+def test_the_homework_answer_check_is_described_as_a_new_install_has_it():
+    """The README once listed it among the models that run, while it was off."""
+    default = r"GUIDANCE_ENFORCEMENT_ENABLED=\$\{GUIDANCE_ENFORCEMENT_ENABLED:-(\w+)\}"
+    for stack in ("docker-compose.home.yml", "docker-compose.yml"):
+        text = (ROOT / "docker/compose" / stack).read_text(encoding="utf-8")
+        assert re.findall(default, text) == ["false"], stack
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    row = next(r for r in readme.splitlines() if r.startswith("| Homework answer"))
+    assert "Off in a new install" in row
+    limits = (ROOT / "docs/safety/SAFETY_LIMITATIONS.md").read_text(encoding="utf-8")
+    assert "**It is off in a new install**" in limits
 
 
 EXAMPLES = {
