@@ -87,6 +87,7 @@ def test_our_lines_run_before_any_script_of_the_page():
     changed = plain_links.with_plain_links(page)
     assert changed.index("replaceState") < changed.index("theirs()")
     assert plain_links.PATTERN in changed
+    assert plain_links.with_plain_links(changed) == changed
     assert "`" not in plain_links.PATTERN and "</" not in plain_links.PATTERN
 
 
@@ -101,3 +102,27 @@ def test_the_image_is_not_built_from_a_page_that_we_do_not_know(page):
 def test_the_home_image_changes_the_page():
     dockerfile = (ROOT / "docker/open-webui/Dockerfile").read_text()
     assert "RUN python /tmp/plain_links.py" in dockerfile
+
+
+def test_the_simple_start_scripts_change_the_page_too():
+    folder = ROOT / "frontend/open-webui"
+    page = yaml.safe_load((folder / "docker-compose.yaml").read_text())["services"][
+        "open-webui"
+    ]
+    (mount,) = [v for v in page["volumes"] if v.endswith("/snflwr/plain_links.py:ro")]
+    source = (folder / mount.split(":")[0]).resolve()
+    assert source == ROOT / "docker/open-webui/plain_links.py"
+    assert page["command"][-1].startswith("python /snflwr/plain_links.py && ")
+    for script in ("start_snflwr.sh", "start_snflwr.ps1", "START_SNFLWR.bat"):
+        text = (ROOT / script).read_text(encoding="utf-8").replace("\\", "/")
+        assert "frontend/open-webui/docker-compose.yaml" in text, script
+
+
+# snflwr-api checks what children write. A chat page that is connected to the model
+# server itself skips that.
+MODEL_SERVER = re.compile(r"OLLAMA_BASE_URL\S*11434")
+
+
+def test_no_guide_connects_the_chat_page_to_the_model_server():
+    for guide in [*(ROOT / "docs/guides").glob("*.md"), ROOT / "frontend/README.md"]:
+        assert not MODEL_SERVER.search(guide.read_text(encoding="utf-8")), guide.name

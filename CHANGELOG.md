@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrade notes
 - **Schools:** the first administrator now comes only from `scripts/bootstrap_admin.py`. An installation that already has one needs nothing. `WEB_SETUP_ENABLED=true` turns the web wizard on again. The database moves from PostgreSQL 16.8 to 16.16 by itself, and going back works too.
 - **Alert emails go only to a mail server with a valid certificate.** The other emails already needed one. If yours has a self-signed, expired or wrong certificate, alerts stop until that is fixed, and the dashboard and the admin page say so.
+- **If you made a separate chat page for students from the old "Admin Setup" or "Model Restriction" guide, stop it.** Those guides connected it straight to Ollama, so its chats skip the safety checks and no parent sees them. Both guides are gone. One chat page is enough: snflwr.ai decides which models a child sees.
 - After going back to 1.4.0, an administrator may have to sign in to the admin page once before adding children.
 
 ### Security

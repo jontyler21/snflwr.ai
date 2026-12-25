@@ -6,8 +6,11 @@ services:
     # ports and extra_hosts are not used with network_mode: host —
     # the container shares the host network stack directly, so
     # localhost:3000, localhost:39150 all work as-is.
+    # Keeps links from writing in the chat, then starts Open WebUI as its image does.
+    command: ["bash", "-c", "python /snflwr/plain_links.py && exec bash start.sh"]
     volumes:
       - open-webui:/app/backend/data
+      - ../../docker/open-webui/plain_links.py:/snflwr/plain_links.py:ro
     environment:
       # OWU talks to snflwr-api's Ollama proxy — NOT directly to Ollama.
       # Safety pipeline is enforced at the proxy layer.

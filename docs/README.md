@@ -33,7 +33,7 @@ Production deployment guides and operational documentation.
 Setup and configuration guides.
 - [Quick Start](./guides/QUICKSTART.md)
 - [Full Setup](./guides/SETUP.md)
-- [Admin Setup Guide](./guides/ADMIN_SETUP_GUIDE.md)
+- [Admin Bootstrap](./guides/ADMIN_BOOTSTRAP.md)
 - [Secrets Management Guide](./guides/SECRETS_MANAGEMENT_GUIDE.md)
 - [Database Guide](./guides/DATABASE_GUIDE.md)
 - [Troubleshooting Guide](./guides/TROUBLESHOOTING_GUIDE.md)
