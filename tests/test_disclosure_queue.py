@@ -255,12 +255,12 @@ async def test_a_job_without_a_future_still_reports(make_queue):
     assert told == [Verdict(kind="suicidal_ideation")]
 
 
-async def test_one_worker_by_default_because_the_gate_shares_the_model():
-    """Extra workers would queue ahead of the input gate, in front of a child."""
+async def test_one_worker_by_default_because_the_model_answers_one_at_a_time():
+    """With more, each would wait for the other while its own time runs out."""
     assert DEFAULT_WORKERS == 1
 
 
-async def test_the_model_matches_the_gates_so_it_adds_no_load_slot():
+async def test_a_model_of_its_own_for_the_homework_gate_is_reported():
     """A fourth resident model would push the tutor out of memory."""
     assert DISCLOSURE_MODEL == "gemma4:e4b"
     with patch.dict(os.environ, {"GUIDANCE_GATE_MODEL": "some-other-model"}):

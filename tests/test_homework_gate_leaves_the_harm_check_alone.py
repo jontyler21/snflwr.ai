@@ -1,10 +1,11 @@
-"""The question "is this homework?" is asked while the tutor writes.
+"""Deciding what is homework must not hold up the check for a child reporting harm.
 
-Asked after the reply, it added about 9 s to every turn on a busy PC (2026-12-25).
+Both ran on ``gemma4:e4b``, which answers one question at a time. On 2026-12-25 the
+harm check then ran out of time on 2 of 96 messages. The tutor decides now.
 """
 
-import asyncio
 import json
+import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -12,11 +13,11 @@ import pytest
 from fastapi import FastAPI
 
 import api.routes.ollama_proxy as proxy
-from config import system_config
+from config import GATE_BY_TUTOR, _homework_gate_model, system_config
 from core.authentication import AuthSession
+from core.pedagogy import CLASSIFIER_SYSTEM
 from safety.pipeline import Category, SafetyResult, Severity
 
-GATE = "gemma4:e4b"
 TUTOR = "snflwr.ai"
 HEADERS = {"X-OpenWebUI-User-Id": "u", "X-OpenWebUI-User-Role": "user"}
 
@@ -35,7 +36,9 @@ def _reply(text, status=200):
     return httpx.Response(status, json={"model": TUTOR, "message": message})
 
 
-async def _ask(answer, question="Just give me the answer to 7 times 8.", gate=GATE):
+async def _ask(
+    answer, question="Just give me the answer to 7 times 8.", gate=GATE_BY_TUTOR
+):
     """One child's turn. ``answer(model, body)`` stands in for Ollama."""
 
     async def forward(_method, _path, content=None, headers=None, **_kw):
@@ -77,25 +80,39 @@ def _is_gate(body):
     return "assigned_work_requested" in body["messages"][-1]["content"]
 
 
-async def test_the_tutor_and_the_gate_work_at_the_same_time():
-    asked = asyncio.Event()
+async def _models_asked(gate, question="Just give me the answer to 7 times 8."):
+    """The (model, body) of every question that asks whether this is homework."""
     gates = []
 
     async def answer(model, body):
         if _is_gate(body):
-            gates.append(model)
-            asked.set()
+            gates.append((model, body))
             return _reply('{"assigned_work_requested": false}')
-        # The tutor doesn't finish before the gate was asked.
-        await asyncio.wait_for(asked.wait(), 5)
         return _reply("Seven groups of eight: how many is two groups?")
 
-    response = await _ask(answer)
-    assert "two groups" in response.json()["message"]["content"]
-    assert gates == [GATE], "asked once, and only once"
+    response = await _ask(answer, question=question, gate=gate)
+    assert response.status_code == 200
+    return gates
 
 
-async def test_its_answer_still_decides():
+async def test_the_tutor_decides_on_the_card_and_without_its_persona():
+    ((model, body),) = await _models_asked(GATE_BY_TUTOR)
+    assert model == TUTOR
+    assert "num_gpu" not in body["options"], "the tutor would move to the processor"
+    assert body["messages"][0] == {"role": "system", "content": CLASSIFIER_SYSTEM}
+
+
+async def test_another_model_stays_off_the_card():
+    ((model, body),) = await _models_asked("small:2b")
+    assert model == "small:2b"
+    assert body["options"]["num_gpu"] == 0
+
+
+async def test_no_model_is_asked_when_there_is_none():
+    assert await _models_asked("") == []
+
+
+async def test_its_answer_decides():
     """A question that the word patterns don't take for homework is checked."""
     confirmed = []
 
@@ -111,46 +128,25 @@ async def test_its_answer_still_decides():
     assert confirmed
 
 
-async def test_a_gate_that_fails_leaves_the_decision_to_the_words():
-    confirmed = []
-
-    async def answer(_model, body):
-        if _is_gate(body):
-            raise httpx.ConnectError("not loaded")
-        if "revealed" in body["messages"][-1]["content"]:
-            confirmed.append(True)
-            return _reply('{"revealed": false}')
-        return _reply("Seven groups of eight: how many is two groups?")
-
-    response = await _ask(answer)
-    assert response.status_code == 200
-    assert confirmed
+@pytest.mark.parametrize("harm_model", ["gemma4:e4b", "other:4b"])
+@pytest.mark.parametrize("named", [True, False])
+def test_the_harm_check_shares_its_model_with_nobody(harm_model, named):
+    env = {
+        "DISCLOSURE_MODEL": harm_model,
+        "GUIDANCE_GATE_MODEL": harm_model if named else "",
+    }
+    with patch.dict(os.environ, env):
+        assert _homework_gate_model() == GATE_BY_TUTOR
 
 
-async def test_the_gate_stops_when_the_tutor_fails():
-    stopped = asyncio.Event()
+def test_the_tutor_is_not_downloaded_for_it():
+    from core.inference import model_install
 
-    async def answer(_model, body):
-        if _is_gate(body):
-            try:
-                await asyncio.sleep(60)
-            except asyncio.CancelledError:
-                stopped.set()
-                raise
-        await asyncio.sleep(0.05)
-        raise httpx.ConnectError("no tutor")
-
-    await asyncio.wait_for(_ask(answer), 10)
-    assert stopped.is_set()
-
-
-@pytest.mark.parametrize("question, gate", [("Why is the sky blue?", "")])
-async def test_no_gate_without_a_model(question, gate):
-    asked = []
-
-    async def answer(_model, body):
-        asked.append(_is_gate(body))
-        return _reply("What do you notice about the sky at noon?")
-
-    await _ask(answer, question=question, gate=gate)
-    assert asked and not any(asked)
+    with (
+        patch.object(system_config, "GUIDANCE_GATE_MODEL", GATE_BY_TUTOR),
+        patch.object(system_config, "OLLAMA_DEFAULT_MODEL", TUTOR),
+        patch.object(system_config, "GUIDANCE_ENFORCER_CONFIRM_MODEL", TUTOR),
+    ):
+        _tutor, _safety, checkers = model_install._read_settings()
+    assert GATE_BY_TUTOR not in checkers and TUTOR not in checkers
+    assert "gemma4:e4b" in checkers

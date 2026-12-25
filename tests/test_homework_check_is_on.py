@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from config import _homework_gate_model
+from config import GATE_BY_TUTOR, _homework_gate_model
 from safety.disclosure_semantic import warn_if_model_adds_a_load_slot
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,11 +40,10 @@ def test_on_in_kubernetes():
 @pytest.mark.parametrize(
     "env, model",
     [
-        ({}, "gemma4:e4b"),
+        ({}, GATE_BY_TUTOR),
         # What .env files of earlier versions say.
-        ({"GUIDANCE_GATE_MODEL": ""}, "gemma4:e4b"),
-        # The model that is loaded anyway: another one could push the tutor out.
-        ({"GUIDANCE_GATE_MODEL": "", "DISCLOSURE_MODEL": "other:4b"}, "other:4b"),
+        ({"GUIDANCE_GATE_MODEL": ""}, GATE_BY_TUTOR),
+        ({"GUIDANCE_GATE_MODEL": "tutor"}, GATE_BY_TUTOR),
         ({"GUIDANCE_GATE_MODEL": "mine:2b", "DISCLOSURE_MODEL": "o:4b"}, "mine:2b"),
         ({"GUIDANCE_GATE_MODEL": "none"}, ""),
     ],
@@ -59,6 +58,7 @@ def test_which_model_decides_what_is_homework(env, model):
         assert _homework_gate_model() == model
 
 
-def test_no_model_for_it_is_no_extra_model():
-    with patch.dict(os.environ, {"GUIDANCE_GATE_MODEL": "none"}):
+@pytest.mark.parametrize("gate", ["none", "tutor", ""])
+def test_no_extra_model_for_it(gate):
+    with patch.dict(os.environ, {"GUIDANCE_GATE_MODEL": gate}):
         assert warn_if_model_adds_a_load_slot() is None

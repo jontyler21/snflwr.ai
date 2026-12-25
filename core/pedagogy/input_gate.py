@@ -94,11 +94,6 @@ def parse_gate_verdict(raw: str) -> Optional[bool]:
     return match.group(1).lower() == "true"
 
 
-def gate_prompt(user_text: str) -> str:
-    """The question for the gate's model about one message."""
-    return GATE_PROMPT.format(text=user_text)
-
-
 async def asks_for_assigned_work(
     user_text: str,
     generate: Callable[[str], Awaitable[str]],
@@ -107,7 +102,7 @@ async def asks_for_assigned_work(
     if not (user_text or "").strip():
         return False
     try:
-        raw = await generate(gate_prompt(user_text))
+        raw = await generate(GATE_PROMPT.format(text=user_text))
     except Exception as exc:  # noqa: BLE001 -- caller falls back to the regex
         logger.info("input gate unreachable (%s); falling back", type(exc).__name__)
         return None
