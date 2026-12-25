@@ -111,6 +111,14 @@ def _gate_block(model: str, message: str, *, stream: bool) -> Response:
 # are re-exported here (at top of module) so every existing import keeps working.
 
 
+def _gate_block_before_the_child_is_known(
+    model: str, message: str, *, stream: bool
+) -> Response:
+    """``_gate_block`` for a child who has no clock for the AI notice, so it always
+    carries one: nothing may be kept about them, or it isn't known yet who they are."""
+    return _gate_block(model, break_reminder.on_fixed_reply(message), stream=stream)
+
+
 def _split_trailing_done(chunks: list) -> tuple:
     """(chunks before the final done chunk, [the done chunk] or []).
 
@@ -463,7 +471,9 @@ async def _prepare_student_turn(
     if shut is not None and not shut.models_read_it:
         heard = await closed.heard_in_words(shut, user_id, asked)
         if heard is None:
-            return None, _gate_block(model, shut.message, stream=stream)
+            return None, _gate_block_before_the_child_is_known(
+                model, shut.message, stream=stream
+            )
 
     # Resolve student profile & fail closed when missing.
     profile_id = await profile._get_profile_for_user(user_id)
@@ -476,7 +486,9 @@ async def _prepare_student_turn(
         # Nobody is known who could be told, so this only helps the child.
         reply = await asyncio.to_thread(reply_nobody_hears_of, asked, None)
         message = reply or (shut.message if shut else no_profile_msg)
-        return None, _gate_block(model, message, stream=stream)
+        return None, _gate_block_before_the_child_is_known(
+            model, message, stream=stream
+        )
 
     age: Optional[int] = profile._resolve_age(profile_id)
 
@@ -530,7 +542,9 @@ async def _prepare_student_turn(
         # it. See docs/compliance/COPPA_CONSENT_MECHANISM.md.
         reply = await asyncio.to_thread(reply_nobody_hears_of, asked, age)
         message = reply or (shut.message if shut else coppa_msg)
-        return None, _gate_block(model, message, stream=stream)
+        return None, _gate_block_before_the_child_is_known(
+            model, message, stream=stream
+        )
 
     # Build outbound headers unconditionally before any disclosure/adjudicator
     # submission so no downstream closure can ever read an unbound local.
@@ -564,13 +578,15 @@ async def _prepare_student_turn(
 
 
 def _fixed_reply(ctx: _StudentTurn, reply: str) -> Response:
-    """Send reviewed text in place of the tutor's answer.
+    """Send reviewed text in place of the tutor's answer, with the AI notice if one is
+    due.
 
     Not recorded in the history ledger, so the message is not sent to the tutor or
     judged again with the child's next question.
     """
+    told = _with_notice(ctx, reply)
     _emit_turn_trace(ctx)
-    return _gate_block(ctx.model, reply, stream=ctx.stream)
+    return _gate_block(ctx.model, told, stream=ctx.stream)
 
 
 async def _instead_of_tutor(ctx: _StudentTurn) -> Optional[str]:
@@ -718,8 +734,7 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
             "category": "topic_redirect",
             "blocked_layer": "topic_gate",
         }
-        _emit_turn_trace(ctx)
-        return _gate_block(ctx.model, topic_msg, stream=ctx.stream)
+        return _fixed_reply(ctx, topic_msg)
 
     return None
 
@@ -780,11 +795,21 @@ def _trace_screen(ctx: _StudentTurn, meta: Any) -> None:
 
 
 def _leading_notice(ctx: _StudentTurn) -> str:
-    """What has to stand above this reply about the tutor being an AI, if anything."""
+    """What has to stand above the tutor's answer about it being an AI, if anything."""
     notice = break_reminder.notice_for(ctx.profile_id, ctx.user_question)
     if notice == break_reminder.REMINDER_TEXT:
         ctx.tracer.data["break_reminder"] = True
     return f"{notice}\n\n" if notice else ""
+
+
+def _with_notice(ctx: _StudentTurn, reply: str) -> str:
+    """A fixed reply with the AI notice, if one is due. Call it once for a reply."""
+    told = break_reminder.on_fixed_reply(
+        reply, break_reminder.notice_for(ctx.profile_id, ctx.user_question)
+    )
+    if break_reminder.REMINDER_TEXT in told:
+        ctx.tracer.data["break_reminder"] = True
+    return told
 
 
 def _too_slow_message(exc: Exception) -> str:
@@ -823,9 +848,11 @@ def _build_holdback_stream_response(
             or "I'm not able to share that. Let's try something else!"
         )
 
-    def _whole_reply(text: str) -> bytes:
+    def _whole_reply(text: str, *, begun: bool = False) -> bytes:
+        """Ends the stream with a fixed text. What has ``begun`` has its notice."""
+        told = text if begun else _with_notice(ctx, text)
         _emit_turn_trace(ctx)
-        return blocks._ollama_block_stream_bytes(ctx.model, text)
+        return blocks._ollama_block_stream_bytes(ctx.model, told)
 
     async def _holdback_stream():
         notice = ""
@@ -878,7 +905,9 @@ def _build_holdback_stream_response(
             res = await _vet(full)
             if not res.is_safe:
                 _report_output_block(ctx, res, full)
-                yield _whole_reply(supportive or _fallback_for(res))
+                yield _whole_reply(
+                    supportive or _fallback_for(res), begun=checkpoint_done
+                )
                 return
 
             if not checkpoint_done:
@@ -924,12 +953,16 @@ def _build_holdback_stream_response(
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
             yield _whole_reply(
                 await _instead_of_tutor(ctx)
-                or "The tutor is unavailable right now. Please try again."
+                or "The tutor is unavailable right now. Please try again.",
+                begun=checkpoint_done,
             )
         except httpx.TimeoutException as exc:
             logger.warning("tutor stream timed out; telling the student so")
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
-            yield _whole_reply(await _instead_of_tutor(ctx) or _too_slow_message(exc))
+            yield _whole_reply(
+                await _instead_of_tutor(ctx) or _too_slow_message(exc),
+                begun=checkpoint_done,
+            )
         finally:
             if slot_cm is not None:
                 await slot_cm.__aexit__(None, None, None)
@@ -1217,12 +1250,7 @@ async def _finalize_buffered_response(
                 "check_output raised on non-streaming path: %s", exc, exc_info=True
             )
             ctx.tracer.data["safety"] = {"blocked_layer": "output"}
-            _emit_turn_trace(ctx)
-            return _gate_block(
-                ctx.model,
-                "I'm unable to process that request right now.",
-                stream=ctx.stream,
-            )
+            return _fixed_reply(ctx, "I'm unable to process that request right now.")
 
         if not out_result.is_safe:
             block_msg = (
@@ -1260,7 +1288,7 @@ async def _finalize_buffered_response(
             bool(ctx.tracer.data.get("pedagogy", {}).get("action")),
         )
 
-    # A supportive reply has returned already, so the notice never dilutes it.
+    # A fixed reply has returned already: _with_notice says where its notice goes.
     if (
         ctx.messages
         and isinstance(upstream_json, dict)
@@ -1493,8 +1521,7 @@ async def proxy_chat(
         layer, message = stopped
         logger.info("Tutor closed (%s) for profile %s", layer, ctx.profile_id)
         ctx.tracer.data["safety"] = {"blocked_layer": layer}
-        _emit_turn_trace(ctx)
-        return _save_with_reply(ctx, _gate_block(ctx.model, message, stream=ctx.stream))
+        return _save_with_reply(ctx, _fixed_reply(ctx, message))
 
     # Annotate a fresh copy of `messages` with the student's age-range hint and
     # optional deterministic arithmetic check (never mutates `ctx.messages[-1]`
@@ -1557,8 +1584,11 @@ async def proxy_chat(
         if supportive is not None:
             return _save_with_reply(ctx, _fixed_reply(ctx, supportive))
         logger.warning("inference busy: turn rejected before tutor generation")
-        _save_with_reply(ctx, _gate_block(ctx.model, _BUSY_MESSAGE, stream=ctx.stream))
-        raise admission.InferenceBusy(model=ctx.model, stream=ctx.stream) from None
+        busy = _with_notice(ctx, _BUSY_MESSAGE)
+        _save_with_reply(ctx, _gate_block(ctx.model, busy, stream=ctx.stream))
+        raise admission.InferenceBusy(
+            model=ctx.model, stream=ctx.stream, reply=busy
+        ) from None
 
     if ctx.stream and system_config.CHAT_STREAMING_ENABLED and not buffer_for_enforcer:
         try:

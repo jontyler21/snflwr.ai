@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Children who write that somebody pressures them, or about a pregnancy, get a supportive reply with a help line in place of "That's not appropriate".
 - When a dashboard session had ended, the browser sent sign-out requests without end.
 - If a child was an administrator of the chat page and that page couldn't be reached during a deletion, the child's leftover chat login could have opened the admin dashboard until the deletion finished.
+- **The tutor now also says that it is an AI and not a human when a chat begins with a fixed text**, such as a refusal, a question that isn't about school, a closed tutor, or help for a child who reports harm. In 1.3.0 only an answer that the tutor wrote carried the notice. Where the text names a help line, the notice stands below it.
 
 ### Known limits
 - Questions about sex, dating or puberty in an unusual wording, with a misspelling or in another language can still get an answer, and a lesson can be stopped by mistake. `docs/safety/SAFETY_LIMITATIONS.md` says how often in our tests.
