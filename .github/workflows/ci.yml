@@ -190,9 +190,9 @@ jobs:
   test:
     name: Run Tests
     runs-on: ubuntu-latest
-    # Took 23 minutes on 2026-12-24: many tests run on three databases. The limit is for a
-    # test that hangs, so keep it well above that.
-    timeout-minutes: 45
+    # Took 45 minutes on 2026-12-25, up from 23 the day before: many tests run on three
+    # databases. The limit is for a test that hangs, so keep it well above that.
+    timeout-minutes: 75
 
     strategy:
       matrix:
