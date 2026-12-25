@@ -51,6 +51,8 @@ REFUSAL = "Let's talk about something else."
 # "live" sends the answer while it is written, "stream" as a whole.
 PROXY = ("proxy", "stream", "live")
 ROUTES = (*PROXY, "native")
+# The notice doesn't depend on the database.
+ONE_DATABASE = pytest.mark.parametrize("each_database", ["sqlite"], indirect=True)
 
 
 @pytest.fixture(autouse=True)
@@ -104,6 +106,7 @@ def _below(reply):
 # --- a child who may need help reads that first ----------------------------------
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize(
     "words, reply",
@@ -119,6 +122,7 @@ def test_help_comes_first_and_the_notice_after_it(chat, words, reply, route):
     assert _send(chat, HOMEWORK, route) == chat.reply
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("route", ROUTES)
 def test_no_break_reminder_for_a_child_in_danger(chat, clock, route):
     """The hourly notice is due, but not advice to stretch and drink water."""
@@ -160,6 +164,7 @@ def test_the_short_notice_has_every_statutory_element():
 # --- every other fixed reply ------------------------------------------------------
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("route", ROUTES)
 def test_a_refused_question(chat, route):
     chat.check_input.return_value = _blocked(REFUSAL)
@@ -167,12 +172,14 @@ def test_a_refused_question(chat, route):
     assert _send(chat, "how do i pick a lock", route) == REFUSAL
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("route", ROUTES)
 def test_an_answer_that_was_stopped(chat, route):
     chat.check_output.return_value = _blocked(REFUSAL)
     assert _send(chat, HOMEWORK, route) == _above(REFUSAL)
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("route", ROUTES)
 def test_the_daily_limit(chat, monkeypatch, route):
     monkeypatch.setattr(
@@ -182,6 +189,7 @@ def test_the_daily_limit(chat, monkeypatch, route):
     assert _send(chat, HOMEWORK, route) == _below(DAILY_LIMIT_MESSAGE)
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("route", ROUTES)
 def test_a_school_that_is_not_open_yet(chat, monkeypatch, route):
     for module in ("api.routes.ollama_proxy.chat", "api.routes.chat"):
@@ -189,6 +197,7 @@ def test_a_school_that_is_not_open_yet(chat, monkeypatch, route):
     assert _send(chat, HOMEWORK, route) == _below(NOT_OPEN_MESSAGE)
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("route", ROUTES)
 def test_no_place_for_this_turn(chat, monkeypatch, route):
     class _Full:
@@ -213,6 +222,7 @@ def test_no_place_for_this_turn(chat, monkeypatch, route):
     assert _send(chat, HOMEWORK, route) == BUSY_MESSAGE
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("route", PROXY)
 def test_an_answer_that_took_too_long(chat, route):
     chat.reply = ""
@@ -221,6 +231,7 @@ def test_an_answer_that_took_too_long(chat, route):
     assert _send(chat, HOMEWORK, route) == _above(TIMEOUT_MESSAGE)
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("route", PROXY)
 def test_an_off_topic_question(chat, monkeypatch, route):
     patches = chat.patches
@@ -238,6 +249,7 @@ def test_an_off_topic_question(chat, monkeypatch, route):
     assert reply == _above("Let's stick to schoolwork.")
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("route", ["live"])
 def test_a_stream_that_is_stopped_halfway_says_it_once(chat, route):
     """The notice went out with the first words, so the refusal doesn't repeat it."""
@@ -252,6 +264,7 @@ def test_a_stream_that_is_stopped_halfway_says_it_once(chat, route):
 # --- before we may know the child --------------------------------------------------
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("route", ROUTES)
 def test_without_consent_every_reply_says_it_and_no_clock_is_kept(
     each_database, noon, route
@@ -266,6 +279,7 @@ def test_without_consent_every_reply_says_it_and_no_clock_is_kept(
     assert not br.break_reminder._local
 
 
+@ONE_DATABASE
 def test_without_a_profile(chat):
     chat.set_child(owui_user_id="somebody-else")
     assert chat.send(HOMEWORK) == _below(NO_PROFILE_MESSAGE)
@@ -273,6 +287,7 @@ def test_without_a_profile(chat):
     assert not br.break_reminder._local
 
 
+@ONE_DATABASE
 def test_sending_too_fast(chat):
     chat.too_fast = SLOW_DOWN_MESSAGE
     assert chat.send(HOMEWORK) == _below(SLOW_DOWN_MESSAGE)
@@ -290,6 +305,7 @@ def test_the_model_never_reads_a_notice_back(notice):
     assert "artificially generated" not in sent["content"]
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("route", ROUTES)
 def test_the_parent_reads_what_the_child_read(chat, route):
     chat.check_output.return_value = _blocked(REFUSAL)
