@@ -135,7 +135,7 @@ async def inference_busy_handler(request: Request, exc: Exception) -> Response:
 
     model = getattr(exc, "model", "") or "snflwr.ai"
     stream = bool(getattr(exc, "stream", False))
-    message = _BUSY_MESSAGE
+    message = getattr(exc, "reply", "") or _BUSY_MESSAGE
     logger.warning("Inference busy — served a wait message instead of a tutor turn")
     if stream:
         return Response(

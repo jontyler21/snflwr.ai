@@ -95,6 +95,17 @@ one, and whenever the student asks whether the tutor is a person. The text is fi
 it does not depend on the model. The banner alone is not enough: Open WebUI draws it only
 on a new, empty chat.)*
 
+> This is an AI tutor, not a human, and its answers are artificially generated.
+
+*(The same notice below a fixed text that names a help line, such as the reply to a child
+who reports abuse or writes about suicide. That child reads where help is first, and gets
+no break reminder with it. The laws above want the notice at the beginning of the
+interaction. This is the last paragraph of the first reply, and none of them says that it
+must come before the rest of that reply; no lawyer has confirmed this reading. Other fixed
+texts, such as a refusal, carry the notice at the top. Without a parent's consent or a
+profile, and while a student sends messages too fast, every fixed text carries it, because
+the app doesn't keep or look up when that student was last told.)*
+
 > ⏰ Break reminder: you've been chatting for a while, so this is a good time to
 > stand up, stretch, or get a drink of water. Remember, this is an AI tutor. It is a
 > computer program, not a human, and its answers are artificially generated.

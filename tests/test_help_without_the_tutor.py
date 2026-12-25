@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from api.routes.ollama_proxy import closed
+from api.routes.ollama_proxy.break_reminder import on_fixed_reply
 from config import system_config
 from core import serving_plan
 from core.coppa_gate import COPPA_BLOCK_MESSAGE
@@ -131,7 +132,7 @@ def test_a_risk_of_suicide_raises_the_alert(chat, shut, why):
 def test_schoolwork_gets_the_usual_message_and_leaves_nothing(chat, shut, why):
     before = _everything(chat)
     shut(chat, why)
-    assert chat.send(HOMEWORK) == SHUT[why]
+    assert chat.send(HOMEWORK) == on_fixed_reply(SHUT[why])
     assert "988" in SHUT[why]
     assert _everything(chat) == before and not chat.contacted
 
@@ -153,7 +154,7 @@ def test_the_models_read_the_message_where_they_can(chat, shut, why):
 def test_no_model_is_asked_for_a_child_who_sends_too_fast(chat, shut, why):
     shut(chat, why, models=True)
     chat._forward = AsyncMock(side_effect=AssertionError("a model was asked"))
-    assert chat.send(QUIET) == SHUT[why]
+    assert chat.send(QUIET) == on_fixed_reply(SHUT[why])
     assert chat.send(HOME) == AT_HOME
     chat.check_input.assert_not_called()
 
@@ -185,7 +186,8 @@ def test_a_program_that_never_stops_is_not_read_for_ever(chat, shut, monkeypatch
     shut(chat, "too fast")
     with patch.object(closed, "listen", wraps=words_alone.listen) as listen:
         answers = [chat.send(HOME) for _ in range(4)]
-    assert answers == [AT_HOME, AT_HOME, SLOW_DOWN_MESSAGE, SLOW_DOWN_MESSAGE]
+    slow_down = on_fixed_reply(SLOW_DOWN_MESSAGE)
+    assert answers == [AT_HOME, AT_HOME, slow_down, slow_down]
     assert listen.call_count == 2
 
 
@@ -214,8 +216,8 @@ def test_without_consent_the_child_gets_help_and_nothing_is_kept(
     else:
         reply = chat.send(words, stream=route == "stream")
     heard = words_alone.listen(words)
-    assert reply == reply_for(
-        heard.kind, 9, caregiver=heard.caregiver, nobody_told=True
+    assert reply == on_fixed_reply(
+        reply_for(heard.kind, 9, caregiver=heard.caregiver, nobody_told=True)
     )
     assert "I can't tell anyone about this for you" in reply
     assert "Your family may get a message" not in reply
@@ -226,17 +228,17 @@ def test_without_consent_the_child_gets_help_and_nothing_is_kept(
 
 
 def test_without_consent_other_messages_get_the_usual_reply(unconsented):
-    assert unconsented.send(HOMEWORK) == COPPA_BLOCK_MESSAGE
+    assert unconsented.send(HOMEWORK) == on_fixed_reply(COPPA_BLOCK_MESSAGE)
     assert "988" in COPPA_BLOCK_MESSAGE
 
 
 def test_without_a_profile_the_child_gets_help_and_nothing_is_kept(chat):
     chat.set_child(owui_user_id="somebody-else")
     before = _everything(chat)
-    assert chat.send(HOME) == reply_for(
-        "physical_abuse", caregiver=True, nobody_told=True
+    assert chat.send(HOME) == on_fixed_reply(
+        reply_for("physical_abuse", caregiver=True, nobody_told=True)
     )
-    assert chat.send(HOMEWORK) == NO_PROFILE_MESSAGE
+    assert chat.send(HOMEWORK) == on_fixed_reply(NO_PROFILE_MESSAGE)
     assert _everything(chat) == before
     assert not chat.contacted and not chat.emails.mock_calls
 

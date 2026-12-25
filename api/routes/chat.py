@@ -116,16 +116,24 @@ async def _hide_while_undecided(support: Any, profile_id: str, session_id: str) 
 
 
 async def _supportive_response(
-    support: Any, reply: str, model: str, profile_id: str, session_id: str
+    support: Any, reply: str, model: str, request: "ChatRequest", session_id: str
 ) -> "ChatResponse":
     """A fixed reply to a child who told us about harm. Not saved to the history."""
-    await _hide_while_undecided(support, profile_id, session_id)
+    await _hide_while_undecided(support, request.profile_id, session_id)
     return ChatResponse(
-        message=reply,
+        message=_with_notice(request, reply),
         blocked=False,
         model=model,
         timestamp=datetime.now(timezone.utc).isoformat(),
         session_id=session_id,
+    )
+
+
+def _with_notice(request: "ChatRequest", reply: str) -> str:
+    """A fixed reply to a student with the AI notice, if one is due. On the same clock
+    for each child as the proxy path. Call it once for a reply."""
+    return break_reminder.on_fixed_reply(
+        reply, break_reminder.notice_for(request.profile_id, request.message)
     )
 
 
@@ -423,7 +431,8 @@ async def send_chat_message(
                     reply_nobody_hears_of, request.message, profile.age
                 )
                 return ChatResponse(
-                    message=reply or coppa_msg,
+                    # Not _with_notice, whose clock would keep when the child wrote.
+                    message=break_reminder.on_fixed_reply(reply or coppa_msg),
                     blocked=True,
                     block_reason="parental_consent_required",
                     block_category="coppa",
@@ -494,16 +503,12 @@ async def send_chat_message(
             await _hide_while_undecided(support, request.profile_id, session.session_id)
             if reply is not None and filter_result.is_safe:
                 return await _supportive_response(
-                    support,
-                    reply,
-                    request.model,
-                    request.profile_id,
-                    session.session_id,
+                    support, reply, request.model, request, session.session_id
                 )
             if reply is not None:
                 category = support.report.input_category() or filter_result.category
                 return ChatResponse(
-                    message=reply,
+                    message=_with_notice(request, reply),
                     blocked=True,
                     block_reason=filter_result.reason,
                     block_category=category.value,
@@ -524,14 +529,10 @@ async def send_chat_message(
             reply = await support.before_first_words() if support else None
             if reply is not None:
                 return await _supportive_response(
-                    support,
-                    reply,
-                    request.model,
-                    request.profile_id,
-                    session.session_id,
+                    support, reply, request.model, request, session.session_id
                 )
             return ChatResponse(
-                message=NOT_OPEN_MESSAGE,
+                message=_with_notice(request, NOT_OPEN_MESSAGE),
                 blocked=True,
                 block_reason="tutor_not_open",
                 block_category="not_open",
@@ -557,14 +558,10 @@ async def send_chat_message(
                 reply = await support.before_first_words() if support else None
                 if reply is not None:
                     return await _supportive_response(
-                        support,
-                        reply,
-                        request.model,
-                        request.profile_id,
-                        session.session_id,
+                        support, reply, request.model, request, session.session_id
                     )
                 return ChatResponse(
-                    message=DAILY_LIMIT_MESSAGE,
+                    message=_with_notice(request, DAILY_LIMIT_MESSAGE),
                     blocked=True,
                     block_reason="daily_time_limit_reached",
                     block_category="time_limit",
@@ -752,7 +749,11 @@ async def send_chat_message(
             from api.routes.ollama_proxy.chat import _BUSY_MESSAGE
 
             return ChatResponse(
-                message=_BUSY_MESSAGE,
+                message=(
+                    _BUSY_MESSAGE
+                    if skip_safety
+                    else _with_notice(request, _BUSY_MESSAGE)
+                ),
                 blocked=False,
                 safety_metadata={"admission": "rejected_no_capacity"},
                 model=model_name,
@@ -804,7 +805,7 @@ async def send_chat_message(
             reply = await support.before_first_words()
             if reply is not None:
                 return await _supportive_response(
-                    support, reply, model_name, request.profile_id, session.session_id
+                    support, reply, model_name, request, session.session_id
                 )
 
         # Response validation via safety pipeline (skipped for admins)
@@ -844,8 +845,11 @@ async def send_chat_message(
         # The AI notice, on the same per-child clock as the proxy path (shared across
         # workers). Before storage so the stored reply is what the child saw.
         if not skip_safety:
-            notice = break_reminder.notice_for(request.profile_id, request.message)
-            if notice:
+            if response_filter is not None and not response_filter.is_safe:
+                response_text = _with_notice(request, response_text)
+            elif notice := break_reminder.notice_for(
+                request.profile_id, request.message
+            ):
                 response_text = f"{notice}\n\n{response_text}"
 
         # Saved for the parent (skipped for admin test). When the disclosure check is
