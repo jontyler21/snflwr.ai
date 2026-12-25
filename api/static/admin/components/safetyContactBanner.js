@@ -1,7 +1,7 @@
 // components/safetyContactBanner.js — the adult who hears about reports from home.
 //
-// Shown until that adult has confirmed the address, and while anything else keeps a
-// school's tutor closed. Says nothing about whether a child reported something.
+// Shown until that adult has confirmed the address, while anything else keeps a
+// school's tutor closed, and while the mail server can't be used. Says nothing about whether a child reported something.
 
 import { apiJson } from '../core/api.js';
 import { clear, el } from '../core/dom.js';
@@ -31,11 +31,23 @@ export function contactText(state) {
   return '';
 }
 
+const EMAIL_PROBLEMS = {
+  certificate: "the email server's security certificate could not be verified",
+  sign_in: 'the email server did not accept SMTP_USERNAME and SMTP_PASSWORD',
+  connection: 'snflwr.ai could not connect to the email server',
+};
+
+/** What to tell the operator while the mail server can't be used, or ''. */
+export function emailText(state) {
+  if (!state.email_problem) return '';
+  const why = EMAIL_PROBLEMS[state.email_problem] || EMAIL_PROBLEMS.connection;
+  return `No emails are going out: ${why}. Parents and the adult who hears about reports of harm at home get no alerts until this is fixed. Check the SMTP settings${SET_IT} This note goes away within 20 minutes after email works again.`;
+}
+
 export function safetyContactBanner() {
   const banner = el('div', {});
 
   function box(children) {
-    clear(banner);
     banner.appendChild(el('div', { class: 'msg msg-warning msg-row', role: 'alert' }, children));
   }
 
@@ -57,6 +69,8 @@ export function safetyContactBanner() {
 
   function show(state) {
     clear(banner);
+    const email = emailText(state);
+    if (email) box([el('span', { text: email })]);
     const text = contactText(state);
     if (!text) return;
     if (state.problem !== 'unconfirmed') {
@@ -91,6 +105,7 @@ export function safetyContactBanner() {
     try {
       show(await apiJson('GET', '/api/admin/safety-contact'));
     } catch (err) {
+      clear(banner);
       box([
         el('span', { text: 'Could not check who hears about reports of harm at home: ' + err.message }),
         button('Check again', 'button', load),

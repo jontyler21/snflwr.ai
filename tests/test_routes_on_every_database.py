@@ -14,6 +14,7 @@ import json
 import re
 import threading
 from collections.abc import MutableMapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -29,13 +30,16 @@ from scripts import bootstrap_admin
 
 import core.authentication as authentication
 import core.retention as retention
+from api.routes import auth as auth_routes
 from api.routes.metrics import PrometheusMetrics
 from api.server import app
 from config import system_config
+from core import chat_page_token
 from core.coppa_gate import coppa_consent_block_reason
 from core.email_service import email_service
 from core.session_manager import session_manager
 from core.study_vault import study_vault
+from core.system_setup import SetupAlreadyCompletedError, execute_first_run_setup
 from safety.incident_logger import incident_logger
 from safety.safety_monitor import safety_monitor
 from storage.conversation_store import conversation_store
@@ -105,6 +109,12 @@ def refused(db, monkeypatch):
         watch(name)
     yield statements
     assert statements == []
+
+
+@pytest.fixture(autouse=True)
+def reset_mail_goes_out_first(monkeypatch):
+    """Links for a new password are sent after the answer. Here, before it."""
+    monkeypatch.setattr(auth_routes._reset_mail, "submit", lambda work, *a: work(*a))
 
 
 @pytest.fixture
@@ -306,8 +316,9 @@ def _address(caller):
     return caller("GET", "/api/auth/account")["notification_email"]
 
 
-def _ask_for(caller, address, expect=200):
-    return caller("POST", "/api/auth/change-email", {"new_email": address}, expect)
+def _ask_for(caller, address, expect=200, password=PASSWORD):
+    asked = {"new_email": address, "password": password}
+    return caller("POST", "/api/auth/change-email", asked, expect)
 
 
 def _type(caller, address, code, expect=200):
@@ -491,6 +502,216 @@ def test_an_address_set_by_an_administrator_counts_as_unconfirmed(
         },
     )
     assert reply.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# An open dashboard is not enough to keep, or take, an account
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("password", ["Wrong-Password-1!", ""])
+def test_a_new_address_needs_the_password(parent, post, password):
+    """Links for a new password go to that address."""
+    post.clear()
+    refused = _ask_for(parent, NEW_EMAIL, expect=400, password=password)
+    assert "password" in refused["detail"]
+    assert post == []
+    assert _address(parent) == PARENT_EMAIL
+
+
+def test_a_page_from_before_the_update_gets_an_answer_it_can_show(parent, post):
+    reply = parent("POST", "/api/auth/change-email", {"new_email": NEW_EMAIL}, 400)
+    assert isinstance(reply["detail"], str)
+
+
+def test_the_password_cannot_be_guessed_from_an_open_dashboard(
+    parent, post, monkeypatch
+):
+    counted = {}
+
+    def count(identifier, max_requests, **_):
+        counted[identifier] = counted.get(identifier, 0) + 1
+        return counted[identifier] <= max_requests, {"retry_after": 1200}
+
+    monkeypatch.setattr("api.routes.auth.rate_limiter.check_rate_limit", count)
+    guess = {
+        "current_password": "Guess-1!",
+        "new_password": "Another-1!",
+        "verify_password": "Another-1!",
+    }
+    for _ in range(5):
+        parent("POST", "/api/auth/change-password", guess, 400)
+        _ask_for(parent, NEW_EMAIL, expect=400, password="Guess-1!")
+    parent("POST", "/api/auth/change-password", guess, 429)
+    _ask_for(parent, NEW_EMAIL, expect=429)
+
+
+@pytest.fixture
+def owner(admin, db):
+    """The person who set up a home install. Only the chat page has their password."""
+    [row] = db.execute_query(
+        "SELECT password_hash FROM accounts WHERE parent_id = ?", (admin.id,)
+    )
+    assert row["password_hash"] == "OPENWEBUI_AUTH"
+    return admin
+
+
+def test_the_owner_at_home_uses_the_password_from_the_chat_page(owner, post):
+    _ask_for(owner, NEW_EMAIL, expect=400, password="Wrong-Password-1!")
+    assert post == []
+    _ask_for(owner, NEW_EMAIL)
+    _type(owner, NEW_EMAIL, _code(post[0]))
+    # The chat page still knows them by the old address.
+    _ask_for(owner, "third@family.example.com")
+
+
+def test_an_owner_whose_chat_page_is_down_is_told_so(owner, post, chat_app):
+    chat_app.reachable = False
+    assert "chat page" in _ask_for(owner, NEW_EMAIL, expect=503)["detail"]
+    assert post == []
+
+
+def test_a_parent_is_never_checked_against_the_chat_page(parent, post, chat_app):
+    """A child could have an account there under the parent's address."""
+    chat_app.add(PARENT_EMAIL, "admin", "Chat-Page-1!")
+    _ask_for(parent, NEW_EMAIL, expect=400, password="Chat-Page-1!")
+    assert post == []
+
+
+def test_a_deactivated_parent_is_signed_out_at_once(admin, parent):
+    path = f"/api/admin/accounts/{parent.id}"
+    children = f"/api/profiles/parent/{parent.id}"
+    parent("GET", children)
+
+    admin("PATCH", path, {"is_active": False})
+    parent("GET", children, expect=401)
+
+    # The old sign-in stays ended. A new one works.
+    admin("PATCH", path, {"is_active": True})
+    parent("GET", children, expect=401)
+    Caller(parent.loop, "/api/auth/login", PARENT_EMAIL)("GET", children)
+
+
+def test_an_account_deactivated_in_the_database_is_signed_out_too(parent, db):
+    db.execute_write(
+        "UPDATE accounts SET is_active = FALSE WHERE parent_id = ?", (parent.id,)
+    )
+    parent("GET", "/api/auth/account", expect=401)
+
+
+def test_other_changes_by_an_administrator_leave_a_parent_signed_in(admin, parent):
+    admin("PATCH", f"/api/admin/accounts/{parent.id}", {"name": "Ana Lopez"})
+    parent("GET", "/api/auth/account")
+
+
+def _sign_in(loop, password=PASSWORD):
+    credentials = {"email": PARENT_EMAIL, "password": password}
+    return Browser(loop).request("POST", "/api/auth/login", credentials).status_code
+
+
+def test_after_a_lock_one_typing_mistake_does_not_lock_again(parent, db):
+    for _ in range(5):
+        assert _sign_in(parent.loop, "Wrong-Password-1!") == 401
+    assert _sign_in(parent.loop) == 401
+
+    an_hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    db.execute_write("UPDATE accounts SET account_locked_until = ?", (an_hour_ago,))
+    assert _sign_in(parent.loop, "Wrong-Password-1!") == 401
+    assert _sign_in(parent.loop) == 200
+
+
+def test_a_new_password_ends_a_lock(parent, post):
+    post.clear()
+    for _ in range(5):
+        _sign_in(parent.loop, "Wrong-Password-1!")
+    visitor = Browser(parent.loop)
+    visitor.request("POST", "/api/auth/forgot-password", {"email": PARENT_EMAIL})
+    token = re.search(r"token=([\w-]+)", post[0][2]).group(1)
+    reply = visitor.request(
+        "POST",
+        "/api/auth/reset-password",
+        {
+            "token": token,
+            "new_password": "Another-1!",
+            "verify_password": "Another-1!",
+        },
+    )
+    assert reply.status_code == 200
+    assert _sign_in(parent.loop, "Another-1!") == 200
+
+
+def test_the_wait_for_a_link_does_not_show_who_has_an_account(
+    parent, post, monkeypatch
+):
+    """The answer came only after the email was sent, for real accounts alone."""
+    answered, sent = threading.Event(), threading.Event()
+
+    def slow_mail(**_):
+        assert answered.wait(30)
+        sent.set()
+        return True, None
+
+    monkeypatch.setattr(email_service, "_send_email", slow_mail)
+    with ThreadPoolExecutor(max_workers=1) as mail:
+        monkeypatch.setattr(auth_routes, "_reset_mail", mail)
+        replies = [
+            Browser(parent.loop).request(
+                "POST", "/api/auth/forgot-password", {"email": address}
+            )
+            for address in (PARENT_EMAIL, "nobody@family.example.com")
+        ]
+        assert not sent.is_set()
+        answered.set()
+        assert sent.wait(30)
+    known, unknown = replies
+    assert known.status_code == unknown.status_code == 200
+    assert known.json() == unknown.json()
+
+
+def test_only_one_of_many_visitors_becomes_the_first_administrator(db):
+    together = threading.Barrier(8)
+
+    def set_up(number):
+        together.wait()
+        try:
+            execute_first_run_setup(
+                email=f"visitor{number}@example.com",
+                password=PASSWORD,
+                verify_password=PASSWORD,
+            )
+        except SetupAlreadyCompletedError:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=8) as visitors:
+        assert sum(visitors.map(set_up, range(8))) == 1
+    assert _count(db, "accounts") == 1
+
+
+def test_study_note_counts_are_those_of_the_parents_own_children(
+    admin, parent, stranger, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(study_vault, "_explicit_root", tmp_path)
+    child = _add_child(parent, datetime.now().year - 15)
+    for name, notes in ((child, 1), ("somebody-elses-child", 3)):
+        (tmp_path / name).mkdir()
+        for number in range(notes):
+            (tmp_path / name / f"{number}.md").write_text("Fractions")
+
+    def counts(caller):
+        status = caller("GET", "/api/vault/status")
+        [vault] = [
+            app_
+            for app_ in caller("GET", "/api/apps/status")["apps"]
+            if app_["id"] == "vault"
+        ]
+        assert vault["details"]["total_notes"] == status["total_notes"]
+        assert "vault_path" not in status
+        return status["profiles_with_notes"], status["total_notes"]
+
+    assert counts(parent) == (1, 1)
+    assert counts(stranger) == (0, 0)
+    assert counts(admin) == (2, 4)
 
 
 # ---------------------------------------------------------------------------
@@ -861,9 +1082,24 @@ def test_bootstrap_with_a_wrong_password_changes_nothing(
 
 def test_admin_sign_in_keeps_the_chat_app_token(db, admin):
     (account,) = db.execute_query("SELECT is_active, owui_token FROM accounts")
-    assert account["owui_token"] == "jwt-owui-1"
+    # Encrypted, because a dump of the database goes into every backup.
+    assert "jwt" not in account["owui_token"]
+    assert chat_page_token.from_storage(account["owui_token"]) == "jwt-owui-1"
     assert account["is_active"]
     assert _count(db, "auth_tokens") == 1
+
+
+@pytest.mark.parametrize(
+    "stored, token",
+    [
+        ("eyJhbGciOiJIUzI1NiJ9.e30.c2ln", "eyJhbGciOiJIUzI1NiJ9.e30.c2ln"),  # 1.4.0
+        (None, ""),
+        ("", ""),
+        ("Z0FBQUFBmade-with-another-key", ""),
+    ],
+)
+def test_a_stored_chat_app_token(stored, token):
+    assert chat_page_token.from_storage(stored) == token
 
 
 def test_imported_students_can_chat(db, admin, chat_app):

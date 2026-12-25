@@ -850,6 +850,11 @@ def test_a_new_address_is_used_after_its_code(parent_page):
 
     page.fill("#settings-notif-email", "New@family.example")
     page.click('button:text-is("Send code")')
+    expect(page.get_by_text("Please enter your password.")).to_be_visible()
+    assert asked == []
+    password = page.locator("#settings-email-pass")
+    password.fill("Family-Pass-1!")
+    page.click('button:text-is("Send code")')
     expect(page.get_by_text("We sent a code to New@family.example")).to_be_visible()
     expect(code).to_be_focused()
     code.fill("ABCD-2345")
@@ -859,7 +864,8 @@ def test_a_new_address_is_used_after_its_code(parent_page):
     expect(page.get_by_text("Notification email updated.")).to_be_visible()
     expect(code).to_be_hidden()
     expect(page.locator("#settings-notif-email")).to_have_value("new@family.example")
-    assert asked == [{"new_email": "New@family.example"}]
+    expect(password).to_have_value("")
+    assert asked == [{"new_email": "New@family.example", "password": "Family-Pass-1!"}]
     assert typed == [{"new_email": "New@family.example", "code": "ABCD-2345"}] * 2
 
 
@@ -897,6 +903,23 @@ def test_admin_sees_and_retries_unfinished_chat_deletions(admin_page):
     _answer(page, "**/api/admin/chat-deletions/retry", done)
     banner.locator('button:text-is("Try again")').click()
     expect(banner).to_have_count(0)
+
+
+def test_both_pages_say_when_the_mail_server_cannot_be_used(parent_page, admin_page):
+    account = {"email_ready": True, "email_problem": "certificate"}
+    _answer(parent_page, "**/api/auth/account", account)
+    parent_page.evaluate("location.hash = '#/overview'")
+    notice = parent_page.locator('.alert-card:has-text("Email alerts are not going out")')
+    expect(notice).to_contain_text("certificate could not be verified")
+    expect(notice).to_contain_text("does not mean that a child reported something")
+
+    state = {"problem": None, "address": None, "sent_at": None, "tutor_open": True}
+    path = "**/api/admin/safety-contact"
+    _answer(admin_page, path, {**state, "email_problem": "sign_in"})
+    admin_page.click('[data-v="audit"]')
+    admin_page.click('[data-v="overview"]')
+    banner = admin_page.locator('#main .msg-warning:has-text("No emails are going out")')
+    expect(banner).to_contain_text("did not accept SMTP_USERNAME")
 
 
 def test_admin_types_the_code_of_the_outside_adult(admin_page):

@@ -1017,7 +1017,7 @@ Before deploying to students:
 **Documentation**:
 - Request Flow & Safety Pipeline: `docs/architecture/REQUEST_FLOW_AND_SAFETY.md`
 - Model Configuration: `MODEL_UPGRADE_SUMMARY.md`
-- Admin Settings: `ADMIN_SETUP_GUIDE.md`
+- First administrator: `docs/guides/ADMIN_BOOTSTRAP.md`
 
 **Common Files**:
 - Start script: `START_SNFLWR.bat`

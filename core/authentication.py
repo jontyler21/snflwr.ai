@@ -3,9 +3,10 @@ import re
 import secrets
 import threading
 import uuid
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterator, Optional, Tuple
 
 from storage.db_adapters import DB_ERRORS
 
@@ -73,6 +74,14 @@ NOT_A_CHILDS_ACCOUNT = (
 )
 
 
+# Not "is_active = TRUE": a session without an account row, or a row from before the
+# column had a value, counts as active, as it does at the sign-in.
+_ACCOUNT_NOT_DEACTIVATED = (
+    "NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.parent_id = {account} "
+    "AND accounts.is_active = FALSE)"
+)
+
+
 class AuthenticationError(Exception):
     pass
 
@@ -128,7 +137,13 @@ class AuthenticationManager(
         password: str,
         email: Optional[str] = None,
         role: str = "parent",
+        only_as_first: bool = False,
     ) -> Tuple[bool, Optional[str]]:
+        """Create an account. Returns ``(True, parent_id)`` or ``(False, reason)``.
+
+        With ``only_as_first`` it is created only while there is no other account, also
+        when several requests ask in the same moment.
+        """
         # Basic validation
         if not username or len(username) < 3:
             return False, "Username must be at least 3 characters"
@@ -183,27 +198,49 @@ class AuthenticationManager(
                 logger.warning(f"Email encryption failed (non-fatal): {e}")
 
         try:
-            self.db.execute_write(
-                "INSERT INTO accounts (parent_id, username, password_hash, email, "
-                "email_hash, encrypted_email, device_id, role, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    parent_id,
-                    username,
-                    password_hash,
-                    None,
-                    email_hash,
-                    encrypted_email,
-                    device_id,
-                    role,
-                    created_at,
-                ),
-            )
+            with self._only_first_account() if only_as_first else nullcontext():
+                created = self.db.execute_write(
+                    "INSERT INTO accounts (parent_id, username, password_hash, email, "
+                    "email_hash, encrypted_email, device_id, role, created_at) "
+                    + (
+                        "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? "
+                        "WHERE NOT EXISTS (SELECT 1 FROM accounts)"
+                        if only_as_first
+                        else "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    ),
+                    (
+                        parent_id,
+                        username,
+                        password_hash,
+                        None,
+                        email_hash,
+                        encrypted_email,
+                        device_id,
+                        role,
+                        created_at,
+                    ),
+                )
         except DB_ERRORS as e:
             logger.error(f"Failed to create parent account: {e}")
             return False, "Database error"
 
+        if only_as_first and not created:
+            return False, "There is an account already"
         return True, parent_id
+
+    @contextmanager
+    def _only_first_account(self) -> Iterator[None]:
+        """Let nobody else add an account until this one is in, or refused.
+
+        SQLite has one writer at a time, and the statement itself looks for others.
+        PostgreSQL would not see an account that another request is just adding.
+        """
+        if self.db.db_type != "postgresql":
+            yield
+            return
+        with self.db.all_or_nothing():
+            self.db.execute_write("LOCK TABLE accounts IN SHARE ROW EXCLUSIVE MODE")
+            yield
 
     def _timing_dummy_hash(self) -> str:
         """An Argon2 hash with this hasher's parameters, so a login for an unknown
@@ -290,7 +327,7 @@ class AuthenticationManager(
             )
             return False, "Authentication system error"
 
-        failed = rget(2, "failed_login_attempts") or 0
+        failed = int(rget(2, "failed_login_attempts") or 0)
         locked_until = rget(3, "account_locked_until")
 
         # Check lockout
@@ -301,6 +338,8 @@ class AuthenticationManager(
                     locked_time = locked_time.replace(tzinfo=timezone.utc)
                 if locked_time > datetime.now(timezone.utc):
                     return False, "Invalid username or password"
+                # Served. Otherwise the first typing mistake would lock it again.
+                failed = 0
             except ValueError as e:
                 logger.warning(f"Failed to check account lock status: {e}")
 
@@ -320,7 +359,7 @@ class AuthenticationManager(
 
         if not verified:
             # increment failed counter
-            failed = (failed or 0) + 1
+            failed += 1
             try:
                 if failed >= 5:
                     lock_until = (
@@ -438,6 +477,18 @@ class AuthenticationManager(
             logger.error(f"Logout failed: {e}")
             return False
 
+    def end_all_sessions(self, user_id: str) -> None:
+        """Sign an account out everywhere, and end the links and codes sent to it.
+
+        Raises on a database error.
+        """
+        self.db.execute_write(
+            "UPDATE auth_tokens SET is_valid = FALSE "
+            "WHERE (parent_id = ? OR user_id = ?) AND is_valid = TRUE",
+            (user_id, user_id),
+        )
+        self._delete_user_sessions_from_cache(user_id)
+
     def validate_session_token(self, session_token: str) -> Tuple[bool, Optional[str]]:
         """
         Validate a session token
@@ -458,7 +509,9 @@ class AuthenticationManager(
             rows = self.db.execute_query(
                 "SELECT parent_id, expires_at FROM auth_tokens "
                 "WHERE session_token = ? AND is_valid = TRUE AND "
-                + NOT_A_CHILDS_ACCOUNT.format(account="auth_tokens.parent_id"),
+                + NOT_A_CHILDS_ACCOUNT.format(account="auth_tokens.parent_id")
+                + " AND "
+                + _ACCOUNT_NOT_DEACTIVATED.format(account="auth_tokens.parent_id"),
                 (hashed_token,),
             )
 

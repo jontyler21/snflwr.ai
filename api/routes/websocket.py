@@ -174,6 +174,15 @@ async def websocket_monitor_endpoint(websocket: WebSocket):
                     websocket.receive_text(), timeout=WEBSOCKET_TIMEOUT
                 )
 
+                # The sign-in can end while the connection is open. A silent
+                # connection ends by the timeout above.
+                if not await authenticate_websocket(auth_msg["token"]):
+                    logger.info(
+                        f"WebSocket closed: the sign-in of {parent_id} has ended"
+                    )
+                    await websocket.close(code=1008, reason="Signed out")
+                    break
+
                 # Parse JSON
                 try:
                     message_data = json.loads(data)

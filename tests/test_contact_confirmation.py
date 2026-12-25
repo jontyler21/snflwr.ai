@@ -356,6 +356,17 @@ def test_an_administrator_sees_the_state_and_types_the_code(admin, mail):
     assert admin.post(f"{path}/send-again").status_code == 409
 
 
+def test_an_administrator_sees_that_no_email_goes_out(admin, monkeypatch):
+    from api.routes.admin import safety_contact as routes
+
+    path = "/api/admin/safety-contact"
+    monkeypatch.setattr(routes.email_health, "problem", lambda: "sign_in")
+    monkeypatch.setattr(routes.system_config, "SMTP_ENABLED", True)
+    assert admin.get(path).json()["email_problem"] == "sign_in"
+    monkeypatch.setattr(routes.system_config, "SMTP_ENABLED", False)
+    assert admin.get(path).json()["email_problem"] is None
+
+
 def test_a_database_fault_is_a_503_for_the_administrator(admin, monkeypatch):
     broken = MagicMock()
     broken.execute_query.side_effect = sqlite3.OperationalError("locked")

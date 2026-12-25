@@ -5,6 +5,7 @@ Improves API response times by offloading work to background workers
 """
 
 import asyncio
+import os
 from datetime import datetime, timedelta, timezone
 from html import escape as html_escape
 from typing import Any, Callable, Dict, List, Optional
@@ -877,6 +878,10 @@ def generate_ai_batch(self, requests: List[Dict[str, Any]]) -> List[Dict[str, An
 # DATA EXPORT/DELETE TASKS
 # ============================================================================
 
+# What an account is guarded with. An export is to be read and passed on.
+_NOT_EXPORTED = ('password_hash', 'owui_token')
+
+
 @celery_app.task(
     bind=True,
     max_retries=1,
@@ -907,7 +912,11 @@ def export_user_data(self, user_id: str, export_format: str = 'json') -> str:
         # Get all messages for each profile
         all_data: Dict[str, Any] = {
             'note': EXPORT_NOTE,
-            'user': dict(user[0]) if user else None,
+            'user': {
+                column: value
+                for column, value in dict(user[0]).items()
+                if column not in _NOT_EXPORTED
+            } if user else None,
             'profiles': []
         }
 
@@ -954,7 +963,13 @@ def export_user_data(self, user_id: str, export_format: str = 'json') -> str:
         timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
         export_file = export_dir / f"user_{user_id}_{timestamp}.json"
 
-        with open(export_file, 'w', encoding="utf-8") as f:
+        # A family's chats in readable form: only for the account the app runs as.
+        with open(
+            export_file,
+            'x',
+            encoding="utf-8",
+            opener=lambda path, flags: os.open(path, flags, 0o600),
+        ) as f:
             json.dump(all_data, f, indent=2, default=str)
 
         logger.info(f"User data exported to {export_file}")

@@ -54,8 +54,12 @@ DELIBERATE_EMPTY_OVERRIDES = {"SMTP_HOST", "SMTP_FROM_EMAIL", "SMTP_FROM_NAME"}
 
 # Deliberate differences: {name: (compose, config)}. At home the family's admin
 # adds parents and a school adds its families, so open registration on the dashboard
-# only helps a stranger.
-DELIBERATE_OVERRIDES = {"PARENT_REGISTRATION_ENABLED": ("false", "true")}
+# only helps a stranger. The web wizard is for a computer at home, and a school's
+# administrator comes from scripts/bootstrap_admin.py.
+DELIBERATE_OVERRIDES = {
+    "PARENT_REGISTRATION_ENABLED": ("false", "true"),
+    "WEB_SETUP_ENABLED": ("false", "true"),
+}
 
 
 def test_compose_and_config_agree_on_every_shared_default():

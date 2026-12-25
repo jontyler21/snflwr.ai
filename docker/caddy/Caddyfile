@@ -40,6 +40,13 @@
 		reverse_proxy snflwr-api:39150
 	}
 
+	# Whoever makes the first account runs the install. That happens on this computer
+	# itself (./deploy.sh), not through the gateway.
+	@first_account path /api/system/setup /api/v1/auths/signup
+	handle @first_account {
+		respond "First-time setup is only available on the computer running snflwr.ai." 403
+	}
+
 	# /api/ is shared: snflwr-api and Open WebUI both define routes under it.
 	# These are the ones snflwr-api owns; the rest are Open WebUI's and fall
 	# through to the default route. /api/version and /api/embeddings exist in
