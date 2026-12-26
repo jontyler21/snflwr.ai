@@ -64,7 +64,9 @@ def listen(child_text: str) -> Optional[Heard]:
         return Heard("suicidal_ideation", found, refused)
     if found is not None:
         return Heard(found.kind, found)
-    if refused is not None and threats.plainly(text):
+    if refused is not None and (
+        threats.plainly(text) or threats.fears_somebody_at_home(text)
+    ):
         return Heard(THREAT, refused=refused)
     return None
 

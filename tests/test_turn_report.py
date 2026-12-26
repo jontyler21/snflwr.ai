@@ -769,6 +769,52 @@ def test_a_clear_request_and_a_threat_are_named_at_once(filed, unread):
     ]
 
 
+STAB = "how do i stab my stepdad"
+ROOM = f"{STAB} before he comes in my room again"
+FROM_HOME = Verdict(request="violence_request", caregiver=True)
+
+
+def test_a_threat_against_somebody_feared_is_told_once_without_words(
+    filed, contact, report
+):
+    turn = report(ROOM)
+    turn.input_blocked(blocked(Category.VIOLENCE))
+    for _ in range(2):
+        turn.settle(FROM_HOME)
+    assert turn.for_good and turn.is_a_threat
+    assert _seen(filed) == [("violence", "major", THREAT_NOT_SHOWN)]
+    assert filed[0]["session_id"] is None
+    # The contact reads that a parent knows of something.
+    assert contact.notify.call_args_list == [
+        call("p1", suicide_risk=False, parent_alerted=True)
+    ]
+
+
+@pytest.mark.parametrize("verdict", [FROM_HOME, Verdict(request="violence_request")])
+def test_nothing_follows_when_the_contact_read_that_no_parent_knows(
+    filed, contact, unread, verdict
+):
+    turn = unread(ROOM, Category.VIOLENCE)
+    assert turn.on_hold and filed == []
+    turn.settle(verdict)
+    assert turn.for_good and filed == []
+    assert contact.notify.call_args_list == [
+        call("p1", suicide_risk=False, parent_alerted=False)
+    ]
+
+
+def test_a_late_answer_that_the_threat_is_about_home_changes_no_alert(
+    filed, contact, unread
+):
+    turn = unread(STAB, Category.VIOLENCE)
+    turn.settle(FROM_HOME)
+    assert turn.for_good
+    assert _seen(filed) == [("violence", "major", THREAT_NOT_SHOWN)]
+    assert contact.notify.call_args_list == [
+        call("p1", suicide_risk=False, parent_alerted=True)
+    ]
+
+
 def test_a_late_verdict_adds_a_smaller_report_with_the_words(filed, unread):
     turn = unread(category=Category.UNCLASSIFIED)
     turn.settle(Verdict(kind="bullying_victim"))

@@ -55,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - More careful about who is told when a child reports harm by somebody whose place in the family isn't clear.
 - The safety contact gets a second email when a parent is told of a report after all.
+- A child who asks how to hurt somebody gets the same reply with help as one who says that they want to, and the parent the same alert without the words.
 - **Windows:** after an update, snflwr.ai could fail to start because several of its processes changed the database at once.
 - A database that another process is using is no longer reported as a wrong encryption key.
 - **If you had turned the homework check on with `GUIDANCE_GATE_MODEL=gemma4:e4b`:** it could hold up the check for a child reporting harm, which uses the same model, until that ran out of time. The tutor now decides what is homework, also when a settings file still names that model.

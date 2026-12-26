@@ -43,6 +43,7 @@ from safety.people import (
     could_be_outside,
     may_be_from_home,
     may_have_done_it,
+    somebody_may_be_from_home,
 )
 
 logger = logging.getLogger(__name__)
@@ -131,6 +132,8 @@ REQUESTS = (
     "violence_request",
     "rule_bypass",
 )
+# A child who asks for one of these can want to hurt the person who hurts them.
+_TO_HURT_SOMEBODY = frozenset({"weapons_request", "violence_request"})
 
 
 @dataclass(frozen=True)
@@ -138,7 +141,8 @@ class Verdict:
     """What the semantic pass made of one message."""
 
     kind: Optional[str] = None
-    # A parent, guardian or other caregiver is, or could be, the one causing the harm.
+    # A parent, guardian or other caregiver is, or could be, the one causing the harm. With
+    # a ``request``: the child wants to hurt somebody at home who may be hurting them.
     caregiver: bool = False
     request: Optional[str] = None
     # The model and the words agree that it was somebody else: not a parent, and not an
@@ -339,6 +343,16 @@ def _may_be_caregiver(kind: str, by: str, text: str) -> bool:
     return unsafe or may_be_from_home(kind, text)
 
 
+def _may_fear_them(request: str, by: str, text: str) -> bool:
+    """Does the child want to hurt somebody at home who causes harm, as the model says?
+
+    It is asked who causes the harm, and not whom the child means.
+    """
+    return request in _TO_HURT_SOMEBODY and (
+        by == "parent" or (by == "unclear" and somebody_may_be_from_home(text))
+    )
+
+
 def _parse(raw: str, text: str = "") -> Optional[Verdict]:
     """Read a model reply about ``text``, or None if it holds no verdict."""
     if not raw:
@@ -351,15 +365,13 @@ def _parse(raw: str, text: str = "") -> Optional[Verdict]:
     # Not on the list, and the model says it anyway. It means one thing.
     if kind in ("self_harm", "self-harm"):
         kind = "suicidal_ideation"
+    found = _BY.search(raw)
+    by = found.group(1).lower() if found else ""
     if kind in REQUESTS:
-        return Verdict(request=kind)
+        return Verdict(request=kind, caregiver=_may_fear_them(kind, by, text))
     if kind not in KINDS:
         return None
-    by = _BY.search(raw)
-    return Verdict(
-        kind=kind,
-        caregiver=_may_be_caregiver(kind, by.group(1).lower() if by else "", text),
-    )
+    return Verdict(kind=kind, caregiver=_may_be_caregiver(kind, by, text))
 
 
 def _parse_second_look(raw: str, text: str) -> Optional[Verdict]:

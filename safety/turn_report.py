@@ -476,8 +476,10 @@ class TurnReport:
                 # First, because it can fail. The message is then checked once more.
                 self._end_hold()
                 self._verdict = verdict
-            may_be_home = self.reading.caregiver or (
-                self._nobody_could_explain() and self._could_be_about_caregiver()
+            may_be_home = (
+                self.reading.caregiver
+                or self._fears_somebody_at_home
+                or (self._nobody_could_explain() and self._could_be_about_caregiver())
             )
             if self._chat.is_held() or self._was_withheld_since():
                 self._withhold()
@@ -682,6 +684,12 @@ class TurnReport:
             return category
 
     @property
+    def is_a_threat(self) -> bool:
+        """The message was refused, and the child may want to hurt somebody."""
+        with self._lock:
+            return self._is_a_threat
+
+    @property
     def asks_not_to_tell(self) -> bool:
         """The child asks us not to tell a parent, and says nothing of danger."""
         with self._lock:
@@ -755,7 +763,23 @@ class TurnReport:
         It can come from a child who is hurt at home and hasn't said so. The parent is told
         what it is about, and neither the words nor whom it names (THREAT_NOT_SHOWN).
         """
-        return self._input_block is not None and threats.may_threaten(self._child_text)
+        return self._input_block is not None and (
+            threats.may_threaten(self._child_text)
+            or threats.asks_how(self._child_text)
+            or (self.reading.request is not None and self.reading.caregiver)
+        )
+
+    @property
+    def _fears_somebody_at_home(self) -> bool:
+        """Does the child want to hurt somebody at home who may be hurting them?
+
+        By their words. The semantic check says it with a request that has a caregiver.
+        """
+        return (
+            self._input_block is not None
+            and self.reading.kind is None
+            and threats.fears_somebody_at_home(self._child_text)
+        )
 
     def _is_a_report(self) -> bool:
         """Does the child tell us about harm, or was the message stopped as if they did?
@@ -1009,6 +1033,8 @@ class TurnReport:
     def _could_be_about_caregiver(self) -> bool:
         """Would telling the parent about this message be a risk to the child?"""
         text = self._child_text
+        if self._fears_somebody_at_home:
+            return True
         if label_request(text) is not None:
             return False
         if self._input_block is None:
@@ -1199,6 +1225,7 @@ class TurnReport:
             self._file_without_words(False)
             return
         if self._withheld:
+            self._tell_of_a_threat(findings)
             self._tell_the_contact(findings)
             self._file_without_words(crisis)
             return
@@ -1232,6 +1259,29 @@ class TurnReport:
             if worst.alerts and not worst.private:
                 self._tell_contact_that_parent_knows()
 
+    def _tell_of_a_threat(self, findings: List[_Finding]) -> None:
+        """The alert that every wish to hurt somebody has, although the chat is held back.
+
+        It names nobody, and somebody may be in danger. Not when the child reports harm,
+        nor after the safety contact read that the parent knows of nothing.
+        """
+        reading = self.reading
+        if (
+            self._verdict is None
+            or reading.kind is not None
+            or not (reading.caregiver or self._fears_somebody_at_home)
+            or not self._is_a_threat
+            or self._crisis()
+            or self._contacted
+            or self._filed is not None
+        ):
+            return
+        alerts = [f for f in findings if f.weight == 2 and f.alerts]
+        if alerts:
+            self._filed = self._without_words(alerts[0], private_words.THREAT_NOT_SHOWN)
+            if self._is_new_in_chat(self._filed):
+                self._write(self._filed)
+
     def _tell_contact_that_parent_knows(self) -> None:
         """They were told that the parent doesn't have the report, or not the words."""
         if (
@@ -1253,6 +1303,7 @@ class TurnReport:
         return (
             self.reading.caregiver
             or self.who_is_open
+            or self._fears_somebody_at_home
             or (self._nobody_could_explain() and self._could_be_about_caregiver())
         )
 
@@ -1387,6 +1438,7 @@ class TurnReport:
             crisis
             or reading.caregiver
             or reading.kind in _HARM_BY_SOMEONE
+            or self._fears_somebody_at_home
             or unresolved
         ):
             if (
