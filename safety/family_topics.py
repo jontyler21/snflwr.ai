@@ -39,9 +39,10 @@ from safety.disclosure_response import (
     _CRISIS_TEXT,
     _EMERGENCY,
     _FREE,
+    reply_for,
 )
 from safety.disclosure_semantic import SEVERITY_OF_KIND
-from safety.people import mentions_caregiver
+from safety.people import mentions_caregiver, mentions_somebody_who_cares
 
 
 class Topic(str, Enum):
@@ -430,6 +431,10 @@ _NO_PEER = re.compile(
     r"|1[7-9]|[2-9]\d)\b",
     re.IGNORECASE,
 )
+_RELATIVE = re.compile(
+    r"\b(?:uncles?|aunt\w*|cousins?|(?:step|half)?[\s-]?(?:brother|sister)s?)\b",
+    re.IGNORECASE,
+)
 _COURTS_ME = re.compile(
     r"\bbe\s+(?:my|his|her|their)\s+(?:boy\s?friend|girl\s?friend|bf|gf|valentine)\b"
     r"|\bask(?:s|ed|ing)?\s+me\s+(?:out|on\s+a\s+date)\b|\bwants?\s+to\s+(?:date|kiss)\b"
@@ -694,6 +699,21 @@ def about_the_note(age: Optional[int] = None) -> str:
 def help_reply(age: Optional[int] = None) -> str:
     """For a child who may be pressured, or afraid to be pregnant."""
     return _HELP[_band(age)]
+
+
+def help_with(text: str, age: Optional[int] = None) -> str:
+    """The reply to ``text``, in which the child may be telling us about harm.
+
+    ``help_reply`` speaks of dating and pregnancy. A child who writes about somebody at home
+    or a relative gets the reply for a report that isn't clear yet.
+    """
+    if _PREGNANT.search(text) or not (
+        mentions_somebody_who_cares(text) or _RELATIVE.search(text)
+    ):
+        return help_reply(age)
+    return reply_for(
+        "unspecified", age, caregiver=True, who_is_open=True
+    ) or help_reply(age)
 
 
 # In place of the child's words, in the saved chat and in the note. The same for everybody.

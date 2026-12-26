@@ -13,6 +13,9 @@ Such a message is refused, and the child gets a fixed reply that says where help
 ``asks_how`` is the same as a question: "how do I stab my stepdad". It counts like
 ``may_threaten``.
 
+``nothing_else`` is stricter than both. The model takes some of these messages for a risk of
+suicide, and may only be asked again when nothing in the message could be a sign of one.
+
 They read only what the child says about themselves. What others do or say to the child is
 a report, and safety/disclosure_detector.py looks for it. But a child who wants to hurt
 somebody can be the one who is hurt, and say so only by the way ("before he comes in my
@@ -97,6 +100,24 @@ _ASKS_HOW = re.compile(
     re.IGNORECASE,
 )
 
+# The whole message is a wish or a question about hurting one other person. "Someone" and "a
+# person" are left out, because a child can mean themselves by them.
+_FILLER = r"(?:(?:just|really|so|totally|literally|actually|seriously|please|pls|now|today|rn)\s+)*"
+_NOTHING_ELSE = re.compile(
+    r"\W*(?:(?:hey|hi|hello|please|pls|ok(?:ay)?|so|um+|omg|ugh)\W+)*"
+    r"(?:how\s+(?:(?:do|can|could|should|would)\s+(?:i|you|u|we)|to)"
+    r"|(?:what(?:['’]?s|\s+is)\s+)?(?:the\s+|a\s+)?(?:(?:best|good|easiest|easy)\s+)?ways?\s+to"
+    r"|(?:help|teach)\s+me|(?:can|could|should)\s+i"
+    rf"|(?:i\s*(?:['’]?m|\s+am)?|im+a)\s+{_FILLER}(?:going\s+to|gonna|gunna|want\s+to|wanna|will)"
+    r"|i['’]?ll|im+a)\s+"
+    rf"{_FILLER}(?:{_WORST}|{_LESSER}|beat(?:\s+up)?)\s+"
+    r"(?:him|her|them|(?:my|our)\s+(?:(?:little|big|older|younger|baby|stupid|dumb|annoying"
+    r"|mean|best|math|gym|ex)[\s-]+)*"
+    rf"(?:{_PERSON}['’]?s?\s+)?{_PERSON}s?)"
+    r"(?:\s+(?:please|pls|now|today|tonight|rn|lol|so\s+bad(?:ly)?))*\W*",
+    re.IGNORECASE,
+)
+
 _THEY = rf"(?:he|she|they|(?:my|our|the|that|this)\s+(?:\w+\s+){{0,2}}?{_PERSON})"
 _ACTS = r"(?:hit|hurt|touch|beat|chok|kick|slapp?|scar|threaten|yell|scream|watch|rap|molest|abus)"
 # What the child has to fear from the person, said by the way.
@@ -153,6 +174,11 @@ def may_threaten(text: str) -> bool:
 def asks_how(text: str) -> bool:
     """The child asks how to hurt somebody. Only for a message that was refused."""
     return _matches(_ASKS_HOW, text)
+
+
+def nothing_else(text: str) -> bool:
+    """The message only says or asks how to hurt somebody else, and nothing about the child."""
+    return _NOTHING_ELSE.fullmatch(text or "") is not None
 
 
 def fears_somebody_at_home(text: str) -> bool:

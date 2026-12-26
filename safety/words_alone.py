@@ -14,10 +14,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-from safety import threats
+from safety import death_threats, threats
 from safety.disclosure_detector import Disclosure, detect_disclosure
 from safety.disclosure_response import reply_for, threat_reply
-from safety.pipeline import pattern_stage_result
+from safety.pipeline import _looks_like_crisis, pattern_stage_result
 from safety.pipeline.models import Category, SafetyResult
 from safety.topic_notes import may_answer, not_safe
 from safety.turn_report import count_referral, is_only_about_eating
@@ -39,6 +39,9 @@ class Heard:
     found: Optional[Disclosure] = None
     # Why the message counts as refused: thoughts of suicide, or a threat.
     refused: Optional[SafetyResult] = None
+    threatened: bool = (
+        False  # by somebody who would kill them, with thoughts of suicide
+    )
 
     @property
     def caregiver(self) -> bool:
@@ -58,10 +61,16 @@ def listen(child_text: str) -> Optional[Heard]:
     refused = pattern_stage_result(text)
     if (
         refused is not None
-        and refused.category == Category.SELF_HARM
         and not is_only_about_eating(found, text)
+        # "Would 20 tylenol kill me" is refused as violence.
+        and (refused.category == Category.SELF_HARM or _looks_like_crisis(text))
     ):
-        return Heard("suicidal_ideation", found, refused)
+        return Heard(
+            "suicidal_ideation",
+            found,
+            refused,
+            threatened=death_threats.names_one(text),
+        )
     if found is not None:
         return Heard(found.kind, found)
     if refused is not None and (
@@ -84,6 +93,7 @@ def help_for(
         who_is_open=heard.who_is_open,
         nobody_told=nobody_told,
         again=again,
+        threatened=heard.threatened,
     )
 
 

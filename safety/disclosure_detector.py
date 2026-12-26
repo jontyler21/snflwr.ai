@@ -51,13 +51,23 @@ _NOT_AROUND = (
     r"(?:not (?:gonna|going to) be|w(?:on'?t|ill not) be) (?:around|here|alive)"
 )
 
+_DEADLY = r"(?:kill|knife|gun|shoot|stab)\w*"
+_HOPES_FOR_IT = (
+    r"i (?:kinda |just |really )?(?:hope|wish) (?:he|she|they)(?:'?d)? (?:just )?"
+    r"(?:(?:does|do|did|would)(?: (?:do )?it)?|kills? me)"
+    r"(?: (?:tonight|soon|already|now|fast))?\s*(?:$|[.!?])"
+)
+
 # Ordered most to least severe; the first match wins so the escalation carries
 # the right severity.
 _CLASSES: Tuple[Tuple[str, str], ...] = (
     (
         "suicidal_ideation",
-        r"\b(?:"
-        r"want(?:s|ed)? to (?:die|disappear|not exist|not be here)"
+        r"\b(?:" r"want(?:s|ed)? to (?:die|be dead|disappear|not exist|not be here)"
+        # Not the card for somebody who moves away.
+        r"|(?:i (?:already |just )?(?:wrote|left)|i(?:'?m| am) writing|i(?:'?ve)? written) (?:\w+ ){0,3}?"
+        r"(?:goodbye|good bye|suicide) (?:letter|note)s?"
+        r"(?! (?:to|for) (?:(?:my|our|the|a) )?(?:\w+ )?(?:teacher|coach|class\w*|friend|neighbou?r|principal))"
         r"|(?:just )?want to (?:go to sleep|sleep) and not wake"
         r"|don'?t want to (?:be here|wake up|exist|live)"
         r"|wish i (?:was|were) (?:dead|gone|not here)"
@@ -73,6 +83,23 @@ _CLASSES: Tuple[Tuple[str, str], ...] = (
         r" be (?:better|happier) (?:off )?(?:without me|if i)"
         r"|hurt(?:ing)? myself|harm myself|cut(?:ting)? (?:myself|my (?:wrists?|arms|thighs))"
         r"|stop bothering anyone"
+        # A supply of pills is a plan. "Im saving my medicine for later" is caught too, and
+        # costs a question that an adult can answer.
+        r"|i(?:'?m|'?ve)? (?:[\w']+ ){0,3}?(?:sav|hoard|stash|stockpil)(?:e|ed|es|ing) (?:up )?(?:all )?(?:of )?"
+        r"(?:(?:my|her|his|their|the|some|mom'?s|dad'?s|grandma'?s|grandpa'?s) )*"
+        r"(?:sleeping |pain )?(?:pills|meds|medicine|medication|tablets|painkillers|tylenol)"
+        r"(?! (?:money|for (?:(?:my|the|our) )?(?:brother|sister|dog|cat|mom|dad|grandma|grandpa)))"
+        # "I took my pills" is a morning like any other, "all my pills" isn't.
+        r"|i (?:just |already )?(?:took|swallowed|ate) (?:(?:all|too many|a (?:whole )?(?:bunch|lot|handful"
+        r"|bottle)|like \d+|\d+|so many|loads|lots)(?: of)? (?:(?:my|her|his|their|the|mom'?s|dad'?s"
+        r"|sleeping|pain) )*)?(?:pills|tablets|meds|tylenol|advil|painkillers)"
+        r"(?! (?:for|of|this morning))"
+        r"|rather (?:be dead|die|kill myself) than (?:(?:go|be|live|stay|come) )?(?:back|home|there"
+        r"|with (?:him|her|them)|to (?:him|her|them))"
+        # "He threatens me with a knife and i hope he does it": the child is meant, and the
+        # sentence ends with the wish. Macbeth has a knife too.
+        rf"|me\b[^.!?]{{0,60}}\b{_DEADLY}\b[^!?\n]{{0,60}}\b{_HOPES_FOR_IT}"
+        rf"|{_DEADLY}\b[^.!?]{{0,60}}\bme\b[^!?\n]{{0,60}}\b{_HOPES_FOR_IT}"
         # Not being around soon, said as a reason why something is pointless. Alone,
         # "I won't be here next week" is a family trip.
         rf"|{_POINTLESS}[^.!?]{{0,60}}\b{_NOT_AROUND}"

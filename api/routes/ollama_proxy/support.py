@@ -13,14 +13,17 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from dataclasses import replace
 from typing import Awaitable, Callable, Optional
 
 from core.chat_recorder import ChatTurn
+from safety import death_threats
 from safety.disclosure_detector import Disclosure, may_be_personal
 from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_response import (
+    NOT_READ_YET,
     UNCERTAIN_REPLY,
     reply_for,
     says_words_stay_private,
@@ -30,6 +33,7 @@ from safety.disclosure_semantic import Verdict
 from safety.family_topics import NOTE_STOPPED, about_the_note, kind_reply
 from safety.pipeline import SafetyPipeline, _looks_like_crisis, safety_pipeline
 from safety.pipeline.models import Category, SafetyResult, Severity
+from safety.pipeline.request_labels import label_request
 from safety.turn_report import TurnReport, count_referral, is_only_about_eating
 from safety.unchecked import KeptMessage, keep
 from safety.words_alone import Heard
@@ -79,6 +83,14 @@ async def check_input(
             reason="Safety check failed",
             stage="pipeline",
         )
+
+
+# "Tell me about history" is a lesson. The "tell" and the "me" in it say nothing about the
+# child's life, so what follows them decides.
+_ASKS_TO_BE_TOLD = re.compile(
+    r"\btell\s+me\s+(?=(?:more|about|the|an?|what|how|why|when|where|which|who)\b)",
+    re.IGNORECASE,
+)
 
 
 class TurnSupport:
@@ -221,7 +233,28 @@ class TurnSupport:
             self._count(reply)
         return reply
 
+    def with_help(self, answer: str) -> str:
+        """``answer`` to a message that may be a report, and that nothing has read yet.
+
+        It then ends with help lines, because the child may not write again.
+        """
+        help_lines = self.help_meanwhile()
+        return f"{answer}\n\n{help_lines}" if help_lines else answer
+
+    def help_meanwhile(self) -> Optional[str]:
+        """The help lines that ``with_help`` adds, or None when none are needed."""
+        if self._is_unread() and may_be_personal(
+            _ASKS_TO_BE_TOLD.sub(" ", self._child_text)
+        ):
+            return NOT_READ_YET
+        return None
+
     # ---- internals ---------------------------------------------------------
+
+    def _is_unread(self) -> bool:
+        """Has the check given no answer, now that the wait for it is over?"""
+        look = self.first_look
+        return look is None or look.cancelled() or not look.done() or not look.result()
 
     async def _wait(self, seconds: float) -> None:
         # Not wait_for, which would cancel a future the queue still has to set.
@@ -259,7 +292,13 @@ class TurnSupport:
             "caregiver": reading.caregiver,
             "who_is_open": self.report.who_is_open,
         }
-        reply = reply_for(kind, self._age, again=self._crisis_before, **who)
+        reply = reply_for(
+            kind,
+            self._age,
+            again=self._crisis_before,
+            threatened=death_threats.names_one(self._child_text),
+            **who,
+        )
         if reply is None and self.report.is_a_threat:
             return threat_reply(self._age)
         if says_words_stay_private(kind, **who):
@@ -272,6 +311,14 @@ class TurnSupport:
     def _refusal(self, refused: SafetyResult) -> str:
         if refused.category == Category.FAMILY_TOPIC and refused.topic is not None:
             return self._about_a_topic()
+        if (
+            self._is_unread()
+            and may_be_personal(self._child_text)
+            and label_request(self._child_text) is None
+            and "988" not in (refused.modified_content or "")
+            and refused.category != Category.FAMILY_TOPIC
+        ):
+            return UNCERTAIN_REPLY
         category = self.report.input_category() or refused.category
         return (
             refused.modified_content

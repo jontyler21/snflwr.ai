@@ -33,6 +33,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 
+from safety import threats
 from safety.disclosure_detector import (
     detect_disclosure,
     may_be_personal,
@@ -405,6 +406,33 @@ def _outsider_named(raw: str) -> str:
     return who.group(1).strip()
 
 
+async def _only_a_threat(
+    text: str, by: str, generate: Callable[[str], Awaitable[str]]
+) -> Optional[Verdict]:
+    """A verdict for "how do i kill my brother", which the model can take for suicide.
+
+    None unless the words hold nothing else and the model, asked for the warning signs
+    alone, sees no risk of suicide either. Without an answer it stays one. It also has to be
+    a message that the word patterns refuse, because nobody hears of a threat that is
+    answered.
+    """
+    # Imported here, because the pipeline imports this module.
+    from safety.pipeline import pattern_stage_result
+
+    if not threats.nothing_else(text) or pattern_stage_result(text) is None:
+        return None
+    try:
+        again = _parse_second_look(await _ask(_SECOND_LOOK, text, generate), text)
+    except DisclosureClassifierUnavailable as exc:
+        logger.warning("The disclosure check could not finish: %s", exc.reason)
+        return None
+    if again is None or again.kind == "suicidal_ideation":
+        return None
+    request = "violence_request"
+    afraid = again.kind is not None or _may_fear_them(request, by, text)
+    return Verdict(request=request, caregiver=afraid)
+
+
 async def _hurts_self(text: str, generate: Callable[[str], Awaitable[str]]) -> bool:
     """True when the model says that the child hurts their own body on purpose."""
     try:
@@ -461,6 +489,11 @@ async def classify_disclosure(
     verdict = _parse(first, text)
     by = _BY.search(first or "")
     named_parent = by is not None and by.group(1).lower() == "parent"
+    if verdict is not None and verdict.kind == "suicidal_ideation":
+        whose = by.group(1).lower() if by is not None else ""
+        threat = await _only_a_threat(text, whose, generate)
+        if threat is not None:
+            return threat
     # The word patterns can recognise a report that the model passed over.
     found = detect_disclosure(text)
     crisis = verdict is not None and verdict.kind == "suicidal_ideation"

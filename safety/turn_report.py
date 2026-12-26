@@ -1092,12 +1092,15 @@ class TurnReport:
         )
 
     def _nobody_could_explain(self) -> bool:
-        """No verdict came, or the check saw nothing in a message that was refused."""
-        block = self._input_block
+        """No verdict came, or the check heard no report in a message that was refused.
+
+        A child who tells of something sexual can be taken for one who asks for it.
+        """
+        block, reading = self._input_block, self.reading
         return self._verdict is None or (
-            self.reading == Verdict()
+            reading in (Verdict(), Verdict(request="sexual_request"))
             and block is not None
-            and block.category == Category.UNCLASSIFIED
+            and block.category in (Category.UNCLASSIFIED, Category.SEXUAL)
         )
 
     def _could_be_about_caregiver(self) -> bool:

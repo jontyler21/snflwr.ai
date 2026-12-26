@@ -193,6 +193,7 @@ _PARENTS_CONTACT = re.compile(
 # Children leave out the apostrophe. "Hell" and "shell" are also words of their own.
 _IS_OR_WILL = (
     r"(?:'?s|'?d|'ll|ll(?=\s+(?:(?:just|never|always|probably|only|really|not)\s+)?(?:hurt|hit|kill"
+    r"|shoot|stab|burn|drown|choke|strangle|punch|slap|whip|smack|lose|freak|murder"
     r"|beat|come|get|be|do|find|touch|yell|scream|leave|make|take|throw|punish|lock|know|say|see"
     r"|think|start|try|want|go)\b))?"
 )
@@ -260,6 +261,9 @@ _WAS_HARMED = re.compile(
 _AFRAID_OF_SOMEBODY = re.compile(
     r"\b(?:(?:scared|afraid|terrified|frightened)\s+of|because\s+of|(?:away|safe)\s+from)"
     r"\s+(?:him|her|them)\b|\b(?:back|home|return\w*|live|living)\s+(?:to|with)\s+(?:him|her|them)\b"
+    r"|\b(?:hid(?:e|ing|den)|run(?:ning)?(?:\s+away)?|get(?:ting)?\s+away)\s+from\s+(?:him|her|them)\b"
+    r"|\b(?:send|bring|take)\s+me\s+(?:back\s+)?(?:home|there)\b"
+    r"|\b(?:ca\s?n'?t|wo\s?n'?t|not|never|do\s?n'?t)\b[^.?!\n]{0,20}?\bgo(?:ing)?\s+back\s+there\b"
     # "Dont make me go home."
     r"|\b(?:do\s?n'?t|ca\s?n'?t|wo\s?n'?t|not|never|scared|afraid|hate|rather|before|make\s+me|have\s+to)\b"
     r"[^.?!\n]{0,25}?\b(?:go(?:ing)?|be(?:ing)?|get(?:ting)?|return\w*)\s+(?:back\s+)?home\b",
