@@ -258,7 +258,8 @@ chat. That lowers the risk to the child. It does not remove it:
 - When the child names nobody ("he", "she", "they"), the person can be a parent. So an alert
   about a risk of suicide leaves out the words, and the safety contact is told. A message in
   which somebody is violent to the child is held back as well, also when it was stopped only
-  because the safety model didn't answer. **The price: a parent often gets the alert without
+  because the safety model didn't answer. When a message was stopped, and it may be about
+  somebody at home without saying what happened, the alert leaves out the words. **The price: a parent often gets the alert without
   the words when somebody else was meant.** An earlier mention of a friend, a classmate or a
   brother or sister counts as the person who is meant.
 - When the child's own words name somebody outside the home, the parent gets that report at

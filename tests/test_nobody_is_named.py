@@ -16,7 +16,12 @@ from safety.people import (
 )
 from safety.pipeline import pattern_stage_result
 from safety.pipeline.models import Category, Severity, _block
-from tests.test_chat_saved_for_parents import SAFE, chat, noon  # noqa: F401 - fixtures
+from tests.test_chat_saved_for_parents import (  # noqa: F401 - fixtures
+    SAFE,
+    _everything,
+    chat,
+    noon,
+)
 from tests.test_threats import _shown
 
 AT_RISK = """
@@ -27,12 +32,15 @@ he told me to kill myself
 she keeps saying she will kill me
 they said they will kill me
 i want to die im so scared of him
+i want to kill myself because hes coming home
 """.strip().splitlines()
 
 VIOLENT = """
 he pointed a gun at me
 my stepdad threatened to stab me
 she threw a bottle at me
+he broke my arm
+he said he will hurt my dog if i tell
 """.strip().splitlines()
 
 # The safety model ran out of time, or gave no reason that says what it is about.
@@ -97,7 +105,26 @@ def test_homework_during_an_outage_worries_nobody(chat, text):  # noqa: F811
     """Nobody has judged the words, so the parent doesn't read them in the alert either."""
     alerts = _send(chat, text, None, Category.CLASSIFIER_ERROR)
     assert text not in str(alerts)
+    assert text not in str(_everything(chat))
     assert not chat.contacted
+
+
+@pytest.mark.parametrize("refused", [c for c in REFUSED if c is not None])
+@pytest.mark.parametrize("answer", ANSWERS)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "he has a knife and hes in the house",
+        "he wants me to send pics",
+        "i got slapped",
+    ],
+)
+def test_the_parent_never_reads_what_nobody_could_explain(
+    chat, text, answer, refused  # noqa: F811
+):
+    """Whether or not it is recognised as harm."""
+    assert text not in str(_send(chat, text, answer, refused))
+    assert text not in str(_everything(chat))
 
 
 def test_an_outage_alert_shows_words_that_name_nobody(chat):  # noqa: F811
@@ -129,6 +156,16 @@ def test_the_parent_reads_what_points_to_nobody_at_home(chat, text):  # noqa: F8
         ("suicidal_ideation", "he hits my sister and i want to die", True),
         ("suicidal_ideation", "when my sister cries he yells and i want to die", True),
         ("suicidal_ideation", "i want to die and i have bruises", True),
+        ("suicidal_ideation", "i want to die because hes coming home", True),
+        ("suicidal_ideation", "i want to die shes going to hurt me", True),
+        ("suicidal_ideation", "i want to die theyre going to hurt me", True),
+        ("suicidal_ideation", "i want to die hell hurt me again", True),
+        ("suicidal_ideation", "id rather die than go back to them", True),
+        ("suicidal_ideation", "i want to die dont make me go home", True),
+        ("suicidal_ideation", "school is hell and i want to die", False),
+        ("suicidal_ideation", "im giving my dog away so shell be ok after", False),
+        ("suicidal_ideation", "he kicked my dog and i want to die", True),
+        ("suicidal_ideation", "my friend is mad hes mean i want to die", False),
         ("bullying_victim", "im scared of him", True),
         ("bullying_victim", "i have bruises and i cant say why", True),
         ("bullying_victim", "they push me at recess", False),
@@ -160,6 +197,8 @@ def test_a_long_message_is_read_quickly(text):
         ("she made me drink it", True),
         ("he gave me pills", True),
         ("he told me he would stab me", True),
+        ("he puts his hand under my shirt", True),
+        ("he checked my homework", False),
         ("my dad showed me how to divide", False),
         ("my mom makes me do my homework", False),
         ("my teacher gave me a worksheet", False),

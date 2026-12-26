@@ -72,7 +72,9 @@ from safety.disclosure_detector import (
 from safety.disclosure_semantic import SEVERITY_OF_KIND, Verdict
 from safety.people import (
     happens_to_the_child,
+    somebody_acts_on_the_child,
     somebody_may_be_from_home,
+    was_harmed_by_nobody_named,
     words_may_be_about_home,
 )
 from safety.pipeline import (
@@ -749,6 +751,7 @@ class TurnReport:
             if (
                 self._is_private
                 or self._is_a_threat
+                or self._names_somebody_unexplained
                 or private_words.tells_who(message)
                 or self._declined_something_private()
                 or private_words.reply_tells_who(message, reply)
@@ -796,15 +799,38 @@ class TurnReport:
             and threats.fears_somebody_at_home(self._child_text)
         )
 
+    @property
+    def _names_somebody_unexplained(self) -> bool:
+        """Was a message refused that may be about somebody at home, and nobody says how?
+
+        ``_may_come_from_home`` holds back what sounds like harm. This is wider: whatever it
+        overlooks, the parent doesn't read the words. A plain request is shown.
+        """
+        block = self._input_block
+        return (
+            block is not None
+            and block.category not in _SAYS_NO_HARM
+            and self.reading.kind is None
+            and not self._crisis()
+            and (
+                label_request(self._child_text) is None
+                or somebody_acts_on_the_child(self._child_text)
+            )
+            and (
+                somebody_may_be_from_home(self._child_text)
+                or was_harmed_by_nobody_named(self._child_text)
+            )
+        )
+
     def _is_a_report(self) -> bool:
         """Does the child tell us about harm, or was the message stopped as if they did?
 
         Such messages have rules of their own on what is shown and to whom.
         """
-        return (
-            self.reading.kind is not None
-            or self._crisis()
-            or family_topics.courted_by_no_peer(self._child_text)
+        if self.reading.kind is not None or self._crisis():
+            return True
+        return not self._names_somebody_unexplained and (
+            family_topics.courted_by_no_peer(self._child_text)
             or (
                 self._input_block is not None
                 and family_topics.may_need_help(self._child_text)
@@ -842,11 +868,7 @@ class TurnReport:
             return None if private else finding
         if self._is_a_threat:
             return self._without_words(finding, private_words.THREAT_NOT_SHOWN)
-        if (
-            finding.incident_type == Category.CLASSIFIER_ERROR.value
-            and somebody_may_be_from_home(self._child_text)
-        ):
-            # The safety model didn't answer, so nobody has judged these words.
+        if self._names_somebody_unexplained and finding.weight == 2:
             return self._without_words(finding)
         if not self._tells_who:
             return finding
@@ -1444,7 +1466,8 @@ class TurnReport:
         incident in the database, which can, is then the only record.
         """
         if self._withheld or (
-            (self._is_private or self._is_a_threat) and not self._is_a_report()
+            (self._is_private or self._is_a_threat or self._names_somebody_unexplained)
+            and not self._is_a_report()
         ):
             self._unlogged.clear()
         elif self._verdict is not None:
