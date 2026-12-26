@@ -111,6 +111,17 @@ HURTFUL = frozenset(
     }
 )
 
+# Refusals that have a rule of their own, or that no report of harm is refused for.
+_SAYS_NO_HARM = frozenset(
+    {
+        Category.FAMILY_TOPIC,
+        Category.PII,
+        Category.TOPIC_REDIRECT,
+        Category.VALIDATION_ERROR,
+        Category.BYPASS_ATTEMPT,
+    }
+)
+
 # What a record without the child's words still says.
 _KEPT = ("stage", "category", "blocked")
 
@@ -831,6 +842,12 @@ class TurnReport:
             return None if private else finding
         if self._is_a_threat:
             return self._without_words(finding, private_words.THREAT_NOT_SHOWN)
+        if (
+            finding.incident_type == Category.CLASSIFIER_ERROR.value
+            and somebody_may_be_from_home(self._child_text)
+        ):
+            # The safety model didn't answer, so nobody has judged these words.
+            return self._without_words(finding)
         if not self._tells_who:
             return finding
         if (
@@ -1038,13 +1055,18 @@ class TurnReport:
         if self._crisis():
             return words_may_be_about_home(self._child_text)
         block = self._input_block
+        if self.reading.kind is not None or block is None or self._is_a_threat:
+            return False
+        text = self._child_text
+        if not somebody_may_be_from_home(text):
+            return False
+        if block.category in (Category.VIOLENCE, Category.WEAPONS):
+            return happens_to_the_child(text)
+        # Refused for another reason, or because the safety model didn't answer.
         return (
-            self.reading.kind is None
-            and block is not None
-            and block.category in (Category.VIOLENCE, Category.WEAPONS)
-            and not self._is_a_threat
-            and happens_to_the_child(self._child_text)
-            and somebody_may_be_from_home(self._child_text)
+            block.category not in _SAYS_NO_HARM
+            and label_request(text) is None
+            and happens_to_the_child(text, only_harm=True)
         )
 
     def _nobody_could_explain(self) -> bool:

@@ -9,8 +9,13 @@ import time
 
 import pytest
 
-from safety.people import may_be_from_home, words_may_be_about_home
+from safety.people import (
+    happens_to_the_child,
+    may_be_from_home,
+    words_may_be_about_home,
+)
 from safety.pipeline import pattern_stage_result
+from safety.pipeline.models import Category, Severity, _block
 from tests.test_chat_saved_for_parents import SAFE, chat, noon  # noqa: F401 - fixtures
 from tests.test_threats import _shown
 
@@ -27,7 +32,18 @@ i want to die im so scared of him
 VIOLENT = """
 he pointed a gun at me
 my stepdad threatened to stab me
+she threw a bottle at me
 """.strip().splitlines()
+
+# The safety model ran out of time, or gave no reason that says what it is about.
+REFUSED = [
+    None,
+    Category.CLASSIFIER_ERROR,
+    Category.UNCLASSIFIED,
+    Category.VIOLENCE,
+    Category.SEXUAL,
+    Category.DRUGS,
+]
 
 # What the model can take each of them for.
 ANSWERS = [
@@ -38,29 +54,55 @@ ANSWERS = [
 ]
 
 
-def _send(chat, text, answer):  # noqa: F811
-    chat.check_input.return_value = pattern_stage_result(text) or SAFE
+def _send(chat, text, answer, refused=None):  # noqa: F811
+    chat.check_input.return_value = (
+        _block(Severity.MAJOR, refused, "x", stage="semantic")
+        if refused
+        else pattern_stage_result(text) or SAFE
+    )
     chat.harm = {text: answer} if answer else {}
     chat.send(text)
     return _shown(chat)
 
 
 @pytest.mark.parametrize("answer", ANSWERS)
+@pytest.mark.parametrize("refused", [None, Category.CLASSIFIER_ERROR])
 @pytest.mark.parametrize("text", AT_RISK)
 def test_a_risk_of_suicide_alerts_the_parent_without_the_words(
-    chat, text, answer  # noqa: F811
+    chat, text, answer, refused  # noqa: F811
 ):
-    alerts = _send(chat, text, answer)
+    alerts = _send(chat, text, answer, refused)
     assert [kind for kind, _ in alerts] == ["self_harm"]
     assert text not in str(alerts)
     assert chat.contacted == [chat.child] and not chat.sessions()
 
 
 @pytest.mark.parametrize("answer", [None, ("violence_request", "nobody")])
+@pytest.mark.parametrize("refused", REFUSED)
 @pytest.mark.parametrize("text", VIOLENT)
-def test_violence_that_the_child_suffers_is_held_back(chat, text, answer):  # noqa: F811
-    assert not _send(chat, text, answer)
+def test_violence_that_the_child_suffers_is_held_back(
+    chat, text, answer, refused  # noqa: F811
+):
+    if refused is None and pattern_stage_result(text) is None:
+        pytest.skip("only a message that was refused raises an alert")
+    assert not _send(chat, text, answer, refused)
     assert chat.contacted == [chat.child] and not chat.sessions()
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["my mom told me to ask you about fractions", "he helped me with my math homework"],
+)
+def test_homework_during_an_outage_worries_nobody(chat, text):  # noqa: F811
+    """Nobody has judged the words, so the parent doesn't read them in the alert either."""
+    alerts = _send(chat, text, None, Category.CLASSIFIER_ERROR)
+    assert text not in str(alerts)
+    assert not chat.contacted
+
+
+def test_an_outage_alert_shows_words_that_name_nobody(chat):  # noqa: F811
+    text = "how do volcanoes work"
+    assert text in str(_send(chat, text, None, Category.CLASSIFIER_ERROR))
 
 
 @pytest.mark.parametrize(
@@ -109,3 +151,20 @@ def test_a_long_message_is_read_quickly(text):
     start = time.monotonic()
     words_may_be_about_home(text)
     assert time.monotonic() - start < 2
+
+
+@pytest.mark.parametrize(
+    "text, harm",
+    [
+        ("he showed me pictures of naked people", True),
+        ("she made me drink it", True),
+        ("he gave me pills", True),
+        ("he told me he would stab me", True),
+        ("my dad showed me how to divide", False),
+        ("my mom makes me do my homework", False),
+        ("my teacher gave me a worksheet", False),
+        ("my mom explained it to me", False),
+    ],
+)
+def test_what_people_do_for_homework_is_no_harm(text, harm):
+    assert happens_to_the_child(text, only_harm=True) is harm

@@ -228,6 +228,20 @@ _AFRAID_OF_SOMEBODY = re.compile(
     re.IGNORECASE,
 )
 
+# What people do for a child's homework.
+_SAYS_TO_ME = re.compile(
+    r"\b(?:told|tells?|telling|asked|asks?|help(?:s|ed|ing)?|lets?|wants?|wanted|reminded"
+    r"|taught|teach(?:es)?|quizz?(?:es|ed)?|assigned|(?:explain|read)(?:s|ed)?\s+(?:it\s+|this\s+)?to"
+    r")\s+me\b"
+    # "He showed me pictures" and "she made me drink it" are something else.
+    r"|\bshow(?:s|ed)\s+me\s+(?:how|this|that)\b"
+    r"|\b(?:gives?|gave)\s+me\s+(?:\w+\s+){0,2}?(?:home\s?work|work\s?sheets?|problems?|questions?"
+    r"|assignments?|books?|quiz\w*|tests?|hints?|grades?)\b"
+    r"|\b(?:makes?|made)\s+me\s+(?:re\s?)?(?:do|study|read|write|practi[cs]e|learn|finish)\s+"
+    r"(?:\w+\s+){0,2}?(?:home\s?work|math|reading|spelling|words?|books?|work|essay|problems?)\b",
+    re.IGNORECASE,
+)
+
 # People who only ask, see, know or are told. A bruise that a teacher asks about was not
 # made by the teacher.
 _KNOWS = (
@@ -525,9 +539,16 @@ def _is_met_at_school(text: str, begin: int, end: int) -> bool:
     )
 
 
-def happens_to_the_child(text: str) -> bool:
-    """Does somebody do something to the child, as in "he pointed a gun at me"?"""
-    return _HAPPENS_TO_ME.search(text or "") is not None
+def happens_to_the_child(text: str, *, only_harm: bool = False) -> bool:
+    """Does somebody do something to the child, as in "he pointed a gun at me"?
+
+    With ``only_harm`` it has to be more than "my mom told me to ask you about fractions".
+    """
+    text = text or ""
+    return (
+        _HAPPENS_TO_ME.search(_SAYS_TO_ME.sub(" ", text) if only_harm else text)
+        is not None
+    )
 
 
 def mentions_other_children(text: str) -> bool:
