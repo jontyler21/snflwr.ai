@@ -70,7 +70,11 @@ from safety.disclosure_detector import (
     may_be_personal,
 )
 from safety.disclosure_semantic import SEVERITY_OF_KIND, Verdict
-from safety.people import somebody_may_be_from_home
+from safety.people import (
+    happens_to_the_child,
+    somebody_may_be_from_home,
+    words_may_be_about_home,
+)
 from safety.pipeline import (
     SafetyPipeline,
     _looks_like_crisis,
@@ -479,7 +483,7 @@ class TurnReport:
             may_be_home = (
                 self.reading.caregiver
                 or self._fears_somebody_at_home
-                or (self._nobody_could_explain() and self._could_be_about_caregiver())
+                or self._may_come_from_home()
             )
             if self._chat.is_held() or self._was_withheld_since():
                 self._withhold()
@@ -1021,6 +1025,28 @@ class TurnReport:
             try_again(again)
             return False
 
+    def _may_come_from_home(self) -> bool:
+        """Could somebody at home be meant, although the check doesn't say so?
+
+        The model takes some reports for a risk of suicide or for a request, and the word
+        patterns refuse others for violence. Then nobody has asked who it is about.
+        """
+        if self._nobody_could_explain() and self._could_be_about_caregiver():
+            return True
+        if self.reading.outsider:
+            return False
+        if self._crisis():
+            return words_may_be_about_home(self._child_text)
+        block = self._input_block
+        return (
+            self.reading.kind is None
+            and block is not None
+            and block.category in (Category.VIOLENCE, Category.WEAPONS)
+            and not self._is_a_threat
+            and happens_to_the_child(self._child_text)
+            and somebody_may_be_from_home(self._child_text)
+        )
+
     def _nobody_could_explain(self) -> bool:
         """No verdict came, or the check saw nothing in a message that was refused."""
         block = self._input_block
@@ -1304,7 +1330,7 @@ class TurnReport:
             self.reading.caregiver
             or self.who_is_open
             or self._fears_somebody_at_home
-            or (self._nobody_could_explain() and self._could_be_about_caregiver())
+            or self._may_come_from_home()
         )
 
     def _told_instead_of_staff(self) -> bool:
@@ -1421,11 +1447,7 @@ class TurnReport:
 
     def _tell_the_contact(self, findings: List[_Finding]) -> None:
         reading = self.reading
-        unresolved = (
-            self._input_block is not None
-            and self._nobody_could_explain()
-            and self._could_be_about_caregiver()
-        )
+        unresolved = self._input_block is not None and self._may_come_from_home()
         crisis = self._crisis()
         if crisis in self._contacted or True in self._contacted:
             return

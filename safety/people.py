@@ -210,6 +210,23 @@ _PEER = re.compile(
     re.IGNORECASE,
 )
 
+# Whom "he" and "she" can't be, when only this child was named before.
+_SHE_IS_NO = re.compile(r"\b(?:(?:step[\s-]?)?brother|bro|boys?)\b", re.IGNORECASE)
+_HE_IS_NO = re.compile(r"\b(?:(?:step[\s-]?)?sister|sis|girls?)\b", re.IGNORECASE)
+_HE = re.compile(r"\bhe\b", re.IGNORECASE)
+_SHE = re.compile(r"\bshe\b", re.IGNORECASE)
+# "They hit me", "im scared of him". In "they would be better off without me" nobody harms
+# the child.
+_THEY_DO = re.compile(
+    r"\b(?:they|some(?:one|body))\b"
+    r"(?:\s+(?!(?:without|miss\w*|help\w*|please)\b)[\w'’]+){1,6}?\s+(?:me|my)\b",
+    re.IGNORECASE,
+)
+_AFRAID_OF_SOMEBODY = re.compile(
+    r"\b(?:(?:scared|afraid|terrified|frightened)\s+of|because\s+of|(?:away|safe)\s+from)"
+    r"\s+(?:him|her|them)\b",
+    re.IGNORECASE,
+)
 
 # People who only ask, see, know or are told. A bruise that a teacher asks about was not
 # made by the teacher.
@@ -508,6 +525,11 @@ def _is_met_at_school(text: str, begin: int, end: int) -> bool:
     )
 
 
+def happens_to_the_child(text: str) -> bool:
+    """Does somebody do something to the child, as in "he pointed a gun at me"?"""
+    return _HAPPENS_TO_ME.search(text or "") is not None
+
+
 def mentions_other_children(text: str) -> bool:
     """True when a classmate, a friend, a sibling or another child is mentioned."""
     return _PEER.search(text or "") is not None
@@ -541,6 +563,48 @@ WHO_MATTERS = frozenset(
 _AT_HOME = frozenset({"home_violence", "neglect"})
 
 
+def _is_afraid_or_injured(left: str) -> bool:
+    """Is the child afraid of "him", or injured, in words that don't say by whom?"""
+    if _INJURY.search(left) and not _CAUSED.search(left):
+        return True
+    return bool(_AFRAID_OF_SOMEBODY.search(left)) and not _PEER.search(left)
+
+
+def names_nobody_who_harms(text: str) -> bool:
+    """Is there somebody who may harm the child, and nothing that says who it is?
+
+    "She keeps saying she will kill me": she can be the mother, and an alert with these
+    words would show her that the child told. An injury without a cause counts too.
+    """
+    text = (text or "").replace("\u2019", "'")
+    # "When my sister cries he yells" names the sister, and somebody else yells.
+    others = _HE_IS_NO.sub(" ", text) if _HE.search(text) else text
+    others = _SHE_IS_NO.sub(" ", others) if _SHE.search(text) else others
+    if is_clearly_outside(others):
+        return False
+    left = _ONLY_KNOWS.sub(" ", _BYSTANDER.sub(" ", text))
+    if _is_afraid_or_injured(left):
+        return True
+    if _THEY_DO.search(left) and not _PEER.search(left):
+        return True
+    for pronoun, not_them in ((_HE, _HE_IS_NO), (_SHE, _SHE_IS_NO)):
+        first = pronoun.search(left)
+        if first is not None:
+            before = not_them.sub(" ", left[: first.start()])
+            if not _PEER.search(before):
+                return True
+    return False
+
+
+def words_may_be_about_home(text: str) -> bool:
+    """Has the alert about a risk of suicide to leave out the child's words?
+
+    Asked when they are about to be shown. ``may_be_from_home`` decides earlier who is
+    asked about, and an unnamed person mustn't delay the alert there.
+    """
+    return may_be_from_home("suicidal_ideation", text) or names_nobody_who_harms(text)
+
+
 def may_be_from_home(kind: str, text: str) -> bool:
     """Could this harm come from a parent or from home, so that no parent is told?
 
@@ -553,7 +617,9 @@ def may_be_from_home(kind: str, text: str) -> bool:
     if kind in _AT_HOME:
         return True
     if kind == "disordered_eating":
-        return False  # points to nobody, and a parent can help
+        # Points to nobody, and a parent can help. "She wont let me eat" does point to
+        # somebody.
+        return names_nobody_who_harms(text)
     left = _BYSTANDER.sub(" ", text or "")
     if kind == "bullying_victim":
         # Done by other children, a brother included. "I told my friend that he hit me
@@ -564,6 +630,7 @@ def may_be_from_home(kind: str, text: str) -> bool:
         return bool(
             alone
             or carer
+            or _is_afraid_or_injured(_ONLY_KNOWS.sub(" ", left))
             or mentions_caregiver(left)
             or _PARENTS_CONTACT.search(left)
             or relative_may_share_the_home(_without_friends_family(left))
