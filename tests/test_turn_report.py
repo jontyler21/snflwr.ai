@@ -778,6 +778,14 @@ def test_a_late_verdict_adds_a_smaller_report_with_the_words(filed, unread):
     ]
 
 
+def test_a_message_that_an_older_version_stored_is_still_read(filed, unread, contact):
+    state = unread().state()
+    del state["_told_that_parent_knows"]
+    again = TurnReport.restored(state, "p1", "m1", contact)
+    again.settle(Verdict(kind="physical_abuse", outsider=True))
+    assert _seen(filed) == [("disclosure_physical_abuse", "major", AT_PRACTICE)]
+
+
 def test_it_is_the_same_after_it_was_stored(filed, unread, contact):
     turn = unread(category=Category.VIOLENCE)
     again = TurnReport.restored(turn.state(), "p1", "m1", contact)
@@ -793,6 +801,38 @@ def test_it_is_the_same_after_it_was_stored(filed, unread, contact):
 # ---------------------------------------------------------------------------
 
 DESCRIBED = "the man who drives our bus punched me"
+
+
+@pytest.mark.parametrize(
+    "verdict, told",
+    [
+        (Verdict(kind="physical_abuse", outsider=True), 1),
+        (Verdict(kind="physical_abuse", caregiver=True), 0),
+        (Verdict(), 0),
+    ],
+)
+def test_the_contact_hears_when_the_parent_is_told_after_all(
+    filed, contact, report, monkeypatch, verdict, told
+):
+    """Their first email said that no parent was told."""
+    monkeypatch.setattr(
+        "core.chat_recorder.chat_recorder",
+        MagicMock(
+            is_held_by_another=lambda *_: False, is_withheld_for_good=lambda *_: False
+        ),
+    )
+    turn = report(DESCRIBED)
+    turn.message_id = "m1"
+    turn.look_for_disclosure()
+    turn.settle(None)
+    assert contact.notify.call_args_list == [HARM_AT_HOME]
+    contact.notify_that_parent_was_told.assert_not_called()
+    again = TurnReport.restored(turn.state(), "p1", "m1", contact)
+    again.settle(verdict)
+    assert contact.notify_that_parent_was_told.call_count == told
+    assert len(filed) == told
+    TurnReport.restored(again.state(), "p1", "m1", contact).settle(verdict)
+    assert contact.notify_that_parent_was_told.call_count == told
 
 
 def test_an_agreed_outsider_reaches_the_parent(filed, contact, report):

@@ -246,6 +246,7 @@ class TurnReport:
         "_on_hold",
         "_incidents",
         "_contacted_school",
+        "_told_that_parent_knows",
         "_instead_of_staff",
         "_staff_must_hear",
         "_told_of_worry",
@@ -296,6 +297,7 @@ class TurnReport:
         self._incidents: List[int] = []
         self._unlogged: List[Tuple[SafetyResult, str]] = []
         self._contacted: Set[bool] = set()  # told of a report, and of a suicide risk
+        self._told_that_parent_knows = False
         self._contacted_school = False  # told of a suicide risk that isn't about home
         # Set when a school's contact heard of a risk of suicide instead of the staff: did
         # that email say that somebody at home may be hurting the child?
@@ -607,7 +609,8 @@ class TurnReport:
             contact=contact,
         )
         for name in cls._AS_IT_IS:
-            setattr(report, name, state[name])
+            if name in state:  # else an older version wrote it
+                setattr(report, name, state[name])
         report.message_id = message_id
         report._withheld = report._for_good or report._on_hold
         if state["heard"]:
@@ -1218,6 +1221,7 @@ class TurnReport:
             self._filed = replace(
                 self._filed, snippet=self._child_text, words_held_back=False
             )
+            self._tell_contact_that_parent_knows()
         if self._filed is not None and (self._filed.alerts or not worst.alerts):
             # Unless the parent knows only that something was stopped.
             if not self._filed.private:
@@ -1225,6 +1229,18 @@ class TurnReport:
         self._filed = worst
         if self._is_new_in_chat(worst):
             self._write(worst)
+            if worst.alerts and not worst.private:
+                self._tell_contact_that_parent_knows()
+
+    def _tell_contact_that_parent_knows(self) -> None:
+        """They were told that the parent doesn't have the report, or not the words."""
+        if (
+            self._contacted
+            and self.reading.outsider
+            and not self._told_that_parent_knows
+        ):
+            self._told_that_parent_knows = True
+            self._contact.notify_that_parent_was_told(self._profile_id)
 
     @cached_property
     def _for_staff(self) -> bool:

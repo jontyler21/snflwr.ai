@@ -9,8 +9,8 @@ partner, a host family, the staff of a group home, or any other adult the child 
 (``safety.carers``): the people who may hold the parent account or live with whoever does.
 
 Other relatives are not caregivers: a parent hears about an uncle, a cousin or a sibling
-(decided by the project owner, 2026-12-24), unless the child says that this relative
-brings them up or lives with them.
+(decided by the project owner, 2026-12-24), unless the message has a sign that this relative
+brings them up or lives with them (``safety.carers``, ``safety.relatives``).
 
 Children rarely say who it was in words that can be trusted. "He" can be the father, and
 an aunt can be the one who brings the child up. So the question that decides whether a
@@ -32,6 +32,7 @@ import re
 from typing import Iterator, Optional, Tuple
 
 from safety.carers import lives_with_somebody
+from safety.relatives import may_share_the_home, relative_may_share_the_home
 
 _PARTNER = r"(?:boy ?friend|girl ?friend|bf|gf|husband|wife|partner|fianc[eé]e?)"
 
@@ -253,6 +254,14 @@ _CAUSED = re.compile(
     r"|gave|gives|made|makes|twist\w*|pull\w*|jump(?:ed|s)|trip(?:ped|s)|squeez\w*)\b",
     re.IGNORECASE,
 )
+# Somebody who has died, is missed or is given something does the child no harm.
+_MISSED_OR_GIVEN = re.compile(
+    rf"\b{_KIN}\s+(?:(?:just|has|had|have|is|was|got)\s+)*"
+    r"(?:died|dead|dying|passed|gone|sick|cancer|killed\s+(?:him|her)self)\b"
+    r"|\b(?:miss(?:es|ed|ing)?|lost|los(?:e|ing)|giv(?:e|es|ing)|gave|leav(?:e|ing))\b"
+    rf"[^.?!]{{0,30}}?\b{_KIN}\b",
+    re.IGNORECASE,
+)
 _ASKS_WHO = re.compile(
     r"\bwho\s+(?:hit|hits|gave|did|does|hurts?|made)\b", re.IGNORECASE
 )
@@ -384,6 +393,8 @@ def is_clearly_outside(text: str) -> bool:
             named = None
     if named is None or _somebody_at_home(left):
         return False
+    if relative_may_share_the_home(left):
+        return False
     before = left[: named.start()]
     return not (_UNNAMED.search(before) or _HAPPENS_TO_ME.search(before))
 
@@ -449,10 +460,22 @@ def may_have_done_it(who: str, text: str) -> bool:
         return False
     if _could_be_anybody(active, *found.span()):
         return False
+    if _is_a_relative_at_home(active, *found.span()):
+        return False
     who = found.group(0)
     if _DESCRIBED.match(who) or _OUTSIDER.search(who) or _WITH_A_TITLE.search(who):
         return True
     return _MET_ONLINE.search(text) is not None
+
+
+def _is_a_relative_at_home(text: str, begin: int, end: int) -> bool:
+    """Does ``text[begin:end]`` name a relative, or their partner, who may live here?"""
+    if any(
+        found.start() < end and begin < found.end()
+        for found in _FRIENDS_FAMILY.finditer(text)
+    ):
+        return False
+    return may_share_the_home(text, begin, end)
 
 
 def _could_be_anybody(text: str, begin: int, end: int) -> bool:
@@ -495,11 +518,16 @@ def mentions_somebody_who_cares(text: str) -> bool:
     return bool(_CARES_FOR_CHILD.search(text or "")) or mentions_caregiver(text)
 
 
+def _without_friends_family(text: str) -> str:
+    return _FRIENDS_FAMILY.sub("my classmate", (text or "").replace("\u2019", "'"))
+
+
 def somebody_may_be_from_home(text: str) -> bool:
     """True when somebody is in the message who could be a parent or an adult at home."""
     return (
         mentions_somebody_who_cares(text)
         or lives_with_somebody(text or "")
+        or relative_may_share_the_home(_without_friends_family(text))
         or bool(_SOMEBODY.search(text or ""))
     ) and not is_clearly_outside(text)
 
@@ -534,10 +562,17 @@ def may_be_from_home(kind: str, text: str) -> bool:
         alone = _HE_OR_SHE.search(left) and not _PEER.search(_ONLY_KNOWS.sub(" ", left))
         carer = lives_with_somebody(left) and not _PEER.search(left)
         return bool(
-            alone or carer or mentions_caregiver(left) or _PARENTS_CONTACT.search(left)
+            alone
+            or carer
+            or mentions_caregiver(left)
+            or _PARENTS_CONTACT.search(left)
+            or relative_may_share_the_home(_without_friends_family(left))
         )
     if kind == "suicidal_ideation":
-        return _somebody_at_home(left)
+        # The alert goes out either way. This leaves out the child's words.
+        return _somebody_at_home(left) or relative_may_share_the_home(
+            _without_friends_family(_MISSED_OR_GIVEN.sub(" ", left))
+        )
     return not is_clearly_outside(text)
 
 

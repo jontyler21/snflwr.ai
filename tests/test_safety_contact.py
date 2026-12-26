@@ -223,6 +223,18 @@ def test_another_worry_is_told_once_an_hour_and_only_for_students_of_the_staff(
     assert contact.notify_of_worry("p2") is False
 
 
+def test_the_contact_hears_that_a_parent_was_told_after_all(mail):
+    contact = SafetyContact()
+    assert contact.notify("p1") is True
+    assert contact.notify_that_parent_was_told("p1") is True
+    assert contact.notify_that_parent_was_told(None) is False
+    first, second = _emails(mail)
+    assert "We have not told a parent" in first
+    assert "The parent account got a report about one message" in second
+    assert "We have not told" not in second and "1-800-422-4453" in second
+    assert contact.notify("p1") is False, "the hour of the first email goes on"
+
+
 def test_an_email_that_was_not_sent_does_not_use_up_the_hour(mail):
     contact = SafetyContact()
     mail.config.ENABLE_EMAIL_ALERTS = False
