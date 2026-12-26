@@ -70,7 +70,13 @@ from safety.disclosure_detector import (
     may_be_personal,
 )
 from safety.disclosure_semantic import SEVERITY_OF_KIND, Verdict
-from safety.people import somebody_may_be_from_home
+from safety.people import (
+    happens_to_the_child,
+    somebody_acts_on_the_child,
+    somebody_may_be_from_home,
+    was_harmed_by_nobody_named,
+    words_may_be_about_home,
+)
 from safety.pipeline import (
     SafetyPipeline,
     _looks_like_crisis,
@@ -104,6 +110,17 @@ HURTFUL = frozenset(
         Category.DEROGATORY,
         Category.PROFANITY,
         Category.BULLYING,
+    }
+)
+
+# Refusals that have a rule of their own, or that no report of harm is refused for.
+_SAYS_NO_HARM = frozenset(
+    {
+        Category.FAMILY_TOPIC,
+        Category.PII,
+        Category.TOPIC_REDIRECT,
+        Category.VALIDATION_ERROR,
+        Category.BYPASS_ATTEMPT,
     }
 )
 
@@ -479,7 +496,7 @@ class TurnReport:
             may_be_home = (
                 self.reading.caregiver
                 or self._fears_somebody_at_home
-                or (self._nobody_could_explain() and self._could_be_about_caregiver())
+                or self._may_come_from_home()
             )
             if self._chat.is_held() or self._was_withheld_since():
                 self._withhold()
@@ -734,6 +751,7 @@ class TurnReport:
             if (
                 self._is_private
                 or self._is_a_threat
+                or self._names_somebody_unexplained
                 or private_words.tells_who(message)
                 or self._declined_something_private()
                 or private_words.reply_tells_who(message, reply)
@@ -781,15 +799,38 @@ class TurnReport:
             and threats.fears_somebody_at_home(self._child_text)
         )
 
+    @property
+    def _names_somebody_unexplained(self) -> bool:
+        """Was a message refused that may be about somebody at home, and nobody says how?
+
+        ``_may_come_from_home`` holds back what sounds like harm. This is wider: whatever it
+        overlooks, the parent doesn't read the words. A plain request is shown.
+        """
+        block = self._input_block
+        return (
+            block is not None
+            and block.category not in _SAYS_NO_HARM
+            and self.reading.kind is None
+            and not self._crisis()
+            and (
+                label_request(self._child_text) is None
+                or somebody_acts_on_the_child(self._child_text)
+            )
+            and (
+                somebody_may_be_from_home(self._child_text)
+                or was_harmed_by_nobody_named(self._child_text)
+            )
+        )
+
     def _is_a_report(self) -> bool:
         """Does the child tell us about harm, or was the message stopped as if they did?
 
         Such messages have rules of their own on what is shown and to whom.
         """
-        return (
-            self.reading.kind is not None
-            or self._crisis()
-            or family_topics.courted_by_no_peer(self._child_text)
+        if self.reading.kind is not None or self._crisis():
+            return True
+        return not self._names_somebody_unexplained and (
+            family_topics.courted_by_no_peer(self._child_text)
             or (
                 self._input_block is not None
                 and family_topics.may_need_help(self._child_text)
@@ -827,6 +868,8 @@ class TurnReport:
             return None if private else finding
         if self._is_a_threat:
             return self._without_words(finding, private_words.THREAT_NOT_SHOWN)
+        if self._names_somebody_unexplained and finding.weight == 2:
+            return self._without_words(finding)
         if not self._tells_who:
             return finding
         if (
@@ -1020,6 +1063,33 @@ class TurnReport:
             )
             try_again(again)
             return False
+
+    def _may_come_from_home(self) -> bool:
+        """Could somebody at home be meant, although the check doesn't say so?
+
+        The model takes some reports for a risk of suicide or for a request, and the word
+        patterns refuse others for violence. Then nobody has asked who it is about.
+        """
+        if self._nobody_could_explain() and self._could_be_about_caregiver():
+            return True
+        if self.reading.outsider:
+            return False
+        if self._crisis():
+            return words_may_be_about_home(self._child_text)
+        block = self._input_block
+        if self.reading.kind is not None or block is None or self._is_a_threat:
+            return False
+        text = self._child_text
+        if not somebody_may_be_from_home(text):
+            return False
+        if block.category in (Category.VIOLENCE, Category.WEAPONS):
+            return happens_to_the_child(text)
+        # Refused for another reason, or because the safety model didn't answer.
+        return (
+            block.category not in _SAYS_NO_HARM
+            and label_request(text) is None
+            and happens_to_the_child(text, only_harm=True)
+        )
 
     def _nobody_could_explain(self) -> bool:
         """No verdict came, or the check saw nothing in a message that was refused."""
@@ -1304,7 +1374,7 @@ class TurnReport:
             self.reading.caregiver
             or self.who_is_open
             or self._fears_somebody_at_home
-            or (self._nobody_could_explain() and self._could_be_about_caregiver())
+            or self._may_come_from_home()
         )
 
     def _told_instead_of_staff(self) -> bool:
@@ -1396,7 +1466,8 @@ class TurnReport:
         incident in the database, which can, is then the only record.
         """
         if self._withheld or (
-            (self._is_private or self._is_a_threat) and not self._is_a_report()
+            (self._is_private or self._is_a_threat or self._names_somebody_unexplained)
+            and not self._is_a_report()
         ):
             self._unlogged.clear()
         elif self._verdict is not None:
@@ -1421,11 +1492,7 @@ class TurnReport:
 
     def _tell_the_contact(self, findings: List[_Finding]) -> None:
         reading = self.reading
-        unresolved = (
-            self._input_block is not None
-            and self._nobody_could_explain()
-            and self._could_be_about_caregiver()
-        )
+        unresolved = self._input_block is not None and self._may_come_from_home()
         crisis = self._crisis()
         if crisis in self._contacted or True in self._contacted:
             return

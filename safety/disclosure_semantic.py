@@ -44,6 +44,7 @@ from safety.people import (
     may_be_from_home,
     may_have_done_it,
     somebody_may_be_from_home,
+    words_may_be_about_home,
 )
 
 logger = logging.getLogger(__name__)
@@ -337,7 +338,7 @@ def _may_be_caregiver(kind: str, by: str, text: str) -> bool:
     if kind in WHO_MATTERS:
         return True
     if kind == "suicidal_ideation":
-        unsafe = by in ("parent", "unclear")
+        unsafe = by in ("parent", "unclear") or words_may_be_about_home(text)
     else:
         unsafe = by == "parent"
     return unsafe or may_be_from_home(kind, text)
@@ -384,7 +385,7 @@ def _parse_second_look(raw: str, text: str) -> Optional[Verdict]:
         # The parent is told either way. This leaves out what the child said.
         return Verdict(
             kind="suicidal_ideation",
-            caregiver=may_be_from_home("suicidal_ideation", text),
+            caregiver=words_may_be_about_home(text),
         )
     if about == "harm":
         return Verdict(kind="unspecified", caregiver=True)
@@ -481,7 +482,7 @@ async def classify_disclosure(
         verdict = replace(
             verdict,
             kind="suicidal_ideation",
-            caregiver=verdict.caregiver or may_be_from_home("suicidal_ideation", text),
+            caregiver=verdict.caregiver or words_may_be_about_home(text),
         )
     if kind not in WHO_MATTERS:
         return verdict

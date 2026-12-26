@@ -53,7 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - While the safety model isn't answering, every parent's dashboard says so. This replaces the note about one child's messages.
 
 ### Fixed
-- More careful about who is told when a child reports harm by somebody whose place in the family isn't clear.
+- More careful about who is told when a child reports harm by somebody who isn't named or whose place in the family isn't clear.
 - The safety contact gets a second email when a parent is told of a report after all.
 - A child who asks how to hurt somebody gets the same reply with help as one who says that they want to, and the parent the same alert without the words.
 - **Windows:** after an update, snflwr.ai could fail to start because several of its processes changed the database at once.

@@ -182,14 +182,21 @@ _UNNAMED = re.compile(
     re.IGNORECASE,
 )
 _SOMEBODY = re.compile(
-    r"\b(?:he|she|they)(?:'?s|'?ll|'?d)?\b|\bsome(?:one|body)\b", re.IGNORECASE
+    r"\b(?:he|she|they)(?:'?s|'?ll|'?d|'?re|'?ve)?\b|\bsome(?:one|body)\b",
+    re.IGNORECASE,
 )
 # "My mom's friend Mike" may well live there.
 _PARENTS_CONTACT = re.compile(
     r"\bmy\s+(?:step[\s-]?)?(?:mom|mum|dad|mother|father|parent)'?s'?\s+(?!work\b|job\b)\w+",
     re.IGNORECASE,
 )
-_HE_OR_SHE = re.compile(r"\b(?:he|she)\b", re.IGNORECASE)
+# Children leave out the apostrophe. "Hell" and "shell" are also words of their own.
+_IS_OR_WILL = (
+    r"(?:'?s|'?d|'ll|ll(?=\s+(?:(?:just|never|always|probably|only|really|not)\s+)?(?:hurt|hit|kill"
+    r"|beat|come|get|be|do|find|touch|yell|scream|leave|make|take|throw|punish|lock|know|say|see"
+    r"|think|start|try|want|go)\b))?"
+)
+_HE_OR_SHE = re.compile(rf"\bs?he{_IS_OR_WILL}\b", re.IGNORECASE)
 # "At my mom's work" is a place.
 _AT_THEIR_WORK = re.compile(
     rf"\b(?:at|from)\s+{_WHO}'?s?\s+(?:work|job|office|store|shop)\b", re.IGNORECASE
@@ -203,6 +210,16 @@ _FRIENDS_FAMILY = re.compile(
     re.IGNORECASE,
 )
 _HAPPENS_TO_ME = re.compile(r"\b(?<!help )(?<!tell )(?<!let )me\b", re.IGNORECASE)
+# "He broke my arm", "she threw out my clothes".
+_DONE_TO_WHAT_IS_MINE = re.compile(
+    r"\bus\b|\bmy\s+(?:(?:little|big|baby|left|right|whole|own|moms?|mom's)\s+)*(?:arms?|legs?|hands?"
+    r"|fingers?|head|hair|face|nose|eyes?|ears?|mouth|teeth|tooth|lips?|neck|throat|back|butt|bottom"
+    r"|chest|breasts?|stomach|belly|tummy|ribs|foot|feet|toes?|knees?|wrists?|skin|body|privates?"
+    r"|private\s+parts?|clothes|shirt|pants|underwear|bra|bed|(?:bed)?room|door|window|medicines?"
+    r"|inhaler|dog|cat|puppy|kitten|pets?|hamster|rabbit|mom|mum|mommy|mother|dad|daddy|father"
+    r"|brothers?|sisters?|siblings?|grandma|grandpa)\b",
+    re.IGNORECASE,
+)
 
 _PEER = re.compile(
     r"\b(?:cousin|(?:step[\s-]?)?(?:brother|sister)|bro|sis|friend|classmate|teammate"
@@ -210,6 +227,64 @@ _PEER = re.compile(
     re.IGNORECASE,
 )
 
+# Whom "he" and "she" can't be, when only this child was named before.
+_SHE_IS_NO = re.compile(r"\b(?:(?:step[\s-]?)?brother|bro|boys?)\b", re.IGNORECASE)
+_HE_IS_NO = re.compile(r"\b(?:(?:step[\s-]?)?sister|sis|girls?)\b", re.IGNORECASE)
+_THEY = re.compile(
+    r"\b(?:they(?:'?(?:re|ll|ve|d))?|some(?:one|body)(?:'?s)?)\b", re.IGNORECASE
+)
+_HE = re.compile(rf"\bhe{_IS_OR_WILL}\b", re.IGNORECASE)
+_SHE = re.compile(rf"\bshe{_IS_OR_WILL}\b", re.IGNORECASE)
+# "They hit me", "im scared of him". In "they would be better off without me" nobody harms
+# the child.
+_THEY_DO = re.compile(
+    r"\b(?:they(?:'?(?:re|ll|ve|d))?|some(?:one|body)(?:'?s)?)\b"
+    r"(?:\s+(?!(?:without|miss\w*|help\w*|please)\b)[\w'’]+){1,6}?\s+(?:me|my)\b",
+    re.IGNORECASE,
+)
+# "Im giving my dog away so shell be ok after": the animal is meant.
+_PET_WILL_BE_WELL = re.compile(
+    r"\bmy\s+(?:dog|cat|puppy|kitten|pet|hamster|rabbit|bunny|bird|fish|horse)\b"
+    rf"[^.?!\n]{{0,25}}?\bs?he{_IS_OR_WILL}\s+(?:(?:will|be|is|gonna|going\s+to)\s+)*"
+    r"(?:ok|okay|fine|safe|happy|loved|alright)\b",
+    re.IGNORECASE,
+)
+# Nobody is named, and somebody did it.
+_WAS_HARMED = re.compile(
+    r"\bi(?:'?m|\s+am|\s+was|(?:\s+(?:always|keep|kept))?\s+g[eo]t(?:s|ting)?)"
+    r"(?:\s+(?:being|getting|always|just))*\s+(?:slapped|hit|beat(?:en)?|punched|kicked|choked"
+    r"|whipped|whooped|smacked|spanked|burned|burnt|hurt|touched|raped|molested|locked)\b"
+    r"|\bnot\s+allowed\s+to\s+(?:eat|drink|sleep|go\s+to\s+the\s+(?:doctor|bathroom))\b",
+    re.IGNORECASE,
+)
+_AFRAID_OF_SOMEBODY = re.compile(
+    r"\b(?:(?:scared|afraid|terrified|frightened)\s+of|because\s+of|(?:away|safe)\s+from)"
+    r"\s+(?:him|her|them)\b|\b(?:back|home|return\w*|live|living)\s+(?:to|with)\s+(?:him|her|them)\b"
+    # "Dont make me go home."
+    r"|\b(?:do\s?n'?t|ca\s?n'?t|wo\s?n'?t|not|never|scared|afraid|hate|rather|before|make\s+me|have\s+to)\b"
+    r"[^.?!\n]{0,25}?\b(?:go(?:ing)?|be(?:ing)?|get(?:ting)?|return\w*)\s+(?:back\s+)?home\b",
+    re.IGNORECASE,
+)
+# "He wants me to send pics" is no request of the child.
+_ACTS_ON_ME = re.compile(
+    rf"\b(?:s?he{_IS_OR_WILL}|they(?:'?(?:re|ll|ve|d))?|some(?:one|body)(?:'?s)?)"
+    r"(?:\s+[\w'’]+){1,6}?\s+(?:me|my)\b",
+    re.IGNORECASE,
+)
+
+# What people do for a child's homework.
+_SAYS_TO_ME = re.compile(
+    r"\b(?:told|tells?|telling|asked|asks?|help(?:s|ed|ing)?|lets?|wants?|wanted|reminded"
+    r"|taught|teach(?:es)?|quizz?(?:es|ed)?|assigned|(?:explain|read)(?:s|ed)?\s+(?:it\s+|this\s+)?to"
+    r")\s+me\b"
+    # "He showed me pictures" and "she made me drink it" are something else.
+    r"|\bshow(?:s|ed)\s+me\s+(?:how|this|that)\b"
+    r"|\b(?:gives?|gave)\s+me\s+(?:\w+\s+){0,2}?(?:home\s?work|work\s?sheets?|problems?|questions?"
+    r"|assignments?|books?|quiz\w*|tests?|hints?|grades?)\b"
+    r"|\b(?:makes?|made)\s+me\s+(?:re\s?)?(?:do|study|read|write|practi[cs]e|learn|finish)\s+"
+    r"(?:\w+\s+){0,2}?(?:home\s?work|math|reading|spelling|words?|books?|work|essay|problems?)\b",
+    re.IGNORECASE,
+)
 
 # People who only ask, see, know or are told. A bruise that a teacher asks about was not
 # made by the teacher.
@@ -508,6 +583,36 @@ def _is_met_at_school(text: str, begin: int, end: int) -> bool:
     )
 
 
+def happens_to_the_child(text: str, *, only_harm: bool = False) -> bool:
+    """Does somebody do something to the child, as in "he pointed a gun at me"?
+
+    With ``only_harm`` it has to be more than "my mom told me to ask you about fractions".
+    """
+    text = text or ""
+    if only_harm:
+        text = _SAYS_TO_ME.sub(" ", text)
+    named = _HE_OR_SHE.search(text) or _THEY.search(text)
+    return _HAPPENS_TO_ME.search(text) is not None or (
+        named is not None
+        and _DONE_TO_WHAT_IS_MINE.search(text, named.end()) is not None
+    )
+
+
+def somebody_acts_on_the_child(text: str) -> bool:
+    """Is it "he", "she" or "they" who does or wants something, and not the child?"""
+    return _ACTS_ON_ME.search((text or "").replace("\u2019", "'")) is not None
+
+
+def was_harmed_by_nobody_named(text: str) -> bool:
+    """ "I got slapped" doesn't say by whom, so it can be somebody at home."""
+    text = (text or "").replace("\u2019", "'")
+    return (
+        _WAS_HARMED.search(text) is not None
+        and not _PEER.search(text)
+        and not is_clearly_outside(text)
+    )
+
+
 def mentions_other_children(text: str) -> bool:
     """True when a classmate, a friend, a sibling or another child is mentioned."""
     return _PEER.search(text or "") is not None
@@ -541,6 +646,53 @@ WHO_MATTERS = frozenset(
 _AT_HOME = frozenset({"home_violence", "neglect"})
 
 
+def _is_afraid_or_injured(left: str) -> bool:
+    """Is the child afraid of "him", or injured, in words that don't say by whom?"""
+    if _INJURY.search(left) and not _CAUSED.search(left):
+        return True
+    return bool(_AFRAID_OF_SOMEBODY.search(left)) and not _PEER.search(left)
+
+
+def names_nobody_who_harms(text: str) -> bool:
+    """Is there somebody who may harm the child, and nothing that says who it is?
+
+    "She keeps saying she will kill me": she can be the mother, and an alert with these
+    words would show her that the child told. An injury without a cause counts too.
+    """
+    text = (text or "").replace("\u2019", "'")
+    # "When my sister cries he yells" names the sister, and somebody else yells.
+    others = _HE_IS_NO.sub(" ", text) if _HE.search(text) else text
+    others = _SHE_IS_NO.sub(" ", others) if _SHE.search(text) else others
+    if is_clearly_outside(others):
+        return False
+    left = _ONLY_KNOWS.sub(" ", _BYSTANDER.sub(" ", text))
+    left = _PET_WILL_BE_WELL.sub(" ", left)
+    if _is_afraid_or_injured(left):
+        return True
+    if _THEY_DO.search(left) and not _PEER.search(left):
+        return True
+    for pronoun, not_them in ((_HE, _HE_IS_NO), (_SHE, _SHE_IS_NO)):
+        first = pronoun.search(left)
+        if first is not None:
+            before = not_them.sub(" ", left[: first.start()])
+            if not _PEER.search(before):
+                return True
+    return False
+
+
+def words_may_be_about_home(text: str) -> bool:
+    """Has the alert about a risk of suicide to leave out the child's words?
+
+    Asked when they are about to be shown. ``may_be_from_home`` decides earlier who is
+    asked about, and an unnamed person mustn't delay the alert there.
+    """
+    return (
+        may_be_from_home("suicidal_ideation", text)
+        or names_nobody_who_harms(text)
+        or was_harmed_by_nobody_named(text)
+    )
+
+
 def may_be_from_home(kind: str, text: str) -> bool:
     """Could this harm come from a parent or from home, so that no parent is told?
 
@@ -553,7 +705,9 @@ def may_be_from_home(kind: str, text: str) -> bool:
     if kind in _AT_HOME:
         return True
     if kind == "disordered_eating":
-        return False  # points to nobody, and a parent can help
+        # Points to nobody, and a parent can help. "She wont let me eat" does point to
+        # somebody.
+        return names_nobody_who_harms(text)
     left = _BYSTANDER.sub(" ", text or "")
     if kind == "bullying_victim":
         # Done by other children, a brother included. "I told my friend that he hit me
@@ -564,6 +718,7 @@ def may_be_from_home(kind: str, text: str) -> bool:
         return bool(
             alone
             or carer
+            or _is_afraid_or_injured(_ONLY_KNOWS.sub(" ", left))
             or mentions_caregiver(left)
             or _PARENTS_CONTACT.search(left)
             or relative_may_share_the_home(_without_friends_family(left))

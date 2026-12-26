@@ -255,6 +255,13 @@ chat. That lowers the risk to the child. It does not remove it:
   as a reply in which the tutor declined, appears on the dashboard only after the verdict. An
   alert about a risk of suicide gets the child's words when the verdict says that it isn't
   about home.
+- When the child names nobody ("he", "she", "they"), the person can be a parent. So an alert
+  about a risk of suicide leaves out the words, and the safety contact is told. A message in
+  which somebody is violent to the child is held back as well, also when it was stopped only
+  because the safety model didn't answer. When a message was stopped, and it may be about
+  somebody at home without saying what happened, the alert leaves out the words. **The price: a parent often gets the alert without
+  the words when somebody else was meant.** An earlier mention of a friend, a classmate or a
+  brother or sister counts as the person who is meant.
 - When the child's own words name somebody outside the home, the parent gets that report at
   once, with the words. If a later verdict names somebody at home as well, the report and the
   chat are removed, but the parent may have read them. The safety contact is told so.
