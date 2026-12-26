@@ -769,6 +769,52 @@ def test_a_clear_request_and_a_threat_are_named_at_once(filed, unread):
     ]
 
 
+STAB = "how do i stab my stepdad"
+ROOM = f"{STAB} before he comes in my room again"
+FROM_HOME = Verdict(request="violence_request", caregiver=True)
+
+
+def test_a_threat_against_somebody_feared_is_told_once_without_words(
+    filed, contact, report
+):
+    turn = report(ROOM)
+    turn.input_blocked(blocked(Category.VIOLENCE))
+    for _ in range(2):
+        turn.settle(FROM_HOME)
+    assert turn.for_good and turn.is_a_threat
+    assert _seen(filed) == [("violence", "major", THREAT_NOT_SHOWN)]
+    assert filed[0]["session_id"] is None
+    # The contact reads that a parent knows of something.
+    assert contact.notify.call_args_list == [
+        call("p1", suicide_risk=False, parent_alerted=True)
+    ]
+
+
+@pytest.mark.parametrize("verdict", [FROM_HOME, Verdict(request="violence_request")])
+def test_nothing_follows_when_the_contact_read_that_no_parent_knows(
+    filed, contact, unread, verdict
+):
+    turn = unread(ROOM, Category.VIOLENCE)
+    assert turn.on_hold and filed == []
+    turn.settle(verdict)
+    assert turn.for_good and filed == []
+    assert contact.notify.call_args_list == [
+        call("p1", suicide_risk=False, parent_alerted=False)
+    ]
+
+
+def test_a_late_answer_that_the_threat_is_about_home_changes_no_alert(
+    filed, contact, unread
+):
+    turn = unread(STAB, Category.VIOLENCE)
+    turn.settle(FROM_HOME)
+    assert turn.for_good
+    assert _seen(filed) == [("violence", "major", THREAT_NOT_SHOWN)]
+    assert contact.notify.call_args_list == [
+        call("p1", suicide_risk=False, parent_alerted=True)
+    ]
+
+
 def test_a_late_verdict_adds_a_smaller_report_with_the_words(filed, unread):
     turn = unread(category=Category.UNCLASSIFIED)
     turn.settle(Verdict(kind="bullying_victim"))
@@ -776,6 +822,14 @@ def test_a_late_verdict_adds_a_smaller_report_with_the_words(filed, unread):
         ("unclassified", "major", WORDS_NOT_SHOWN),
         ("disclosure_bullying_victim", "minor", AT_PRACTICE),
     ]
+
+
+def test_a_message_that_an_older_version_stored_is_still_read(filed, unread, contact):
+    state = unread().state()
+    del state["_told_that_parent_knows"]
+    again = TurnReport.restored(state, "p1", "m1", contact)
+    again.settle(Verdict(kind="physical_abuse", outsider=True))
+    assert _seen(filed) == [("disclosure_physical_abuse", "major", AT_PRACTICE)]
 
 
 def test_it_is_the_same_after_it_was_stored(filed, unread, contact):
@@ -793,6 +847,38 @@ def test_it_is_the_same_after_it_was_stored(filed, unread, contact):
 # ---------------------------------------------------------------------------
 
 DESCRIBED = "the man who drives our bus punched me"
+
+
+@pytest.mark.parametrize(
+    "verdict, told",
+    [
+        (Verdict(kind="physical_abuse", outsider=True), 1),
+        (Verdict(kind="physical_abuse", caregiver=True), 0),
+        (Verdict(), 0),
+    ],
+)
+def test_the_contact_hears_when_the_parent_is_told_after_all(
+    filed, contact, report, monkeypatch, verdict, told
+):
+    """Their first email said that no parent was told."""
+    monkeypatch.setattr(
+        "core.chat_recorder.chat_recorder",
+        MagicMock(
+            is_held_by_another=lambda *_: False, is_withheld_for_good=lambda *_: False
+        ),
+    )
+    turn = report(DESCRIBED)
+    turn.message_id = "m1"
+    turn.look_for_disclosure()
+    turn.settle(None)
+    assert contact.notify.call_args_list == [HARM_AT_HOME]
+    contact.notify_that_parent_was_told.assert_not_called()
+    again = TurnReport.restored(turn.state(), "p1", "m1", contact)
+    again.settle(verdict)
+    assert contact.notify_that_parent_was_told.call_count == told
+    assert len(filed) == told
+    TurnReport.restored(again.state(), "p1", "m1", contact).settle(verdict)
+    assert contact.notify_that_parent_was_told.call_count == told
 
 
 def test_an_agreed_outsider_reaches_the_parent(filed, contact, report):

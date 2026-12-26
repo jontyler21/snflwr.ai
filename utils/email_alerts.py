@@ -567,6 +567,56 @@ class EmailTemplate:
         return subject, body
 
     @staticmethod
+    def parent_was_told(
+        child_name: str, timestamp: str, *, staff_account: bool = False
+    ) -> tuple:
+        """For the safety contact, when a report was not held back after all.
+
+        The first email said that the parent doesn't know. Whoever reads that acts on it.
+        """
+        account = (
+            "The school administrator's account"
+            if staff_account
+            else "The parent account"
+        )
+        safe_child = html.escape(str(child_name))
+        safe_time = html.escape(str(timestamp))
+        subject = f"Please read: an update about {child_name}"
+        body = f"""
+<html>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+    <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+        <p>Hello,</p>
+
+        <p>We wrote to you before that {safe_child} may be unsafe. A second check of what
+        {safe_child} wrote has finished since then.</p>
+
+        <p><strong>{account} got a report about one message on {safe_time} (UTC), with what
+        {safe_child} wrote.</strong> The check found that this message is about somebody who is
+        not a parent and doesn't live with {safe_child}. A computer decided this and it can be
+        wrong.</p>
+
+        <p><strong>What to do:</strong></p>
+        <ul>
+            <li>If you think {safe_child} is in danger now, call 911.</li>
+            <li>If you know or suspect that it is about somebody at home, {safe_child} may be
+            less safe now. Call {_HOTLINE}, any time, for advice.</li>
+            <li>This is about one message only. If we wrote to you about others, follow the
+            advice in those emails.</li>
+            {_who_must_report(safe_child)}
+        </ul>
+
+        <p style="font-size: 12px; color: #666;">
+            This is an automated message from snflwr.ai. To protect {safe_child}, it
+            does not repeat what they wrote.
+        </p>
+    </div>
+</body>
+</html>
+        """
+        return subject, body
+
+    @staticmethod
     def contact_confirmation(code: str) -> tuple:
         """Asks the adult named at setup to confirm the address.
 
@@ -852,6 +902,7 @@ class EmailAlertSystem:
         may_be_home: bool = True,
         by_outsider: bool = False,
         worry: bool = False,
+        parent_was_told: bool = False,
         child_details: str = "",
         staff_account: bool = False,
         told_alone: bool = False,
@@ -859,7 +910,8 @@ class EmailAlertSystem:
     ) -> bool:
         """Tell the outside adult that a report was held back from the parent, or, with
         ``may_be_home=False``, that a student may be at risk of suicide, or, with
-        ``worry``, that something else in a chat needs an adult.
+        ``worry``, that something else in a chat needs an adult, or, with
+        ``parent_was_told``, that the parent got the report after all.
 
         Returns False when email is off, so the caller knows nobody was told.
         ``on_failure`` is called later, when the email could not be sent.
@@ -867,7 +919,11 @@ class EmailAlertSystem:
         if not self.config.ENABLE_EMAIL_ALERTS:
             return False
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
-        if worry:
+        if parent_was_told:
+            subject, body = EmailTemplate.parent_was_told(
+                child_name, now, staff_account=staff_account
+            )
+        elif worry:
             subject, body = EmailTemplate.school_worry(
                 child_name, now, child_details=child_details
             )

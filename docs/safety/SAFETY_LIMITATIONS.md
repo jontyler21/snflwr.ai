@@ -165,7 +165,11 @@ chat. That lowers the risk to the child. It does not remove it:
   a cousin, a brother or a sister. A report about a grandparent is held back, and so is one
   about anybody the child lives with or was placed with: a foster carer, a host family, the
   staff of a group home, or a relative or coach who took the child in. One that doesn't say
-  who it was ("he hits me", "the lady hits me") is held back too. The model often recognises
+  who it was ("he hits me", "the lady hits me") is held back too. The same goes for the
+  boyfriend or girlfriend of an aunt, uncle or cousin, and for such a relative when it happens
+  in daily life, for example at bedtime, in the shower or at a meal
+  (`safety/relatives.py`), unless the message shows that they only visit or live somewhere
+  else. The model often recognises
   harm and mistakes the person, and telling a parent can't be undone. A safety contact is
   told in all these cases.
 - **That caution has a price: a parent who could have helped often hears nothing.** About half
@@ -263,8 +267,15 @@ chat. That lowers the risk to the child. It does not remove it:
   from the model every parent's dashboard says that the check is behind.
 - The question of who did it is repeated in the same way. Until it is answered, the chat is
   kept from the parent and the safety contact is told. If it was somebody the parent may hear
-  about, the parent is told then, which can be hours later. What was written in that chat
+  about, the parent is told then, which can be hours later, and the safety contact gets a
+  second email that says so. What was written in that chat
   before that answer is not put back into the saved chats, except the message itself.
+- A child who asks how to hurt somebody can be the one who is being hurt. When the words or
+  the model point to somebody at home (`safety/threats.py`), the chat is held back and the
+  safety contact is told. The parent still gets the alert that every such message has: that
+  the child may want to hurt somebody, without the words or a name. When the model answers
+  late, there may be no such alert. Hints that neither the words nor the model recognise count
+  as an ordinary request, and then the parent can read the rest of the chat.
 - If the database fails while a chat is being removed, it is tried again for about five
   hours, and with the child's next message. The earlier messages of that chat can be read
   until then, and after a restart in that time.
