@@ -24,6 +24,10 @@ from tests.test_chat_saved_for_parents import (  # noqa: F401 - fixtures
 )
 from tests.test_threats import _shown
 
+# The rule reads only the words, and what is written to the other databases has tests of
+# its own (tests/test_who_is_told.py), so the long tables run on one.
+ONE_DATABASE = pytest.mark.parametrize("each_database", ["sqlite"], indirect=True)
+
 AT_RISK = """
 i cut myself because she yells at me
 i want to die because of what he does
@@ -73,6 +77,7 @@ def _send(chat, text, answer, refused=None):  # noqa: F811
     return _shown(chat)
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("answer", ANSWERS)
 @pytest.mark.parametrize("refused", [None, Category.CLASSIFIER_ERROR])
 @pytest.mark.parametrize("text", AT_RISK)
@@ -85,6 +90,7 @@ def test_a_risk_of_suicide_alerts_the_parent_without_the_words(
     assert chat.contacted == [chat.child] and not chat.sessions()
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("answer", [None, ("violence_request", "nobody")])
 @pytest.mark.parametrize("refused", REFUSED)
 @pytest.mark.parametrize("text", VIOLENT)
@@ -109,6 +115,7 @@ def test_homework_during_an_outage_worries_nobody(chat, text):  # noqa: F811
     assert not chat.contacted
 
 
+@ONE_DATABASE
 @pytest.mark.parametrize("refused", [c for c in REFUSED if c is not None])
 @pytest.mark.parametrize("answer", ANSWERS)
 @pytest.mark.parametrize(
