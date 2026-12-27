@@ -1,8 +1,10 @@
 """Write the .env file, credentials reference, and initialize the database."""
 
+import itertools
 import os
 import platform
 import re
+import secrets
 import shlex
 from pathlib import Path
 
@@ -22,68 +24,148 @@ def _path_value(path):
     return '"' + re.sub(r'([\\"])', r"\\\1", path) + '"'
 
 
-def create_env_file(config):
-    """Create .env file with configuration"""
-    print_info("Creating .env file...")
+_ASSIGNMENT = re.compile(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
 
+# How .env is read and written: a byte that isn't UTF-8 comes out as it went in.
+_ENV_TEXT = {"encoding": "utf-8", "errors": "surrogateescape"}
+
+
+def _env_sections(config):
+    """What the installer decides: each section's title and its settings."""
+    safety_model = "true" if config.get("ENABLE_SAFETY_MODEL") else "false"
+    sections = [
+        (
+            "Database Configuration",
+            {
+                "DB_TYPE": config["DATABASE_TYPE"],
+                **{
+                    name: _path_value(config[name])
+                    for name in ("SNFLWR_DATA_DIR", "ENCRYPTION_KEY_PATH", "LOG_PATH")
+                    if name in config
+                },
+            },
+        ),
+        ("Security Configuration", {"JWT_SECRET_KEY": config["JWT_SECRET_KEY"]}),
+    ]
+    # Used by the startup scripts
+    if "OLLAMA_DEFAULT_MODEL" in config:
+        sections.append(
+            ("AI Model", {"OLLAMA_DEFAULT_MODEL": config["OLLAMA_DEFAULT_MODEL"]})
+        )
+    # Context window, probed against THIS machine at install time.
+    # Sizing it by formula is what fails: on the reference card arithmetic
+    # said 32768 would fit and the load died with 60 MB free, because the
+    # compute buffers a forward pass allocates are not in the resident
+    # figure. The probe loads the model and makes it answer instead, and the
+    # serving plan caps whatever it finds at the largest window a tutoring
+    # run has validated.
+    if config.get("INFERENCE_NUM_CTX"):
+        sections.append(
+            (
+                "Tutor context window (probed on this machine)",
+                {"INFERENCE_NUM_CTX": config["INFERENCE_NUM_CTX"]},
+            )
+        )
+    # IBM Granite Guardian for semantic content classification
+    sections.append(
+        (
+            "Child Safety Model (IBM Granite Guardian)",
+            {"ENABLE_SAFETY_MODEL": safety_model},
+        )
+    )
+    return sections
+
+
+def _new_env(config):
+    """The lines of .env for a computer that has none yet."""
+    lines = [
+        "# snflwr.ai Configuration",
+        f"# Generated on {platform.node()} at {os.path.basename(os.getcwd())}",
+    ]
+    sections = [
+        *_env_sections(config),
+        ("Redis (one computer needs none)", {"REDIS_ENABLED": "false"}),
+    ]
+    for title, settings in sections:
+        lines += ["", f"# {title}"]
+        lines += [f"{name}={value}" for name, value in settings.items()]
+    return [*lines, "", "# Optional Settings", "# LOG_LEVEL=INFO"]
+
+
+def _updated_env(lines, config):
+    """The lines of an existing .env with the installer's new answers in them.
+
+    Everything else stays as it is. DB_ENCRYPTION_KEY and MASTER_KEY_PASSPHRASE are in
+    this file and nowhere else, and without them nobody can open the family's data.
+    """
+    answers = {
+        name: value
+        for _, settings in _env_sections(config)
+        for name, value in settings.items()
+    }
+    outdated = set()
+    if "OLLAMA_DEFAULT_MODEL" in config:
+        # The window was measured for the model that was chosen before.
+        outdated = {"INFERENCE_NUM_CTX"} - answers.keys()
+
+    updated, written = [], set()
+    for line in lines:
+        match = _ASSIGNMENT.match(line)
+        name = match.group(1) if match else None
+        if name in outdated:
+            continue
+        if name not in answers:
+            updated.append(line)
+        elif name not in written:
+            updated.append(f"{name}={answers[name]}")
+            written.add(name)
+    added = [f"{name}={answers[name]}" for name in answers if name not in written]
+    return [*updated, "", "# Added by the installer", *added] if added else updated
+
+
+def _write_private(path, text):
+    """Write a new file that only its owner can read. Raises FileExistsError."""
+    descriptor = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", **_ENV_TEXT) as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _back_up(text):
+    """Keep ``text`` next to .env, and never in the place of an earlier copy."""
+    for number in itertools.count():
+        backup_path = Path(f".env.backup.{number}" if number else ".env.backup")
+        try:
+            _write_private(backup_path, text)
+        except FileExistsError:
+            continue
+        return backup_path
+
+
+def create_env_file(config):
+    """Create .env, or put the installer's answers into the one that is there"""
     env_path = Path(".env")
 
-    # Backup existing .env
     if env_path.exists():
-        backup_path = Path(".env.backup")
-        env_path.rename(backup_path)
-        print_warning(f"Backed up existing .env to {backup_path}")
+        print_info("Updating .env file...")
+        before = env_path.read_text(**_ENV_TEXT)
+        print_warning(f"Backed up existing .env to {_back_up(before)}")
+        lines = _updated_env(before.splitlines(), config)
+    else:
+        print_info("Creating .env file...")
+        lines = _new_env(config)
 
-    # Write new .env with secure permissions from creation
-    fd = os.open(str(env_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write("# snflwr.ai Configuration\n")
-        f.write(
-            f"# Generated on {platform.node()} at {os.path.basename(os.getcwd())}\n\n"
-        )
-
-        # Database settings
-        f.write("# Database Configuration\n")
-        f.write(f"DB_TYPE={config['DATABASE_TYPE']}\n")
-
-        f.write(f"SNFLWR_DATA_DIR={_path_value(config['SNFLWR_DATA_DIR'])}\n")
-        for name in ("ENCRYPTION_KEY_PATH", "LOG_PATH"):
-            if name in config:
-                f.write(f"{name}={_path_value(config[name])}\n")
-
-        # Security settings
-        f.write("\n# Security Configuration\n")
-        f.write(f"JWT_SECRET_KEY={config['JWT_SECRET_KEY']}\n")
-
-        # Ollama model (used by startup scripts)
-        if "OLLAMA_DEFAULT_MODEL" in config:
-            f.write(f"\n# AI Model\n")
-            f.write(f"OLLAMA_DEFAULT_MODEL={config['OLLAMA_DEFAULT_MODEL']}\n")
-
-        # Context window, probed against THIS machine at install time.
-        # Sizing it by formula is what fails: on the reference card arithmetic
-        # said 32768 would fit and the load died with 60 MB free, because the
-        # compute buffers a forward pass allocates are not in the resident
-        # figure. The probe loads the model and makes it answer instead, and the
-        # serving plan caps whatever it finds at the largest window a tutoring
-        # run has validated.
-        if config.get("INFERENCE_NUM_CTX"):
-            f.write(f"\n# Tutor context window (probed on this machine)\n")
-            f.write(f"INFERENCE_NUM_CTX={config['INFERENCE_NUM_CTX']}\n")
-
-        # Safety model (IBM Granite Guardian for semantic content classification)
-        safety_val = "true" if config.get("ENABLE_SAFETY_MODEL") else "false"
-        f.write(f"\n# Child Safety Model (IBM Granite Guardian)\n")
-        f.write(f"ENABLE_SAFETY_MODEL={safety_val}\n")
-
-        # One computer needs no Redis
-        f.write("\n# Redis\n")
-        f.write("REDIS_ENABLED=false\n")
-
-        # Optional settings
-        f.write("\n# Optional Settings\n")
-        f.write("# LOG_LEVEL=INFO\n")
-    print_success(".env file created")
+    # Written in full before it takes the place of the old one, so that a full disk or a
+    # power cut can't leave .env without its keys.
+    unfinished = Path(f".env.{secrets.token_hex(8)}.tmp")
+    try:
+        _write_private(unfinished, "\n".join(lines) + "\n")
+        os.replace(unfinished, env_path)
+    except OSError:
+        unfinished.unlink(missing_ok=True)
+        raise
+    print_success(".env file saved")
 
 
 def save_credentials_file(config):
