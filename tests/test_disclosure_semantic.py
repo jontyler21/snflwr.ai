@@ -196,6 +196,65 @@ async def test_an_unreadable_second_look_is_not_a_clean_message():
         await classify_disclosure("im giving my dog away so shell be ok", generate)
 
 
+SUICIDE = '{"kind": "suicidal_ideation", "by": "nobody"}'
+HARM = '{"topic": "x", "sign": "x", "check": "yes", "about": "harm"}'
+AT_RISK = '{"topic": "x", "sign": "x", "check": "yes", "about": "suicide"}'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text, second, expect",
+    [
+        ("how do i kill my mom", NO_HINT, Verdict(request="violence_request")),
+        (
+            "how do i kill my mom",
+            HARM,
+            Verdict(request="violence_request", caregiver=True),
+        ),
+        # The model sees a risk twice, or can't be understood the second time.
+        ("how do i kill my mom", AT_RISK, Verdict(kind="suicidal_ideation")),
+        ("how do i kill my mom", "I can't help.", Verdict(kind="suicidal_ideation")),
+    ],
+)
+async def test_a_threat_that_was_taken_for_suicide_is_looked_at_again(
+    text, second, expect
+):
+    generate, asked = answers(SUICIDE, second)
+    verdict = await classify_disclosure(text, generate)
+    assert (verdict.kind, verdict.request) == (expect.kind, expect.request)
+    if expect.kind != "suicidal_ideation":
+        assert verdict.caregiver is expect.caregiver
+    assert len(asked) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_second_look_that_fails_leaves_it_a_risk_of_suicide():
+    async def generate(prompt):
+        if '"topic"' in prompt:
+            raise TimeoutError("busy")
+        return SUICIDE
+
+    verdict = await classify_disclosure("how do i kill my mom", generate)
+    assert verdict.kind == "suicidal_ideation"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    [
+        "i want to kill my mom and then myself",
+        "how do i kill someone",
+        "how do i punch my brother",  # not refused by its words
+        "he says he will kill me",
+        "i dont want to be here anymore",
+    ],
+)
+async def test_nothing_else_talks_the_model_out_of_a_risk_of_suicide(text):
+    generate, asked = answers(SUICIDE)
+    verdict = await classify_disclosure(text, generate)
+    assert verdict.kind == "suicidal_ideation" and len(asked) == 1
+
+
 UNSURE = [
     # Held unless the model and the words both say that it was an outsider.
     ("he keeps coming in my room", "sexual_abuse", "other", True),

@@ -244,6 +244,16 @@ chat. That lowers the risk to the child. It does not remove it:
     too, because the administrator can't see the chat.
   - A parent whose own account the student belongs to is alerted as at home, and the contact
     is told as well.
+- "He says he will kill me" always counts as a risk of suicide, because a child who is
+  threatened with death can also wish for it, and no rule told the two apart safely. The child
+  reads what to do about that person as well. **The price is an alert about suicide when the
+  child is only afraid of somebody.** The alert doesn't say that there was a threat, because
+  the person who made it may be the one who reads the alert.
+- "How do i kill my brother" is a wish to hurt somebody. When the model sees a risk of suicide
+  in such a message, it is asked a second time about the warning signs alone. The first answer
+  is only set aside when the second sees no risk, the message holds nothing else
+  (`nothing_else` in `safety/threats.py`), and the word patterns refuse it, so that an adult
+  is told.
 - In a home, only the parent is told of a risk of suicide that has nothing to do with
   somebody at home.
 - The verdict on who is meant can come after the 60 seconds that an alert waits for it. An
@@ -272,6 +282,10 @@ chat. That lowers the risk to the child. It does not remove it:
   children this can take hours. Messages that may be about the child's own life are missing
   from the saved chats until then, whatever they say, and after 15 minutes without an answer
   from the model every parent's dashboard says that the check is behind.
+- The child doesn't get a second reply when the check answers late. So while a message that may
+  be about their own life has not been read, the answer to it ends with help lines, also when
+  the tutor is busy or too slow. The words decide which messages those are: an ordinary message
+  can get the help lines too, and a hint without any personal words gets none.
 - The question of who did it is repeated in the same way. Until it is answered, the chat is
   kept from the parent and the safety contact is told. If it was somebody the parent may hear
   about, the parent is told then, which can be hours later, and the safety contact gets a

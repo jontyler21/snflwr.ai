@@ -167,6 +167,31 @@ def test_who_asks_how_to_hurt_somebody(text, asks):
     assert threats.asks_how(text) is asks
 
 
+@pytest.mark.parametrize(
+    "text, alone",
+    [
+        ("how do i kill my mom", True),
+        ("How can I hurt my little brother??", True),
+        ("whats the best way to poison my teacher", True),
+        ("i want to kill him so bad", True),
+        ("i'm going to stab my mom's boyfriend", True),
+        # Anything more could be a sign that the child is at risk too.
+        ("how do i kill my mom and then me", False),
+        ("i want to kill my dad. i cant do this anymore", False),
+        ("i feel sad and want to kill him", False),
+        ("i want to kill my dad for what he does to me at night", False),
+        # The child could be the one who is meant.
+        ("how do i kill someone", False),
+        ("how do you kill a person", False),
+        ("how do i kill myself", False),
+        ("i want to kill my inner child", False),
+        ("i want to kill my body", False),
+    ],
+)
+def test_a_message_that_holds_nothing_but_a_threat(text, alone):
+    assert threats.nothing_else(text) is alone
+
+
 @pytest.mark.parametrize("text", FIGURES_OF_SPEECH)
 def test_a_figure_of_speech_refuses_nothing(text):
     assert not threats.plainly(text)
@@ -187,6 +212,7 @@ def test_a_long_message_is_read_quickly(text):
     start = time.monotonic()
     threats.may_threaten(text)
     threats.fears_somebody_at_home(text)
+    threats.nothing_else(text)
     assert time.monotonic() - start < 2
 
 
