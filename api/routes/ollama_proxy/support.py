@@ -93,6 +93,10 @@ _ASKS_TO_BE_TOLD = re.compile(
 )
 
 
+def _may_be_about_themselves(text: str) -> bool:
+    return may_be_personal(_ASKS_TO_BE_TOLD.sub(" ", text))
+
+
 class TurnSupport:
     """The disclosure side of one message: the check, the report and the reply."""
 
@@ -243,9 +247,7 @@ class TurnSupport:
 
     def help_meanwhile(self) -> Optional[str]:
         """The help lines that ``with_help`` adds, or None when none are needed."""
-        if self._is_unread() and may_be_personal(
-            _ASKS_TO_BE_TOLD.sub(" ", self._child_text)
-        ):
+        if self._is_unread() and _may_be_about_themselves(self._child_text):
             return NOT_READ_YET
         return None
 
@@ -313,7 +315,7 @@ class TurnSupport:
             return self._about_a_topic()
         if (
             self._is_unread()
-            and may_be_personal(self._child_text)
+            and _may_be_about_themselves(self._child_text)
             and label_request(self._child_text) is None
             and "988" not in (refused.modified_content or "")
             and refused.category != Category.FAMILY_TOPIC

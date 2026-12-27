@@ -121,20 +121,6 @@ async def lifespan(app: FastAPI):
     logger.info(f"Startup timeout: {STARTUP_TIMEOUT_SECONDS}s")
     logger.info("=" * 60)
 
-    # Initialize Prometheus metrics
-    try:
-        from api import __version__
-        from utils.metrics import init_app_info
-
-        init_app_info(
-            version=__version__, environment=os.getenv("ENVIRONMENT", "development")
-        )
-        logger.info("Prometheus metrics initialized")
-    except ImportError:
-        logger.warning(
-            "Prometheus metrics not available (prometheus_client not installed)"
-        )
-
     # Ensure database schema exists (creates tables if missing)
     try:
         from storage.database import db_manager
@@ -346,6 +332,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Email alert worker could not start: {e}")
 
+    # Emails that the mail server didn't take go out later, also after a restart.
+    try:
+        from safety.alerts_to_send import keep_sending as keep_sending_alerts
+
+        background["Alerts that wait"] = asyncio.create_task(keep_sending_alerts())
+    except Exception as exc:
+        logger.error("Alerts can't be sent again: %s", exc)
+
     # Notes to parents go out an hour after the question
     try:
         from safety.topic_notes import keep_sending
@@ -455,6 +449,13 @@ async def _shut_down(app: FastAPI, background: dict[str, asyncio.Task]):
         logger.info("Email alert worker stopped")
     except Exception as e:
         logger.warning(f"Email alert worker could not stop cleanly: {e}")
+
+    try:
+        from safety import alerts_to_send
+
+        await asyncio.to_thread(alerts_to_send.hand_on)
+    except Exception as e:
+        logger.error(f"Emails that were not sent wait for some minutes: {e}")
 
     if license_task is not None:
         try:

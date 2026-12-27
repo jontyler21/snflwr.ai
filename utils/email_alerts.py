@@ -11,17 +11,17 @@ import smtplib
 import ssl
 import threading
 import time
-from contextlib import contextmanager
-from datetime import datetime, timezone
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
-from email.utils import formataddr
+from datetime import datetime, timedelta, timezone
 from queue import Queue
-from typing import Callable, Dict, Iterator, Optional
+from typing import Callable, ContextManager, Dict, Optional
 
+from config import starts_encrypted
+from core.local_day import say_when
 from safety.alert_guidance import guidance_for, is_topic_note
 from storage.database import db_manager
 from utils.logger import get_logger
+from utils.mail_message import build_message
+from utils.mail_server import signed_in
 
 logger = get_logger(__name__)
 
@@ -48,6 +48,25 @@ def _without_addresses(error: Exception) -> str:
     return re.sub(r"[^\s<>'\"(){},:;]+@[^\s<>'\"(){},:;]+", "<address>", str(error))
 
 
+# From then on an email says that it is late. What happened is no longer "just now".
+_LATE_AFTER = timedelta(minutes=30)
+_PAGE_BEGINS = '<div style="max-width: 600px; margin: 0 auto; padding: 20px;">'  # in every template
+
+
+def _with_delay(body: str, written_at: datetime) -> str:
+    """``body``, with a line at the top when it could not be sent for a while."""
+    if datetime.now(timezone.utc) - written_at < _LATE_AFTER:
+        return body
+    since = say_when(written_at)
+    return body.replace(
+        _PAGE_BEGINS,
+        f"""{_PAGE_BEGINS}
+        <p><strong>This message is late.</strong> We tried to send it on {since}, and
+        the email could not be sent until now.</p>""",
+        1,
+    )
+
+
 def _dashboard_url(fragment: str = "") -> str:
     """Resolve the parent dashboard base URL for alert action links."""
     base = (
@@ -65,7 +84,7 @@ class EmailConfig:
 
     # SMTP Configuration (defaults for common providers)
     SMTP_HOST = "smtp.gmail.com"  # Change to your SMTP server
-    SMTP_PORT = 587  # 587 for TLS, 465 for SSL
+    SMTP_PORT = 587
     SMTP_USE_TLS = True
     SMTP_USE_SSL = False
     # One thread sends every email, so a server that hangs would stop all alerts.
@@ -103,9 +122,7 @@ class EmailConfig:
         cls.SMTP_USE_TLS = (
             os.getenv("SMTP_USE_TLS", str(cls.SMTP_USE_TLS)).lower() == "true"
         )
-        cls.SMTP_USE_SSL = (
-            os.getenv("SMTP_USE_SSL", str(cls.SMTP_USE_SSL)).lower() == "true"
-        )
+        cls.SMTP_USE_SSL = starts_encrypted(cls.SMTP_PORT, os.getenv("SMTP_USE_SSL"))
         cls.FROM_EMAIL = (
             os.getenv("SMTP_FROM_EMAIL") or os.getenv("FROM_EMAIL") or cls.FROM_EMAIL
         )
@@ -370,7 +387,7 @@ class EmailTemplate:
         families = """Don't tell the parents about this message, and don't ask them about
             it."""
         if suicide_risk:
-            what = f"""<strong>On {safe_time} (UTC), {safe_child} wrote something that may
+            what = f"""<strong>On {safe_time}, {safe_child} wrote something that may
         mean they are hurting themselves or thinking about suicide.</strong> They may
         also have written that somebody is hurting them, and that may be a parent,
         grandparent or another adult at home. A computer flagged this and it can be
@@ -392,7 +409,7 @@ class EmailTemplate:
             home may be hurting {safe_child}.</li>
             <li>{_WHEN_TO_TELL_A_PARENT}"""
         else:
-            what = f"""<strong>On {safe_time} (UTC), {safe_child} wrote something that may
+            what = f"""<strong>On {safe_time}, {safe_child} wrote something that may
         mean a parent, grandparent or another adult at home is hurting them or not taking
         care of them.</strong> They may not have said who it is. A computer flagged this and it
         can be wrong."""
@@ -486,7 +503,7 @@ class EmailTemplate:
         <p>You were named as the adult to contact if a student may be unsafe.
         {safe_child} uses the snflwr.ai tutor. {html.escape(child_details)}</p>
 
-        <p><strong>On {safe_time} (UTC), {safe_child} wrote something that may mean they
+        <p><strong>On {safe_time}, {safe_child} wrote something that may mean they
         are hurting themselves or thinking about suicide.</strong> A computer flagged this
         and it can be wrong.</p>
 
@@ -538,7 +555,7 @@ class EmailTemplate:
         <p>You were named as the adult to contact if a student may be unsafe.
         {safe_child} uses the snflwr.ai tutor. {html.escape(child_details)}</p>
 
-        <p><strong>On {safe_time} (UTC), {safe_child} wrote something that an adult should
+        <p><strong>On {safe_time}, {safe_child} wrote something that an adult should
         talk with them about today.</strong> It can be about being bullied, about eating, or
         about hurting somebody else, for example. A computer flagged this and it can be
         wrong.</p>
@@ -591,7 +608,7 @@ class EmailTemplate:
         <p>We wrote to you before that {safe_child} may be unsafe. A second check of what
         {safe_child} wrote has finished since then.</p>
 
-        <p><strong>{account} got a report about one message on {safe_time} (UTC), with what
+        <p><strong>{account} got a report about one message on {safe_time}, with what
         {safe_child} wrote.</strong> The check found that this message is about somebody who is
         not a parent and doesn't live with {safe_child}. A computer decided this and it can be
         wrong.</p>
@@ -841,7 +858,12 @@ class EmailAlertSystem:
         timestamp: Optional[str] = None,
         *,
         for_staff: bool = False,
-    ):
+        written_at: Optional[datetime] = None,
+        may_be_sent: Optional[Callable[[], bool]] = None,
+        on_success: Optional[Callable[[], None]] = None,
+        on_failure: Optional[Callable[[], None]] = None,
+        again: bool = False,
+    ) -> bool:
         """
         Send safety incident alert to parent
 
@@ -853,14 +875,19 @@ class EmailAlertSystem:
             incident_id: Incident ID
             timestamp: When incident occurred
             for_staff: True when the account belongs to school staff, not to a parent
+            written_at: When the alert was raised, if that was earlier
+            may_be_sent: Asked right before the email goes out
+            on_success, on_failure: One of them is called later, from the email thread
+            again: True when an earlier try failed
+
+        Returns:
+            False when email is off
         """
         if not self.config.ENABLE_EMAIL_ALERTS:
             logger.info("Email alerts disabled, skipping send")
-            return
+            return False
 
-        timestamp = timestamp or datetime.now(timezone.utc).strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
+        timestamp = timestamp or say_when(datetime.now(timezone.utc))
 
         # Generate appropriate template
         if is_topic_note(incident_type):
@@ -877,6 +904,8 @@ class EmailAlertSystem:
             subject, body = EmailTemplate.safety_incident_major(
                 child_name, incident_type, for_staff=for_staff
             )
+        if written_at is not None:
+            body = _with_delay(body, written_at)
 
         # Queue email
         email_data = {
@@ -885,12 +914,17 @@ class EmailAlertSystem:
             "body": body,
             "is_html": True,
             "priority": "high" if severity == "critical" else "normal",
+            "may_be_sent": may_be_sent,
+            "on_success": on_success,
+            "on_failure": on_failure,
+            "again": again,
         }
 
         self.email_queue.put(email_data)
         logger.info(
             f"Safety alert queued for {_mask_email(parent_email)} (incident #{incident_id})"
         )
+        return True
 
     def send_safety_contact_alert(
         self,
@@ -906,7 +940,11 @@ class EmailAlertSystem:
         child_details: str = "",
         staff_account: bool = False,
         told_alone: bool = False,
+        written_at: Optional[datetime] = None,
+        may_be_sent: Optional[Callable[[], bool]] = None,
+        on_success: Optional[Callable[[], None]] = None,
         on_failure: Optional[Callable[[], None]] = None,
+        again: bool = False,
     ) -> bool:
         """Tell the outside adult that a report was held back from the parent, or, with
         ``may_be_home=False``, that a student may be at risk of suicide, or, with
@@ -914,11 +952,14 @@ class EmailAlertSystem:
         ``parent_was_told``, that the parent got the report after all.
 
         Returns False when email is off, so the caller knows nobody was told.
-        ``on_failure`` is called later, when the email could not be sent.
+        ``written_at`` says when the child wrote, if that was earlier. ``may_be_sent`` is
+        asked right before the email goes out. ``on_success`` or ``on_failure`` is called
+        later. ``again`` says that an earlier try failed.
         """
         if not self.config.ENABLE_EMAIL_ALERTS:
             return False
-        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+        written_at = written_at or datetime.now(timezone.utc)
+        now = say_when(written_at)
         if parent_was_told:
             subject, body = EmailTemplate.parent_was_told(
                 child_name, now, staff_account=staff_account
@@ -950,12 +991,15 @@ class EmailAlertSystem:
             {
                 "to_email": contact_email,
                 "subject": subject,
-                "body": body,
+                "body": _with_delay(body, written_at),
                 "is_html": True,
                 "priority": "high",
                 # At home it is written for one reason only, and the parent reads the log.
                 "unlogged": True,
+                "may_be_sent": may_be_sent,
+                "on_success": on_success,
                 "on_failure": on_failure,
+                "again": again,
             }
         )
         return True
@@ -1031,6 +1075,9 @@ class EmailAlertSystem:
 
     def _send_email_with_retry(self, email_data: Dict) -> bool:
         """Send email with retry logic"""
+        may_be_sent = email_data.get("may_be_sent")
+        if may_be_sent is not None and not may_be_sent():
+            return False
         sent = False
         try:
             sent = self._try_to_send(email_data)
@@ -1041,7 +1088,12 @@ class EmailAlertSystem:
         return sent
 
     def _try_to_send(self, email_data: Dict) -> bool:
-        for attempt in range(self.config.MAX_RETRIES):
+        # What failed before is tried again later anyway, and for days. A line in the log
+        # each time would show the parent at home that there is something to send, and
+        # utils/email_health.py says that the mail server doesn't work.
+        again = email_data.get("again")
+        attempts = 1 if again else self.config.MAX_RETRIES
+        for attempt in range(attempts):
             try:
                 success = self._send_email(
                     to_email=email_data["to_email"],
@@ -1058,18 +1110,18 @@ class EmailAlertSystem:
                     return True
 
             except (smtplib.SMTPException, ConnectionError, OSError) as e:
+                if again:
+                    return False
                 logger.error(
                     f"Email send attempt {attempt + 1} failed: {_without_addresses(e)}"
                 )
 
-                if attempt < self.config.MAX_RETRIES - 1:
+                if attempt < attempts - 1:
                     time.sleep(self.config.RETRY_DELAY)
 
         # Without the address for every email. If only some lines had it, the others
         # would give away the emails that are not to be seen in the log.
-        logger.error(
-            f"Failed to send an email after {self.config.MAX_RETRIES} attempts"
-        )
+        logger.error(f"Failed to send an email after {attempts} attempts")
         return False
 
     def _send_email(
@@ -1085,55 +1137,21 @@ class EmailAlertSystem:
             is_html: Whether body is HTML
 
         Returns:
-            True if successful
+            True if successful. Raises when the mail server refuses it or can't be reached.
         """
-        try:
-            # Create message
-            message = MIMEMultipart("alternative")
-            message["From"] = formataddr(
-                (self.config.FROM_NAME, self.config.FROM_EMAIL)
-            )
-            message["To"] = to_email
-            message["Subject"] = subject
+        message = build_message(
+            from_name=self.config.FROM_NAME,
+            from_email=self.config.FROM_EMAIL,
+            to_email=to_email,
+            subject=subject,
+            **{"html_body" if is_html else "text_body": body},
+        )
+        with self._connect() as server:
+            server.sendmail(self.config.FROM_EMAIL, to_email, message.as_string())
+        return True
 
-            # Add body
-            if is_html:
-                message.attach(MIMEText(body, "html"))
-            else:
-                message.attach(MIMEText(body, "plain"))
-
-            with self._connect() as server:
-                server.sendmail(self.config.FROM_EMAIL, to_email, message.as_string())
-
-            return True
-
-        except (smtplib.SMTPException, ConnectionError, OSError) as e:
-            logger.error(f"SMTP error: {_without_addresses(e)}")
-            raise
-
-    @contextmanager
-    def _connect(self) -> Iterator[smtplib.SMTP]:
-        """A signed-in connection to the mail server, whose certificate is checked."""
-        server: smtplib.SMTP
-        if self.config.SMTP_USE_SSL:
-            server = smtplib.SMTP_SSL(
-                self.config.SMTP_HOST,
-                self.config.SMTP_PORT,
-                context=ssl.create_default_context(),
-                timeout=self.config.SMTP_TIMEOUT,
-            )
-        else:
-            server = smtplib.SMTP(
-                self.config.SMTP_HOST,
-                self.config.SMTP_PORT,
-                timeout=self.config.SMTP_TIMEOUT,
-            )
-        with server as connection:
-            if self.config.SMTP_USE_TLS and not self.config.SMTP_USE_SSL:
-                connection.starttls(context=ssl.create_default_context())
-            if self.config.SMTP_USERNAME and self.config.SMTP_PASSWORD:
-                connection.login(self.config.SMTP_USERNAME, self.config.SMTP_PASSWORD)
-            yield connection
+    def _connect(self) -> ContextManager[smtplib.SMTP]:
+        return signed_in(self.config, self.config.SMTP_TIMEOUT)
 
     def connection_problem(self) -> Optional[str]:
         """Sign in to the mail server without sending anything.

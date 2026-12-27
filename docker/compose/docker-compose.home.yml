@@ -178,7 +178,6 @@ services:
       - INTERNAL_API_KEY_PREVIOUS=${INTERNAL_API_KEY_PREVIOUS:-}
       - INTERNAL_API_KEY_CREATED_AT=${INTERNAL_API_KEY_CREATED_AT:-}
       - INTERNAL_API_KEY_MAX_AGE_DAYS=${INTERNAL_API_KEY_MAX_AGE_DAYS:-90}
-      - PARENT_DASHBOARD_PASSWORD=${PARENT_DASHBOARD_PASSWORD}
       - ENCRYPT_CONVERSATIONS=true
       # Database encryption at rest (AES-256 via SQLCipher). The image ships
       # sqlcipher3-binary; the key must persist (it's in .env.home) or
@@ -211,6 +210,7 @@ services:
       - SMTP_ENABLED=${SMTP_ENABLED:-false}
       - SMTP_HOST=${SMTP_HOST:-}
       - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USE_SSL=${SMTP_USE_SSL:-}
       - SMTP_USERNAME=${SMTP_USERNAME:-}
       - SMTP_PASSWORD=${SMTP_PASSWORD:-}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL:-}
@@ -617,6 +617,7 @@ services:
       - SMTP_ENABLED=${SMTP_ENABLED:-false}
       - SMTP_HOST=${SMTP_HOST:-}
       - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USE_SSL=${SMTP_USE_SSL:-}
       - SMTP_USERNAME=${SMTP_USERNAME:-}
       - SMTP_PASSWORD=${SMTP_PASSWORD:-}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL:-}

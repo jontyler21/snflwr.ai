@@ -153,7 +153,8 @@ check_port() {
     # 2. Check for non-Docker processes occupying the port
     local pids=""
     if command -v lsof &>/dev/null; then
-        pids=$(lsof -ti :"${port}" 2>/dev/null || true)
+        # Only who waits there: a browser with the page open doesn't take the port
+        pids=$(lsof -nP -t -iTCP:"${port}" -sTCP:LISTEN 2>/dev/null || true)
     elif command -v ss &>/dev/null; then
         pids=$(ss -tlnp sport = :"${port}" 2>/dev/null | grep -oP 'pid=\K[0-9]+' || true)
     elif command -v fuser &>/dev/null; then
@@ -596,7 +597,6 @@ JWT_SECRET_KEY=$(_gen_secret)
 INTERNAL_API_KEY=$(_gen_secret)
 INTERNAL_API_KEY_CREATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 WEBUI_SECRET_KEY=$(_gen_secret)
-PARENT_DASHBOARD_PASSWORD=$(_gen_secret)
 # Database encryption key (AES-256 at rest via SQLCipher).
 # ⚠️ BACK THIS UP. If you lose it, all encrypted data is unrecoverable.
 DB_ENCRYPTION_ENABLED=true
@@ -634,7 +634,8 @@ else
     # Update base/port if overridden via flags
     if [[ -n "$OLLAMA_MODEL_ARG" ]]; then
         if grep -q "^BASE_MODEL=" "$ENV_FILE"; then
-            sed -i "s|^BASE_MODEL=.*|BASE_MODEL=${RESOLVED_MODEL}|" "$ENV_FILE"
+            sed -i.bak "s|^BASE_MODEL=.*|BASE_MODEL=${RESOLVED_MODEL}|" "$ENV_FILE"
+            rm -f "$ENV_FILE.bak"
         else
             echo "BASE_MODEL=${RESOLVED_MODEL}" >> "$ENV_FILE"
         fi
@@ -654,7 +655,8 @@ else
             _cur_tutor=$(grep "^OLLAMA_DEFAULT_MODEL=" "$ENV_FILE" | head -1 | cut -d= -f2-)
             if [[ "$_cur_tutor" != "$CERT_MODEL" ]]; then
                 info "Reconciling OLLAMA_DEFAULT_MODEL: ${_cur_tutor:-<empty>} -> ${CERT_MODEL} (certified)"
-                sed -i "s|^OLLAMA_DEFAULT_MODEL=.*|OLLAMA_DEFAULT_MODEL=${CERT_MODEL}|" "$ENV_FILE"
+                sed -i.bak "s|^OLLAMA_DEFAULT_MODEL=.*|OLLAMA_DEFAULT_MODEL=${CERT_MODEL}|" "$ENV_FILE"
+                rm -f "$ENV_FILE.bak"
             fi
         else
             info "Adding OLLAMA_DEFAULT_MODEL=${CERT_MODEL} to $ENV_FILE (the certified tutor)"
@@ -665,7 +667,8 @@ else
         if [[ "$_cur_num_ctx" != "$CERT_CTX" ]]; then
             info "Setting INFERENCE_NUM_CTX: ${_cur_num_ctx:-<unset>} -> ${CERT_CTX}"
             if grep -q "^INFERENCE_NUM_CTX=" "$ENV_FILE"; then
-                sed -i "s|^INFERENCE_NUM_CTX=.*|INFERENCE_NUM_CTX=${CERT_CTX}|" "$ENV_FILE"
+                sed -i.bak "s|^INFERENCE_NUM_CTX=.*|INFERENCE_NUM_CTX=${CERT_CTX}|" "$ENV_FILE"
+                rm -f "$ENV_FILE.bak"
             else
                 echo "INFERENCE_NUM_CTX=${CERT_CTX}" >> "$ENV_FILE"
             fi
@@ -676,13 +679,15 @@ else
             _cur_base=$(grep "^BASE_MODEL=" "$ENV_FILE" | head -1 | cut -d= -f2-)
             if [[ "$_cur_base" != "$CERT_BASE" ]]; then
                 info "Reconciling BASE_MODEL: ${_cur_base:-<empty>} -> ${CERT_BASE} (what ${CERT_MODEL} is built from)"
-                sed -i "s|^BASE_MODEL=.*|BASE_MODEL=${CERT_BASE}|" "$ENV_FILE"
+                sed -i.bak "s|^BASE_MODEL=.*|BASE_MODEL=${CERT_BASE}|" "$ENV_FILE"
+                rm -f "$ENV_FILE.bak"
             fi
         fi
     fi
     if [[ -n "$WEBUI_PORT_ARG" ]]; then
         if grep -q "^WEBUI_PORT=" "$ENV_FILE"; then
-            sed -i "s|^WEBUI_PORT=.*|WEBUI_PORT=${RESOLVED_PORT}|" "$ENV_FILE"
+            sed -i.bak "s|^WEBUI_PORT=.*|WEBUI_PORT=${RESOLVED_PORT}|" "$ENV_FILE"
+            rm -f "$ENV_FILE.bak"
         else
             echo "WEBUI_PORT=${RESOLVED_PORT}" >> "$ENV_FILE"
         fi
@@ -1171,7 +1176,8 @@ ctx = baked_num_ctx_for('${WRAPPED_MODEL}')
 print(ctx or recommend_num_ctx(${TOTAL_RAM_GB:-0}, vram_gb=${DETECTED_VRAM_GB:-0}, model_tag='${BASE_MODEL}'))
 " 2>/dev/null)
 if [[ -n "$TUTOR_NUM_CTX" && "$TUTOR_NUM_CTX" =~ ^[0-9]+$ ]]; then
-    sed -i "s|^PARAMETER num_ctx .*|PARAMETER num_ctx ${TUTOR_NUM_CTX}|" "$TMP_MODELFILE"
+    sed -i.bak "s|^PARAMETER num_ctx .*|PARAMETER num_ctx ${TUTOR_NUM_CTX}|" "$TMP_MODELFILE"
+    rm -f "$TMP_MODELFILE.bak"
     info "tutor context window baked at ${TUTOR_NUM_CTX}"
 else
     warn "could not compute num_ctx; leaving the committed value in the Modelfile"
@@ -1240,11 +1246,10 @@ elif [[ $SMOKE_RC -eq 3 ]]; then
     # from running at all; on 2026-09-24 that was reported as "serving the wrong
     # code" and told the operator to roll back a child-safety fix. It must also
     # not be reported as success -- the check did not run.
-    warn "SAFETY BEHAVIOUR NOT VERIFIED: a check could not run (usually the"
-    warn "co-tenant holding the GPU). This deploy is NOT confirmed safe and is"
-    warn "NOT known broken. Take a GPU lease and re-run before any child uses it:"
-    warn "  curl -s -X POST http://localhost:11460/lease -H 'Content-Type: application/json' \\"
-    warn "       -d '{\"who\":\"snflwr\",\"reason\":\"postdeploy verify\",\"seconds\":600,\"mode\":\"exclusive\"}'"
+    warn "SAFETY BEHAVIOUR NOT VERIFIED: a check could not run, usually because another"
+    warn "program was using the graphics card. This install is NOT confirmed safe and is"
+    warn "NOT known broken. Close that program and run the check again before any child"
+    warn "uses it:"
     warn "  docker exec snflwr-api python scripts/postdeploy_smoke.py"
 elif [[ $SMOKE_RC -eq 4 ]]; then
     # Too early, or too little memory. The version before would not do better, so

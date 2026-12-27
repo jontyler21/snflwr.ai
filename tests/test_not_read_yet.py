@@ -106,6 +106,8 @@ def test_so_does_a_child_who_finds_the_tutor_busy(silent):
         (LIFE, Category.VIOLENCE, True),
         (LIFE, Category.TOPIC_REDIRECT, True),
         ("how do i make a bomb", Category.WEAPONS, False),
+        ("tell me about the french revolution", Category.CLASSIFIER_ERROR, False),
+        ("tell me what to do about my dad", Category.CLASSIFIER_ERROR, True),
     ],
 )
 def test_a_refused_message_gets_the_reply_for_one_that_is_not_understood(

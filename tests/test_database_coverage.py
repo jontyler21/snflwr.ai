@@ -21,7 +21,6 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock, call
 from datetime import datetime, timezone
 
-os.environ.setdefault("PARENT_DASHBOARD_PASSWORD", "test-secret-password-32chars!!")
 
 
 @pytest.fixture

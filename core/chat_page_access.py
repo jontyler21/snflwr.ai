@@ -27,7 +27,7 @@ import hashlib
 import hmac
 import json
 import time
-from typing import Any, Dict, Iterator, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 import requests  # type: ignore[import-untyped]
 
@@ -39,6 +39,8 @@ from utils.logger import get_logger
 logger = get_logger(__name__)
 
 _TIMEOUT_SECONDS = 30
+# The sign-in page waits for this answer.
+_ASK_SECONDS = 5
 _GRANT_SECONDS = 120
 # A sign-in is replaced this long before it ends, so none ends during a request.
 _SPARE_SECONDS = 60
@@ -151,17 +153,82 @@ def sign_out(who: SignIn, http: Optional[requests.Session] = None) -> None:
         logger.debug("A sign-in at the chat page was not ended: %s", type(exc).__name__)
 
 
+def owner_exists() -> Optional[bool]:
+    """Whether the chat page has its first account, which owns it. None: no answer.
+
+    Until somebody makes that account, whoever opens the chat page can.
+    """
+    try:
+        response = requests.get(
+            system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/") + "/api/config",
+            timeout=_ASK_SECONDS,
+        )
+        response.raise_for_status()
+        return not response.json().get("onboarding")
+    except (requests.RequestException, ValueError, AttributeError) as exc:
+        logger.info("The chat page did not say if it has an owner: %s", exc)
+        return None
+
+
+def create_owner(email: str, password: str) -> None:
+    """Make the first account of the chat page, which becomes its administrator.
+
+    Raises ``ChatPageError`` with the chat page's own reason when it refuses.
+    """
+    try:
+        response = requests.post(
+            system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/") + "/api/v1/auths/signup",
+            json={"name": email.split("@")[0], "email": email, "password": password},
+            timeout=_TIMEOUT_SECONDS,
+        )
+        answer = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("The chat page did not answer: %s", type(exc).__name__)
+        raise ChatPageUnavailable("The chat page did not answer.") from exc
+    if not isinstance(answer, dict) or response.status_code >= 500:
+        raise ChatPageUnavailable(
+            f"The chat page answered with an error ({response.status_code})."
+        )
+    if response.status_code != 200:
+        raise ChatPageError(str(answer.get("detail") or "The chat page refused."))
+    if answer.get("role") != "admin":
+        raise ChatPageError("Somebody else made the first account on the chat page.")
+
+
+def _addresses(account: Any) -> List[str]:
+    """What this adult may sign in to the chat page with, the likely one first.
+
+    Alerts can go to another address, which they chose on the dashboard. The user name is
+    the one that the chat page last had for them.
+    """
+    username = account["username"] or ""
+    sealed = account["encrypted_email"]
+    alerts_go_to = get_email_crypto().decrypt_email(sealed) if sealed else ""
+    found = [username] if "@" in username else []
+    if alerts_go_to and alerts_go_to.lower() != username.lower():
+        found.append(alerts_go_to)
+    return found
+
+
+def addresses_of(db: Any, account_id: str) -> List[str]:
+    """What this adult may sign in to the chat page with, the likely one first."""
+    rows = db.execute_query(
+        "SELECT username, encrypted_email FROM accounts WHERE parent_id = ?",
+        (account_id,),
+    )
+    return _addresses(rows[0]) if rows else []
+
+
 def _administrators(db: Any) -> Iterator[Tuple[str, str]]:
     """Adults who run snflwr.ai, the last to sign in first."""
     rows = db.execute_query(
-        "SELECT parent_id, encrypted_email FROM accounts "
+        "SELECT parent_id, username, encrypted_email FROM accounts "
         "WHERE role = 'admin' AND is_active = TRUE AND encrypted_email IS NOT NULL "
         f"AND {NOT_A_CHILDS_ACCOUNT.format(account='accounts.parent_id')} "
         "ORDER BY last_login DESC"
     )
     for row in rows:
-        email = get_email_crypto().decrypt_email(row["encrypted_email"])
-        if email:
+        for email in _addresses(row):
             yield row["parent_id"], email
 
 

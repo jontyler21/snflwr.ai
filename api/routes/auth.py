@@ -4,6 +4,7 @@ Parent/admin authentication
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from typing import Optional
 
 import requests  # type: ignore[import-untyped]
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -60,32 +61,58 @@ def check_auth_rate_limit(request: Request):
     return info
 
 
-def _signs_in_through_chat(email: str) -> bool:
-    """True for the owner account that was made on the chat page.
+_CHAT_SIGN_IN = "OPENWEBUI_AUTH"  # in place of a password hash
 
-    Open WebUI holds its password, so snflwr.ai has none to compare with. The
-    account is found the same way as in ``authenticate_parent``.
+
+def _chat_page_address(email: str) -> Optional[str]:
+    """What to sign in to the chat page with, for the owner account that was made there.
+
+    Open WebUI holds its password, so snflwr.ai has none to compare with. None for every
+    other account. The account is found the same way as in ``authenticate_parent``, so the
+    address that gets the alerts works as well as the one that the chat page knows.
     """
     identifier = email.strip()
-    rows = auth_manager.db.execute_query(
-        "SELECT password_hash FROM accounts WHERE username = ?", (identifier,)
-    ) or auth_manager.db.execute_query(
-        "SELECT password_hash FROM accounts WHERE email_hash = ? "
-        "AND is_active = TRUE",
-        (get_email_crypto().hash_email(identifier.lower()),),
+    find = "SELECT username, password_hash FROM accounts WHERE"
+    query = auth_manager.db.execute_query
+    rows = (
+        query(f"{find} username = ?", (identifier,))
+        or query(
+            f"{find} username = ? AND password_hash = ?",
+            (identifier.lower(), _CHAT_SIGN_IN),
+        )
+        or query(
+            f"{find} email_hash = ? AND is_active = TRUE",
+            (get_email_crypto().hash_email(identifier.lower()),),
+        )
     )
-    return bool(rows) and rows[0]["password_hash"] == "OPENWEBUI_AUTH"
+    if rows:
+        if rows[0]["password_hash"] != _CHAT_SIGN_IN:
+            return None
+        username = rows[0]["username"] or ""
+        return username if "@" in username else identifier
+    # Until version 1.5.1 the address of the chat page was forgotten when the owner chose
+    # another one for the alerts. Their next sign-in stores it.
+    forgotten = query(
+        f"{find} password_hash = ? AND is_active = TRUE AND username NOT LIKE ?",
+        (_CHAT_SIGN_IN, "%@%"),
+    )
+    if forgotten:
+        return identifier
+    # Before the first account here, the owner can exist on the chat page alone. Their
+    # first sign-in brings them over, on this page as on the admin page.
+    return None if query("SELECT parent_id FROM accounts LIMIT 1") else identifier
 
 
 def _authenticate(email: str, password: str):
     """Check a dashboard sign-in. Returns ``(success, session or error)``."""
-    if not _signs_in_through_chat(email):
+    address = _chat_page_address(email)
+    if address is None:
         return auth_manager.authenticate_parent(email, password)
 
     from api.routes.admin.auth import sign_in_owner
 
     try:
-        session_data = sign_in_owner(email.strip(), password)
+        session_data = sign_in_owner(address, password)
     except requests.RequestException as e:
         logger.error(f"Owner sign-in: the chat page did not answer: {e}")
         raise HTTPException(
@@ -334,6 +361,8 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             # False on an install with no mail provider: neither safety alerts nor
             # the under-13 consent email can reach the parent.
             "email_ready": bool(email_service.enabled),
+            "setup_command": system_config.SETUP_COMMAND,
+            "links_open_only_here": system_config.links_open_only_here(),
             # Why the mail server can't be used at the moment, else None. Never
             # depends on an alert (utils/email_health.py).
             "email_problem": email_health.problem() if email_service.enabled else None,

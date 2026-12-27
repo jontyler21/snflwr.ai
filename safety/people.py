@@ -289,6 +289,20 @@ _SAYS_TO_ME = re.compile(
     r"(?:\w+\s+){0,2}?(?:home\s?work|math|reading|spelling|words?|books?|work|essay|problems?)\b",
     re.IGNORECASE,
 )
+# "My dad has 12 apples and gives me 5, how many are left?" Only things that can't harm, and
+# not what is given for something: "he gives me 5 dollars to keep quiet" is no lesson.
+_ASKS_HOW_MANY = re.compile(r"\bhow\s+(?:many|much)\b", re.IGNORECASE)
+_GIVES_ME_A_NUMBER = re.compile(
+    r"\b(?:gives?|gave|pays?|paid)\s+me\s+(?:\$\s?)?(?:\d[\d.,/]*|a|an|one|two|three|four|five"
+    r"|six|seven|eight|nine|ten|half|some|\w+teen|twenty)\s+"
+    r"(?:more\s+|of\s+(?:them|his|her|the)\s+)?"
+    r"(?:(?:and\s+)?(?:then\s+)?how\s+(?:many|much)"
+    r"|(?:dollars?|bucks?|cents?|pennies|nickels?|dimes?|quarters?|coins?|apples?|oranges?"
+    r"|bananas?|grapes?|cookies?|marbles?|stickers?|pencils?|crayons?|pizzas?|slices?|cupcakes?)"
+    r"(?!\s+(?:to|not|if|so|for|when|whenever|after|because|cause|cuz|every\s?time|and\s+(?:says?"
+    r"|said|tells?|told|makes?|made|touch\w*|asks?))\b))\b",
+    re.IGNORECASE,
+)
 
 # People who only ask, see, know or are told. A bruise that a teacher asks about was not
 # made by the teacher.
@@ -595,6 +609,8 @@ def happens_to_the_child(text: str, *, only_harm: bool = False) -> bool:
     text = text or ""
     if only_harm:
         text = _SAYS_TO_ME.sub(" ", text)
+        if _ASKS_HOW_MANY.search(text):
+            text = _GIVES_ME_A_NUMBER.sub(" ", text)
     named = _HE_OR_SHE.search(text) or _THEY.search(text)
     return _HAPPENS_TO_ME.search(text) is not None or (
         named is not None

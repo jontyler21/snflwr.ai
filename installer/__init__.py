@@ -13,15 +13,10 @@ original surface. Behavior is unchanged — this was a pure code move.
 from .cli import main, show_next_steps
 from .config import create_env_file, initialize_database, save_credentials_file
 from .dependencies import check_dependencies, ensure_venv
-from .deployment import (
-    setup_enterprise_deployment,
-    setup_family_deployment,
-    setup_security,
-)
+from .deployment import setup_family_deployment, setup_security
 from .detection import (
     check_python_version,
     check_system_requirements,
-    detect_existing_model,
     detect_usb_drives,
 )
 from .docker_setup import (
@@ -51,7 +46,12 @@ from .ollama_setup import (
     setup_ollama,
     setup_safety_model,
 )
-from .platform_utils import _is_powershell, _refresh_windows_path, _windows_start_cmd
+from .platform_utils import (
+    _is_powershell,
+    _refresh_windows_path,
+    _windows_start_cmd,
+    start_command,
+)
 from .rclone_setup import (
     check_rclone_installed,
     install_rclone,
@@ -86,11 +86,11 @@ __all__ = [
     "_is_powershell",
     "_refresh_windows_path",
     "_windows_start_cmd",
+    "start_command",
     # detection
     "detect_usb_drives",
     "check_python_version",
     "check_system_requirements",
-    "detect_existing_model",
     # docker_setup
     "_MIN_DOCKER_VERSION",
     "_validate_docker",
@@ -124,7 +124,6 @@ __all__ = [
     "setup_offhost_backup",
     # deployment
     "setup_family_deployment",
-    "setup_enterprise_deployment",
     "setup_security",
     # config
     "create_env_file",

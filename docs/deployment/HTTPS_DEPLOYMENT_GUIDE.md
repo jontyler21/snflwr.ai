@@ -10,8 +10,8 @@ This guide covers setting up HTTPS/TLS for secure production deployment using ng
 
 ## Table of Contents
 1. [Overview](#overview)
-2. [Development Setup (Self-Signed)](#development-setup)
-3. [Production Setup (Let's Encrypt)](#production-setup)
+2. [Development Setup (Self-Signed)](#development-setup-self-signed-certificates)
+3. [Production Setup (Let's Encrypt)](#production-setup-lets-encrypt)
 4. [Docker Compose Integration](#docker-compose-integration)
 5. [Testing](#testing)
 6. [Troubleshooting](#troubleshooting)

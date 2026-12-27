@@ -173,7 +173,7 @@ def test_the_classifier_reason_names_what_actually_happened():
 def test_the_operator_is_told_what_to_do():
     """deploy.sh prints the remedy -- it is one line there, so this is safe."""
     deploy = (_SMOKE.parent.parent / "deploy.sh").read_text(encoding="utf-8")
-    assert "Take a GPU lease" in deploy
+    assert "Close that program and run the check again" in deploy
     assert "postdeploy_smoke.py" in deploy
 
 

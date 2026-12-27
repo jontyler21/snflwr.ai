@@ -114,7 +114,7 @@ Back up both databases and the encryption key. Build and push the new image and 
 
 ## Without Docker
 
-This is for installs that start with `start_snflwr.sh`, `start_snflwr.ps1` or `START_SNFLWR.bat`. They make no backup by themselves. Before you start the new version, run this in the snflwr.ai folder with its Python environment active, and copy the result somewhere else:
+This is for installs that start with `start_snflwr.sh`, `start_snflwr.ps1` or `START_SNFLWR.bat`. Versions up to 1.5.1 make no backup by themselves; later ones make one a day. Before you start the new version, run this in the snflwr.ai folder with its Python environment active, and copy the result somewhere else:
 
 ```bash
 python scripts/backup_database.py backup

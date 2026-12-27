@@ -4,8 +4,8 @@ from sqlalchemy import select
 
 
 @pytest.fixture
-async def session():
-    engine = db.make_engine("sqlite+aiosqlite:///:memory:")
+async def session(tmp_path):
+    engine = db.make_engine(f"sqlite+aiosqlite:///{tmp_path / 'store.db'}")
     await db.init_models(engine)
     Session = db.make_session_factory(engine)
     async with Session() as s:
@@ -67,11 +67,35 @@ async def test_webhook_ordering_and_idempotency(session):
     assert sub.current_period_end == 300
 
 
+async def _with_code(session, now=1000):
+    await store.set_auth_code(session, "P@x.com ", "right", now + 600)
+    await session.commit()
+
+
 @pytest.mark.asyncio
-async def test_auth_code_is_one_time(session):
-    await store.set_auth_code(session, "p@x.com", "hash123", 999)
-    await session.commit()
-    got = await store.pop_auth_code(session, "p@x.com")
-    await session.commit()
-    assert got.code_hash == "hash123"
-    assert await store.pop_auth_code(session, "p@x.com") is None
+async def test_a_code_works_once(session):
+    await _with_code(session)
+    assert await store.use_auth_code(session, "p@x.com", "right", 1000)
+    assert not await store.use_auth_code(session, "p@x.com", "right", 1000)
+
+
+@pytest.mark.asyncio
+async def test_a_typing_mistake_costs_a_try_and_not_the_code(session):
+    await _with_code(session)
+    for _ in range(store.TRIES_PER_CODE - 1):
+        assert not await store.use_auth_code(session, "p@x.com", "wrong", 1000)
+    assert await store.use_auth_code(session, "p@x.com", "right", 1000)
+
+
+@pytest.mark.asyncio
+async def test_after_the_last_try_the_right_code_is_no_use(session):
+    await _with_code(session)
+    for _ in range(store.TRIES_PER_CODE):
+        assert not await store.use_auth_code(session, "p@x.com", "wrong", 1000)
+    assert not await store.use_auth_code(session, "p@x.com", "right", 1000)
+
+
+@pytest.mark.asyncio
+async def test_a_code_runs_out(session):
+    await _with_code(session)
+    assert not await store.use_auth_code(session, "p@x.com", "right", 1601)

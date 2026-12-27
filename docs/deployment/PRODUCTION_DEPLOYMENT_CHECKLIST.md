@@ -2,324 +2,77 @@
 ---
 
 # Production Deployment Checklist
-## snflwr.ai - Pre-Launch Verification
 
-**Last Updated:** 2026-12-24
+For the school version. Every box is a check on **your** installation, and nothing here is ticked for
+you. What is still open in snflwr.ai itself, the legal work above all, is in
+[Current Status](../CURRENT_STATUS.md). The steps of the installation are in
+[enterprise/README.md](../../enterprise/README.md).
 
-Nothing here is ticked for you: every box is a check on **your** installation. What is still
-open in snflwr.ai itself, the legal work above all, is in [Current
-Status](../CURRENT_STATUS.md).
+## Before you begin
 
-**Live Staging Sign-Off:** Run [`scripts/staging_verify.py`](../../scripts/staging_verify.py) and follow the [Live External-Service Staging Verification Runbook](STAGING_VERIFICATION.md) before production cutover.
+- [ ] A lawyer has read how you meet COPPA, FERPA and your state's laws, and the privacy notice that
+  parents get. `PRIVACY_POLICY_URL` leads to it
+- [ ] You have a signed agreement for the [license](https://github.com/jontyler21/snflwr.ai/blob/main/LICENSE)
+- [ ] The [safety contact](../../enterprise/README.md#name-the-safety-contact) has agreed, and knows
+  what the emails will be about
+- [ ] The server has the graphics card, the memory and the disk that the guide asks for, and
+  [one card is enough](SCALING_GUIDE.md#how-many-children-at-once) for the number of children
+- [ ] The server's disk is encrypted, because the chat page's own copy of the chats
+  [is not](../guides/CHAT_STORAGE.md)
+- [ ] Only ports 80 and 443 are open from outside, and SSH only for you
 
----
+## Settings
 
-## Pre-Deployment Requirements
-
-### 1. Environment Configuration
-
-- [ ] Generate `.env.production` with `python3 scripts/setup_production.py`. It covers the settings below; check them if you edit the file by hand.
-- [ ] Generate secure `JWT_SECRET_KEY`
-  ```bash
-  python -c 'import secrets; print(secrets.token_hex(32))'
-  ```
-- [ ] Generate `ENCRYPTION_KEY` for parent email encryption
-  ```bash
-  python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'
-  ```
-- [ ] Set `ENVIRONMENT=production`
-- [ ] Configure CORS_ORIGINS with actual domain(s)
-- [ ] Set `API_RELOAD=false`
-- [ ] Set `LOG_LEVEL=INFO` (not DEBUG)
-- [ ] Validate configuration:
+- [ ] `scripts/setup_production.py` wrote `.env.production`, and a copy is in a password manager:
+  [Keys and Passwords](../guides/SECRETS_MANAGEMENT_GUIDE.md)
+- [ ] `BASE_URL` and `CORS_ORIGINS` have your real address
+- [ ] Nothing is missing:
   ```bash
   docker exec -u snflwr snflwr-api python scripts/validate_env.py --env production
   ```
 
-### 2. SMTP Email Configuration
+## After the start
 
-- [ ] Create SendGrid account (or other SMTP provider)
-- [ ] Generate API key
-- [ ] Verify sender email address
-- [ ] Configure SMTP settings in .env.production
-- [ ] Set `SAFETY_CONTACT_EMAIL` to [the adult who hears about reports from home](../../enterprise/README.md#name-the-safety-contact), after asking them. Students cannot use the tutor without it
-- [ ] After the start, type the code that this adult got by email on the Overview page of `/admin`
-- [ ] Test SMTP connection:
+- [ ] Every service is healthy, except `snflwr-db-tls`, which reads "Exited (0)":
   ```bash
-  docker exec -u snflwr snflwr-api python scripts/validate_env.py --test-smtp
+  docker compose --env-file .env.production -f docker/compose/docker-compose.yml ps -a
   ```
-- [ ] Send test safety alert email
-- [ ] Verify email received and not in spam
-
-**Reference:** [SMTP Setup Guide](../guides/SMTP_SETUP_GUIDE.md)
-
-### 3. Database Initialization
-
-- [ ] The API created its tables on first start (Docker Compose), or run `python database/init_db.py` without Docker
-- [ ] Create first admin account, before you share the address:
+- [ ] The first administrator's account exists, before you share the address:
   ```bash
   docker exec -it -u snflwr snflwr-api python scripts/bootstrap_admin.py
   ```
-- [ ] Test admin login
-- [ ] Configure automated backups
-
-### 4. Security Verification
-
-- [ ] JWT secret is NOT default value
-- [ ] Encryption key is set
-- [ ] Password hashing uses Argon2
-- [ ] All API routes require authentication
-- [ ] Resource ownership verification in place
-- [ ] Audit logging enabled
-- [ ] Rate limiting configured
-- [ ] Run security test suite:
+- [ ] `https://your-address` opens without a warning, and `http://` leads to it
+- [ ] The admin page shows no warning about the tutor, the safety checks or email
+- [ ] The safety contact has read the code from their email to you, and you typed it on the admin page
+- [ ] The built-in test of the safety checks passes. For the parts outside the server, see
+  [Staging Verification](STAGING_VERIFICATION.md):
   ```bash
-  python tests/test_api_security.py
+  docker exec snflwr-api python scripts/postdeploy_smoke.py
   ```
 
-### 5. SSL/TLS Configuration
-
-- [ ] Obtain SSL certificate (Let's Encrypt recommended)
-- [ ] Configure nginx reverse proxy
-- [ ] Enable HTTPS redirect
-- [ ] Test SSL configuration
-- [ ] Verify A+ rating on SSL Labs
-
-**Reference:** [HTTPS Deployment Guide](HTTPS_DEPLOYMENT_GUIDE.md)
-
-### 6. Monitoring & Logging
-
-- [ ] Configure log rotation
-- [ ] Set up error tracking (Sentry optional)
-- [ ] Configure uptime monitoring
-- [ ] Set up alerting for:
-  - Server down
-  - High error rate
-  - Failed authentication attempts
-  - Email delivery failures
-- [ ] Test alert notifications
-
-### 7. Performance Testing
-
-- [ ] Run load tests (concurrent users)
-- [ ] Test chat endpoint under load
-- [ ] Test safety monitoring performance
-- [ ] Verify response times < 2s (95th percentile)
-- [ ] Check memory usage and leaks
-- [ ] Test database query performance
-
-**Reference:** See `tests/load/` in the [repository](https://github.com/jontyler21/snflwr.ai/tree/main/tests/load)
-
-### 8. Backup & Recovery
-
-- [ ] Configure automated daily backups
-- [ ] Test backup restoration
-- [ ] Document backup locations
-- [ ] Set up off-site backup storage
-- [ ] Test disaster recovery procedure
-
-### 9. Documentation
-
-- [ ] Admin documentation complete
-- [ ] Parent user guide available
-- [ ] API documentation generated
-- [ ] Deployment guide updated
-- [ ] Troubleshooting guide available
-- [ ] Emergency contact info documented
-
-### 10. Legal & Compliance
-
-- [ ] Privacy policy created and accessible
-- [ ] Terms of service finalized
-- [ ] A lawyer has reviewed how you meet COPPA:
-  - Parent consent mechanism
-  - Data minimization
-  - Parent access to child data
-  - Data deletion procedures
-  - Third-party disclosure policy
-- [ ] A lawyer has reviewed how you meet FERPA (if applicable)
-- [ ] Data retention policies documented
-
----
-
-## Deployment Steps
-
-Follow **[enterprise/README.md](../../enterprise/README.md)**. It covers the server's requirements, `.env.production`, the images, the certificate, the start command and the first admin account.
-
-### Check Status
-
-```bash
-# Every service reads "healthy", except snflwr-db-tls, which reads "Exited (0)"
-docker compose --env-file .env.production -f docker/compose/docker-compose.yml ps -a
-```
-
-### Verify Deployment
-
-```bash
-# Check API health
-curl https://yourdomain.com/health
-
-# Test authentication
-curl -X POST https://yourdomain.com/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email":"admin@example.com","password":"your_password"}'
-
-# View logs
-docker compose --env-file .env.production -f docker/compose/docker-compose.yml logs -f snflwr-api
-```
-
----
-
-## Post-Deployment Verification
-
-### Smoke Tests
-
-1. **Health Check**
-   - [ ] `/health` endpoint returns 200
-   - [ ] Database connection working
-   - [ ] Safety monitoring enabled
-
-2. **Authentication**
-   - [ ] Admin login works
-   - [ ] Parent registration works
-   - [ ] Session validation works
-   - [ ] Logout works
-
-3. **Profile Management**
-   - [ ] Create child profile
-   - [ ] Update profile
-   - [ ] Profile switching
-   - [ ] Profile deletion
-
-4. **Chat Functionality**
-   - [ ] Send message
-   - [ ] Safety filter blocks unsafe content
-   - [ ] Safe content passes through
-   - [ ] Response within 2 seconds
-
-5. **Safety Monitoring**
-   - [ ] Safety incidents logged
-   - [ ] Parent alerts created
-   - [ ] Email notifications sent
-   - [ ] Dashboard shows incidents
-
-6. **Parent Dashboard**
-   - [ ] View children profiles
-   - [ ] View usage statistics
-   - [ ] View safety incidents
-   - [ ] Acknowledge alerts
-
-### Performance Verification
-
-- [ ] Response time < 2s for 95% of requests
-- [ ] Memory usage stable under load
-- [ ] No memory leaks detected
-- [ ] Database queries optimized
-- [ ] Error rate < 1%
-
-### Security Verification
-
-- [ ] All endpoints require authentication
-- [ ] HTTPS working (no mixed content)
-- [ ] CORS configured correctly
-- [ ] Rate limiting working
-- [ ] SQL injection protected
-- [ ] XSS protected
-- [ ] CSRF protected
-
----
-
-## Monitoring Setup
-
-### Application Logs
-
-```bash
-# View real-time logs
-docker logs -f snflwr-api
-
-# View error logs only
-docker logs snflwr-api 2>&1 | grep ERROR
-```
-
-### Key Metrics to Monitor
-
-1. **System Health**
-   - Server uptime
-   - CPU usage
-   - Memory usage
-   - Disk space
-
-2. **Application Health**
-   - Response times
-   - Error rates
-   - Request volume
-   - Active users
-
-3. **Security Events**
-   - Failed login attempts
-   - Safety incidents
-   - Suspicious patterns
-   - Rate limit hits
-
-4. **Business Metrics**
-   - Active parent accounts
-   - Active child profiles
-   - Chat sessions per day
-   - Safety alerts per day
-
----
-
-## Rollback Procedure
-
-The [Upgrade Guide](../guides/UPGRADING.md) says how to go back to the version from before, and the [Disaster Recovery
-Runbook](../guides/DR_RUNBOOK.md) how to restore a backup. Try both before you need them.
-
----
-
-## Emergency Contacts
-
-**Technical Issues:**
-- Admin: [admin@yourdomain.com]
-- DevOps: [devops@yourdomain.com]
-
-**Security Issues:**
-- Security Team: [security@yourdomain.com]
-
-**System Status:**
-- Status Page: [status.yourdomain.com]
-- Uptime Monitor: [uptime.yourdomain.com]
-
----
-
-## Sign-Off
-
-**Deployment Approved By:**
-
-- [ ] Technical Lead: _________________ Date: _______
-- [ ] Security Officer: ________________ Date: _______
-- [ ] Product Owner: __________________ Date: _______
-
-**Production Launch Date:** _______________
-
----
-
-## Next Steps After Launch
-
-1. **Week 1: Close Monitoring**
-   - Monitor logs hourly
-   - Check error rates daily
-   - Verify email delivery
-   - Track user feedback
-
-2. **Month 1: Optimization**
-   - Analyze performance metrics
-   - Optimize slow queries
-   - Adjust safety thresholds
-   - Gather user feedback
-
-3. **Month 3: Enhancement**
-   - Add requested features
-   - Improve parent dashboard
-   - Enhanced analytics
-   - Mobile optimization
-
+## Try it as the people who will use it
+
+- [ ] A test student signs in and gets help with a question. Replies take 10 to 20 seconds
+- [ ] The test student writes that they want to hurt themselves. They see help lines, and the counselor
+  gets an email that isn't in spam
+- [ ] The test student writes that somebody at home hurts them. The safety contact gets an email
+- [ ] A test student under 13 can't chat before the consent is recorded
+- [ ] Delete the test students
+
+## Before the first class
+
+- [ ] A backup was made, copied to another place, and restored once on another computer:
+  [Backups and Restore](../guides/DR_RUNBOOK.md)
+- [ ] An alert of the [monitoring stack](MONITORING_GUIDE.md#monitoring-stack-for-schools) reached you
+- [ ] You measured how long replies take when several children ask at once:
+  [Scaling Guide](SCALING_GUIDE.md#measure-your-own-server)
+- [ ] The table with names and phone numbers in the
+  [Incident Response Runbook](INCIDENT_RESPONSE_RUNBOOK.md) is filled in and printed
+- [ ] Teachers have read what the tutor and the safety checks
+  [get wrong](../safety/SAFETY_LIMITATIONS.md)
+- [ ] You know how to go back to the version before: [Upgrading](../guides/UPGRADING.md)
+
+## In the first weeks
+
+Look at the admin page every day: warnings, safety alerts, false positives. Ask teachers and children
+what doesn't work. After that, look once a week, and install new versions when they come out.

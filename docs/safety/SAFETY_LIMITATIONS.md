@@ -137,8 +137,9 @@ chat. That lowers the risk to the child. It does not remove it:
   turn it back on, or open the chat database and the logs directly.
 - With no `SAFETY_CONTACT_EMAIL`, or with email off, no adult is told. The child gets the
   help lines only. A school can't open the tutor to students without both. A home can. A
-  home without email isn't asked for a contact, who could not be reached. `deploy.sh` and the
-  dashboard say so, and `./deploy.sh --setup-email` asks for one after email is set up.
+  home without email isn't asked for a contact, who could not be reached. The start scripts and
+  the dashboard say so, and `--setup-email` (`deploy.sh` or `start_snflwr`) asks for one after
+  email is set up.
 - Nobody who has an account here is told as the safety contact, because a parent could name
   themselves. Accounts refuse the contact's address, and it is compared with every account
   before each email, because an account can be older than the setting. A school's operator
@@ -146,10 +147,13 @@ chat. That lowers the risk to the child. It does not remove it:
   `./deploy.sh --status` say that the contact isn't used. A parent who uses a mailbox that
   no account here knows can still name it as the contact.
 - If the database, the mail queue or the mail server fails while the safety contact is being
-  told, it is tried again for about five hours. After about eleven minutes a school's
-  operator is told that a report could not be delivered. At home only the log says that a
-  message could not be sent, because the operator there is a parent. A restart ends the
-  attempts.
+  told, it is tried again for a week, at least once an hour, also after a restart
+  (`safety/alerts_to_send.py`). The email then says that it is late. After about eleven
+  minutes a school's operator is told that a report could not be delivered. At home only the
+  log says once that a message could not be sent, because the operator there is a parent.
+  After a week it ends, and nobody is told. Alerts to parents are sent again in the same way,
+  and are on the dashboard from the start. While the database itself is away, the tries last
+  about five hours and end with a restart.
 - **Whether the address is right is known only after the contact confirms it.** When an address
   is new, snflwr.ai emails it a code, and somebody has to type that code on the admin page or
   on the server (`safety/contact_confirmation.py`). Until then a school's tutor stays closed,
@@ -236,8 +240,9 @@ chat. That lowers the risk to the child. It does not remove it:
     contact can't be reached: the address is missing, not confirmed or belongs to an account,
     email is off, or the mail server refuses the message. An email that arrives and is not
     read, or lands in a spam folder, looks like one that was read.
-  - An email that is waiting to be sent is lost when the server stops at that moment. Then
-    neither of them hears of it. The database holds no incident for it either.
+  - When the server stops while that email is waiting to be sent, it goes out after the next
+    start. If the mail server refuses it then, the administrator is alerted. A server that
+    stays off tells nobody.
   - The contact is told again after 10 minutes if the student writes about it again, and once
     an hour for everything else.
   - What else the student reports later in that chat, such as bullying, goes to the contact

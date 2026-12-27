@@ -19,7 +19,6 @@ from pathlib import Path
 import tempfile
 import shutil
 
-os.environ.setdefault("PARENT_DASHBOARD_PASSWORD", "test-secret-password-32chars!!")
 
 
 class TestPartitionDetectorInit:

@@ -29,14 +29,16 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from enum import Enum
 from functools import partial
-from typing import Callable, Iterator, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, Optional, Set, Tuple
 
 import core.profile_manager.field_crypto as field_crypto
 from config import system_config
 from core.contact_address import contact_address, same_mailbox
 from core.email_crypto import get_email_crypto
+from safety import alerts_to_send
 from safety.contact_confirmation import contact_confirmation
 from safety.school_staff import alerts_go_to_staff
 from storage.database import db_manager
@@ -55,6 +57,8 @@ REPEAT_ALONE_AFTER_S = 600.0
 # Failed tries in the background before a school hears that nobody could be told. By then
 # about 11 minutes have passed.
 _TELL_SCHOOL_AFTER = 3
+# How often it hears so when the tries go on for days.
+_TELL_SCHOOL_DAILY_S = 24 * 3600.0
 
 
 def _account_addresses() -> Iterator[str]:
@@ -92,7 +96,8 @@ class SafetyContact:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._checked: Tuple[str, float, bool] = ("", 0.0, False)
-        self._waiting: Set[str] = set()  # reports that are tried again later
+        # Reports that are tried again from memory, because the database was away.
+        self._waiting: Set[str] = set()
 
     @staticmethod
     def address() -> Optional[str]:
@@ -141,8 +146,9 @@ class SafetyContact:
     ) -> bool:
         """Tell the contact about this child. True when an email was queued.
 
-        A failure is tried again in the background, also when the mail server refuses
-        the email later: nobody else hears of the report.
+        A failure is tried again for days, also when the mail server refuses the email
+        later, and after a restart (safety/alerts_to_send.py): nobody else hears of the
+        report.
 
         Never raises, and logs nothing that says a child told us something: on a
         home server the parent can read the logs. That includes a refused address.
@@ -241,8 +247,30 @@ class SafetyContact:
             self._try_later(notice.with_staff())
         return outcome
 
-    def _send(self, notice: "_Notice", tried: int = 0) -> "_Outcome":
+    def send_again(self, kept: alerts_to_send.KeptAlert) -> None:
+        """One more try for a notice that did not get out, or whose process was stopped."""
+        notice = _Notice.restored(kept.profile_id, kept.what)
+        outcome = self._send(notice, kept.tries, kept)
+        if outcome is _Outcome.QUEUED:
+            return
+        if outcome is _Outcome.TOLD_ALREADY:
+            kept.done()  # by a later report of the same kind
+            return
+        # Also while nobody is named: it goes to whoever is by then.
+        if outcome in _TRY_AGAIN:
+            self._tell_staff(notice)
+            self._tell_school(outcome, kept.tries)
+        kept.what = notice.with_staff().state()
+        kept.not_sent()
+
+    def _send(
+        self,
+        notice: "_Notice",
+        tried: int = 0,
+        kept: Optional[alerts_to_send.KeptAlert] = None,
+    ) -> "_Outcome":
         """One try. ``tried`` counts those in the background so far."""
+        again = kept is not None
         address = self.address()
         if address is None:
             return _Outcome.NOT_NEEDED
@@ -256,12 +284,16 @@ class SafetyContact:
                     if system_config.is_school()
                     else _Outcome.NOT_NEEDED
                 )
-            claimed = once.claim(notice.key, notice.repeat_after)
+            alert_id = kept.id if kept else alerts_to_send.new_id()
+            claimed = once.claim(notice.key, notice.repeat_after, alert_id)
             if not claimed:
                 return _Outcome.TOLD_ALREADY
             for key in notice.covers:
-                once.claim(key, notice.repeat_after)
+                once.claim(key, notice.repeat_after, alert_id)
             from utils.email_alerts import email_alert_system
+
+            if kept is None and email_alert_system.config.ENABLE_EMAIL_ALERTS:
+                kept = alerts_to_send.keep(notice.profile_id, notice.state(), alert_id)
 
             queued = email_alert_system.send_safety_contact_alert(
                 address,
@@ -275,7 +307,11 @@ class SafetyContact:
                 child_details=_child_details(notice.profile_id),
                 staff_account=alerts_go_to_staff(db_manager, notice.profile_id),
                 told_alone=notice.alone,
-                on_failure=partial(self._not_delivered, notice, tried),
+                written_at=kept.written_at if kept else notice.written_at,
+                may_be_sent=kept.may_be_sent if kept else None,
+                on_success=kept.done if kept else None,
+                on_failure=partial(self._not_delivered, notice, tried, kept),
+                again=again,
             )
             return _Outcome.QUEUED if queued else _Outcome.NOT_NEEDED
         except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
@@ -285,18 +321,39 @@ class SafetyContact:
             if claimed and not queued:
                 notice.release()
 
-    def _not_delivered(self, notice: "_Notice", tried: int) -> None:
+    def _not_delivered(
+        self,
+        notice: "_Notice",
+        tried: int,
+        kept: Optional[alerts_to_send.KeptAlert],
+    ) -> None:
         """The mail server did not take the email. Runs in the email thread."""
         notice.release()
-        if notice.if_not_told is not None:
-            try:
-                notice.if_not_told()
-            except Exception as exc:  # noqa: BLE001 - the contact is still tried again
-                logger.error("an alert could not be filed (%s)", type(exc).__name__)
+        self._tell_staff(notice)
         self._tell_school(_Outcome.FAILED, tried)
-        self._try_later(notice.with_staff(), tried)
+        if kept is None:
+            self._try_later(notice.with_staff(), tried)
+            return
+        kept.what = notice.with_staff().state()
+        kept.not_sent()
+
+    @staticmethod
+    def _tell_staff(notice: "_Notice") -> None:
+        """Alert the staff after all, when the contact is the only one who was to hear."""
+        if notice.if_not_told is None:
+            return
+        try:
+            notice.if_not_told()
+        except Exception as exc:  # noqa: BLE001 - the contact is still tried again
+            logger.error("an alert could not be filed (%s)", type(exc).__name__)
 
     def _try_later(self, notice: "_Notice", tried: int = 0) -> None:
+        """Try again later, also after a restart if the database can be written."""
+        kept = alerts_to_send.keep(notice.profile_id, notice.state())
+        if kept is not None:
+            kept.tries = tried
+            kept.not_sent()
+            return
         if tried >= len(WAITS_S):
             return
         with self._lock:
@@ -326,7 +383,8 @@ class SafetyContact:
             return
         if why is _Outcome.FAILED and tried < _TELL_SCHOOL_AFTER:
             return
-        if not once.claim(f"operator:safety-contact:{why.name}", REPEAT_AFTER_S):
+        every = REPEAT_AFTER_S if tried <= len(WAITS_S) else _TELL_SCHOOL_DAILY_S
+        if not once.claim(f"operator:safety-contact:{why.name}", every):
             return
         from safety.incident_logger.escalation import tell_operator
 
@@ -357,6 +415,31 @@ class _Notice:
     parent_was_told: bool = False
     # Set when nobody else is told: what to do when this one could not be.
     if_not_told: Optional[Callable[[], None]] = field(default=None, compare=False)
+    written_at: datetime = field(
+        default_factory=lambda: datetime.now(timezone.utc), compare=False
+    )
+
+    def state(self) -> Dict[str, Any]:
+        """What ``restored`` needs, as JSON can hold it."""
+        return {
+            "to": alerts_to_send.CONTACT,
+            "alone": self.alone,
+            **{name: getattr(self, name) for name in _FACTS},
+        }
+
+    @classmethod
+    def restored(cls, profile_id: str, state: Dict[str, Any]) -> "_Notice":
+        """A notice whose email did not get out, maybe from before a restart."""
+        alert_staff = None
+        if state["alone"]:
+            from safety.turn_report import alert_staff_of_suicide_risk
+
+            alert_staff = partial(alert_staff_of_suicide_risk, profile_id)
+        return cls(
+            profile_id,
+            if_not_told=alert_staff,
+            **{name: state[name] for name in _FACTS},
+        )
 
     @property
     def alone(self) -> bool:
@@ -394,6 +477,16 @@ class _Notice:
     def release(self) -> None:
         for key in (self.key, *self.covers):
             once.release(key)
+
+
+_FACTS = (
+    "suicide_risk",
+    "parent_alerted",
+    "may_be_home",
+    "by_outsider",
+    "worry",
+    "parent_was_told",
+)
 
 
 class _Outcome(Enum):

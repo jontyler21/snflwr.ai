@@ -1,29 +1,26 @@
 """Installer orchestration: next-steps summary and the main() entrypoint."""
 
 import os
-import platform
+import subprocess
 import sys
+from pathlib import Path
 
 from .config import create_env_file, initialize_database, save_credentials_file
 from .dependencies import check_dependencies, ensure_venv
-from .deployment import (
-    setup_enterprise_deployment,
-    setup_family_deployment,
-    setup_security,
-)
+from .deployment import setup_family_deployment, setup_security
 from .detection import check_python_version, check_system_requirements
 from .firewall import configure_firewall
 from .ollama_setup import (
+    UnsupportedHardwareError,
     check_ollama_installed,
     probe_context_window,
     setup_ollama,
     setup_safety_model,
 )
-from .platform_utils import _windows_start_cmd
+from .platform_utils import start_command
 from .rclone_setup import setup_offhost_backup
 from .shortcuts import create_desktop_shortcut, launch_snflwr
 from .ui import (
-    ask_question,
     ask_yes_no,
     print_error,
     print_header,
@@ -40,67 +37,59 @@ def show_next_steps(config):
 
     print("Next Steps:\n")
 
-    system = platform.system()
+    print("1. Start the application:")
+    print(f"   {start_command()}\n")
 
-    _db_type = os.environ.get("DB_TYPE", config.get("DATABASE_TYPE", "sqlite"))
-    if _db_type == "sqlite":
-        print("1. Start the application:")
-        if system == "Windows":
-            print(f"   {_windows_start_cmd()}\n")
-        else:
-            print("   ./start_snflwr.sh\n")
+    print("2. Open snflwr.ai in your browser:")
+    print("   http://localhost:3000")
+    print("   (opens automatically when you start the application)\n")
 
-        print("2. Open snflwr.ai in your browser:")
-        print("   http://localhost:3000")
-        print("   (opens automatically when you start the application)\n")
+    print("3. Open the parent dashboard:")
+    print("   http://localhost:39150/dashboard\n")
 
-        print("3. Parent Dashboard Password:")
-        print("   (saved to .env file — keep this file secure!)\n")
-
-        data_dir = os.environ.get("SNFLWR_DATA_DIR", "")
-        if "SnflwrAI" in data_dir:
-            print("4. Your data is stored at:")
-            print(f"   {data_dir}")
-            print(
-                "   The key that opens it is in the .env file. Without that key nobody"
-            )
-            print("   can open your data, so keep a copy of .env somewhere else.")
-            if config.get("USB_STORAGE"):
-                print("   Don't put that copy on the USB drive, and encrypt the drive:")
-                print("   study notes on it are plain text files. Read")
-                print("   docs/deployment/USB_DEPLOYMENT_GUIDE.md")
-            print()
-
-    else:
-        _pg_db = os.environ.get("POSTGRES_DATABASE", "snflwr_ai")
-        print("1. Set up PostgreSQL database:")
-        print(f"   createdb {_pg_db}\n")
-
-        print("2. Run database migrations:")
-        print("   python -m database.init_db\n")
-
-        print("3. Start the application:")
-        if system == "Windows":
-            print(f"   {_windows_start_cmd()}\n")
-        else:
-            print("   ./start_snflwr.sh\n")
-
-        print("4. Open snflwr.ai in your browser:")
-        print("   http://localhost:3000\n")
+    data_dir = os.environ.get("SNFLWR_DATA_DIR", "")
+    if "SnflwrAI" in data_dir:
+        print("4. Your data is stored at:")
+        print(f"   {data_dir}")
+        print("   The key that opens it is in the .env file. Without that key nobody")
+        print("   can open your data, so keep a copy of .env somewhere else.")
+        if config.get("USB_STORAGE"):
+            print("   Don't put that copy on the USB drive, and encrypt the drive:")
+            print("   study notes on it are plain text files. Read")
+            print("   docs/deployment/USB_DEPLOYMENT_GUIDE.md")
+        print()
 
     if not check_ollama_installed():
         print("\nOllama Setup (required for AI):")
         print("   Visit https://ollama.com/download")
-        print("   Then run: ollama pull gemma4:e4b\n")
-
-    print("For Developers:")
-    print("  API documentation: http://localhost:39150/docs")
-    print("  Configuration: .env file\n")
+        print("   Then run this installer again.\n")
 
     print("Security Reminders:")
     print("  Keep your .env file secure (contains secrets)")
     print("  Back up your database regularly")
     print("  Keep a copy of .env somewhere else: it holds the key to your data\n")
+
+
+def set_up_alerts():
+    """Ask for the email settings and for an adult who is told about harm at home.
+
+    Without email no alert reaches a parent, and children under 13 can't chat. Both can
+    be skipped here and done later with the start script.
+    """
+    print_header("Safety Alerts")
+    scripts = Path(__file__).resolve().parent.parent / "scripts"
+    home_setup = str(scripts / "home_setup.py")
+    for command in (
+        # Alerts need a secret that this one makes. The start script would do it later.
+        [str(scripts / "start_settings.py")],
+        [home_setup, "email", "--env-file", ".env"],
+        [home_setup, "contact", "--env-file", ".env", "--api-container="],
+    ):
+        subprocess.run(
+            [sys.executable, *command],
+            env={**os.environ, "SNFLWR_SETUP_COMMAND": start_command()},
+            check=False,
+        )
 
 
 def main():
@@ -110,8 +99,10 @@ def main():
     print("""
 Welcome to snflwr.ai - K-12 Safe AI Learning Platform
 
-This installer will guide you through setting up snflwr.ai
-for your specific needs. The process takes about 2 minutes.
+This installer sets up snflwr.ai on a family's own computer. The questions take
+a few minutes. The AI models that it downloads are about 35 GB.
+
+Setting up a school? Stop here (Ctrl+C) and follow enterprise/README.md.
     """)
 
     # Pre-flight checks
@@ -131,7 +122,11 @@ for your specific needs. The process takes about 2 minutes.
         sys.exit(1)
 
     # Ollama setup (install, start service, pull model)
-    chosen_model = setup_ollama(total_ram_gb=total_ram_gb)
+    try:
+        chosen_model = setup_ollama(total_ram_gb=total_ram_gb)
+    except UnsupportedHardwareError:
+        # setup_ollama said what is missing. Nothing was downloaded or set up.
+        sys.exit(1)
     probed_ctx = probe_context_window(chosen_model) if chosen_model else None
     if not chosen_model:
         print_warning(
@@ -146,33 +141,8 @@ for your specific needs. The process takes about 2 minutes.
     # Off-host backup tooling (optional, opt-in via .env)
     setup_offhost_backup()
 
-    # Choose deployment type
-    print_header("Choose Your Deployment Type")
-
-    print("1. Family Deployment (Privacy-First)")
-    print("   → Data stored on this computer, or on a USB drive")
-    print("   → Perfect for families and homeschools")
-    print(
-        "   → Tutoring works offline; email alerts and under-13 consent need internet"
-    )
-    print("   → Simple plug-and-play setup\n")
-
-    print("2. Enterprise/Server Deployment (Scale)")
-    print("   → Data stored on PostgreSQL server")
-    print("   → Perfect for schools and institutions")
-    print("   → Supports hundreds of concurrent users")
-    print("   → Advanced features and analytics\n")
-
-    choice = ask_question("Select deployment type (1 or 2)", "1")
-
-    config = {}
-
-    if choice == "1":
-        config.update(setup_family_deployment())
-    else:
-        config.update(setup_enterprise_deployment())
-
-    # Security configuration (both need this)
+    # Where the data is kept, and its secrets
+    config = setup_family_deployment()
     config.update(setup_security())
 
     # Record the chosen model so startup scripts use it
@@ -199,6 +169,8 @@ for your specific needs. The process takes about 2 minutes.
     if run_validation():
         # Create desktop shortcut and launcher automatically
         create_desktop_shortcut()
+
+        set_up_alerts()
 
         show_next_steps(config)
 

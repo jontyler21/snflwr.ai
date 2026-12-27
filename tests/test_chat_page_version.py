@@ -22,7 +22,7 @@ _INSTALLS = [*_COMPOSE, "kubernetes"]
 _API = {
     "home": "http://snflwr-api:39150",
     "school": "http://snflwr-api:8000",
-    "simple start": "http://localhost:39150",
+    "simple start": "http://host.docker.internal:39150",
     "kubernetes": "http://snflwr-api-service:8000",
 }
 
@@ -120,6 +120,54 @@ def test_what_children_may_not_use_is_off_in_every_install(install):
     }
     settings = _settings(install)
     assert {name: settings.get(name) for name in off} == dict.fromkeys(off, "false")
+
+
+def _simple_start(name="docker-compose.yaml"):
+    class Loader(yaml.SafeLoader):
+        """Compose's own tag for "leave out what the other file says"."""
+
+    Loader.add_constructor("!reset", lambda *_: "left out")
+    text = (ROOT / "frontend/open-webui" / name).read_text(encoding="utf-8")
+    return yaml.load(text, Loader)["services"]["open-webui"]
+
+
+@pytest.mark.parametrize("install", _INSTALLS)
+def test_the_checked_tutor_is_the_only_model(install):
+    """Open WebUI would else offer models that nobody checks a child's chat with."""
+    settings = _settings(install)
+    for name in ("ENABLE_OPENAI_API", "ENABLE_DIRECT_CONNECTIONS"):
+        assert settings[name] == "false", name
+
+
+def test_the_simple_start_shows_its_key_to_the_api():
+    """Open WebUI has no setting for it, and without it a child sees no tutor."""
+    page = _simple_start()
+    assert page["command"][-1].endswith("exec bash /snflwr/open-webui-start.sh")
+    inside = {volume.split(":")[1]: volume.split(":")[0] for volume in page["volumes"]}
+    folder = ROOT / "frontend/open-webui"
+    for name in ("enterprise/open-webui-start.sh", "scripts/owui_connect.py"):
+        source = inside["/snflwr/" + Path(name).name]
+        assert (folder / source).resolve() == ROOT / name
+    settings = _settings("simple start")
+    assert settings["INTERNAL_API_KEY"].startswith("${INTERNAL_API_KEY:?")
+
+
+def test_the_simple_start_finds_the_api_with_and_without_a_network_of_its_own():
+    """Docker Desktop (Windows, Mac) gives the container one. On Linux it shares ours."""
+    own, shared = _simple_start(), _simple_start("docker-compose.hostnet.yaml")
+    assert own["ports"] == ["3000:3000"] and "network_mode" not in own
+    assert shared["network_mode"] == "host" and shared["ports"] == "left out"
+
+    here, there = "http://localhost:39150", _API["simple start"]
+    addresses = {n: v for n, v in _settings("simple start").items() if there in v}
+    assert dict(line.split("=", 1) for line in shared["environment"]) == {
+        name: value.replace(there, here) for name, value in addresses.items()
+    }
+    assert set(addresses) >= {
+        "OLLAMA_BASE_URL",
+        "SNFLWR_PROXY_URL",
+        "OPENID_PROVIDER_URL",
+    }
 
 
 # ---------------------------------------------------------------------------

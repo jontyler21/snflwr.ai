@@ -18,9 +18,14 @@ from unittest.mock import patch, MagicMock, AsyncMock
 from datetime import datetime, timezone
 
 # Set env var before imports
-os.environ.setdefault("PARENT_DASHBOARD_PASSWORD", "test-secret-password-32chars!!")
 
 import httpx
+
+
+@pytest.fixture(autouse=True)
+def no_chat_page(monkeypatch):
+    """Whatever runs on this computer, these tests meet no chat page."""
+    monkeypatch.setenv("OPEN_WEBUI_INTERNAL_URL", "http://127.0.0.1:9")
 
 
 @pytest.fixture(scope="module")
@@ -112,13 +117,14 @@ class TestHealthEndpoints:
         assert response.status_code in (401, 403)
 
     @pytest.mark.asyncio
-    async def test_detailed_health_with_admin(self, app, admin_session):
+    async def test_detailed_health_with_admin(self, app, admin_session, tmp_path):
         with patch("api.middleware.auth.auth_manager") as mock_am, \
              patch("storage.database.db_manager") as mock_db, \
              patch("config.system_config") as mock_sc, \
              patch("utils.circuit_breaker.ollama_circuit") as mock_cb:
             mock_am.validate_session.return_value = (True, admin_session)
             mock_db.adapter.execute_query.return_value = [{"1": 1}]
+            mock_sc.APP_DATA_DIR = tmp_path
             mock_sc.DATABASE_TYPE = "sqlite"
             mock_sc.ENABLE_SAFETY_MONITORING = True
             mock_sc.OLLAMA_HOST = "http://localhost:11434"
@@ -502,33 +508,21 @@ class TestSetupDbErrors:
 
 
 class TestMetricsEndpointAuth:
-    """Test /metrics endpoint token authentication."""
+    """/metrics is for Prometheus, which has a token of its own."""
 
     @pytest.mark.asyncio
-    async def test_metrics_with_token_set_wrong_key(self, app):
-        """Set PROMETHEUS_METRICS_TOKEN and use wrong key -> 401."""
-        import os
-        with patch.dict(os.environ, {"PROMETHEUS_METRICS_TOKEN": "secret-token"}):
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-                response = await client.get(
-                    "/metrics",
-                    headers={"Authorization": "Bearer wrong-token"}
-                )
-        assert response.status_code in (401, 503)
-
-    @pytest.mark.asyncio
-    async def test_metrics_with_correct_token(self, app):
-        """Set PROMETHEUS_METRICS_TOKEN and use correct key -> 200 or 503."""
-        import os
-        with patch.dict(os.environ, {"PROMETHEUS_METRICS_TOKEN": "secret-token"}):
-            with patch("utils.metrics.get_metrics", return_value=b"# metrics"), \
-                 patch("utils.metrics.get_content_type", return_value="text/plain"):
-                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-                    response = await client.get(
-                        "/metrics",
-                        headers={"Authorization": "Bearer secret-token"}
-                    )
-        assert response.status_code in (200, 503)
+    @pytest.mark.parametrize("token, sent, status", [
+        ("", "Bearer ", 503),
+        ("secret-token", "Bearer wrong-token", 401),
+        ("secret-token", "", 401),
+        ("secret-token", "Bearer secret-token", 200),
+    ])
+    async def test_metrics_need_the_token(self, app, monkeypatch, token, sent, status):
+        monkeypatch.setenv("PROMETHEUS_METRICS_TOKEN", token)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/metrics", headers={"Authorization": sent})
+        assert response.status_code == status
+        assert ("snflwr_uptime_seconds" in response.text) is (status == 200)
 
 
 class TestSecurityHeadersCoverage:

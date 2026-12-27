@@ -18,15 +18,14 @@ snflwr.ai provides a RESTful API for managing K-12 safe AI learning platform. Th
 ## Table of Contents
 
 1. [Authentication](#authentication)
-2. [Users & Parents](#users--parents)
-3. [Child Profiles](#child-profiles)
-4. [Chat & Conversations](#chat--conversations)
-5. [Safety & Monitoring](#safety--monitoring)
-6. [Analytics](#analytics)
-7. [Admin](#admin)
-8. [Monitoring](#monitoring)
-9. [Error Handling](#error-handling)
-10. [Rate Limiting](#rate-limiting)
+2. [Child Profiles](#child-profiles)
+3. [Chat & Conversations](#chat--conversations)
+4. [Safety & Monitoring](#safety--monitoring)
+5. [Analytics](#analytics)
+6. [Admin](#admin)
+7. [Monitoring](#monitoring)
+8. [Error Handling](#error-handling)
+9. [Rate Limiting](#rate-limiting)
 
 ---
 
@@ -622,54 +621,25 @@ Get system-wide statistics (admin only).
 
 ## Monitoring
 
-### Health Check
+### Health
 
-Basic health check for load balancers.
+| Address | Auth | Answer |
+|---|---|---|
+| `GET /health` | none | `200` while the API runs, with the state of the two safety checks |
+| `GET /health/live` | none | `200` while the process runs |
+| `GET /health/ready` | none | `200` if the database answers, otherwise `503` |
+| `GET /health/detailed` | administrator | Every part: database, Redis, background jobs, Ollama, which tutor runs and why, the check for signs of harm, error reports |
 
-**Endpoint:** `GET /health`
+`GET /health`:
 
-**Auth Required:** No
-
-**Response:** `200 OK`
 ```json
 {
   "status": "healthy",
-  "timestamp": "2025-12-25T10:30:00Z",
-  "database": "postgresql",
-  "safety_monitoring": true
-}
-```
-
----
-
-### Detailed Health Check
-
-Component-level health check.
-
-**Endpoint:** `GET /api/health/detailed`
-
-**Auth Required:** No
-
-**Response:** `200 OK`
-```json
-{
-  "status": "healthy",
-  "timestamp": "2025-12-25T10:30:00Z",
-  "components": {
-    "database": {
-      "status": "healthy",
-      "type": "postgresql"
-    },
-    "system": {
-      "status": "healthy",
-      "cpu_percent": 23.5,
-      "memory_percent": 45.2,
-      "disk_percent": 62.1
-    },
-    "safety_monitoring": {
-      "status": "enabled"
-    }
-  }
+  "rate_limiter": "redis",
+  "rate_limiter_healthy": true,
+  "safety_classifier": "available",
+  "safety_classifier_since": "2026-12-27T11:51:33.550208+00:00",
+  "disclosure_check": "available"
 }
 ```
 
@@ -677,22 +647,13 @@ Component-level health check.
 
 ### Prometheus Metrics
 
-Metrics endpoint for Prometheus scraping.
+| Address | Auth |
+|---|---|
+| `GET /metrics` | `Authorization: Bearer` with `PROMETHEUS_METRICS_TOKEN`. Without that setting it answers nobody |
+| `GET /api/metrics` | administrator |
 
-**Endpoint:** `GET /api/metrics`
-
-**Auth Required:** No
-
-**Response:** `200 OK` (Prometheus text format)
-```
-# HELP snflwr_users_active Number of active users
-# TYPE snflwr_users_active gauge
-snflwr_users_active 142
-
-# HELP snflwr_safety_incidents_24h Safety incidents in last 24 hours
-# TYPE snflwr_safety_incidents_24h gauge
-snflwr_safety_incidents_24h 23
-```
+Both give the same numbers in Prometheus' text format. The [Monitoring
+Guide](../deployment/MONITORING_GUIDE.md#your-own-prometheus) lists the names.
 
 ---
 

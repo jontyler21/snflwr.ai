@@ -132,3 +132,32 @@ def test_portal_url_requires_admin():
     client = TestClient(app, raise_server_exceptions=False)
     r = client.get("/api/billing/portal-url")
     assert r.status_code in (401, 403)
+
+
+@pytest.mark.parametrize("path, body", [
+    ("start", {"email": "p@x.com"}),
+    ("verify", {"email": "p@x.com", "code": "123456"}),
+])
+@pytest.mark.parametrize("answer, status, says", [
+    (429, 429, "Wait an hour"),
+    (None, 502, "can't be reached"),
+])
+def test_what_the_license_server_says_is_passed_on(path, body, answer, status, says):
+    import httpx
+
+    from config import system_config
+
+    def respond(request):
+        if answer is None:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(answer, headers={"Retry-After": "90"})
+
+    real = httpx.Client
+    with (
+        patch.object(system_config, "LICENSE_SERVER_URL", "https://ls.test"),
+        patch("api.routes.billing.httpx.Client",
+              lambda **k: real(transport=httpx.MockTransport(respond), **k)),
+    ):
+        r = TestClient(_make_app()).post(f"/api/billing/signin/{path}", json=body)
+    assert r.status_code == status and says in r.json()["detail"]
+    assert r.headers.get("Retry-After") == ("90" if answer else None)

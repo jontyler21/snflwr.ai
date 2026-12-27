@@ -113,3 +113,10 @@ def _windows_start_cmd():
     if _is_powershell():
         return ".\\start_snflwr.ps1"
     return "START_SNFLWR.bat"
+
+
+def start_command():
+    """What the person types to start snflwr.ai, or for a step of its setup."""
+    if platform.system() == "Windows":
+        return _windows_start_cmd()
+    return "./start_snflwr.sh"

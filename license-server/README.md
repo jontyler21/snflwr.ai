@@ -22,6 +22,7 @@ The only first-party cloud component of the snflwr.ai billing system. It:
 | `app/webhooks.py` | Lemon Squeezy receiver (`POST /webhooks/mor`) |
 | `app/auth.py` | `POST /auth/start`, `POST /auth/verify` |
 | `app/license_api.py` | `POST /license/refresh`, `GET /license/status` |
+| `app/limits.py` | how often a code may be asked for or tried |
 | `app/email.py` | minimal SMTP sender for one-time codes |
 
 ## Environment variables
@@ -33,10 +34,29 @@ The only first-party cloud component of the snflwr.ai billing system. It:
 | `LS_WEBHOOK_SECRET` | _(empty)_ | Lemon Squeezy signing secret (HMAC-SHA256) |
 | `LS_SESSION_TTL_SECONDS` | `7776000` | sign-in session lifetime (90 days, extended by every license refresh; keep it well above the 14 days between refreshes) |
 | `LS_CODE_TTL_SECONDS` | `600` | one-time code lifetime (10 min) |
-| `LS_SMTP_HOST` / `LS_SMTP_PORT` / `LS_SMTP_USER` / `LS_SMTP_PASSWORD` / `LS_SMTP_FROM` | _(unset → dev no-op)_ | SMTP for code emails |
+| `LS_SMTP_HOST` / `LS_SMTP_PORT` / `LS_SMTP_USER` / `LS_SMTP_PASSWORD` / `LS_SMTP_FROM` | _(unset → dev no-op)_ | SMTP for code emails. Port 465 is encrypted from the start, any other port with STARTTLS |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | uvicorn's own setting: the address of the proxy in front of the server. See [Limits](#limits) |
 
 > **Never commit `signing_key.pem`.** It is the root of trust for every issued license.
 > Keep it only in the platform secret store / KMS. `.gitignore` already excludes it.
+
+## Limits
+
+| | In an hour |
+|---|---|
+| Codes sent to one address | 5 |
+| Tries for one address | 10, and 5 for each code |
+| Codes asked for from one network | 20 |
+| Tries from one network | 40 |
+
+After that the answer is 429, with the seconds to wait in `Retry-After`. A network is one
+IPv4 address, or the first 64 bits of an IPv6 address. The counts are in the database under
+keyed hashes, so they hold for all copies of the server, and no address can be read from
+them. They are deleted when the hour is over.
+
+**Behind a proxy or load balancer, set `FORWARDED_ALLOW_IPS` to its address.** Without it
+all visitors seem to come from the proxy and share one limit. Never set it to `*` on a
+server that can also be reached directly: a visitor could then choose their own address.
 
 ## Phase-0 setup (one time)
 
@@ -69,7 +89,7 @@ blocker as the legal launch track) and the auto-renewal terms are in the legal d
 ## Run locally
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 python -m app.keygen .            # dev keypair
 LS_SIGNING_KEY_PATH=./signing_key.pem uvicorn app.main:app --reload
 ```
@@ -78,11 +98,14 @@ LS_SIGNING_KEY_PATH=./signing_key.pem uvicorn app.main:app --reload
 
 ```bash
 pytest            # uses a throwaway sqlite test DB + an auto-generated dev key
+# The same on an empty PostgreSQL database, as in production:
+LS_TEST_DATABASE_URL=postgresql+asyncpg://user:password@localhost/empty pytest
 ```
 
 ## Deploy
 
-Any container host works. Recommended: **Fly.io / Render / Cloud Run** + a managed
+`docker build -t snflwr-license-server .` in this folder makes the image. It runs without
+root on port 8080, or on `PORT`. Any container host works. Recommended: **Fly.io / Render / Cloud Run** + a managed
 Postgres (`LS_DATABASE_URL=postgresql+asyncpg://...`). Requirements:
 
 - Inject `LS_SIGNING_KEY_PATH` contents via the platform secret store / mounted secret;

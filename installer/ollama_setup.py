@@ -10,7 +10,6 @@ import urllib.request
 from pathlib import Path
 from typing import Optional
 
-from .detection import detect_existing_model
 from .platform_utils import _refresh_windows_path
 from .ui import (
     ask_question,
@@ -222,7 +221,9 @@ def _detect_vram_gb() -> float:
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         if out.returncode == 0 and out.stdout.strip():
             return int(out.stdout.strip().splitlines()[0]) / 1024.0
@@ -244,9 +245,7 @@ def _certified_wrapper_name(base_model: str) -> str:
     return "snflwr.ai"
 
 
-def build_snflwr_wrapper(
-    base_model: str, target_model: Optional[str] = None
-) -> bool:
+def build_snflwr_wrapper(base_model: str, target_model: Optional[str] = None) -> bool:
     """Build the certified tutor wrapper model on top of a base model.
 
     Reads models/Snflwr_AI_Kids.modelfile, substitutes the FROM line with
@@ -299,7 +298,9 @@ def build_snflwr_wrapper(
         else:
             print_info("Tutor will run on CPU (no GPU detected, or too little VRAM)")
     except Exception as exc:  # noqa: BLE001 - placement is an optimisation
-        print_warning(f"Could not compute GPU placement ({exc}); leaving the base default")
+        print_warning(
+            f"Could not compute GPU placement ({exc}); leaving the base default"
+        )
 
     import tempfile
 
@@ -358,15 +359,17 @@ def choose_model(total_ram_gb: Optional[float] = None) -> str:
     """
 
     # Allow env var override. Accept either BASE_MODEL or a legacy
-    # OLLAMA_DEFAULT_MODEL pointing at a raw base tag (we ignore the new
-    # 'snflwr.ai' value here — that's the wrapper, not a base). An explicit
+    # OLLAMA_DEFAULT_MODEL pointing at a raw base tag (we ignore 'snflwr.ai' and the
+    # certified tutor's name here — those are wrappers, not a base). An explicit
     # override wins even on under-spec hardware: the operator asked for it.
     env_base = os.getenv("BASE_MODEL")
     if env_base:
         print_info(f"Using base model from BASE_MODEL: {env_base}")
         return env_base
+    from core.serving_plan import is_certified  # noqa: PLC0415
+
     env_model = os.getenv("OLLAMA_DEFAULT_MODEL")
-    if env_model and env_model != "snflwr.ai":
+    if env_model and env_model != "snflwr.ai" and not is_certified(env_model):
         print_info(f"Using base model from OLLAMA_DEFAULT_MODEL: {env_model}")
         return env_model
 
@@ -400,9 +403,8 @@ def choose_model(total_ram_gb: Optional[float] = None) -> str:
         needed = min(e.vram_gb for e in CERTIFIED_BACKBONES) + GPU_RESERVE_GB
         raise UnsupportedHardwareError(
             f"no certified tutor fits {vram_gb:.1f} GB VRAM (needs {needed:.1f} GB). "
-            "The rest of snflwr.ai installs and runs; tutoring stays off until "
-            "this box has a card that fits the certified backbone, because the "
-            "serving plan refuses to tutor with a model that has no sealed run."
+            "snflwr.ai only tutors with a model that passed its tutoring tests, and "
+            "this one needs a graphics card with more memory. Nothing was installed."
         )
 
     free_gb = detect_free_vram_gb()
@@ -427,12 +429,10 @@ def setup_ollama(total_ram_gb: Optional[float] = None) -> str:
     """
     print_header("Ollama Setup")
 
-    print(
-        """
+    print("""
 snflwr.ai uses Ollama to run AI models locally.
 The AI runs on this machine, so chats are not sent to a cloud AI service.
-    """
-    )
+    """)
 
     # Step 1: Check/install Ollama
     if check_ollama_installed():
@@ -454,15 +454,7 @@ The AI runs on this machine, so chats are not sent to a cloud AI service.
         print_info("Start it manually with: ollama serve")
         return ""
 
-    # Step 3: Check for existing models before prompting
-    existing_model = detect_existing_model()
-    if existing_model:
-        print_success(f"Found existing model: {existing_model}")
-        if ask_yes_no(f"Use '{existing_model}' as the default model?", default=True):
-            print_success("Ollama setup complete")
-            return existing_model
-
-    # Step 4: Choose and pull a base model.
+    # Step 3: Choose and pull a base model.
     # UnsupportedHardwareError is fatal by design (approach C, 2026-09-10): it
     # fires BEFORE the multi-GB pull, and there is no safe smaller backbone to
     # substitute. Catching it to install something smaller would reinstate
@@ -471,24 +463,14 @@ The AI runs on this machine, so chats are not sent to a cloud AI service.
         base_model = choose_model(total_ram_gb)
     except UnsupportedHardwareError as exc:
         print_error(str(exc))
-        print_info("Set BASE_MODEL=<tag> to override deliberately.")
         raise
-    if not base_model:
-        if existing_model:
-            print_info(f"Keeping existing model: {existing_model}")
-            return existing_model
-        print_info("Skipping model download. You can pull one later:")
-        print_info("  ollama pull gemma4:e4b")
-        print_success("Ollama setup complete (no model pulled)")
-        return ""
-
     if not pull_default_model(base_model):
         print_warning(
             f"Base model pull failed - you can retry with: ollama pull {base_model}"
         )
         return base_model  # fall back to base so .env records something usable
 
-    # Step 5: Build the certified tutor wrapper. This is what kids see in the
+    # Step 4: Build the certified tutor wrapper. This is what kids see in the
     # Open WebUI dropdown — never the raw base-model tag.
     wrapper_name = _certified_wrapper_name(base_model)
     if build_snflwr_wrapper(base_model, target_model=wrapper_name):
@@ -518,8 +500,7 @@ def setup_safety_model(ollama_available: bool = True) -> bool:
     disclosure_model = os.getenv("DISCLOSURE_MODEL", "gemma4:e4b")
     print_header("Child Safety Configuration")
 
-    print(
-        f"""
+    print(f"""
 snflwr.ai includes a multi-layer content safety pipeline that filters
 every message for age-inappropriate content, PII, and harmful material.
 
@@ -527,8 +508,7 @@ If children will be using this system, it also needs two AI safety models.
 {safety_model} checks every message and reply for harmful content.
 {disclosure_model} notices when a child is telling the tutor about abuse,
 grooming or self-harm, so that a parent can be told.
-    """
-    )
+    """)
 
     enable = ask_yes_no("Will children be using this system?", default=True)
 
@@ -561,7 +541,10 @@ grooming or self-harm, so that a parent can be told.
 
     return True
 
-def probe_context_window(model: str, base_url: str = "http://localhost:11434") -> Optional[int]:
+
+def probe_context_window(
+    model: str, base_url: str = "http://localhost:11434"
+) -> Optional[int]:
     """Largest context window this machine can actually serve, or None.
 
     Only windows that leave the card some room are tried: loading one that does
@@ -582,7 +565,9 @@ def probe_context_window(model: str, base_url: str = "http://localhost:11434") -
         if not candidates:
             # Most likely the tutor itself is loaded. The default is the smallest
             # certified window, so there is nothing safer to measure.
-            print_info("Graphics memory is in use; the default context window will be used")
+            print_info(
+                "Graphics memory is in use; the default context window will be used"
+            )
             return None
 
     print_info("Measuring the largest context window this machine can serve...")

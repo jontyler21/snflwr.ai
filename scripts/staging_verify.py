@@ -5,9 +5,9 @@ Runs automated pre-production checks against a deployed staging instance:
 1. **API health & strict offline CSP** (always enabled):
    Verifies ``/``, ``/health/live``, ``/api/system/setup-status``, and strict
    offline CSP / security headers on ``/dashboard`` and ``/admin``.
-2. **SMTP handshake & optional live alert email** (``--smtp-check``, ``--smtp-to``):
-   Validates canonical ``SMTP_*`` env vars, tests TLS + auth login against the
-   configured SMTP server, and optionally sends a live staging test alert.
+2. **Mail server & optional test email** (``--smtp-check``, ``--smtp-to``):
+   Signs in to the mail server of the ``SMTP_*`` settings the way the API does,
+   and optionally sends a test email.
 3. **Lemon Squeezy license-server & webhook signature gate** (``--license-url``):
    Verifies ``POST /webhooks/mor`` rejects invalid ``X-Signature`` headers and
    (when ``--webhook-secret`` is provided) accepts a validly HMAC-SHA256 signed
@@ -33,18 +33,21 @@ import hashlib
 import hmac
 import json
 import os
-import smtplib
-import ssl
 import statistics
 import sys
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from config import starts_encrypted
+from utils.mail_message import build_message
+from utils.mail_server import signed_in
 
 
 @dataclass
@@ -210,58 +213,52 @@ def check_coppa_compliance_env() -> CheckResult:
     )
 
 
-def check_smtp_delivery(
-    *,
-    recipient: Optional[str] = None,
-    smtp_factory: Any = smtplib.SMTP,
-) -> CheckResult:
-    """Validate SMTP configuration, TLS/auth handshake, and optional test email."""
+def check_smtp_delivery(*, recipient: Optional[str] = None) -> CheckResult:
+    """Sign in to the mail server and, with ``recipient``, send a test email."""
     t0 = time.perf_counter()
+    port = int(os.getenv("SMTP_PORT") or "587")
+    settings = SimpleNamespace(
+        SMTP_HOST=os.getenv("SMTP_HOST", "").strip(),
+        SMTP_PORT=port,
+        SMTP_USERNAME=(
+            os.getenv("SMTP_USERNAME") or os.getenv("SMTP_USER") or ""
+        ).strip(),
+        SMTP_PASSWORD=os.getenv("SMTP_PASSWORD", ""),
+        SMTP_USE_TLS=os.getenv("SMTP_USE_TLS", "true").lower() == "true",
+        SMTP_USE_SSL=starts_encrypted(port, os.getenv("SMTP_USE_SSL")),
+    )
+    sender = os.getenv("SMTP_FROM_EMAIL", "").strip()
     enabled = os.getenv("SMTP_ENABLED", "false").lower() == "true"
-    host = os.getenv("SMTP_HOST", "").strip()
-    port = int(os.getenv("SMTP_PORT", "587"))
-    user = (os.getenv("SMTP_USERNAME") or os.getenv("SMTP_USER") or "").strip()
-    password = os.getenv("SMTP_PASSWORD", "")
-    use_tls = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
 
-    if not enabled or not host:
+    missing = ""
+    if not enabled or not settings.SMTP_HOST:
+        missing = "SMTP_ENABLED=true and SMTP_HOST are required for --smtp-check"
+    elif recipient and not sender:
+        missing = "SMTP_FROM_EMAIL is required for --smtp-to"
+    if missing:
         return CheckResult(
             name="smtp:handshake",
             passed=False,
-            detail="SMTP_ENABLED=true and SMTP_HOST are required for --smtp-check",
+            detail=missing,
             duration_ms=round((time.perf_counter() - t0) * 1000, 1),
         )
 
     try:
-        with smtp_factory(host, port, timeout=15) as server:
-            server.ehlo()
-            if use_tls:
-                server.starttls(context=ssl.create_default_context())
-                server.ehlo()
-            if user and password:
-                server.login(user, password)
+        with signed_in(settings, timeout=15) as server:
             server.noop()
-
-        detail = f"SMTP TLS/auth handshake succeeded ({host}:{port})"
-        if recipient:
-            from utils.email_alerts import EmailAlertService
-
-            svc = EmailAlertService()
-            sent = svc.send_safety_alert(
-                parent_email=recipient,
-                child_name="Staging Verification",
-                severity="minor",
-                category="staging_check",
-                message="Automated staging SMTP delivery verification from snflwr.ai.",
-            )
-            if not sent:
-                return CheckResult(
-                    name="smtp:delivery",
-                    passed=False,
-                    detail="SMTP handshake succeeded, but test email send returned False",
-                    duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+            if recipient:
+                message = build_message(
+                    from_name=os.getenv("SMTP_FROM_NAME") or "snflwr.ai Safety Monitor",
+                    from_email=sender,
+                    to_email=recipient,
+                    subject="snflwr.ai test email",
+                    text_body="This is a test. This snflwr.ai server can send email.",
                 )
-            detail += f"; live test alert dispatched to {recipient}"
+                server.sendmail(sender, recipient, message.as_string())
+
+        detail = f"The mail server accepted the sign-in ({settings.SMTP_HOST}:{port})"
+        if recipient:
+            detail += f" and a test email to {recipient}"
 
         return CheckResult(
             name="smtp:delivery" if recipient else "smtp:handshake",
@@ -490,7 +487,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--smtp-to",
         default=None,
-        help="Optional recipient email to dispatch a live staging safety alert",
+        help="Email address that gets a test email",
     )
     parser.add_argument(
         "--license-url",

@@ -2,10 +2,24 @@
 
 import os
 import platform
-from datetime import datetime, timezone
+import re
+import shlex
 from pathlib import Path
 
 from .ui import print_error, print_info, print_success, print_warning
+
+
+def _path_value(path):
+    """A path as .env needs it. The Linux and Mac start script reads .env as a shell
+    script, where a space ends the value, and Python reads it with dotenv, so the quotes
+    are those that both take the same way. Windows reads the line as it stands.
+    """
+    path = str(path)
+    if platform.system() == "Windows" or shlex.quote(path) == path:
+        return path
+    if "'" not in path:
+        return f"'{path}'"
+    return '"' + re.sub(r'([\\"])', r"\\\1", path) + '"'
 
 
 def create_env_file(config):
@@ -32,23 +46,14 @@ def create_env_file(config):
         f.write("# Database Configuration\n")
         f.write(f"DB_TYPE={config['DATABASE_TYPE']}\n")
 
-        if config["DATABASE_TYPE"] == "sqlite":
-            f.write(f"SNFLWR_DATA_DIR={config['SNFLWR_DATA_DIR']}\n")
-            if "ENCRYPTION_KEY_PATH" in config:
-                f.write(f"ENCRYPTION_KEY_PATH={config['ENCRYPTION_KEY_PATH']}\n")
-            if "LOG_PATH" in config:
-                f.write(f"LOG_PATH={config['LOG_PATH']}\n")
-        else:
-            f.write(f"POSTGRES_HOST={config['POSTGRES_HOST']}\n")
-            f.write(f"POSTGRES_PORT={config['POSTGRES_PORT']}\n")
-            f.write(f"POSTGRES_USER={config['POSTGRES_USER']}\n")
-            f.write(f"POSTGRES_PASSWORD={config['POSTGRES_PASSWORD']}\n")
-            f.write(f"POSTGRES_DATABASE={config['POSTGRES_DATABASE']}\n")
+        f.write(f"SNFLWR_DATA_DIR={_path_value(config['SNFLWR_DATA_DIR'])}\n")
+        for name in ("ENCRYPTION_KEY_PATH", "LOG_PATH"):
+            if name in config:
+                f.write(f"{name}={_path_value(config[name])}\n")
 
         # Security settings
         f.write("\n# Security Configuration\n")
         f.write(f"JWT_SECRET_KEY={config['JWT_SECRET_KEY']}\n")
-        f.write(f"PARENT_DASHBOARD_PASSWORD={config['PARENT_DASHBOARD_PASSWORD']}\n")
 
         # Ollama model (used by startup scripts)
         if "OLLAMA_DEFAULT_MODEL" in config:
@@ -71,33 +76,9 @@ def create_env_file(config):
         f.write(f"\n# Child Safety Model (IBM Granite Guardian)\n")
         f.write(f"ENABLE_SAFETY_MODEL={safety_val}\n")
 
-        # Enterprise service credentials (only for server deployments)
-        if config["DATABASE_TYPE"] == "postgresql":
-            f.write("\n# Enterprise Service Credentials\n")
-            f.write(f"INTERNAL_API_KEY={config['INTERNAL_API_KEY']}\n")
-            f.write(
-                "INTERNAL_API_KEY_CREATED_AT="
-                + datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                + "\n"
-            )
-            f.write(f"WEBUI_SECRET_KEY={config['WEBUI_SECRET_KEY']}\n")
-            f.write(f"DB_ENCRYPTION_KEY={config['DB_ENCRYPTION_KEY']}\n")
-            f.write(f"\n# Redis (required for enterprise rate limiting & caching)\n")
-            f.write("REDIS_ENABLED=true\n")
-            f.write(f"REDIS_PASSWORD={config['REDIS_PASSWORD']}\n")
-            f.write(f"\n# Monitoring\n")
-            f.write(f"GRAFANA_PASSWORD={config['GRAFANA_PASSWORD']}\n")
-            f.write(f"KIBANA_ENCRYPTION_KEY={config['KIBANA_ENCRYPTION_KEY']}\n")
-            f.write(f"\n# Celery Monitoring (Flower)\n")
-            f.write("FLOWER_ENABLED=true\n")
-            f.write(f"FLOWER_USER={config['FLOWER_USER']}\n")
-            f.write(f"FLOWER_PASSWORD={config['FLOWER_PASSWORD']}\n")
-            f.write("\n# Environment\n")
-            f.write("ENVIRONMENT=production\n")
-        else:
-            # Redis disabled for local/family deployments
-            f.write("\n# Redis (enable for production rate limiting & caching)\n")
-            f.write("REDIS_ENABLED=false\n")
+        # One computer needs no Redis
+        f.write("\n# Redis\n")
+        f.write("REDIS_ENABLED=false\n")
 
         # Optional settings
         f.write("\n# Optional Settings\n")
@@ -126,50 +107,14 @@ def save_credentials_file(config):
         # Always present
         f.write("## snflwr.ai API\n\n")
         f.write(f"- **JWT Secret Key:** (see .env file)\n")
-        f.write(f"- **Parent Dashboard Password:** (see .env file)\n\n")
+        f.write("\n")
 
         # Database
         f.write("## Database\n\n")
-        if config["DATABASE_TYPE"] == "sqlite":
-            f.write(f"- **Type:** SQLite\n")
-            data_dir = config.get("SNFLWR_DATA_DIR", "data")
-            f.write(f"- **Data Directory:** `{data_dir}`\n")
-            f.write(f"- **Database:** `{data_dir}/snflwr.db`\n\n")
-        else:
-            f.write(f"- **Type:** PostgreSQL\n")
-            f.write(
-                f"- **Host:** `{config['POSTGRES_HOST']}:{config['POSTGRES_PORT']}`\n"
-            )
-            f.write(f"- **Database:** `{config['POSTGRES_DATABASE']}`\n")
-            f.write(f"- **User:** `{config['POSTGRES_USER']}`\n")
-            f.write(f"- **Password:** (see .env file)\n\n")
-
-        # Enterprise-only credentials
-        if config["DATABASE_TYPE"] == "postgresql":
-            f.write("## Internal API Key\n\n")
-            f.write(f"- **INTERNAL_API_KEY:** (see .env file)\n\n")
-
-            f.write("## Open WebUI Frontend\n\n")
-            f.write(f"- **WEBUI_SECRET_KEY:** (see .env file)\n\n")
-
-            f.write("## Database Encryption\n\n")
-            f.write(f"- **DB_ENCRYPTION_KEY:** (see .env file)\n\n")
-
-            f.write("## Redis\n\n")
-            f.write(f"- **Password:** (see .env file)\n\n")
-
-            f.write("## Monitoring — Grafana\n\n")
-            f.write(f"- **Username:** `admin`\n")
-            f.write(f"- **Password:** (see .env file)\n")
-            f.write(f"- **URL:** `http://<your-server>:3000`\n\n")
-
-            f.write("## Monitoring — Kibana\n\n")
-            f.write(f"- **Encryption Key:** (see .env file)\n\n")
-
-            f.write("## Celery — Flower Dashboard\n\n")
-            f.write(f"- **Username:** `{config['FLOWER_USER']}`\n")
-            f.write(f"- **Password:** (see .env file)\n")
-            f.write(f"- **URL:** `http://<your-server>:5555`\n\n")
+        f.write("- **Type:** SQLite\n")
+        data_dir = config["SNFLWR_DATA_DIR"]
+        f.write(f"- **Data Directory:** `{data_dir}`\n")
+        f.write(f"- **Database:** `{data_dir}/snflwr.db`\n\n")
 
         # Model info
         if "OLLAMA_DEFAULT_MODEL" in config:

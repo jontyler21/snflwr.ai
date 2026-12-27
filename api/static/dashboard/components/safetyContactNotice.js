@@ -7,6 +7,7 @@
  */
 
 import { el } from '../core/dom.js';
+import { setupCommand } from '../core/setupCommand.js';
 
 export const NO_CONTACT_TEXT =
   'If a child says that a parent, grandparent or another adult at home is hurting them, snflwr.ai does not tell the parent account, because that could put the child at risk. The same happens to about half of the reports about other people, such as a coach or an uncle, because it is often unclear who did it. Nobody else is named, so no adult would be told about any of these. This note is about your setup and does not mean that a child reported something.';
@@ -33,8 +34,8 @@ export function safetyContactTitle(account) {
 
 export function safetyContactWhatToDo(account) {
   return account.safety_contact_unconfirmed === true
-    ? 'snflwr.ai emailed them a code. Ask them for it. Whoever runs snflwr.ai types it on the admin page, or with ./deploy.sh --confirm-safety-contact on a home server.'
-    : 'To name someone who has no account here, such as a school counselor, run ./deploy.sh --setup-safety-contact on a home server, or ask whoever runs snflwr.ai to set SAFETY_CONTACT_EMAIL.';
+    ? `snflwr.ai emailed them a code. Ask them for it. Whoever runs snflwr.ai types it on the admin page, or with ${setupCommand(account)} --confirm-safety-contact on a home server.`
+    : `To name someone who has no account here, such as a school counselor, run ${setupCommand(account)} --setup-safety-contact on a home server, or ask whoever runs snflwr.ai to set SAFETY_CONTACT_EMAIL.`;
 }
 
 export function safetyContactNotice(account) {

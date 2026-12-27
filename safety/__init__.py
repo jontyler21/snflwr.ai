@@ -9,10 +9,6 @@ from .incident_logger import (
     SafetyIncident,
     incident_logger,
 )
-from .model_trainer import (
-    SafetyModelTrainer,
-    model_trainer,
-)
 from .pipeline import (
     Category,
     SafetyPipeline,
@@ -38,6 +34,4 @@ __all__ = [
     "IncidentLogger",
     "SafetyIncident",
     "incident_logger",
-    "SafetyModelTrainer",
-    "model_trainer",
 ]

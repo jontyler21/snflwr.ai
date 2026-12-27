@@ -10,7 +10,7 @@ These are operator commitments per deployment tier. The DR test (`tests/test_dr_
 
 | Tier | Database | RPO (max data loss) | RTO (max downtime) | Backup cadence |
 |---|---|---|---|---|
-| **One computer, without Docker** | SQLite + SQLCipher, on the computer or on a [USB stick](../deployment/USB_DEPLOYMENT_GUIDE.md) | since your last backup | 1 hour | None by itself: the parent runs it and copies it somewhere else |
+| **One computer, without Docker** | SQLite + SQLCipher, on the computer or on a [USB stick](../deployment/USB_DEPLOYMENT_GUIDE.md) | 1 day | 1 hour | Once a day by itself while snflwr.ai runs, onto the same disk. The parent copies it somewhere else |
 | **Home Server** | SQLite + SQLCipher in docker volume | 1 hour | 30 minutes | Systemd timer or cron every hour |
 | **Enterprise (default)** | PostgreSQL (single) | 15 minutes | 2 hours | `pg_dump` via cron. No WAL/PITR; RPO bounded by the dump cadence. |
 | **Enterprise (HA, CloudNativePG)** | PostgreSQL (3-node) | seconds (RPO) | seconds (RTO) | Streaming replication + automatic failover (standby promoted, `-rw` repoints). Continuous WAL archiving to object storage → point-in-time recovery within the retention window. See `enterprise/k8s/postgres-cnpg.yaml`. |
@@ -55,6 +55,20 @@ Open WebUI's search index is not saved. After a restore, rebuild it under Admin 
 - Do not change or remove it afterwards. Backups made earlier open only with the passphrase they were made with, and a key file that is itself locked needs it for the API to start.
 - A run that cannot make a usable locked key saves the databases and then reports failure. That happens when the passphrase is missing, too short or still the example value, and when the key does not open the data in the database (the backup process and the API must use the same data directory or `MASTER_KEY_FILE`).
 - `KEY_BACKUP_ENABLED=false` turns this off. Do that only if you keep a copy of the key file yourself.
+
+### Installs that start with `start_snflwr`
+
+`start_snflwr.sh`, `start_snflwr.ps1` and `START_SNFLWR.bat` run snflwr.ai without Docker and only the chat page in it. There the API makes the backup itself: five minutes after the start, and once a day while it runs. It saves the same files as at home, and copies the chat page's data out of its Docker volume for that. If something can't be saved, the operator (`ADMIN_EMAIL`) gets an email.
+
+- The backups are in `backups` in the data folder, on the same disk. **A broken disk takes both.** Set `BACKUP_PATH` in `.env` to a folder on another disk, or copy them somewhere else now and then.
+- The first start of a version that does this adds `MASTER_KEY_PASSPHRASE` and `WEBUI_SECRET_KEY` to `.env`, if they are missing. Everybody signs in to the chat page again once. **Keep a copy of `.env` in a safe place, not together with the backups.** On another computer the backup opens only with it.
+- To make one now, for example before an upgrade, run this in the snflwr.ai folder with its Python environment active, while snflwr.ai is running:
+
+  ```bash
+  python scripts/backup_database.py backup --chat-container open-webui
+  ```
+
+- `BACKUP_ENABLED=false` in `.env` turns them off.
 
 **Use PostgreSQL client tools of the server's major version (16).** The API image has them. On bare metal, install `postgresql-client-16`: older clients refuse to dump, and dumps from 17 or later make a restore into 16 report `unrecognized configuration parameter "transaction_timeout"`.
 
@@ -223,7 +237,15 @@ It stops at the first file that fails, and says why. To put back one thing only,
 
 **To undo a restore**, for example of the wrong file: chats, notes and uploads that were replaced are in `snflwr_replaced_<kind>_<TIMESTAMP>.tar.gz.sealed`. Restore that file with `--file`. The replaced main database is `snflwr.db.pre-restore`, next to the live one. A replaced encryption key is kept as `.encryption_key.replaced-<TIMESTAMP>`. The first two expire like backups.
 
-Without Docker, run `python scripts/backup_database.py restore --run <TIMESTAMP>` in the install folder, with the files in `$BACKUP_PATH`.
+**Installs that start with `start_snflwr`:** stop snflwr.ai. On a new computer install the same version first, and put your copy of `.env` in its folder. Then run this in the snflwr.ai folder with its Python environment active. The first command makes the chat page's container without starting it.
+
+```bash
+docker compose --env-file .env -f frontend/open-webui/docker-compose.yaml create
+python scripts/backup_database.py list
+python scripts/backup_database.py restore --run <TIMESTAMP> --chat-container open-webui
+```
+
+The backup files have to be in `BACKUP_PATH`, or in `backups` in the data folder when that isn't set.
 
 If the restore succeeds but the app cannot read the DB on startup, the most likely cause is encryption key mismatch — see `ENCRYPTION_KEY_RECOVERY.md`.
 

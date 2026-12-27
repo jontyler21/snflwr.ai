@@ -3,6 +3,9 @@ Prometheus Metrics Endpoint
 Exposes application metrics in Prometheus format for monitoring
 """
 
+import asyncio
+import multiprocessing
+import os
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
@@ -16,18 +19,28 @@ from core.authentication import AuthSession
 from safety.alert_guidance import NO_TOPIC_NOTES, TOPIC_NOTES
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
-from utils.logger import get_logger, logger_manager, sanitize_log_value
+from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
 
 router = APIRouter()
 
 
+def _server_started_at() -> float:
+    """When the API started: the same for each of its processes.
+
+    Every scrape is answered by any one of them, and uvicorn may replace one.
+    """
+    server = multiprocessing.parent_process()
+    pid = server.pid if server is not None else None
+    return psutil.Process(pid or os.getpid()).create_time()
+
+
 class PrometheusMetrics:
     """Generate Prometheus-formatted metrics"""
 
     def __init__(self):
-        self.start_time = time.time()
+        self.start_time = _server_started_at()
 
     def _format_metric(
         self,
@@ -321,72 +334,84 @@ class PrometheusMetrics:
 
         return metrics
 
-    def get_performance_metrics(self) -> List[str]:
-        """Get performance metrics from logger"""
+    async def get_service_metrics(self) -> List[str]:
+        """Whether the parts that snflwr.ai needs work: 1 for yes, 0 for no."""
+        checks = {
+            "tutor": self._tutor_works,
+            "safety_model": self._safety_model_works,
+            "harm_check": self._harm_check_works,
+        }
+        if system_config.SMTP_ENABLED:
+            checks["email"] = self._email_works
         metrics = []
-
-        try:
-            # Get statistics from performance logger
-            perf_logger = logger_manager.performance_logger
-
-            # Common metrics to track
-            metric_names = [
-                "model_response_time",
-                "safety_filter_time",
-                "database_query_time",
-                "api_response_time",
-            ]
-
-            for metric_name in metric_names:
-                stats = perf_logger.get_statistics(metric_name)
-                if stats:
-                    # Average
-                    metrics.append(
-                        self._format_metric(
-                            f"snflwr_performance_{metric_name}_avg_ms",
-                            stats["avg"],
-                            "gauge",
-                            f"Average {metric_name} in milliseconds",
-                        )
-                    )
-
-                    # Max
-                    metrics.append(
-                        self._format_metric(
-                            f"snflwr_performance_{metric_name}_max_ms",
-                            stats["max"],
-                            "gauge",
-                            f"Maximum {metric_name} in milliseconds",
-                        )
-                    )
-
-                    # Count
-                    metrics.append(
-                        self._format_metric(
-                            f"snflwr_performance_{metric_name}_count",
-                            stats["count"],
-                            "counter",
-                            f"Total {metric_name} measurements",
-                        )
-                    )
-
-        except Exception as e:
-            logger.exception(f"Unexpected error collecting performance metrics: {e}")
-
+        for part, works in checks.items():
+            try:
+                up = await works()
+            except Exception as e:  # noqa: BLE001 - what can't be asked doesn't work
+                logger.exception(f"Could not check {part} for the metrics: {e}")
+                up = False
+            metrics.append(
+                self._format_metric(
+                    "snflwr_service_up",
+                    int(up),
+                    "gauge",
+                    "Whether a part that snflwr.ai needs works",
+                    labels={"service": part},
+                )
+            )
         return metrics
 
-    def generate_all_metrics(self) -> str:
+    @staticmethod
+    async def _tutor_works() -> bool:
+        from core import serving_plan
+        from core.inference import client as inference_client
+
+        plan = await asyncio.to_thread(serving_plan.get_plan)
+        if not plan.tutoring_enabled:
+            return False
+        return (await inference_client.get_client().health()).reachable
+
+    @staticmethod
+    async def _safety_model_works() -> bool:
+        from safety.pipeline import safety_pipeline
+
+        return safety_pipeline._classifier._state == "available"
+
+    @staticmethod
+    async def _harm_check_works() -> bool:
+        from safety.disclosure_health import UNAVAILABLE, disclosure_check_health
+
+        status = await asyncio.to_thread(disclosure_check_health.status)
+        return status["state"] != UNAVAILABLE
+
+    @staticmethod
+    async def _email_works() -> bool:
+        from utils import email_health
+
+        return await asyncio.to_thread(email_health.problem) is None
+
+    async def generate_all_metrics(self) -> str:
         """Generate all metrics in Prometheus format"""
-        all_metrics = []
+        # The numbers come from the database and the system, which take their time.
+        system = await asyncio.to_thread(self.get_system_metrics)
+        application = await asyncio.to_thread(self.get_application_metrics)
+        safety = await asyncio.to_thread(self.get_safety_metrics)
+        services = await self.get_service_metrics()
+        return _joined(system + application + safety + services)
 
-        # Collect all metric types
-        all_metrics.extend(self.get_system_metrics())
-        all_metrics.extend(self.get_application_metrics())
-        all_metrics.extend(self.get_safety_metrics())
-        all_metrics.extend(self.get_performance_metrics())
 
-        # Join with double newlines
-        return "\n\n".join(all_metrics) + "\n"
+def _joined(metrics: List[str]) -> str:
+    """The metrics as one text, in which each name is described only once."""
+    described = set()
+    lines = []
+    for metric in metrics:
+        for line in metric.splitlines():
+            if line.startswith("# "):
+                if line in described:
+                    continue
+                described.add(line)
+            lines.append(line)
+    return "\n".join(lines) + "\n"
 
 
 # Global metrics instance
@@ -395,16 +420,14 @@ _metrics = PrometheusMetrics()
 
 @router.get("/metrics")
 async def metrics_endpoint(session: AuthSession = Depends(require_admin)):
-    """
-    Prometheus metrics endpoint
+    """The metrics, for an administrator who is signed in."""
+    return await answer()
 
-    Returns metrics in Prometheus text format for scraping
 
-    Example:
-        curl http://localhost:8000/api/metrics
-    """
+async def answer() -> Response:
+    """The metrics in Prometheus' text format. /metrics gives the same to Prometheus."""
     try:
-        metrics_text = _metrics.generate_all_metrics()
+        metrics_text = await _metrics.generate_all_metrics()
 
         return Response(content=metrics_text, media_type="text/plain; version=0.0.4")
 

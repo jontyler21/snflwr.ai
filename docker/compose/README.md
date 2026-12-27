@@ -30,8 +30,8 @@ Combine with the home or production stack using multiple `-f` flags:
 | `docker-compose.tier2.yml` | **Tier 2 School / Ops Suite**: Uptime Kuma v2 monitoring & backup-cron heartbeat alerts, plus optional allowlisted K–12 SearXNG live search (`--profile search`, default OFF) |
 | `docker-compose.gpu.yml` | NVIDIA GPU passthrough for Ollama |
 | `docker-compose.redis-sentinel.yml` | Redis HA with 3 Sentinel nodes for automatic failover |
-| `docker-compose.elk.yml` | ELK stack (Elasticsearch, Logstash, Kibana) for centralized logging |
-| `docker-compose.ollama-cluster.yml` | Load-balanced Ollama across multiple GPUs |
+| `docker-compose.monitoring.yml` | Prometheus, Alertmanager and Grafana for the production stack: [Monitoring Guide](../../docs/deployment/MONITORING_GUIDE.md) |
+| `docker-compose.ollama-cluster.yml` | Several graphics cards behind one address. Unfinished: the API isn't connected to it, see the [Scaling Guide](../../docs/deployment/SCALING_GUIDE.md#more-graphics-cards) |
 
 Example — Home stack + Tier 1 + Tier 2 monitoring (add `--profile library` / `--profile search` for Kiwix / allowlisted SearXNG):
 

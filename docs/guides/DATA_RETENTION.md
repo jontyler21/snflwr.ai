@@ -13,6 +13,7 @@ be brought back, except from a backup.
 |---|---|---|
 | Messages that snflwr.ai saved | 180 days after they were written | fixed |
 | Messages that a safety check has not read yet | as soon as it has read them, after 180 days at the latest | fixed |
+| Alert emails that could not be sent yet, without the child's words | as soon as they were sent, after 7 days at the latest | fixed |
 | Children's chats on the chat page | 180 days after their last use | fixed |
 | Safety records and alerts, resolved | 90 days after they were resolved | `SAFETY_LOG_RETENTION_DAYS` |
 | Safety records and alerts that nobody resolved | after 365 days, **30 days after a warning at the earliest** | `OPEN_INCIDENT_RETENTION_DAYS` |
@@ -105,9 +106,9 @@ gets a confirmation. An administrator can do the same in the admin dashboard.
 | School and Kubernetes | every day, by the Celery worker |
 | `start_snflwr.sh`, `start_snflwr.ps1`, `START_SNFLWR.bat` | while snflwr.ai is running: five minutes after the start, and once a day from then on |
 
-The last kind **makes no backup by itself**. Run
-`python scripts/backup_database.py backup` in its Python environment, and keep a copy
-somewhere else. Its `logs/api.log` is emptied at every start, so restart it at least once
+The last kind makes a backup before it deletes anything, on the same disk: see
+[Installs without Docker](DR_RUNBOOK.md#installs-that-start-with-start_snflwr) for how to
+keep one somewhere else. Its `logs/api.log` is emptied at every start, so restart it at least once
 a month. `MAINTENANCE_IN_API` turns these jobs on or off when neither the start script
 nor Docker sets it. Without it, they run when Redis is off.
 

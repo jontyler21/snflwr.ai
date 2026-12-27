@@ -103,7 +103,6 @@ def _install_config(**extra):
         "ENCRYPTION_KEY_PATH": "/tmp/snflwr-test/key",
         "LOG_PATH": "/tmp/snflwr-test/logs",
         "JWT_SECRET_KEY": "test-only-not-a-secret",
-        "PARENT_DASHBOARD_PASSWORD": "test-only-not-a-secret",
         "OLLAMA_DEFAULT_MODEL": "snflwr.ai-31b",
     }
     config.update(extra)

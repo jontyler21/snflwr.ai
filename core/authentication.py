@@ -51,6 +51,8 @@ from utils.logger import get_logger, mask_email
 
 logger = get_logger(__name__)
 
+_EMAIL = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+
 
 def hash_session_token(token: str) -> str:
     """Hash a session token with SHA-256 for secure database storage.
@@ -131,6 +133,25 @@ class AuthenticationManager(
         self._session_ttl = 86400  # 24 hours in seconds
         self._initialize_redis()
 
+    def problem_with_new_account(
+        self, username: str, password: str, email: Optional[str] = None
+    ) -> Optional[str]:
+        """Why this account can't be made, or None."""
+        if not username or len(username) < 3:
+            return "Username must be at least 3 characters"
+        if not password or len(password) < 8:
+            return "Password must be at least 8 characters"
+        if email and not _EMAIL.match(email):
+            return "Invalid email format"
+        if is_contact_address(email) or is_contact_address(username):
+            return ADDRESS_NOT_ALLOWED
+        if self.db.execute_query(
+            "SELECT parent_id FROM accounts WHERE username = ?", (username,)
+        ):
+            return "Username already exists"
+        valid, reason = self._validate_password_strength(password)
+        return None if valid else reason
+
     def create_parent_account(
         self,
         username: str,
@@ -144,34 +165,9 @@ class AuthenticationManager(
         With ``only_as_first`` it is created only while there is no other account, also
         when several requests ask in the same moment.
         """
-        # Basic validation
-        if not username or len(username) < 3:
-            return False, "Username must be at least 3 characters"
-        if not password or len(password) < 8:
-            return False, "Password must be at least 8 characters"
-
-        # Validate email format if provided
-        if email:
-            import re
-
-            email_pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"
-            if not re.match(email_pattern, email):
-                return False, "Invalid email format"
-
-        if is_contact_address(email) or is_contact_address(username):
-            return False, ADDRESS_NOT_ALLOWED
-
-        # Check duplicate username
-        existing = self.db.execute_query(
-            "SELECT parent_id FROM accounts WHERE username = ?", (username,)
-        )
-        if existing:
-            return False, "Username already exists"
-
-        # Validate password strength
-        valid, err = self._validate_password_strength(password)
-        if not valid:
-            return False, err
+        problem = self.problem_with_new_account(username, password, email)
+        if problem:
+            return False, problem
 
         parent_id = uuid.uuid4().hex
         device_id = uuid.uuid4().hex

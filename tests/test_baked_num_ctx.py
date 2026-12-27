@@ -124,7 +124,7 @@ class TestBuildScriptsSubstitute:
         assert "baked_num_ctx_for" in text, (
             f"{script} does not consult the certificate for num_ctx"
         )
-        assert re.search(r"sed -i .*PARAMETER num_ctx", text), (
+        assert re.search(r"sed -i(\.bak)? .*PARAMETER num_ctx", text), (
             f"{script} does not REPLACE the PARAMETER num_ctx line. Appending "
             f"a second one leaves precedence undefined."
         )

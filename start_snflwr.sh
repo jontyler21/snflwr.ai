@@ -11,9 +11,23 @@ cd "$SCRIPT_DIR"
 
 # Headless mode: skip tail at the end (used by GUI launcher)
 HEADLESS=false
-if [ "$1" = "--headless" ]; then
-    HEADLESS=true
-fi
+SETUP=""
+case "${1:-}" in
+    "") ;;
+    --headless) HEADLESS=true ;;
+    --setup-email | --setup-safety-contact | --confirm-safety-contact) SETUP="$1" ;;
+    *)
+        echo "Usage: ./start_snflwr.sh [option]"
+        echo "  (none)                     Start snflwr.ai"
+        echo "  --setup-email              Turn on safety alert emails to parents"
+        echo "  --setup-safety-contact     Name an adult who is told about harm at home"
+        echo "  --confirm-safety-contact   Type the code that this adult got by email"
+        [ "$1" = "--help" ] && exit 0
+        exit 1
+        ;;
+esac
+# What the texts of the setup steps and the dashboard tell people to type.
+export SNFLWR_SETUP_COMMAND="./start_snflwr.sh"
 
 echo "=========================================="
 echo "  snflwr.ai - Startup Script"
@@ -106,6 +120,11 @@ if ! python -c "import fastapi" 2>/dev/null; then
     pip install -q -r requirements.txt
 fi
 
+# Secrets that this install lacks are made once, before the database is
+if ! python scripts/start_settings.py; then
+    exit 1
+fi
+
 # Get database path from config (let Python handle directory creation)
 DB_PATH=$(python -c "from config import system_config; print(system_config.DB_PATH)" 2>/dev/null || echo "data/snflwr.db")
 
@@ -124,6 +143,28 @@ if [ -f ".env" ]; then
     set -a
     source .env
     set +a
+fi
+
+# A step of the setup: do it and stop
+if [ -n "$SETUP" ]; then
+    home_setup() { python scripts/home_setup.py "$@"; }
+    case "$SETUP" in
+        --setup-email)
+            home_setup email --env-file .env --force || exit 1
+            home_setup contact --env-file .env --api-container ""
+            ;;
+        --setup-safety-contact)
+            home_setup contact --env-file .env --api-container "" --force || exit 1
+            ;;
+        --confirm-safety-contact)
+            home_setup confirm-contact --api-container ""
+            exit
+            ;;
+    esac
+    echo ""
+    echo "snflwr.ai reads these settings when it starts. If it is running, press Ctrl+C in"
+    echo "its window first. Then run ./start_snflwr.sh"
+    exit 0
 fi
 
 # Check if Redis is running (required for authentication rate limiting)
@@ -263,10 +304,16 @@ if [ "$LOADED_MODELS" = "0" ]; then
     echo -e "${YELLOW}No models loaded in Ollama yet — a model will be pulled below.${NC}"
 fi
 
+# The installer writes the certified tutor's own name into .env. That is no choice of
+# another model: the registry below still says what the tutor is built from.
+if [ -n "$OLLAMA_DEFAULT_MODEL" ] \
+    && python scripts/certified_tutor.py --is-certified "$OLLAMA_DEFAULT_MODEL"; then
+    OLLAMA_DEFAULT_MODEL=""
+fi
+
 # Determine the BASE model — prefer env var (BASE_MODEL or legacy
-# OLLAMA_DEFAULT_MODEL pointing at a base-model tag), otherwise detect from
-# hardware. The user-facing chat model is always 'snflwr.ai', built locally
-# below as a wrapper around this base.
+# OLLAMA_DEFAULT_MODEL pointing at a base-model tag), otherwise ask the registry.
+TUTOR_MODEL=""
 if [ -n "$BASE_MODEL" ]; then
     CHAT_MODEL="$BASE_MODEL"
 elif [ -n "$OLLAMA_DEFAULT_MODEL" ] && [ "$OLLAMA_DEFAULT_MODEL" != "snflwr.ai" ]; then
@@ -344,7 +391,12 @@ fi
 # BASE_MODEL/OLLAMA_DEFAULT_MODEL override keeps the legacy `snflwr.ai` name,
 # and the floor will refuse to tutor with it -- which is the documented, stated
 # behaviour of a deliberate override, not a silent failure.
-: "${TUTOR_MODEL:=snflwr.ai}"
+if [ -z "$TUTOR_MODEL" ]; then
+    TUTOR_MODEL="snflwr.ai"
+    echo -e "${YELLOW}The tutor stays off: your settings name the model '${CHAT_MODEL}', and only the${NC}"
+    echo -e "${YELLOW}certified tutor may teach. To use it, delete the lines that begin with BASE_MODEL=${NC}"
+    echo -e "${YELLOW}and OLLAMA_DEFAULT_MODEL= from .env and start again.${NC}"
+fi
 export BASE_MODEL="$CHAT_MODEL"
 export OLLAMA_DEFAULT_MODEL="$TUTOR_MODEL"
 # The registry also pins the context the tutoring run was sealed at. Dropping it
@@ -405,7 +457,8 @@ print(ctx or recommend_num_ctx(_ram, vram_gb=${_VRAM_GB:-0}, model_tag='${CHAT_M
 " 2>/dev/null)
     case "$_NUM_CTX" in
         ''|*[!0-9]*) echo "  (could not compute num_ctx; keeping the committed value)" ;;
-        *) sed -i "s|^PARAMETER num_ctx .*|PARAMETER num_ctx ${_NUM_CTX}|" "$TMP_MODELFILE"
+        *) sed -i.bak "s|^PARAMETER num_ctx .*|PARAMETER num_ctx ${_NUM_CTX}|" "$TMP_MODELFILE"
+           rm -f "$TMP_MODELFILE.bak"
            echo "  tutor context window baked at ${_NUM_CTX}" ;;
     esac
     if ollama create "$TUTOR_MODEL" -f "$TMP_MODELFILE" >/dev/null 2>&1; then
@@ -491,19 +544,8 @@ echo ""
 echo -e "${GREEN}[OK] Prerequisites check complete${NC}"
 echo ""
 
-# Kill any leftover API server from a previous run
-EXISTING_PIDS=$(lsof -ti :39150 2>/dev/null || true)
-if [ -n "$EXISTING_PIDS" ]; then
-    echo -e "${YELLOW}Stopping previous API server (PIDs: $EXISTING_PIDS)...${NC}"
-    echo "$EXISTING_PIDS" | xargs kill 2>/dev/null || true
-    sleep 2
-    # Force kill any survivors
-    REMAINING=$(lsof -ti :39150 2>/dev/null || true)
-    if [ -n "$REMAINING" ]; then
-        echo "$REMAINING" | xargs kill -9 2>/dev/null || true
-        sleep 1
-    fi
-fi
+# End a server that is still running from before, and stop if another program has the port
+python scripts/free_port.py 39150 --stop-earlier-snflwr || exit 1
 
 # Register cleanup BEFORE starting the API server so there is no gap
 # where a set -e failure or signal could leak a running process.
@@ -559,8 +601,9 @@ trap cleanup SIGINT SIGTERM EXIT
 
 # Start snflwr.ai API server in background
 echo -e "${GREEN}Starting snflwr.ai API server...${NC}"
-# Nothing else here deletes data that is past its retention period.
-MAINTENANCE_IN_API=true python -m api.server > logs/api.log 2>&1 &
+# Nothing else here makes backups or deletes data that is past its retention period.
+MAINTENANCE_IN_API=true BACKUP_IN_API=true OWUI_CONTAINER=open-webui \
+    python -m api.server > logs/api.log 2>&1 &
 API_PID=$!
 echo "API server PID: $API_PID"
 
@@ -767,30 +810,8 @@ fi
 # Also stop a leftover open-webui container from a previous run
 docker rm -f open-webui 2>/dev/null || true
 
-PORT3000_PIDS=""
-if command -v lsof &>/dev/null; then
-    PORT3000_PIDS=$(lsof -ti :3000 2>/dev/null || true)
-elif command -v ss &>/dev/null; then
-    PORT3000_PIDS=$(ss -tlnp sport = :3000 2>/dev/null | grep -oP 'pid=\K[0-9]+' || true)
-elif command -v fuser &>/dev/null; then
-    PORT3000_PIDS=$(fuser 3000/tcp 2>/dev/null || true)
-fi
-if [ -n "$PORT3000_PIDS" ]; then
-    echo -e "${YELLOW}Port 3000 is already in use — stopping the occupying process...${NC}"
-    echo "$PORT3000_PIDS" | xargs kill 2>/dev/null || true
-    sleep 2
-    # Force-kill any survivors
-    REMAINING3000=""
-    if command -v lsof &>/dev/null; then
-        REMAINING3000=$(lsof -ti :3000 2>/dev/null || true)
-    elif command -v fuser &>/dev/null; then
-        REMAINING3000=$(fuser 3000/tcp 2>/dev/null || true)
-    fi
-    if [ -n "$REMAINING3000" ]; then
-        echo "$REMAINING3000" | xargs kill -9 2>/dev/null || true
-        sleep 1
-    fi
-fi
+# Another program may have the chat page's port. It is not ours to stop.
+python scripts/free_port.py 3000 || exit 1
 
 # Always attempt to start — a cached image from a previous run may still work
 WEBUI_RUNNING=false
@@ -840,6 +861,15 @@ else
     echo "Continuing with API server only."
 fi
 
+# The first account on the chat page becomes the owner's, so it is made right away.
+OWNER_MISSING=false
+if [ "$WEBUI_RUNNING" = true ]; then
+    OWNER_RC=0
+    python scripts/home_setup.py owner --webui-url http://localhost:3000 \
+        --api-url http://localhost:39150 --no-gateway || OWNER_RC=$?
+    [ "$OWNER_RC" -eq 3 ] && OWNER_MISSING=true
+fi
+
 # GPU self-heal watchdog: on a GPU box, the NVIDIA container toolkit can silently
 # drop the Ollama container's GPU access after a host daemon-reload, leaving the
 # tutor 20x slower on CPU with no error. Watch for it and auto-restart Ollama to
@@ -858,8 +888,19 @@ echo -e "${GREEN}[OK] snflwr.ai is running!${NC}"
 echo "=========================================="
 echo ""
 echo -e "  Chat UI:          ${GREEN}http://localhost:3000${NC}"
+echo -e "  Parent dashboard: ${GREEN}http://localhost:39150/dashboard${NC}"
 echo -e "  Admin dashboard:  ${GREEN}http://localhost:39150/admin${NC}"
 echo ""
+if [ "$OWNER_MISSING" = true ]; then
+    echo -e "${YELLOW}Nobody owns this snflwr.ai yet. Create the owner account now, on the chat page or${NC}"
+    echo -e "${YELLOW}the parent dashboard. Whoever on your network does it first becomes the owner.${NC}"
+    echo ""
+fi
+if [ "${SMTP_ENABLED:-false}" != "true" ]; then
+    echo -e "${YELLOW}Email is off, so no alert reaches you and children under 13 can't chat.${NC}"
+    echo -e "${YELLOW}Turn it on: ./start_snflwr.sh --setup-email${NC}"
+    echo ""
+fi
 echo "To stop:"
 echo "  - Press Ctrl+C"
 echo ""
@@ -878,7 +919,7 @@ else
     if [ "$WEBUI_RUNNING" = true ]; then
         open_browser "http://localhost:3000"
     else
-        open_browser "http://localhost:39150/admin"
+        open_browser "http://localhost:39150/dashboard"
     fi
     tail -f logs/api.log || true
 fi

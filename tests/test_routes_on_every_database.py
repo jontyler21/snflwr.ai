@@ -29,6 +29,7 @@ pytest.importorskip("email_validator")
 import core.authentication as authentication
 import core.retention as retention
 from api.routes import auth as auth_routes
+from api.routes.admin.auth import sign_in_owner
 from api.routes.metrics import PrometheusMetrics
 from api.server import app
 from config import system_config
@@ -575,6 +576,68 @@ def test_the_owner_at_home_uses_the_password_from_the_chat_page(owner, post):
     _ask_for(owner, "third@family.example.com")
 
 
+def _signs_in(loop, email, path="/api/auth/login", password=PASSWORD):
+    credentials = {"email": email, "password": password}
+    return Browser(loop).request("POST", path, credentials).status_code
+
+
+def test_the_owners_new_address_gets_the_alerts_and_both_sign_in(
+    owner, post, loop, chat_app
+):
+    _ask_for(owner, NEW_EMAIL)
+    _type(owner, NEW_EMAIL, _code(post[0]))
+    for email in (ADMIN_EMAIL, NEW_EMAIL, ADMIN_EMAIL.upper()):
+        assert _signs_in(loop, email) == 200, email
+        assert _signs_in(loop, email, password="Wrong-Password-1!") == 401
+        # Signing in to the admin page or the dashboard doesn't put the old one back.
+        again = Caller(loop, "/api/admin/login", ADMIN_EMAIL)
+        assert _address(again) == NEW_EMAIL
+    assert again.id == owner.id
+    assert again("GET", "/api/auth/account")["sign_in_email"] == ADMIN_EMAIL
+    # The chat page is still asked by the address that it knows, without a link.
+    chat_app.linked.clear()
+    again("GET", "/api/admin/students")
+    _ask_for(again, "third@family.example.com")
+
+
+def test_an_owner_who_was_locked_out_before_can_sign_in_again(owner, loop, db):
+    """Until 1.5.1 nothing kept the chat page's address once they had chosen another."""
+    from core.authentication import auth_manager
+
+    assert auth_manager.update_parent_email(owner.id, NEW_EMAIL)
+    db.execute_write("UPDATE accounts SET username = 'pat_ab12cd34'")
+    assert _signs_in(loop, "stranger@example.com") == 401
+    assert _signs_in(loop, ADMIN_EMAIL) == 200
+    assert _signs_in(loop, NEW_EMAIL) == 200
+
+
+def test_an_address_that_was_never_confirmed_follows_the_chat_page(
+    owner, loop, chat_app
+):
+    chat_app.user(ADMIN_EMAIL)["email"] = "moved@family.example.com"
+    moved = Caller(loop, "/api/admin/login", "moved@family.example.com")
+    assert moved.id == owner.id
+    assert _address(moved) == "moved@family.example.com"
+    assert _signs_in(loop, "moved@family.example.com") == 200
+
+
+def test_the_owners_sign_in_never_takes_another_accounts_name(owner, loop, db):
+    db.execute_write(
+        "UPDATE accounts SET username = 'pat_ab12cd34' WHERE parent_id = ?",
+        (owner.id,),
+    )
+    db.execute_write(
+        "INSERT INTO accounts (parent_id, username, device_id, password_hash, created_at) "
+        "VALUES ('other', ?, 'd', 'x', CURRENT_TIMESTAMP)",
+        (ADMIN_EMAIL,),
+    )
+    assert _signs_in(loop, ADMIN_EMAIL, "/api/admin/login") == 200
+    [row] = db.execute_query(
+        "SELECT username FROM accounts WHERE parent_id = ?", (owner.id,)
+    )
+    assert row["username"] == "pat_ab12cd34"
+
+
 def test_an_owner_whose_chat_page_is_down_is_told_so(owner, post, chat_app):
     chat_app.reachable = False
     assert "chat page" in _ask_for(owner, NEW_EMAIL, expect=503)["detail"]
@@ -678,7 +741,83 @@ def test_the_wait_for_a_link_does_not_show_who_has_an_account(
     assert known.json() == unknown.json()
 
 
-def test_only_one_of_many_visitors_becomes_the_first_administrator(db):
+@pytest.fixture
+def new_chat_page(monkeypatch):
+    """The chat page before its first account."""
+    return FakeOpenWebUI(monkeypatch)
+
+
+def _set_up(loop, email="pat@example.com", password=PASSWORD):
+    form = {"email": email, "password": password, "verify_password": password}
+    return Browser(loop).request("POST", "/api/system/setup", form)
+
+
+def _setup_is_offered(loop):
+    status = Browser(loop).request("GET", "/api/system/setup-status").json()
+    return status["needs_setup"]
+
+
+def test_the_wizard_makes_one_owner_for_the_chat_page_and_here(
+    db, loop, new_chat_page
+):
+    assert _setup_is_offered(loop)
+    made = _set_up(loop)
+    assert made.status_code == 200, made.text
+    assert new_chat_page.roles() == {"pat@example.com": "admin"}
+    [account] = db.execute_query("SELECT parent_id, role, password_hash FROM accounts")
+    assert made.json()["user_id"] == account["parent_id"]
+    # The chat page keeps the password. A copy here would go on working after a change.
+    assert (account["role"], account["password_hash"]) == ("admin", "OPENWEBUI_AUTH")
+    assert not _setup_is_offered(loop)
+
+    owner = Caller(loop, "/api/admin/login", "pat@example.com")
+    assert owner.id == account["parent_id"]
+
+
+def test_the_wizard_leaves_an_owned_chat_page_to_its_owner(db, loop, new_chat_page):
+    new_chat_page.add("pat@example.com", "admin", PASSWORD)
+    assert not _setup_is_offered(loop)
+    refused = _set_up(loop, "visitor@example.com")
+    assert refused.status_code == 403
+    assert "on the chat page" in refused.json()["detail"]
+    assert _count(db, "accounts") == 0
+    Caller(loop, "/api/auth/login", "pat@example.com")
+
+
+@pytest.mark.parametrize("password", ["short", "Aa1!" + "x" * 80])
+def test_the_wizard_says_why_a_password_is_refused(db, loop, new_chat_page, password):
+    refused = _set_up(loop, password=password)
+    assert refused.status_code == 400
+    assert "password" in refused.json()["detail"].lower()
+    assert not new_chat_page.users and _count(db, "accounts") == 0
+
+
+def test_the_wizard_works_while_the_chat_page_is_down(db, loop, new_chat_page):
+    new_chat_page.reachable = False
+    assert _setup_is_offered(loop)
+    assert _set_up(loop).status_code == 200
+    assert _count(db, "accounts") == 1
+
+    # Their account on the chat page belongs to the one that they have here.
+    new_chat_page.reachable = True
+    new_chat_page.add("pat@example.com", "admin", PASSWORD)
+    Caller(loop, "/api/admin/login", "pat@example.com")
+    assert _count(db, "accounts") == 1
+
+
+def test_only_one_of_many_visitors_becomes_the_owner_of_a_new_chat_page(
+    db, new_chat_page
+):
+    assert _visitors_who_set_up(db) == 1
+    assert len(new_chat_page.users) == 1
+
+
+def test_only_one_of_many_visitors_becomes_the_first_administrator(db, new_chat_page):
+    new_chat_page.reachable = False
+    assert _visitors_who_set_up(db) == 1
+
+
+def _visitors_who_set_up(db):
     together = threading.Barrier(8)
 
     def set_up(number):
@@ -688,14 +827,16 @@ def test_only_one_of_many_visitors_becomes_the_first_administrator(db):
                 email=f"visitor{number}@example.com",
                 password=PASSWORD,
                 verify_password=PASSWORD,
+                sign_in_owner=sign_in_owner,
             )
         except SetupAlreadyCompletedError:
             return False
         return True
 
     with ThreadPoolExecutor(max_workers=8) as visitors:
-        assert sum(visitors.map(set_up, range(8))) == 1
+        done = sum(visitors.map(set_up, range(8)))
     assert _count(db, "accounts") == 1
+    return done
 
 
 def test_study_note_counts_are_those_of_the_parents_own_children(
@@ -828,9 +969,11 @@ def test_no_child_is_added_while_the_chat_page_is_down(db, admin, chat_app, rout
 def test_a_students_rights_are_never_used_to_add_children(
     db, student_admin, admin, chat_app
 ):
+    # The chat page knows none of the administrator's addresses.
+    nobody = "nobody@school.example.com"
     db.execute_write(
-        "UPDATE accounts SET encrypted_email = ? WHERE parent_id = ?",
-        (get_email_crypto().encrypt_email("nobody@school.example.com"), admin.id),
+        "UPDATE accounts SET username = ?, encrypted_email = ? WHERE parent_id = ?",
+        (nobody, get_email_crypto().encrypt_email(nobody), admin.id),
     )
     chat_app.linked.clear()
     admin("POST", *LOGIN_ROUTES["one student"](admin), expect=409)

@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import hmac
 import re
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
+
+import requests  # type: ignore[import-untyped]
 
 import config as _config
 from core import authentication as _auth_mod
+from core import chat_page_access
 from core import profile_manager as _profile_manager_mod
 from storage import database as _database_mod
 from storage.db_adapters import DB_ERRORS
@@ -20,6 +23,10 @@ from utils.logger import get_logger, sanitize_log_value
 
 logger = get_logger(__name__)
 
+_CHAT_PAGE_HAS_AN_OWNER = (
+    "snflwr.ai has an owner already. Sign in with the email address and password that "
+    "you use on the chat page."
+)
 _USER_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
 
 
@@ -112,8 +119,16 @@ def check_system_initialized() -> bool:
 
 
 def setup_needed() -> bool:
-    """Whether the login page should offer the first-run wizard."""
-    return _config.system_config.WEB_SETUP_ENABLED and not check_system_initialized()
+    """Whether the login page should offer the first-run wizard.
+
+    Not when the chat page has an owner already. That account is the owner here too, and
+    the first sign-in with it brings it over.
+    """
+    return (
+        _config.system_config.WEB_SETUP_ENABLED
+        and not check_system_initialized()
+        and not chat_page_access.owner_exists()
+    )
 
 
 def ensure_setup_allowed() -> None:
@@ -177,6 +192,50 @@ def _create_optional_child_profile(
     return None, False
 
 
+def _create_chat_page_owner(
+    email: str,
+    password: str,
+    sign_in_owner: Callable[[str, str], Optional[Dict[str, Any]]],
+) -> Optional[Dict[str, Any]]:
+    """Make the owner on the chat page and sign them in here, which brings them over.
+
+    Returns their session, or None when the chat page doesn't answer: then they get an
+    account here alone, and the chat page keeps waiting for its owner.
+    """
+    owned = chat_page_access.owner_exists()
+    if owned is None:
+        return None
+    if owned:
+        raise SetupAlreadyCompletedError(_CHAT_PAGE_HAS_AN_OWNER)
+
+    problem = _auth_mod.auth_manager.problem_with_new_account(email, password, email)
+    if problem:
+        raise SetupValidationError(problem)
+    try:
+        chat_page_access.create_owner(email, password)
+    except chat_page_access.ChatPageUnavailable as exc:
+        raise SetupUnavailableError(
+            "The chat page did not answer. Please try again in a moment."
+        ) from exc
+    except chat_page_access.ChatPageError as exc:
+        # Somebody else may have finished in the meantime.
+        if chat_page_access.owner_exists():
+            raise SetupAlreadyCompletedError(_CHAT_PAGE_HAS_AN_OWNER) from exc
+        raise SetupValidationError(str(exc)) from exc
+
+    try:
+        session = sign_in_owner(email, password)
+    except requests.RequestException as exc:
+        logger.warning("Setup: the owner was not signed in: %s", type(exc).__name__)
+        session = None
+    if not session:
+        raise SetupUnavailableError(
+            "Your account is ready, but signing in did not work. "
+            "Please reload this page and sign in."
+        )
+    return session
+
+
 def _attempt_auto_login(
     email: str, password: str
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
@@ -199,21 +258,8 @@ def _attempt_auto_login(
     return None, None
 
 
-def execute_first_run_setup(
-    *,
-    email: str,
-    password: str,
-    verify_password: str,
-    child_name: Optional[str] = None,
-    child_age: Optional[int] = None,
-    child_grade_level: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Execute the initial owner setup workflow and return the response payload."""
-    ensure_setup_allowed()
-
-    if password != verify_password:
-        raise SetupValidationError("Passwords do not match")
-
+def _create_local_owner(email: str, password: str) -> str:
+    """Make the owner here alone. Returns the account's id."""
     try:
         success, result = _auth_mod.auth_manager.create_parent_account(
             username=email,
@@ -234,14 +280,43 @@ def execute_first_run_setup(
         ensure_setup_allowed()
         raise SetupValidationError(str(result))
 
-    user_id = str(result)
+    return str(result)
+
+
+def execute_first_run_setup(
+    *,
+    email: str,
+    password: str,
+    verify_password: str,
+    child_name: Optional[str] = None,
+    child_age: Optional[int] = None,
+    child_grade_level: Optional[str] = None,
+    sign_in_owner: Callable[[str, str], Optional[Dict[str, Any]]],
+) -> Dict[str, Any]:
+    """Execute the initial owner setup workflow and return the response payload.
+
+    The owner is one account for the chat page and the dashboards. ``sign_in_owner``
+    signs in with it here (api/routes/admin/auth.py).
+    """
+    ensure_setup_allowed()
+
+    if password != verify_password:
+        raise SetupValidationError("Passwords do not match")
+
+    session_data = _create_chat_page_owner(email, password, sign_in_owner)
+    if session_data:
+        user_id = session_data["parent_id"]
+        token = session_data["session_token"]
+    else:
+        user_id = _create_local_owner(email, password)
+        session_data, token = _attempt_auto_login(email, password)
+
     child_profile, coppa_consent_required = _create_optional_child_profile(
         user_id=user_id,
         child_name=child_name,
         child_age=child_age,
         child_grade_level=child_grade_level,
     )
-    session_data, token = _attempt_auto_login(email, password)
 
     message = "Welcome to snflwr.ai! Your account is ready."
     if coppa_consent_required:

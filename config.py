@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
+from urllib.parse import urlsplit
 
 # Load .env files if present (production first, then dev fallback).
 # .env.production takes priority — it's what setup_production.py generates.
@@ -52,6 +53,16 @@ INSECURE_JWT_DEFAULTS = {
 
 # Every value the shipped templates tell the operator to replace contains this.
 _PLACEHOLDER_MARKER = "change-this"
+
+
+def starts_encrypted(port: int, setting: Optional[str]) -> bool:
+    """Whether the mail server is encrypted from the first byte (SMTP_USE_SSL).
+
+    Port 465 is only for that, so it needs no setting of its own.
+    """
+    if setting:
+        return setting.strip().lower() == "true"
+    return port == 465
 
 
 # GUIDANCE_GATE_MODEL when the tutor itself decides what is homework.
@@ -410,6 +421,13 @@ class _SystemConfig:
     SMTP_FROM_EMAIL: str = os.getenv("SMTP_FROM_EMAIL", "noreply@snflwr.ai")
     SMTP_FROM_NAME: str = os.getenv("SMTP_FROM_NAME", "snflwr.ai Safety Monitor")
     SMTP_USE_TLS: bool = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
+    # Encrypted from the first byte, which port 465 is for. The other ports start in
+    # the open and are encrypted by SMTP_USE_TLS (STARTTLS).
+    SMTP_USE_SSL: bool = starts_encrypted(SMTP_PORT, os.getenv("SMTP_USE_SSL"))
+
+    # What the person at a home server types to change its settings, for the texts that
+    # say so. The start_snflwr scripts set it to their own name.
+    SETUP_COMMAND: str = os.getenv("SNFLWR_SETUP_COMMAND") or "./deploy.sh"
 
     # Admin email for audit failure alerts
     ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "")
@@ -439,6 +457,9 @@ class _SystemConfig:
     MAINTENANCE_IN_API: bool = (
         os.getenv("MAINTENANCE_IN_API") or str(not REDIS_ENABLED)
     ).lower() == "true"
+    # Whether the API makes a backup before those jobs. Only the start scripts turn it
+    # on: every other install has a backup container, a Celery worker or a cron job.
+    BACKUP_IN_API: bool = os.getenv("BACKUP_IN_API", "false").lower() == "true"
     REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
     REDIS_PORT: int = int(os.getenv("REDIS_PORT") or "6379")
     REDIS_PASSWORD: str = os.getenv("REDIS_PASSWORD", "")
@@ -478,6 +499,14 @@ class _SystemConfig:
 
     # Base URL for the application
     BASE_URL: str = os.getenv("BASE_URL", "http://localhost:39150")
+
+    def links_open_only_here(self) -> bool:
+        """Whether a link in an email works on no device but this computer.
+
+        So it is on a home install that no other device reaches by an address of its own.
+        """
+        return urlsplit(self.BASE_URL).hostname in ("localhost", "127.0.0.1", "::1")
+
     # Public URL of the parent-facing privacy notice. COPPA §312.4(c)(1)(v)
     # requires the consent email to link it; the email omits the link (and logs
     # a warning) while this is unset, because the policy is not yet published.

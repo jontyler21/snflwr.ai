@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts Open WebUI already connected to the safety API. Runs in the open-webui
-# container of docker/compose/docker-compose.yml, in place of its start.sh.
+# container of docker/compose/docker-compose.yml and of the simple start
+# (frontend/open-webui/docker-compose.yaml), in place of its start.sh.
 #
 # Open WebUI takes its connection from its database, and copies the environment
 # there only the first time. Without the API's key the API answers 401 and a

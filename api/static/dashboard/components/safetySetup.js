@@ -13,6 +13,7 @@
 import { apiRequest } from '../core/api.js';
 import { el } from '../core/dom.js';
 import { getEmail } from '../core/session.js';
+import { setupCommand } from '../core/setupCommand.js';
 import { askedAgainText } from './chatLogin.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -47,17 +48,24 @@ export function emailNote(email, emailReady) {
 }
 
 /** What the parent of an under-13 child has to do next. */
-export function consentNote({ childName, email, emailReady }) {
+/** Where to open the link of the email. Many parents read their email on a phone. */
+export function linkNote(account) {
+  return account && account.links_open_only_here
+    ? ' The link opens only on the computer that runs snflwr.ai, so read the email there.'
+    : '';
+}
+
+export function consentNote({ childName, email, emailReady, account }) {
   if (!emailReady) {
     return (
       `${childName} is under 13, so we need your consent by email, and email is not set up on the ` +
       'computer that runs snflwr.ai. Set up email there (on a home server, run ' +
-      `./deploy.sh --setup-email), then come back to this step. ${childName} can chat once you have confirmed.`
+      `${setupCommand(account)} --setup-email), then come back to this step. ${childName} can chat once you have confirmed.`
     );
   }
   return (
     `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. ` +
-    `Click below to email the consent form${email ? ' to ' + maskEmail(email) : ''}. ` +
+    `Click below to email the consent form${email ? ' to ' + maskEmail(email) : ''}.${linkNote(account)} ` +
     `After you confirm, make ${childName}'s chat login on the Children page.`
   );
 }
@@ -125,6 +133,7 @@ export function showSafetySetup({ profile, onDone }) {
 
   let activeEmail = getEmail() || '';
   let emailReady = true; // until the server says otherwise
+  let account = null;
 
   const overlay = el('div', { class: 'modal-overlay sfx-overlay' });
   const modal = el('div', {
@@ -283,7 +292,7 @@ export function showSafetySetup({ profile, onDone }) {
           statusEl.className = 'sfx-consent-status is-ok';
           statusEl.replaceChildren(
             checkIcon(),
-            el('span', { text: `Consent link sent to ${maskEmail(activeEmail)}. Open it to activate ${childName}.` }),
+            el('span', { text: `Consent link sent to ${maskEmail(activeEmail)}. Open it to activate ${childName}.${linkNote(account)}` }),
           );
           sendBtn.textContent = 'Resend consent email';
           sendBtn.disabled = false;
@@ -307,6 +316,7 @@ export function showSafetySetup({ profile, onDone }) {
   // Pull stored notification_email from server so email changes in Settings are honored.
   apiRequest('GET', '/api/auth/account')
     .then((acct) => {
+      account = acct;
       const stored = acct && (acct.notification_email || acct.sign_in_email);
       if (stored) activeEmail = stored;
       emailReady = !(acct && acct.email_ready === false);
@@ -318,7 +328,7 @@ export function showSafetySetup({ profile, onDone }) {
           : 'Every message is checked by the safety pipeline. Check this dashboard for alerts until email is set up.';
       }
       if (consentNoteEl) {
-        consentNoteEl.textContent = consentNote({ childName, email: activeEmail, emailReady });
+        consentNoteEl.textContent = consentNote({ childName, email: activeEmail, emailReady, account: acct });
         if (!emailReady) {
           sendBtn.remove(); // it could only fail
           doneBtn.focus();

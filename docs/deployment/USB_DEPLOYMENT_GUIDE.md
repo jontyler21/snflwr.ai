@@ -26,7 +26,7 @@ The computer needs what every install needs: for tutoring, an NVIDIA card with 2
    **APFS** volume (Mac). See below for why. Format it as **NTFS** on Windows and as **Ext4** on
    Linux: a FAT or exFAT stick can't limit who reads a file, and snflwr.ai doesn't start with its
    key on one.
-2. Unlock it and plug it in. Run `python install.py`, choose **1**, and answer **yes** when it
+2. Unlock it and plug it in. Run `python install.py` and answer **yes** when it
    asks about the USB drive.
 3. **Copy the file `.env`** from the snflwr.ai folder to a password manager or another safe place.
    Not to the stick.
@@ -42,8 +42,8 @@ before you pull it out, or the database can be damaged.
 |---|---|
 | Database: names, email addresses, saved chats, safety records | **No.** It is encrypted with AES-256, and the key is in `.env` on the computer |
 | Study Vault notes that the tutor saved about a child's schoolwork | **Yes.** They are plain text files, in folders `vault` and below |
-| `.encryption_key`, a second key for single fields | Yes. It doesn't open the database |
-| Backups | The database: **no**. The study notes: **yes**, with the second key |
+| `.encryption_key`, a second key for single fields | On installs made with a version up to 1.5.1, yes. It doesn't open the database. On newer ones **no**: it is locked, and `.env` opens it |
+| Backups | The database: **no**. The study notes: with that second key |
 | Log files | **Yes.** They say when snflwr.ai was used, without names or messages |
 
 So encrypt the whole stick. If it is lost without that, treat the study notes as seen by
@@ -69,17 +69,12 @@ Stored](../guides/CHAT_STORAGE.md).
 
 ## Backups
 
-This kind of install makes no backup by itself. Start one in the snflwr.ai folder, with its
-Python environment active:
+While snflwr.ai is running it makes one backup a day, as
+[other installs without Docker](../guides/DR_RUNBOOK.md#installs-that-start-with-start_snflwr)
+do.
 
-```bash
-python scripts/backup_database.py backup
-```
-
-Without `MASTER_KEY_PASSPHRASE` it saves the database, and then reports an error because it
-can't save the second key: see the [Disaster Recovery Runbook](../guides/DR_RUNBOOK.md#backup).
-
-The backup lands **on the same stick**, in `backups`. Copy it to another place, and keep it for
+The backup lands **on the same stick**, in `backups`, unless `BACKUP_PATH` in `.env` names
+another folder. Copy it to another place, and keep it for
 no longer than you need it: a child's data that you delete stays in old copies.
 
 ## Another computer

@@ -1,6 +1,5 @@
-"""Deployment-type configuration (family/SQLite, enterprise/PostgreSQL, security)."""
+"""Deployment-type configuration (where a family keeps its data, and secrets)."""
 
-import secrets
 from pathlib import Path
 
 from .detection import detect_usb_drives
@@ -107,57 +106,6 @@ This mode is perfect for:
     return config
 
 
-def setup_enterprise_deployment():
-    """Set up enterprise/PostgreSQL deployment"""
-    print_header("Enterprise/Server Deployment Setup")
-
-    print("""
-This mode is perfect for:
-  - School districts and institutions
-  - Multi-user deployments (100+ students)
-  - Cloud hosting platforms
-  - Advanced analytics needs
-    """)
-
-    config = {}
-    config["DATABASE_TYPE"] = "postgresql"
-
-    # PostgreSQL configuration
-    print_info("PostgreSQL Database Configuration")
-
-    config["POSTGRES_HOST"] = ask_question("Database host", "localhost")
-    config["POSTGRES_PORT"] = ask_question("Database port", "5432")
-    config["POSTGRES_USER"] = ask_question("Database user", "snflwr")
-    config["POSTGRES_DATABASE"] = ask_question("Database name", "snflwr_ai")
-
-    # Password
-    auto_password = ask_yes_no("Generate secure database password?", default=True)
-    if auto_password:
-        config["POSTGRES_PASSWORD"] = generate_secure_token()
-        print_success("Secure password generated")
-    else:
-        config["POSTGRES_PASSWORD"] = ask_question("Database password")
-
-    # Enterprise service credentials
-    # These are needed for Docker Compose, Kubernetes, and monitoring stack
-    print_info("\nGenerating credentials for enterprise services...")
-
-    config["WEBUI_SECRET_KEY"] = generate_secure_token()
-    config["REDIS_PASSWORD"] = generate_secure_token()
-    config["GRAFANA_PASSWORD"] = generate_secure_token()
-    config["KIBANA_ENCRYPTION_KEY"] = secrets.token_hex(16)  # 32 chars exactly
-    config["FLOWER_USER"] = "admin"
-    config["FLOWER_PASSWORD"] = generate_secure_token()
-    config["FLOWER_ENABLED"] = True
-    config["DB_ENCRYPTION_KEY"] = generate_secure_token()
-    config["INTERNAL_API_KEY"] = generate_secure_token()
-
-    print_success("Enterprise service credentials generated")
-    print_info("All credentials will be saved to CREDENTIALS.md — keep this file safe!")
-
-    return config
-
-
 def setup_security():
     """Configure security settings"""
     print_header("Security Configuration")
@@ -168,15 +116,5 @@ def setup_security():
     print_info("Generating JWT secret key...")
     config["JWT_SECRET_KEY"] = generate_secure_token()
     print_success("JWT secret generated")
-
-    # Parent Dashboard Password
-    print_info("\nParent Dashboard Access")
-    auto_dashboard = ask_yes_no("Generate secure dashboard password?", default=True)
-    if auto_dashboard:
-        config["PARENT_DASHBOARD_PASSWORD"] = generate_secure_token()
-        print_success("Dashboard password generated")
-        print_warning("Dashboard password generated and saved to .env file")
-    else:
-        config["PARENT_DASHBOARD_PASSWORD"] = ask_question("Dashboard password")
 
     return config

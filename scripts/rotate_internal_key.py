@@ -4,9 +4,9 @@
 Moves the current key to INTERNAL_API_KEY_PREVIOUS, generates a new
 INTERNAL_API_KEY, and stamps INTERNAL_API_KEY_CREATED_AT (UTC). The backend
 accepts BOTH keys during the window (constant-time compare in
-api/middleware/auth.py), so there is zero downtime. After running, re-seed Open
-WebUI so the relay sends the new key, then restart the API. Once OWU is on the
-new key, INTERNAL_API_KEY_PREVIOUS can be removed.
+api/middleware/auth.py), so there is zero downtime. Starting the stack again gives
+the new key to the API and to Open WebUI. Once a question is answered with it,
+INTERNAL_API_KEY_PREVIOUS can be removed.
 
 Never prints key material.
 """
@@ -98,16 +98,20 @@ def main(argv=None) -> int:
     print(
         "The old key is now INTERNAL_API_KEY_PREVIOUS (still accepted during the window)."
     )
-    print("Next steps (zero-downtime):")
-    print("  1. Re-seed Open WebUI with the new key:")
+    print("Next steps:")
+    print("  1. Let the chat page and the API read the new key:")
+    print("     home server:   ./deploy.sh")
     print(
-        "     docker exec snflwr-api printenv INTERNAL_API_KEY | "
-        "docker exec -i snflwr-frontend python /tmp/owui_connect.py"
+        "     school:        docker compose --env-file .env.production "
+        "-f docker/compose/docker-compose.yml up -d"
     )
-    print("  2. Restart the API so it loads the new .env.")
+    print("     one computer:  stop snflwr.ai and start it again")
+    print("  2. Send a question in the chat.")
     print(
-        "  3. Once OWU is confirmed on the new key, remove INTERNAL_API_KEY_PREVIOUS."
+        "  3. If it is answered, delete the line INTERNAL_API_KEY_PREVIOUS and do "
+        "step 1 again."
     )
+    print("     The old key works until then.")
     return 0
 
 

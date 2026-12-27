@@ -12,6 +12,8 @@ warning is better than a lost one.
 
 from __future__ import annotations
 
+from typing import Any
+
 from utils import shared_state
 from utils.logger import get_logger
 
@@ -20,17 +22,26 @@ logger = get_logger(__name__)
 _NAMESPACE = "once"
 
 
-def claim(key: str, ttl_seconds: float) -> bool:
-    """True for the first caller in ``ttl_seconds``, False for the others."""
+def claim(key: str, ttl_seconds: float, holder: str = "") -> bool:
+    """True for the first caller in ``ttl_seconds``, False for the others.
+
+    Also True for a ``holder`` who has it already, such as work that is taken up again
+    after the process that began it was stopped.
+    """
     ttl = max(1, int(ttl_seconds))
+    value = holder or "1"
+
+    def first(store: Any) -> bool:
+        return bool(
+            store.set_if_absent(key, value, ttl, namespace=_NAMESPACE)
+            or (holder and store.get(key, namespace=_NAMESPACE) == holder)
+        )
+
     try:
-        store = shared_state.widest_store()
-        return bool(store.set_if_absent(key, "1", ttl, namespace=_NAMESPACE))
+        return first(shared_state.widest_store())
     except Exception as exc:  # noqa: BLE001 - never lose the warning
         logger.warning("could not check for a repeated message: %s", exc)
-        return shared_state.process_state.set_if_absent(
-            key, "1", ttl, namespace=_NAMESPACE
-        )
+        return first(shared_state.process_state)
 
 
 def renew(key: str, ttl_seconds: float) -> None:

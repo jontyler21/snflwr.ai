@@ -329,25 +329,10 @@ async def liveness_check():
 
 @router.get("/metrics")
 async def prometheus_metrics(request: Request):
-    """
-    Prometheus metrics endpoint.
-    Exposes application metrics in Prometheus format for scraping.
+    """The metrics, for a Prometheus server that sends PROMETHEUS_METRICS_TOKEN.
 
-    Authentication:
-        Set PROMETHEUS_METRICS_TOKEN env var to require Bearer token auth.
-        Unauthenticated in dev when env var is unset.
-
-    Usage:
-        Configure Prometheus to scrape this endpoint:
-        ```yaml
-        scrape_configs:
-          - job_name: 'snflwr-ai'
-            static_configs:
-              - targets: ['localhost:8000']
-            metrics_path: '/metrics'
-            authorization:
-              credentials: '<PROMETHEUS_METRICS_TOKEN value>'
-        ```
+    Without that setting the page is off. enterprise/monitoring/ has a Prometheus set up
+    for it.
     """
     # Bearer token auth for Prometheus scraper
     import hmac as _hmac_metrics
@@ -363,16 +348,6 @@ async def prometheus_metrics(request: Request):
     if not _hmac_metrics.compare_digest(auth_header, expected):
         raise HTTPException(status_code=401, detail="Invalid metrics token")
 
-    from fastapi.responses import Response
+    from api.routes import metrics
 
-    try:
-        from utils.metrics import get_content_type, get_metrics
-
-        return Response(content=get_metrics(), media_type=get_content_type())
-    except ImportError:
-        return JSONResponse(
-            status_code=503,
-            content={
-                "error": "Prometheus metrics not available. Install prometheus_client package."
-            },
-        )
+    return await metrics.answer()

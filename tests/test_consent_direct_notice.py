@@ -24,6 +24,7 @@ def svc():
         cfg.SMTP_HOST = "smtp.test"
         cfg.SMTP_PORT = 587
         cfg.SMTP_USE_TLS = False
+        cfg.SMTP_USE_SSL = False
         cfg.SMTP_USERNAME = ""
         cfg.SMTP_PASSWORD = ""
         cfg.SMTP_FROM_EMAIL = "f@test"

@@ -9,10 +9,7 @@ Handles SMTP email delivery for safety notifications
 
 import asyncio
 import smtplib
-import ssl
 from datetime import datetime, timezone
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 from html import escape as html_escape
 from typing import List, Optional, Tuple
 from urllib.parse import urlparse
@@ -20,9 +17,12 @@ from urllib.parse import urlparse
 from config import safety_config, system_config
 from core.consent_notice import WHAT_IS_NEW
 from core.email_crypto import get_email_crypto
+from core.local_day import say_when
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, mask_email, sanitize_log_value
+from utils.mail_message import build_message
+from utils.mail_server import signed_in
 
 logger = get_logger(__name__)
 
@@ -124,14 +124,14 @@ class EmailTemplate:
                 - Child Profile: {safe_child_name}<br>
                 - Severity: {safe_severity}<br>
                 - Incident Count: {safe_incident_count}<br>
-                - Time: {datetime.now(timezone.utc).strftime('%B %d, %Y at %I:%M %p')}<br>
+                - Time: {say_when(datetime.now(timezone.utc))}<br>
             </div>
 
             <p><strong>Reason:</strong> {safe_description}</p>
 
             {'<div class="snippet"><strong>Conversation Excerpt:</strong><br>' + safe_snippet + '</div>' if safe_snippet else ''}
 
-            <p><strong>[WARN] Recommended Action:</strong></p>
+            <p><strong>Recommended Action:</strong></p>
             <ul>
                 <li>Review your child's recent activity in the parent dashboard</li>
                 <li>Ask your child how they are doing, and stay calm. They are not in trouble</li>
@@ -178,7 +178,7 @@ class EmailTemplate:
 
         safe_parent_name = _clean(parent_name)
         safe_child_name = _clean(child_name)
-        subject = f"[WARN] Safety Notice for {_one_line(child_name)}"
+        subject = f"Safety Notice for {_one_line(child_name)}"
         safe_severity = html_escape(severity.upper())
         safe_incident_count = html_escape(str(incident_count))
         safe_description = html_escape(description)
@@ -201,7 +201,7 @@ class EmailTemplate:
 <body>
     <div class="container">
         <div class="header">
-            <h1>[WARN] Safety Notice</h1>
+            <h1>Safety Notice</h1>
         </div>
 
         <div class="content">
@@ -214,7 +214,7 @@ class EmailTemplate:
                 - Child Profile: {safe_child_name}<br>
                 - Severity: {safe_severity}<br>
                 - Incident Count: {safe_incident_count}<br>
-                - Time: {datetime.now(timezone.utc).strftime('%B %d, %Y at %I:%M %p')}<br>
+                - Time: {say_when(datetime.now(timezone.utc))}<br>
             </div>
 
             <p><strong>Details:</strong> {safe_description}</p>
@@ -1301,39 +1301,16 @@ class EmailService:
             tuple: (success, error_message or None)
         """
         try:
-            # Create message
-            message = MIMEMultipart("alternative")
-            message["Subject"] = subject
-            message["From"] = (
-                f"{system_config.SMTP_FROM_NAME} <{system_config.SMTP_FROM_EMAIL}>"
+            message = build_message(
+                from_name=system_config.SMTP_FROM_NAME,
+                from_email=system_config.SMTP_FROM_EMAIL,
+                to_email=to_email,
+                subject=subject,
+                html_body=html_body,
+                text_body=text_body or None,
             )
-            message["To"] = to_email
 
-            # multipart/alternative lists the preferred part last
-            if text_body:
-                message.attach(MIMEText(text_body, "plain"))
-
-            # Attach HTML body
-            html_part = MIMEText(html_body, "html")
-            message.attach(html_part)
-
-            # Create SSL context
-            context = ssl.create_default_context()
-
-            # Send email
-            with smtplib.SMTP(
-                system_config.SMTP_HOST, system_config.SMTP_PORT, timeout=30
-            ) as server:
-                if system_config.SMTP_USE_TLS:
-                    server.starttls(context=context)
-
-                # Login if credentials provided
-                if system_config.SMTP_USERNAME and system_config.SMTP_PASSWORD:
-                    server.login(
-                        system_config.SMTP_USERNAME, system_config.SMTP_PASSWORD
-                    )
-
-                # Send email
+            with signed_in(system_config, timeout=30) as server:
                 server.sendmail(
                     system_config.SMTP_FROM_EMAIL, to_email, message.as_string()
                 )
@@ -1388,23 +1365,13 @@ class EmailService:
             return False, "SMTP not enabled"
 
         try:
-            context = ssl.create_default_context()
-
-            with smtplib.SMTP(
-                system_config.SMTP_HOST, system_config.SMTP_PORT, timeout=10
-            ) as server:
-                if system_config.SMTP_USE_TLS:
-                    server.starttls(context=context)
-
-                if system_config.SMTP_USERNAME and system_config.SMTP_PASSWORD:
-                    server.login(
-                        system_config.SMTP_USERNAME, system_config.SMTP_PASSWORD
-                    )
+            with signed_in(system_config, timeout=10):
+                pass
 
             logger.info("SMTP connection test successful")
             return True, None
 
-        except smtplib.SMTPException as e:
+        except (smtplib.SMTPException, OSError) as e:
             error_msg = str(e)
             logger.error(f"SMTP connection test failed: {error_msg}")
             return False, error_msg

@@ -36,12 +36,27 @@ def _ls_base() -> str:
     return system_config.LICENSE_SERVER_URL.rstrip("/")
 
 
+def _ask(path: str, body: dict) -> httpx.Response:
+    try:
+        with httpx.Client(timeout=20.0) as c:
+            r = c.post(_ls_base() + path, json=body)
+    except httpx.HTTPError as exc:
+        logger.warning("the license server can't be reached: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=502, detail="the license server can't be reached"
+        ) from exc
+    if r.status_code == 429:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many tries. Wait an hour, then ask for a new code.",
+            headers={"Retry-After": r.headers.get("Retry-After", "3600")},
+        )
+    return r
+
+
 @router.post("/signin/start")
 def signin_start(req: StartReq):
-    with httpx.Client(timeout=10.0) as c:
-        r = c.post(
-            _ls_base() + "/auth/start", json={"email": str(req.email)}, timeout=10.0
-        )
+    r = _ask("/auth/start", {"email": str(req.email)})
     if r.status_code != 200:
         raise HTTPException(status_code=502, detail="could not send code")
     return {"ok": True}
@@ -49,12 +64,7 @@ def signin_start(req: StartReq):
 
 @router.post("/signin/verify")
 def signin_verify(req: VerifyReq):
-    with httpx.Client(timeout=10.0) as c:
-        r = c.post(
-            _ls_base() + "/auth/verify",
-            json={"email": str(req.email), "code": req.code},
-            timeout=10.0,
-        )
+    r = _ask("/auth/verify", {"email": str(req.email), "code": req.code})
     if r.status_code != 200:
         # 400, not 401: the admin IS authenticated (passed require_admin); the
         # one-time code is just wrong. 401 here would trip the admin SPA's

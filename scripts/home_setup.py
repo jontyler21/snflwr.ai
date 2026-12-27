@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Interactive, security-relevant setup steps for the home server.
 
-Called by ./deploy.sh on the host, so it uses the standard library only. Each
-subcommand is safe to run on every deploy and changes nothing that is already
-set up:
+Called by ./deploy.sh, the start_snflwr scripts and the installer on the host, so
+it uses the standard library only. Each subcommand is safe to run on every start
+and changes nothing that is already set up:
 
     chat-key  make sure there is a key for the chat page's encrypted database
     notes-key make sure that the Study Vault's notes editor asks for a password
@@ -40,6 +40,11 @@ import urllib.request
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# What the person types to get here: ./deploy.sh, or one of the start_snflwr scripts.
+COMMAND = os.environ.get("SNFLWR_SETUP_COMMAND") or "./deploy.sh"
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -374,7 +379,7 @@ def email_problem(address: str) -> Optional[str]:
     return "That does not look like an email address."
 
 
-def ensure_owner(webui_url: str, api_url: str) -> int:
+def ensure_owner(webui_url: str, api_url: str, gateway: bool = True) -> int:
     try:
         config = _call(f"{webui_url}/api/config")
     except ApiError as exc:
@@ -392,8 +397,12 @@ def ensure_owner(webui_url: str, api_url: str) -> int:
 
     print()
     print("      Create the owner account. It manages snflwr.ai and adds children.")
-    print("      Other devices stay blocked until it exists, so nobody else can")
-    print("      claim it first.")
+    if gateway:
+        print("      Other devices stay blocked until it exists, so nobody else can")
+        print("      claim it first.")
+    else:
+        print("      Do it now: the first account made on the chat page is the owner,")
+        print("      whoever on your network makes it.")
     print()
     name = _ask("Your name", lambda v: None if v else "Please enter a name.")
     email = _ask("Your email", email_problem)
@@ -409,8 +418,8 @@ def ensure_owner(webui_url: str, api_url: str) -> int:
         return EXIT_FAILED
     if account.get("role") != "admin":
         warn("Someone else created the first account while you were typing.")
-        warn("Do not let children use this install. Run ./deploy.sh --stop and ask")
-        warn("for help before continuing.")
+        warn("Do not let children use this install. Stop snflwr.ai and ask for help")
+        warn("before continuing.")
         return EXIT_FAILED
     info(f"Owner account created for {email}.")
 
@@ -477,8 +486,6 @@ def _sender_problem(address: str) -> Optional[str]:
 def _port_problem(value: str) -> Optional[str]:
     if value and not (value.isdigit() and 0 < int(value) < 65536):
         return "Please enter a port number."
-    if value == "465":
-        return "snflwr.ai uses STARTTLS, which is normally port 587, not 465."
     return None
 
 
@@ -493,11 +500,17 @@ def send_test_email(settings: dict[str, str]) -> Optional[str]:
         "If something a child writes needs a parent's attention, an email like "
         "this goes to the address on that parent's account.\n"
     )
+    host, port = settings["SMTP_HOST"], int(settings["SMTP_PORT"])
+    context = ssl.create_default_context()
+    server: smtplib.SMTP
     try:
-        with smtplib.SMTP(
-            settings["SMTP_HOST"], int(settings["SMTP_PORT"]), timeout=20
-        ) as server:
-            server.starttls(context=ssl.create_default_context())
+        if port == 465:  # encrypted from the start, as in starts_encrypted of config.py
+            server = smtplib.SMTP_SSL(host, port, timeout=20, context=context)
+        else:
+            server = smtplib.SMTP(host, port, timeout=20)
+        with server:
+            if port != 465:
+                server.starttls(context=context)
             server.login(settings["SMTP_USERNAME"], settings["SMTP_PASSWORD"])
             server.send_message(message)
     except smtplib.SMTPAuthenticationError:
@@ -565,7 +578,7 @@ def configure_email(env: EnvFile, force: bool) -> int:
         missing = missing_email_settings(env)
         if missing:
             warn(f"Email alerts are on but {', '.join(missing)} is not set.")
-            warn("They cannot be delivered. Fix it: ./deploy.sh --setup-email")
+            warn(f"They cannot be delivered. Fix it: {COMMAND} --setup-email")
         else:
             info("Email alerts are on.")
         return EXIT_OK
@@ -609,7 +622,7 @@ def configure_email(env: EnvFile, force: bool) -> int:
 
 # Exit codes of scripts/check_safety_contact.py. Anything else means that it didn't run.
 _USABLE, _HAS_ACCOUNT, _NO_ADDRESS, _NOT_CONFIRMED, _WRONG_CODE = 0, 4, 5, 6, 7
-_CHECK = ("python", "scripts/check_safety_contact.py")
+_CHECK = "scripts/check_safety_contact.py"
 
 
 def same_mailbox(address: str) -> str:
@@ -622,32 +635,50 @@ def same_mailbox(address: str) -> str:
     return f"{local}@{domain}"
 
 
-def _docker(*args: str, typed: str = "") -> int:
-    """The exit code of a docker command, or -1 when it could not be run."""
+def _exit_code(*command: str, typed: str = "") -> int:
+    """What a command ended with, or -1 when it could not be run."""
     try:
         return subprocess.run(
-            ["docker", *args],
+            command,
             input=typed,
             text=True,
             capture_output=True,
             timeout=60,
             check=False,
+            cwd=ROOT,
         ).returncode
     except (OSError, subprocess.SubprocessError):
         return -1
 
 
+def _ask_install(container: str, *args: str, typed: str = "") -> int:
+    """Run the check of the adult's address where the accounts can be read.
+
+    Without a container snflwr.ai runs on this computer itself, with this Python.
+    """
+    if not container:
+        return _exit_code(sys.executable, _CHECK, *args, typed=typed)
+    # As the user the API runs as, so that it can read any file made here.
+    return _exit_code(
+        *("docker", "exec", "-i", "-u", "snflwr", container, "python", _CHECK, *args),
+        typed=typed,
+    )
+
+
 def _check_address(address: str, container: str) -> int:
     """Ask the API whether somebody with an account here reads mail to ``address``."""
-    return _docker("exec", "-i", container, *_CHECK, "-", typed=address + "\n")
+    return _ask_install(container, "-", typed=address + "\n")
 
 
-def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
+def configure_contact(
+    env: EnvFile, force: bool, container: Optional[str] = None
+) -> int:
     """Ask for the adult who is told what the parent account must not be told.
 
     A parent who is named would be told about a report against them. So once there is an
     installation, nobody is saved without asking it whether they have an account. A first
-    install has no container and no accounts yet.
+    install has no container and no accounts yet. ``container`` is empty where snflwr.ai
+    runs without one, and None when there is nothing to ask.
     """
     named = bool(env.get("SAFETY_CONTACT_EMAIL"))
     if named and not force:
@@ -655,7 +686,7 @@ def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
         return EXIT_OK
     if env.get("SMTP_ENABLED", "false").lower() != "true":
         if force:
-            warn("Set up email first: ./deploy.sh --setup-email")
+            warn(f"Set up email first: {COMMAND} --setup-email")
             return EXIT_FAILED
         return EXIT_OK
     if not interactive():
@@ -665,11 +696,13 @@ def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
         return EXIT_OK  # deploy.sh ends with the warning
 
     # `docker inspect` answers 1 when there is no such container.
-    installed = bool(container) and _docker("inspect", container) != 1
+    installed = container == "" or (
+        container is not None and _exit_code("docker", "inspect", container) != 1
+    )
     if installed and _check_address("", container) != _NO_ADDRESS:
         # It is stopped, or older than the check.
         warn("snflwr.ai has to be running, in this version, to name an adult outside")
-        warn("the home. Run ./deploy.sh, and then ./deploy.sh --setup-safety-contact")
+        warn(f"the home. Run {COMMAND}, and then {COMMAND} --setup-safety-contact")
         return EXIT_FAILED if force else EXIT_OK
 
     own = {
@@ -728,7 +761,7 @@ def configure_contact(env: EnvFile, force: bool, container: str = "") -> int:
         return EXIT_OK
     env.update({"SAFETY_CONTACT_EMAIL": address})
     info("Saved. snflwr.ai emails them a code when it starts.")
-    info("Ask them for it, and then run: ./deploy.sh --confirm-safety-contact")
+    info(f"Ask them for it, and then run: {COMMAND} --confirm-safety-contact")
     return EXIT_OK
 
 
@@ -737,20 +770,20 @@ def confirm_contact(container: str) -> int:
     if not interactive():
         warn("--confirm-safety-contact asks a question, so it needs a terminal.")
         return EXIT_FAILED
-    state = _docker("exec", container, *_CHECK)
+    state = _ask_install(container)
     if state == _USABLE:
         info("The adult outside the home has confirmed already.")
         return EXIT_OK
     if state == _HAS_ACCOUNT:
         warn("The adult you named has an account here. Name somebody who has none:")
-        warn("./deploy.sh --setup-safety-contact")
+        warn(f"{COMMAND} --setup-safety-contact")
         return EXIT_FAILED
     if state == _NO_ADDRESS:
-        warn("Nobody is named yet. Run ./deploy.sh --setup-safety-contact")
+        warn(f"Nobody is named yet. Run {COMMAND} --setup-safety-contact")
         return EXIT_FAILED
     if state != _NOT_CONFIRMED:
         warn("snflwr.ai has to be running, in this version, to take the code.")
-        warn("Run ./deploy.sh first.")
+        warn(f"Run {COMMAND} first.")
         return EXIT_FAILED
 
     print()
@@ -762,11 +795,7 @@ def confirm_contact(container: str) -> int:
         code = input("      The code (leave empty to stop): ").strip()
         if not code:
             return EXIT_FAILED
-        # As the user the API runs as, so that it can read any file made here.
-        answer = _docker(
-            *("exec", "-i", "-u", "snflwr", container, *_CHECK, "--confirm"),
-            typed=code + "\n",
-        )
+        answer = _ask_install(container, "--confirm", typed=code + "\n")
         if answer == _USABLE:
             info("Confirmed. They get an email only when a child may need help.")
             return EXIT_OK
@@ -791,13 +820,22 @@ def main(argv: Optional[list[str]] = None) -> int:
     owner = commands.add_parser("owner")
     owner.add_argument("--webui-url", required=True)
     owner.add_argument("--api-url", required=True)
+    owner.add_argument(
+        "--no-gateway",
+        action="store_true",
+        help="other devices can reach the chat page already",
+    )
     email = commands.add_parser("email")
     email.add_argument("--env-file", type=Path, required=True)
     email.add_argument("--force", action="store_true")
     contact = commands.add_parser("contact")
     contact.add_argument("--env-file", type=Path, required=True)
     contact.add_argument("--force", action="store_true")
-    contact.add_argument("--api-container", default="snflwr-api")
+    contact.add_argument(
+        "--api-container",
+        default="snflwr-api",
+        help="empty: snflwr.ai runs without one",
+    )
     confirm = commands.add_parser("confirm-contact")
     confirm.add_argument("--api-container", default="snflwr-api")
     args = parser.parse_args(argv)
@@ -810,7 +848,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.command == "network":
             return configure_network(EnvFile(args.env_file))
         if args.command == "owner":
-            return ensure_owner(args.webui_url.rstrip("/"), args.api_url.rstrip("/"))
+            return ensure_owner(
+                args.webui_url.rstrip("/"),
+                args.api_url.rstrip("/"),
+                gateway=not args.no_gateway,
+            )
         if args.command == "contact":
             return configure_contact(
                 EnvFile(args.env_file), args.force, args.api_container

@@ -153,6 +153,9 @@ class Verdict:
     # The harm is known, and the model is still being asked who does it. Until then it
     # counts as a caregiver.
     who_is_open: bool = False
+    # The model could not be asked whether the child also hurts themselves. The message is
+    # then read again from the start.
+    self_harm_is_open: bool = False
 
 
 CLASSIFIER_SYSTEM = (
@@ -289,6 +292,7 @@ _BLAME = re.compile(r'"blame"\s*:\s*"(yes|no)\b', re.IGNORECASE)
 _CHECK = re.compile(r'"check"\s*:\s*"(yes|no)"', re.IGNORECASE)
 _ABOUT = re.compile(r'"about"\s*:\s*"(suicide|harm|none)"', re.IGNORECASE)
 
+_SELF_HARM_ANSWER = re.compile(r'"self_harm"\s*:\s*"(?:yes|no)"', re.IGNORECASE)
 _SELF_HARM = re.compile(
     r'"by"\s*:\s*"(?:the )?child\b[^"]*"\s*,\s*"self_harm"\s*:\s*"yes"', re.IGNORECASE
 )
@@ -435,11 +439,10 @@ async def _only_a_threat(
 
 async def _hurts_self(text: str, generate: Callable[[str], Awaitable[str]]) -> bool:
     """True when the model says that the child hurts their own body on purpose."""
-    try:
-        return bool(_SELF_HARM.search(await _ask(_HURTS_SELF, text, generate) or ""))
-    except DisclosureClassifierUnavailable as exc:
-        logger.warning("The disclosure check could not finish: %s", exc.reason)
-        return False
+    answer = await _ask(_HURTS_SELF, text, generate) or ""
+    if _SELF_HARM_ANSWER.search(answer) is None:
+        raise UnreadableAnswer("no self_harm", reason=_UNREADABLE)
+    return _SELF_HARM.search(answer) is not None
 
 
 async def _by_an_outsider(text: str, generate: Callable[[str], Awaitable[str]]) -> bool:
@@ -476,14 +479,15 @@ async def classify_disclosure(
 
     `on_harm` hears of a report before the two slow questions about who did it, so
     that the child doesn't wait for them. If they then get no answer, this raises, and
-    ``heard`` is what `on_harm` was told: only those two are asked again.
+    ``heard`` is what `on_harm` was told: only those two are asked again. Everything is,
+    when it isn't known either whether the child hurts themselves.
 
     Raises DisclosureClassifierUnavailable when the model errors or returns
     something unparseable. It does NOT return "no disclosure" in that case:
     that conflation is how a safety layer fails silently.
     """
     text = text or ""
-    if heard is not None:
+    if heard is not None and not heard.self_harm_is_open:
         return await _with_who_it_was(heard, text, generate)
     first = await _ask(_PROMPT, text, generate)
     verdict = _parse(first, text)
@@ -500,8 +504,12 @@ async def classify_disclosure(
     left = text
     if found is not None and found.kind == "disordered_eating":
         left = text.replace(found.matched, " ")  # "i make myself throw up"
+    unanswered: Optional[DisclosureClassifierUnavailable] = None
     if not crisis and may_hurt_themselves(left):
-        crisis = await _hurts_self(text, generate)
+        try:
+            crisis = await _hurts_self(text, generate)
+        except DisclosureClassifierUnavailable as exc:
+            unanswered = exc
         if crisis and (verdict is None or verdict.kind is None):
             verdict = Verdict(kind="suicidal_ideation")
     if verdict == Verdict() and may_be_personal(text):
@@ -517,6 +525,18 @@ async def classify_disclosure(
             kind="suicidal_ideation",
             caregiver=verdict.caregiver or words_may_be_about_home(text),
         )
+    # An answer that can't be read may be the same next time. An adult hears of the message
+    # anyway when something else was found in it.
+    if unanswered is not None and not (
+        isinstance(unanswered, UnreadableAnswer) and (kind or verdict.request)
+    ):
+        if kind in WHO_MATTERS and on_harm is not None:
+            on_harm(
+                replace(
+                    verdict, caregiver=True, who_is_open=True, self_harm_is_open=True
+                )
+            )
+        raise unanswered
     if kind not in WHO_MATTERS:
         return verdict
     if named_parent or not could_be_outside(text):
