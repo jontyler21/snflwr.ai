@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from api.middleware.auth import require_admin
 from api.middleware.login_throttle import login_rate_limit
 from config import system_config
-from core import chat_page_token
+from core import chat_page_access
 from core.authentication import AuthSession, hash_session_token
 from core.contact_address import ADDRESS_NOT_ALLOWED_ADMIN, is_contact_address
 from storage.db_adapters import DB_ERRORS
@@ -113,22 +113,10 @@ def _start_owner_session(owui_data: dict, email: str) -> dict:
     except DB_ERRORS as e:
         logger.warning(f"Failed to persist admin session token: {e}")
 
-    owui_token_value = owui_data.get("token", "")
-
-    # Persist the Open WebUI token in the DB so it survives server restarts.
-    try:
-        db.execute_write(
-            "UPDATE accounts SET owui_token = ? WHERE parent_id = ?",
-            (chat_page_token.for_storage(owui_token_value), account_id),
-        )
-    except Exception as e:
-        logger.warning(f"Failed to persist owui_token in DB: {e}")
-
     session_data = {
         "parent_id": account_id,
         "session_token": session_token,
         "expires_at": expires_at,
-        "owui_token": owui_token_value,
     }
 
     # Cache session for validation
@@ -169,15 +157,16 @@ def is_chat_password(session: AuthSession, password: str) -> bool:
     auths = f"{system_config.OPEN_WEBUI_INTERNAL_URL.rstrip('/')}/api/v1/auths"
 
     # The address here can differ from the one they sign in to the chat page with.
-    address = None
-    token = _pkg()._get_owui_token(session)
-    if token:
-        known = http_client.get(
-            f"{auths}/", headers={"Authorization": f"Bearer {token}"}, timeout=10
-        )
-        if known.status_code == 200:
-            address = known.json().get("email")
-    address = address or session.email
+    address = session.email
+    if address:
+        try:
+            known = chat_page_access.sign_in(session.user_id, address)
+        except chat_page_access.ChatPageUnavailable as exc:
+            logger.warning("The chat page did not say who an adult is: %s", exc)
+        else:
+            if known:
+                address = known.email
+                chat_page_access.sign_out(known)
     if not address:
         return False
 

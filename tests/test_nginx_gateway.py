@@ -52,7 +52,7 @@ OWUI = "open-webui"
 # which stay on the internal network and never cross the gateway.
 OWUI_WINS = {"/api/version", "/api/embeddings"}
 
-# Open WebUI v0.11.3 (the pinned image): one path per /api/ route family declared
+# Open WebUI v0.14.3 (the pinned image): one path per /api/ route family declared
 # in open_webui/main.py, plus the non-/api/ surfaces its UI depends on.
 OWUI_REQUESTS = [
     ("GET", "/"),
@@ -65,8 +65,8 @@ OWUI_REQUESTS = [
     ("POST", "/api/chat/completed"),
     ("POST", "/api/chat/actions/some-action"),
     ("POST", "/api/message"),
-    ("POST", "/api/tasks/stop/task-1"),
-    ("GET", "/api/tasks/chat/chat-1"),
+    ("POST", "/api/v1/chats/chat-1/runs/cancel"),
+    ("GET", "/api/v1/runs"),
     ("GET", "/api/events"),
     ("GET", "/api/version"),
     ("GET", "/api/version/updates"),
@@ -605,6 +605,22 @@ def test_nobody_makes_an_account_on_the_chat_page_from_outside(gateway, path):
     assert "administrator" in json.loads(body)["detail"]
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/auths/oauth/oidc/token/exchange",
+        "/api/v1//auths/%6fauth/oidc/token/exchange",
+    ],
+)
+def test_the_api_signs_in_to_the_chat_page_only_from_inside(gateway, path):
+    assert gateway.request("POST", path)[0] == 404
+
+
+def test_what_the_chat_page_asks_the_api_is_not_open_to_the_network(gateway):
+    answer = gateway.json("GET", "/api/chat-page/userinfo")
+    assert answer["service"] == OWUI
+
+
 def test_a_link_opens_the_chat_page_but_does_not_write_in_it(gateway):
     for link in [*WRITES, "//?q=hello"]:
         status, headers, _ = gateway.request("GET", link)
@@ -653,7 +669,7 @@ def test_open_webui_can_only_generate_through_the_safety_service(
     environment = _open_webui_environment(source)
     assert environment["OLLAMA_BASE_URL"] == safety_service
     assert environment["ENABLE_OPENAI_API"] == "false"
-    assert environment["ENABLE_DIRECT_CONNECTIONS"] == "false"
+    assert environment["ENABLE_TETHER"] == "false"
 
 
 def test_gateway_has_no_path_to_a_model_server():

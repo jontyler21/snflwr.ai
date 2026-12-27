@@ -1,6 +1,6 @@
 services:
   open-webui:
-    image: ghcr.io/open-webui/open-webui:${WEBUI_DOCKER_TAG-v0.11.3}
+    image: ghcr.io/open-webui/open-webui:${WEBUI_DOCKER_TAG-v0.14.3}
     container_name: open-webui
     network_mode: host
     # ports and extra_hosts are not used with network_mode: host —
@@ -17,6 +17,17 @@ services:
       - 'OLLAMA_BASE_URL=http://localhost:39150'
       - 'WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:-snflwr-dev-secret}'
       - 'PORT=3000'
+      # snflwr-api signs in here through this to delete chats, close a login until a parent
+      # consents and make logins (core/chat_page_access.py). ENABLE_OAUTH=false hides the
+      # sign-in button, so that no person can use it.
+      - 'ENABLE_OAUTH=false'
+      - 'ENABLE_OAUTH_TOKEN_EXCHANGE=true'
+      - 'OPENID_PROVIDER_URL=http://localhost:39150/api/chat-page/.well-known/openid-configuration'
+      - 'OAUTH_CLIENT_ID=snflwr'
+      - 'OAUTH_CLIENT_SECRET=not-a-secret-but-may-not-be-empty'
+      - 'OAUTH_PROVIDER_NAME=snflwr.ai'
+      - 'OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true'
+      - 'ENABLE_OAUTH_SIGNUP=false'
       # Forward user identity headers so the proxy can identify students
       - 'ENABLE_FORWARD_USER_INFO_HEADERS=true'
       # Chats are private to the child who wrote them: a child may have reported
@@ -94,7 +105,7 @@ services:
       - 'ENABLE_CHANNELS=false'
       # OWUI 0.11 child-safety lockdown: plugins (admin-installed code; snflwr uses none,
       # and several 0.11 advisories are in plugin/tool handling), subagents, open sharing
-      # and access grants. Off explicitly even where 0.11.3's default is already off.
+      # and access grants. Off explicitly even where the default is already off.
       - 'ENABLE_PLUGINS=false'
       - 'ENABLE_SUBAGENTS=false'
       - 'USER_PERMISSIONS_CHAT_ALLOW_OPEN_SHARING=false'
@@ -102,6 +113,39 @@ services:
       - 'USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_USERS=false'
       - 'USER_PERMISSIONS_NOTES_ALLOW_SHARING=false'
       - 'USER_PERMISSIONS_NOTES_ALLOW_PUBLIC_SHARING=false'
+      # What 0.12 to 0.14 added, off for the same reasons. "Tether" connects a user's own
+      # computer and models, which would skip the safety checks. With a second sign-in step
+      # (MFA) nobody could check a password for the dashboards any more.
+      - 'USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_TEAMS=false'
+      - 'USER_PERMISSIONS_FEATURES_TETHER=false'
+      - 'USER_PERMISSIONS_FEATURES_ARTIFACTS=false'
+      - 'USER_PERMISSIONS_FEATURES_CANVAS=false'
+      - 'USER_PERMISSIONS_FEATURES_SUBAGENTS=false'
+      - 'USER_PERMISSIONS_FEATURES_TEAMS=false'
+      - 'USER_PERMISSIONS_FEATURES_VIDEO_GENERATION=false'
+      - 'USER_PERMISSIONS_FEATURES_ENCRYPTED_CHANNELS=false'
+      - 'USER_PERMISSIONS_CHAT_SIDE_CHAT=false'
+      - 'USER_PERMISSIONS_ARTIFACTS_ALLOW_SHARING=false'
+      - 'USER_PERMISSIONS_ARTIFACTS_ALLOW_PUBLIC_SHARING=false'
+      - 'USER_PERMISSIONS_CANVAS_ALLOW_SHARING=false'
+      - 'USER_PERMISSIONS_CANVAS_ALLOW_PUBLIC_SHARING=false'
+      - 'USER_PERMISSIONS_AUTOMATIONS_ALLOW_SHARING=false'
+      - 'ENABLE_TETHER=false'
+      - 'ENABLE_ARTIFACTS=false'
+      - 'ENABLE_CANVAS=false'
+      - 'ENABLE_APPS=false'
+      - 'ENABLE_TASKS=false'
+      - 'ENABLE_COMMENTS=false'
+      - 'ENABLE_TEAMS=false'
+      - 'ENABLE_NOTIFICATIONS=false'
+      - 'ENABLE_RUNTIMES=false'
+      - 'ENABLE_VIDEO_GENERATION=false'
+      - 'ENABLE_ENCRYPTED_CHANNELS=false'
+      - 'ENABLE_AUTOMATION_WEBHOOKS=false'
+      - 'ENABLE_CALENDAR_CALDAV=false'
+      - 'ENABLE_CALENDAR_PUBLISHING=false'
+      - 'ENABLE_CALENDAR_SUBSCRIPTIONS=false'
+      - 'ENABLE_MFA=false'
       # Chat generation features — set globally before locking Interface tab for students
       # snflwr-api answers this itself, without a model, so that a chat is never named
       # after something personal (api/routes/ollama_proxy/chat_title.py). The other two

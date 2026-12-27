@@ -23,6 +23,7 @@ from core import child_login
 from core.authentication import auth_manager
 from core.family_provisioning import ChildInput, ParentInput, provision_family
 from core.profile_manager import ProfileManager
+from tests.fake_chat_page import EXCHANGE, exchange
 
 COMPOSE = Path(__file__).resolve().parents[1] / "docker/compose"
 OWNER_TOKEN = "owner-token"
@@ -32,6 +33,8 @@ OWNER_PASSWORD = "Owner-pass-123!"
 class FakeOpenWebUI:
     def __init__(self):
         self.admin_tokens = {OWNER_TOKEN}
+        self.administrators = set()  # addresses
+        self.linked = {}
         self.users = {}
         self.deleted = []
         # Open WebUI ends old sign-ins on a password change only when it has Redis.
@@ -93,6 +96,17 @@ class FakeOpenWebUI:
                     self.sign_ins[own_token] = user["id"]
                     return 200, {**user, "token": own_token}
             return 400, {"detail": "The email or password provided is incorrect."}
+        if path == EXCHANGE:
+            ids = {address: address for address in self.administrators} | {
+                user["email"]: user["email"]
+                for user in self.users.values()
+                if user["role"] == "admin"
+            }
+            status, found = exchange(body, ids, self.linked)
+            if status != 200:
+                return status, {"detail": found}
+            who = {"id": found, "email": found, "role": "admin"}
+            return 200, {**who, "token": OWNER_TOKEN}
         if path == "/api/v1/auths/" and token in self.sign_ins:
             return 200, {"id": self.sign_ins[token], "role": "user"}
         if token not in self.admin_tokens:
@@ -151,26 +165,25 @@ def client(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_owner_from_other_tests():
-    auth_manager.db.execute_write("UPDATE accounts SET owui_token = NULL")
+    auth_manager.db.execute_write(
+        "UPDATE accounts SET is_active = FALSE WHERE role = 'admin'"
+    )
 
 
 @pytest.fixture
-def owner():
-    """The person who runs the install, signed in to the admin page before."""
-    return _account("admin", owui_token=OWNER_TOKEN)
+def owner(owui):
+    """The person who runs the install and is the chat page's administrator."""
+    return _account("admin", runs=owui)
 
 
-def _account(role="parent", owui_token=None):
+def _account(role="parent", runs=None):
     email = f"{uuid.uuid4().hex}@example.com"
     ok, parent_id = auth_manager.create_parent_account(
         email, "Str0ng-pass-123!", email=email, role=role
     )
     assert ok, parent_id
-    if owui_token:
-        auth_manager.db.execute_write(
-            "UPDATE accounts SET owui_token = ? WHERE parent_id = ?",
-            (owui_token, parent_id),
-        )
+    if runs:
+        runs.administrators.add(email)
     ok, session = auth_manager.authenticate_parent(email, "Str0ng-pass-123!")
     assert ok
     return parent_id, {"Authorization": f"Bearer {session['session_token']}"}
@@ -465,17 +478,17 @@ class TestSaysWhatToDo:
         assert response.status_code == 409
         assert "/admin" in response.json()["detail"]
 
-    def test_owners_sign_in_has_expired(self, client, owui, owner):
-        owui.admin_tokens.clear()
+    def test_the_owner_is_no_administrator_of_the_chat_page(self, client, owui, owner):
+        owui.administrators.clear()
         parent_id, headers = _account()
         response = _ask(client, _child(parent_id), headers)
         assert response.status_code == 409
         assert "/admin" in response.json()["detail"]
 
-    def test_a_working_sign_in_is_found_behind_an_expired_one(
+    def test_an_administrator_without_an_account_there_does_not_get_in_the_way(
         self, client, owui, owner
     ):
-        _account("admin", owui_token="expired")
+        _account("admin")
         parent_id, headers = _account()
         assert _ask(client, _child(parent_id), headers).status_code == 200
 

@@ -23,6 +23,7 @@ Exercises:
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -81,6 +82,9 @@ def _launch_chromium(pw):
 class _OwuiStubHandler(BaseHTTPRequestHandler):
     """Minimal local Open WebUI stub for family provisioning & bulk import."""
 
+    # Whether the administrator already has an account at the chat page.
+    has_administrator = False
+
     def log_message(self, format, *args):  # noqa: A002 - BaseHTTPRequestHandler API
         return
 
@@ -125,10 +129,27 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if self.path == "/api/v1/auths/oauth/oidc/token/exchange":
+            # The administrator's address is the only one that the tests need here.
+            if not self.has_administrator:
+                self._send_json(403, {"detail": "User not found."})
+                return
+            claims = json.loads(base64.urlsafe_b64decode(body["token"].split(".")[0]))
+            self._send_json(
+                200,
+                {
+                    "id": "owui-admin",
+                    "email": claims["email"],
+                    "token": "owui-stub-token",
+                    "role": "admin",
+                },
+            )
+            return
         if self.path == "/api/v1/auths/signin":
             if body.get("email") == "sky@snflwr.local":
                 self._send_json(200, {"id": "owui-sky", "token": "owui-child-token"})
                 return
+            type(self).has_administrator = True
             self._send_json(
                 200,
                 {
@@ -377,7 +398,7 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         page.select_option("#new-grade", "9th")
         page.click('.modal button[type="submit"]')
 
-        # Nobody has signed in to the admin page yet, so no chat login can be made.
+        # The administrator isn't at the chat page yet, so no chat login can be made.
         # The parent is told what to do and carries on.
         page.wait_for_selector("text=Alex Rivera cannot sign in to the chat yet")
         assert "/admin" in page.inner_text(".modal .msg-error")
@@ -839,7 +860,9 @@ def test_a_parent_sees_what_is_deleted_soon_and_can_open_it(parent_page):
     )
 
     page.evaluate("location.hash = '#/overview'")
-    page.wait_for_selector("text=2 safety records about Ann will be deleted on January 5, 2027")
+    page.wait_for_selector(
+        "text=2 safety records about Ann will be deleted on January 5, 2027"
+    )
     assert page.is_visible("text=Ben's profile will be deleted on January 5, 2027")
     page.click("text=Open Safety Records")
     page.wait_for_selector(".incidents-body tbody tr")
@@ -940,7 +963,9 @@ def test_both_pages_say_when_the_mail_server_cannot_be_used(parent_page, admin_p
     account = {"email_ready": True, "email_problem": "certificate"}
     _answer(parent_page, "**/api/auth/account", account)
     parent_page.evaluate("location.hash = '#/overview'")
-    notice = parent_page.locator('.alert-card:has-text("Email alerts are not going out")')
+    notice = parent_page.locator(
+        '.alert-card:has-text("Email alerts are not going out")'
+    )
     expect(notice).to_contain_text("certificate could not be verified")
     expect(notice).to_contain_text("does not mean that a child reported something")
 
@@ -949,7 +974,9 @@ def test_both_pages_say_when_the_mail_server_cannot_be_used(parent_page, admin_p
     _answer(admin_page, path, {**state, "email_problem": "sign_in"})
     admin_page.click('[data-v="audit"]')
     admin_page.click('[data-v="overview"]')
-    banner = admin_page.locator('#main .msg-warning:has-text("No emails are going out")')
+    banner = admin_page.locator(
+        '#main .msg-warning:has-text("No emails are going out")'
+    )
     expect(banner).to_contain_text("did not accept SMTP_USERNAME")
 
 
@@ -1079,12 +1106,7 @@ def test_skip_link_keeps_the_current_page(parent_page, admin_page):
 def test_parent_gets_a_chat_login_for_a_child(live_stack, parent_context):
     """Add a child, read the login, make a new password, without the admin page."""
     base_url = live_stack["url"]
-    # The owner signed in to the admin page at some point, as deploy.sh does.
-    conn = sqlite3.connect(str(live_stack["db_path"]))
-    conn.execute("UPDATE accounts SET owui_token = 'owui-stub-token'")
-    conn.commit()
-    conn.close()
-
+    _OwuiStubHandler.has_administrator = True
     page = parent_context
     page.set_viewport_size({"width": 390, "height": 844})
     page_errors: list[str] = []

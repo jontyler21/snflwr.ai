@@ -37,9 +37,9 @@ def test_tier1_compose_services_and_network_isolation() -> None:
         assert svc in services, f"missing {svc}"
         nets = services[svc].get("networks", [])
         assert "snflwr-frontend-net" in nets
-        assert "snflwr-backend-net" not in nets, (
-            f"{svc} must NEVER join snflwr-backend-net (Ollama isolation)"
-        )
+        assert (
+            "snflwr-backend-net" not in nets
+        ), f"{svc} must NEVER join snflwr-backend-net (Ollama isolation)"
 
     # Open WebUI wired to local offline Speaches voice server
     owui_env = services["open-webui"]["environment"]
@@ -96,9 +96,7 @@ def test_caddyfile_sends_every_snflwr_api_route_to_snflwr_api() -> None:
     }
     assert len(paths) > 50
     missed = {
-        p
-        for p in paths - shared - not_exposed
-        if _caddy_backend(p) != "snflwr-api"
+        p for p in paths - shared - not_exposed if _caddy_backend(p) != "snflwr-api"
     }
     assert missed == set()
 
@@ -116,7 +114,7 @@ def test_caddyfile_sends_every_snflwr_api_route_to_snflwr_api() -> None:
         "/api/v1/chats/",
         "/api/chat/completions",
         "/api/chat/completed",
-        "/api/tasks/stop/1",
+        "/api/v1/chats/1/runs/cancel",
         "/ws/socket.io/",
         "/static/favicon.png",
     ],
@@ -224,3 +222,11 @@ def test_nobody_on_the_network_can_make_the_first_account() -> None:
         "/api/v1/auths/signup",
     }
     assert re.search(r"handle @first_account \{\s*respond \"[^\"]+\" 403\s*\}", text)
+
+
+def test_the_api_signs_in_to_the_chat_page_only_from_inside() -> None:
+    """core/chat_page_access.py. Neither half of it is open to the network."""
+    closed = r"handle /api/v1/auths/oauth/\* \{\s*respond \"Not found\" 404\s*\}"
+    for name in ("Caddyfile", "Caddyfile.home"):
+        assert re.search(closed, (CADDYFILE.parent / name).read_text(encoding="utf-8"))
+    assert _caddy_backend("/api/chat-page/userinfo") == "open-webui"

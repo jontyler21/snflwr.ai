@@ -17,6 +17,7 @@
 #
 # Examples:
 #   scripts/guarded_upgrade.sh owui                 # OWU -> latest stable, guarded
+#   scripts/guarded_upgrade.sh owui v0.11.3         # OWU -> back to an older version
 #   scripts/guarded_upgrade.sh ollama 0.30.10       # Ollama -> a specific tag
 #   scripts/guarded_upgrade.sh model gemma4:e4b     # rebuild tutor model on a new base
 #   scripts/guarded_upgrade.sh owui --dry-run       # show target, change nothing
@@ -225,7 +226,7 @@ print("OK: Open WebUI sends the key snflwr-api expects")
 # Component: owui  (Open WebUI image)
 # =============================================================================
 owui_label() { echo "Open WebUI"; }
-owui_current() { get_env_var OWU_IMAGE_TAG "v0.11.3"; }
+owui_current() { get_env_var OWU_IMAGE_TAG "v0.14.3"; }
 owui_resolve_target() {
     if [[ -n "${1:-}" ]]; then echo "$1"; else
         python3 "$SCRIPT_DIR/gh_latest_release.py" open-webui/open-webui
@@ -286,7 +287,41 @@ owui_done() {  # the database in use is good, so the copy of the chats can go
         SNAPSHOT_TAKEN=no
     fi
 }
-owui_apply() { set_env_var OWU_IMAGE_TAG "$1"; compose up -d open-webui >/dev/null 2>&1; reseed_owui; }
+owui_switch() {  # owui_switch TAG -- run that version on the database as it is
+    set_env_var OWU_IMAGE_TAG "$1"
+    compose up -d open-webui >/dev/null 2>&1 || return 1
+    reseed_owui
+}
+# Each version keeps its chats in tables of its own shape. A newer one changes the
+# database by itself when it starts. An older one can't read the newer shape, so the newer
+# version has to change it back first, with Open WebUI's own steps for that. All chats
+# stay, also those written since the upgrade.
+owui_shapes() {  # owui_shapes TAG heads|history -- what that version knows about shapes
+    docker run --rm -e WEBUI_SECRET_KEY=unused -e ENABLE_DB_MIGRATIONS=false \
+        --entrypoint sh "snflwr-open-webui:$1" -c \
+        "cd /app/backend/open_webui && python -m alembic -c alembic.ini $2" 2>/dev/null
+}
+owui_change_back() {  # owui_change_back TAG -- does nothing if that version is not older
+    local shape history
+    shape="$(owui_shapes "$1" heads | awk '$2 == "(head)" { print $1 }')"
+    history="$(owui_shapes "$PREV_OWU" history)"
+    if [[ ! "$shape" =~ ^[0-9a-z_]+$ || -z "$history" ]]; then
+        err "Could not tell whether $1 can read the chats of $PREV_OWU."; return 1
+    fi
+    # "older shape -> newer shape, what changed"
+    grep -Eq "^[^>]*\b$shape\b[^>]* -> " <<< "$history" || return 0
+    info "Changing the chat database back for the older version..."
+    compose stop open-webui >/dev/null 2>&1 || return 1
+    compose run --rm --no-deps -T -e ENABLE_DB_MIGRATIONS=false open-webui bash -c \
+        "cd /app/backend/open_webui && python -m alembic -c alembic.ini downgrade $shape" \
+        || { err "The chat database could not be changed back."; return 1; }
+}
+owui_apply() {
+    if [[ "$1" != "$PREV_OWU" ]]; then
+        owui_change_back "$1" || return 1
+    fi
+    owui_switch "$1"
+}
 owui_smoke() {
     wait_healthy snflwr-frontend || return 1
     local port; port="$(get_env_var WEBUI_PORT 3000)"
@@ -296,6 +331,15 @@ owui_smoke() {
     info "OWU↔proxy auth verified; anonymous calls rejected"
     owui_key_matches || { err "Open WebUI's stored proxy key is stale -- every chat would 401"; return 1; }
     info "Open WebUI's stored proxy key matches snflwr-api"
+    # Without this nothing deletes a child's chats or closes a login.
+    local access=0 said
+    said="$(docker exec -u snflwr snflwr-api \
+        python scripts/check_chat_page_access.py 2>&1)" || access=$?
+    case $access in
+        0) info "snflwr.ai can sign in to the chat page" ;;
+        3) info "no administrator of snflwr.ai has the chat page's sign-in yet" ;;
+        *) printf '%s\n' "$said" >&2; err "snflwr.ai cannot sign in to the chat page"; return 1 ;;
+    esac
     if [[ "$(get_env_var CHAT_DB_ENCRYPTION_ENABLED true)" != "false" ]]; then
         # Not a reason to roll back: chats work, and the older version would not
         # be encrypted either.
@@ -327,7 +371,7 @@ owui_restore() {
             warn "Could not restore webui.db."
         fi
     fi
-    owui_apply "$PREV_OWU"
+    owui_switch "$PREV_OWU"
 }
 
 # =============================================================================
@@ -510,11 +554,12 @@ fi
 # --- snapshot + apply --------------------------------------------------------
 step "Switching to ${TARGET}"
 "${COMPONENT}_snapshot"
-"${COMPONENT}_apply" "$TARGET"
+APPLIED=yes
+"${COMPONENT}_apply" "$TARGET" || APPLIED=no
 
 # --- smoke test --------------------------------------------------------------
 step "Smoke testing ${TARGET}"
-if "${COMPONENT}_smoke"; then
+if [[ "$APPLIED" == "yes" ]] && "${COMPONENT}_smoke"; then
     echo ""
     info "$(_g "Upgrade successful:") ${CURRENT} → ${TARGET}"
     [[ "$COMPONENT" == "owui" ]] && owui_done
@@ -526,7 +571,7 @@ fi
 
 # --- rollback ----------------------------------------------------------------
 echo ""
-err "Smoke test FAILED on ${TARGET} — rolling back to ${CURRENT}"
+err "${TARGET} did not start or failed its smoke test — rolling back to ${CURRENT}"
 "${COMPONENT}_restore"
 step "Re-checking after rollback"
 if "${COMPONENT}_smoke"; then

@@ -1,5 +1,6 @@
 """Admin dashboard routes for child/student profiles and bulk roster import."""
 
+import asyncio
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -63,7 +64,7 @@ async def create_profile(
         wants_login = bool(request.email and request.password)
         login_waits = wants_login and needs_consent(request.age, False)
         if wants_login and not login_waits:
-            owui_token = _require_chat_administrator(session)
+            owui_token = await asyncio.to_thread(_require_chat_administrator)
             owui_user_id, error = _pkg()._owui_create_user(
                 open_webui_url,
                 owui_token,
@@ -217,7 +218,7 @@ def bulk_import_students(
 
     logins = []
     failed = []
-    owui_token = _require_chat_administrator(session)
+    owui_token = _require_chat_administrator()
 
     for s in request.students:
         # COPPA gate: under-13 requires institutional consent flag
@@ -574,7 +575,7 @@ async def delete_profile(
         )
         if not existing:
             raise HTTPException(status_code=404, detail="Profile not found")
-        _refuse_to_leave_chat_logins(db, session, [profile_id])
+        await asyncio.to_thread(_refuse_to_leave_chat_logins, db, [profile_id])
         deletion = child_deletion.delete_children(db, [profile_id])
         chats_removed = await _delete_chat_accounts(db, deletion.chat_accounts)
         _pkg().audit_log("delete", "profile", profile_id, session)
@@ -607,7 +608,7 @@ async def batch_delete_profiles(
         raise HTTPException(status_code=400, detail="No IDs provided")
     try:
         db = _pkg().DatabaseManager()
-        _refuse_to_leave_chat_logins(db, session, ids)
+        await asyncio.to_thread(_refuse_to_leave_chat_logins, db, ids)
         deletion = child_deletion.delete_children(db, ids)
         chats_removed = await _delete_chat_accounts(db, deletion.chat_accounts)
         _pkg().audit_log("delete", "profiles_batch", f"count={len(ids)}", session)

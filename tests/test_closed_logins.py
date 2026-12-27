@@ -9,10 +9,10 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from api import closed_logins_worker as worker
-from config import system_config
 from core import chat_page_copy, child_deletion, closed_logins
+from core.email_crypto import get_email_crypto
 from core.email_service import email_service
-from tests.fake_chat_page import KEY, FakeChatPage
+from tests.fake_chat_page import FakeChatPage
 from utils import once
 
 OWNER = "owner-id"
@@ -22,7 +22,6 @@ OWNER = "owner-id"
 def chat_page(monkeypatch):
     fake = FakeChatPage({OWNER: "admin"})
     monkeypatch.setenv("OPEN_WEBUI_INTERNAL_URL", fake.url)
-    monkeypatch.setattr(system_config, "WEBUI_SECRET_KEY", KEY)
     yield fake
     fake.stop()
 
@@ -32,8 +31,16 @@ def db(each_database, chat_page):
     for account, role in ((OWNER, "admin"), ("ana", "parent")):
         each_database.execute_write(
             "INSERT INTO accounts (parent_id, username, password_hash, device_id, "
-            "created_at, role, name) VALUES (?, ?, 'x', ?, ?, ?, 'N')",
-            (account, account, account, _ago(days=900), role),
+            "created_at, role, name, encrypted_email) "
+            "VALUES (?, ?, 'x', ?, ?, ?, 'N', ?)",
+            (
+                account,
+                account,
+                account,
+                _ago(days=900),
+                role,
+                get_email_crypto().encrypt_email(chat_page.email_of(account)),
+            ),
         )
     return each_database
 

@@ -42,6 +42,11 @@
 
 	# Whoever makes the first account runs the install. That happens on this computer
 	# itself (./deploy.sh), not through the gateway.
+	# Only snflwr-api uses this, from inside (core/chat_page_access.py).
+	handle /api/v1/auths/oauth/* {
+		respond "Not found" 404
+	}
+
 	@first_account path /api/system/setup /api/v1/auths/signup
 	handle @first_account {
 		respond "First-time setup is only available on the computer running snflwr.ai." 403

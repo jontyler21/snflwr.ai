@@ -35,7 +35,7 @@ spec:
       # The image ships the embedding model in the directory that the volume
       # covers, so copy it onto the volume once.
       - name: copy-bundled-models
-        image: ghcr.io/open-webui/open-webui:v0.11.3
+        image: ghcr.io/open-webui/open-webui:v0.14.3
         command:
         - sh
         - -c
@@ -63,7 +63,7 @@ spec:
           mountPath: /data
       # For the program-files container below
       - name: copy-program-files
-        image: ghcr.io/open-webui/open-webui:v0.11.3
+        image: ghcr.io/open-webui/open-webui:v0.14.3
         command:
         - sh
         - -c
@@ -89,7 +89,7 @@ spec:
           mountPath: /files
       containers:
       - name: open-webui
-        image: ghcr.io/open-webui/open-webui:v0.11.3
+        image: ghcr.io/open-webui/open-webui:v0.14.3
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -130,6 +130,17 @@ spec:
             secretKeyRef: { name: chat-sessions, key: password }
         - name: REDIS_URL
           value: "redis://:$(CHAT_SESSIONS_PASSWORD)@chat-sessions:6379/0"
+        # snflwr-api signs in here through this to delete chats, close a login until a parent
+        # consents and make logins (core/chat_page_access.py). ENABLE_OAUTH=false hides the
+        # sign-in button, so that no person can use it.
+        - { name: ENABLE_OAUTH, value: "false" }
+        - { name: ENABLE_OAUTH_TOKEN_EXCHANGE, value: "true" }
+        - { name: OPENID_PROVIDER_URL, value: "http://snflwr-api-service:8000/api/chat-page/.well-known/openid-configuration" }
+        - { name: OAUTH_CLIENT_ID, value: "snflwr" }
+        - { name: OAUTH_CLIENT_SECRET, value: "not-a-secret-but-may-not-be-empty" }
+        - { name: OAUTH_PROVIDER_NAME, value: "snflwr.ai" }
+        - { name: OAUTH_MERGE_ACCOUNTS_BY_EMAIL, value: "true" }
+        - { name: ENABLE_OAUTH_SIGNUP, value: "false" }
         # --- auth / signup ---
         - { name: ENABLE_FORWARD_USER_INFO_HEADERS, value: "true" }
         - { name: ENABLE_SIGNUP, value: "false" }
@@ -202,7 +213,7 @@ spec:
         - { name: ENABLE_CHANNELS, value: "false" }
         # OWUI 0.11 child-safety lockdown: plugins (admin-installed code; snflwr uses none,
         # and several 0.11 advisories are in plugin/tool handling), subagents, open sharing
-        # and access grants. Off explicitly even where 0.11.3's default is already off.
+        # and access grants. Off explicitly even where the default is already off.
         - { name: ENABLE_PLUGINS, value: "false" }
         - { name: ENABLE_SUBAGENTS, value: "false" }
         - { name: USER_PERMISSIONS_CHAT_ALLOW_OPEN_SHARING, value: "false" }
@@ -210,6 +221,39 @@ spec:
         - { name: USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_USERS, value: "false" }
         - { name: USER_PERMISSIONS_NOTES_ALLOW_SHARING, value: "false" }
         - { name: USER_PERMISSIONS_NOTES_ALLOW_PUBLIC_SHARING, value: "false" }
+        # What 0.12 to 0.14 added, off for the same reasons. "Tether" connects a user's own
+        # computer and models, which would skip the safety checks. With a second sign-in step
+        # (MFA) nobody could check a password for the dashboards any more.
+        - { name: USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_TEAMS, value: "false" }
+        - { name: USER_PERMISSIONS_FEATURES_TETHER, value: "false" }
+        - { name: USER_PERMISSIONS_FEATURES_ARTIFACTS, value: "false" }
+        - { name: USER_PERMISSIONS_FEATURES_CANVAS, value: "false" }
+        - { name: USER_PERMISSIONS_FEATURES_SUBAGENTS, value: "false" }
+        - { name: USER_PERMISSIONS_FEATURES_TEAMS, value: "false" }
+        - { name: USER_PERMISSIONS_FEATURES_VIDEO_GENERATION, value: "false" }
+        - { name: USER_PERMISSIONS_FEATURES_ENCRYPTED_CHANNELS, value: "false" }
+        - { name: USER_PERMISSIONS_CHAT_SIDE_CHAT, value: "false" }
+        - { name: USER_PERMISSIONS_ARTIFACTS_ALLOW_SHARING, value: "false" }
+        - { name: USER_PERMISSIONS_ARTIFACTS_ALLOW_PUBLIC_SHARING, value: "false" }
+        - { name: USER_PERMISSIONS_CANVAS_ALLOW_SHARING, value: "false" }
+        - { name: USER_PERMISSIONS_CANVAS_ALLOW_PUBLIC_SHARING, value: "false" }
+        - { name: USER_PERMISSIONS_AUTOMATIONS_ALLOW_SHARING, value: "false" }
+        - { name: ENABLE_TETHER, value: "false" }
+        - { name: ENABLE_ARTIFACTS, value: "false" }
+        - { name: ENABLE_CANVAS, value: "false" }
+        - { name: ENABLE_APPS, value: "false" }
+        - { name: ENABLE_TASKS, value: "false" }
+        - { name: ENABLE_COMMENTS, value: "false" }
+        - { name: ENABLE_TEAMS, value: "false" }
+        - { name: ENABLE_NOTIFICATIONS, value: "false" }
+        - { name: ENABLE_RUNTIMES, value: "false" }
+        - { name: ENABLE_VIDEO_GENERATION, value: "false" }
+        - { name: ENABLE_ENCRYPTED_CHANNELS, value: "false" }
+        - { name: ENABLE_AUTOMATION_WEBHOOKS, value: "false" }
+        - { name: ENABLE_CALENDAR_CALDAV, value: "false" }
+        - { name: ENABLE_CALENDAR_PUBLISHING, value: "false" }
+        - { name: ENABLE_CALENDAR_SUBSCRIPTIONS, value: "false" }
+        - { name: ENABLE_MFA, value: "false" }
         # snflwr-api answers this itself, without a model, so that a chat is never
         # named after something personal (api/routes/ollama_proxy/chat_title.py). The
         # other two would be hidden tutor turns right after a reply, so they stay off.

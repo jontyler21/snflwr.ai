@@ -25,6 +25,7 @@ from api.routes.profiles import check_profile_rate_limit
 from config import system_config
 from core import child_login
 from core.authentication import AuthSession, auth_manager
+from core.chat_page_access import ChatPageUnavailable
 from core.coppa_gate import needs_consent
 from core.profile_manager import ChildProfile, ProfileManager
 from storage.db_adapters import DB_ERRORS
@@ -55,7 +56,7 @@ def _administrator_token(session: AuthSession, child_name: str) -> str:
             f"Ask the person who runs snflwr.ai to make {child_name}'s chat login. "
             "They can do it on the admin page, under Students."
         )
-    token = _common._owui_admin_token(session)
+    token = _common._owui_admin_token()
     if not token:
         raise _refuse(
             "The person who runs snflwr.ai has to sign in to the admin page once: "
@@ -240,7 +241,7 @@ def issue_chat_login(
         }
     except HTTPException:
         raise
-    except requests.RequestException as e:
+    except (requests.RequestException, ChatPageUnavailable) as e:
         logger.error(f"Chat login: Open WebUI did not do as asked: {e}")
         raise HTTPException(status_code=503, detail=_NOT_ANSWERING)
     except DB_ERRORS as e:
@@ -262,8 +263,8 @@ def issue_new_passwords(
     """
     response.headers["Cache-Control"] = "no-store"
     try:
-        token = _common._owui_admin_token(session)
-    except requests.RequestException as e:
+        token = _common._owui_admin_token()
+    except (requests.RequestException, ChatPageUnavailable) as e:
         logger.error(f"New passwords: Open WebUI did not answer: {e}")
         raise HTTPException(status_code=503, detail=_NOT_ANSWERING) from e
     if not token:

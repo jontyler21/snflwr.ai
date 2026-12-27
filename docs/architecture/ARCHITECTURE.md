@@ -450,7 +450,7 @@ docker-compose up -d  # Start all services
 - **Inference:** HTTP API client
 
 ### Frontend
-- **Framework:** Open WebUI (v0.11.3) + FastAPI safety proxy
+- **Framework:** Open WebUI (v0.14.3) + FastAPI safety proxy
 - **API Client:** FastAPI auto-generated OpenAPI
 
 ### DevOps

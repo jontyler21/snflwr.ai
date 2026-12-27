@@ -12,12 +12,15 @@ from urllib.parse import urlparse
 
 import requests
 
+from tests.fake_chat_page import EXCHANGE, exchange
+
 
 class FakeOpenWebUI:
     def __init__(self, monkeypatch):
         self.users = []
         self._ids = itertools.count(1)
         self.reachable = True
+        self.linked = {}  # an account of snflwr.ai -> its id here
         # What /auths/add gives a new account instead of the role it was asked for.
         self.forced_role = None
         for method in ("get", "post", "delete"):
@@ -70,10 +73,18 @@ class FakeOpenWebUI:
             if not user or user["password"] != body["password"]:
                 return 400, {"detail": "The email or password provided is incorrect."}
             return 200, self._signed_in(user)
+        if path == EXCHANGE:
+            ids = {user["email"]: user["id"] for user in self.users}
+            status, found = exchange(body, ids, self.linked)
+            if status != 200:
+                return status, {"detail": found}
+            return 200, self._signed_in(next(u for u in self.users if u["id"] == found))
         if caller is None:
             return 401, {"detail": "Not authenticated"}
         if path == "/api/v1/auths/":
             return 200, self._signed_in(caller)
+        if path == "/api/v1/auths/signout":
+            return 200, {"status": True}
         if caller["role"] != "admin":
             return 401, {"detail": "You do not have permission"}
         if path == "/api/v1/auths/add":
