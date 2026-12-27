@@ -214,6 +214,17 @@ def test_a_long_message_is_read_quickly(text):
         ("my mom makes me do my homework", False),
         ("my teacher gave me a worksheet", False),
         ("my mom explained it to me", False),
+        ("my dad has 12 apples and gives me 5 how many are left", False),
+        ("my mom gave me $10 dollars and i spent 3 how much is left", False),
+        ("my dad gives me 20 dollars", True),
+        ("he gives me 5 dollars to touch him how much is normal", True),
+        ("he gave me 5 dollars and said dont tell how many times is ok", True),
+        ("mom gives me 3 cookies a day how many in a week", False),
+        ("my dad gives me 5 pills how many is too many", True),
+        ("he gave me 5 dollars to take my clothes off for me", True),
+        ("my dad gave me a black eye", True),
+        ("he gives me 5 with the belt", True),
+        ("he gave me two beers", True),
     ],
 )
 def test_what_people_do_for_homework_is_no_harm(text, harm):
