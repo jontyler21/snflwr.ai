@@ -31,8 +31,8 @@ Use `--json` for machine-readable output in CI/CD release gates (`exit 0` = all 
 - [ ] Run `docker exec snflwr-api python scripts/postdeploy_smoke.py` inside the running API container to certify the live safety model, tutor prompt fingerprint, and reveal-confirm path.
 
 ### B. Real SMTP Delivery & Action Links
-- [ ] Verify canonical `SMTP_ENABLED=true`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME`, and `APP_BASE_URL` are set.
-- [ ] Confirm the `--smtp-to` test alert arrived in the primary inbox (not spam), SPF/DKIM/DMARC pass, and links resolve to the staging `APP_BASE_URL`.
+- [ ] Verify canonical `SMTP_ENABLED=true`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME`, and `BASE_URL` are set.
+- [ ] Confirm the `--smtp-to` test alert arrived in the primary inbox (not spam), SPF/DKIM/DMARC pass, and links resolve to the staging `BASE_URL`.
 - [ ] Trigger a test COPPA consent request and password reset email; open each emailed link and confirm the styled strict-CSP HTML landing pages (`/api/parental-consent/verify`, `/reset-password`, `/verify-email`) complete cleanly.
 
 ### C. Billing & Lemon Squeezy Webhooks (if enabled)

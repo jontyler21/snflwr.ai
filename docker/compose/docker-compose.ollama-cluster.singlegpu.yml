@@ -39,18 +39,18 @@ services:
   ollama-1:
     <<: *replica
     container_name: cluster-test-ollama-1
-    ports: ["21435:11434"]             # direct access for debugging
+    ports: ["127.0.0.1:21435:11434"]             # direct access for debugging
 
   ollama-2:
     <<: *replica
     container_name: cluster-test-ollama-2
-    ports: ["21436:11434"]
+    ports: ["127.0.0.1:21436:11434"]
 
   ollama-lb:
     image: nginx:alpine
     container_name: cluster-test-lb
     restart: "no"
-    ports: ["21434:11434"]
+    ports: ["127.0.0.1:21434:11434"]
     volumes:
       - ./ollama/nginx.cluster-test.conf:/etc/nginx/nginx.conf:ro
     depends_on: [ollama-1, ollama-2]

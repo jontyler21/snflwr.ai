@@ -1,813 +1,105 @@
 ---
 ---
 
-# Troubleshooting Guide
-## snflwr.ai Common Issues & Solutions
+# Troubleshooting
 
-**Last Updated:** 2025-12-25
-**Version:** 1.0
+Find what you see, and do what is next to it. If data may have got out, go to
+[Incident Response](../deployment/INCIDENT_RESPONSE_RUNBOOK.md) instead.
 
----
-
-## Table of Contents
-
-1. [Installation & Setup](#installation--setup)
-2. [API Server Issues](#api-server-issues)
-3. [Database Problems](#database-problems)
-4. [Safety Monitoring Issues](#safety-monitoring-issues)
-5. [Performance Problems](#performance-problems)
-6. [Authentication & Authorization](#authentication--authorization)
-7. [Email & Notifications](#email--notifications)
-8. [Docker & Deployment](#docker--deployment)
-9. [Frontend/Open WebUI](#frontendopen-webui)
-10. [Diagnostic Tools](#diagnostic-tools)
+- [Look here first](#look-here-first)
+- [Installing and starting](#installing-and-starting)
+- [Signing in](#signing-in)
+- [The chat](#the-chat)
+- [Emails and alerts](#emails-and-alerts)
+- [Other devices at home](#other-devices-at-home)
+- [Asking for help](#asking-for-help)
 
 ---
 
-## Installation & Setup
+## Look Here First
 
-### Issue: Python dependencies won't install
+The **admin page** says what doesn't work and why: the tutor, the safety checks, email, the backup.
+It is at `http://localhost:39150/admin`, or at `/admin` of your school's address.
 
-**Symptoms:**
-```
-ERROR: Could not find a version that satisfies the requirement...
-```
-
-**Solution:**
-```bash
-# Verify Python version (requires 3.11+)
-python --version  # Should be 3.11 or higher
-
-# Upgrade pip
-python -m pip install --upgrade pip
-
-# Install with verbose output
-pip install -r requirements.txt -v
-
-# If specific package fails, install separately
-pip install psycopg2-binary==2.9.9
-
-# macOS: Install PostgreSQL client libraries
-brew install postgresql
-
-# Ubuntu/Debian:
-sudo apt-get install libpq-dev python3-dev
-```
+| Install | Log | Errors only |
+|---|---|---|
+| One computer (`start_snflwr`) | `logs/api.log` in the snflwr.ai folder | `SnflwrAI/logs/errors.log` in your home folder |
+| Home server (`deploy.sh`) | `./deploy.sh --logs` | `docker exec snflwr-api tail /app/logs/errors.log` |
+| School | `docker logs --tail 100 snflwr-api` | the same as for a home server |
 
 ---
 
-### Issue: Database initialization fails
+## Installing and Starting
 
-**Symptoms:**
-```
-sqlite3.OperationalError: unable to open database file
-```
-
-**Solution:**
-```bash
-# Check directory permissions
-ls -la ~/.local/share/snflwr_ai/
-
-# Create directory if missing
-mkdir -p ~/.local/share/snflwr_ai/
-
-# Set proper permissions
-chmod 755 ~/.local/share/snflwr_ai/
-
-# Initialize database
-python database/init_db.py
-
-# Verify tables created
-sqlite3 ~/.local/share/snflwr_ai/snflwr.db ".tables"
-```
+| What you see | What to do |
+|---|---|
+| `Python 3 is not installed`, `Docker ... not found` | Run the installer again: `./setup.sh`, or `setup.bat` on Windows. It installs what is missing or gives the address |
+| `Docker daemon is not running` | Start Docker Desktop and wait until it says that it is running. On Linux: `sudo systemctl start docker` |
+| `permission denied` with Docker on Linux | `sudo usermod -aG docker $USER`, then sign out of the computer and in again |
+| `snflwr.ai needs port ..., but ... uses it` | Close the program it names. With `deploy.sh` you can also choose another port: `./deploy.sh --port 3005` |
+| `API server failed to start` | The last lines of `logs/api.log` name the reason |
+| `INTERNAL_API_KEY`, `JWT_SECRET_KEY` or another setting is missing | One computer: start with `start_snflwr`, which adds missing keys. School: compare `.env.production` with `.env.production.example` |
+| `MASTER_KEY_PASSPHRASE is missing` | Put the saved `.env` or `.env.home` back. **Don't make up a new value**: only the old one opens your data |
+| A model can't be downloaded | Look at the internet connection and at the free space, about 60 GB. Start again, and it goes on where it stopped |
+| Windows doesn't run `start_snflwr.ps1` | Use `START_SNFLWR.bat` |
 
 ---
 
-### Issue: Configuration validation fails
+## Signing In
 
-**Symptoms:**
-```
-CRITICAL SECURITY ERROR: JWT_SECRET_KEY is using default value
-```
-
-**Solution:**
-```bash
-# Generate secure JWT secret
-python -c 'import secrets; print(secrets.token_hex(32))'
-
-# Add to .env.production
-echo "JWT_SECRET_KEY=<generated-value>" >> .env.production
-
-# Generate encryption key
-python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'
-echo "ENCRYPTION_KEY=<generated-key>" >> .env.production
-
-# Validate configuration
-python -c "from config import system_config; system_config.validate_production_config()"
-```
+| What you see | What to do |
+|---|---|
+| Forgot the password of the dashboard | **Forgot password?** on the sign-in page. It needs [email](SMTP_SETUP_GUIDE.md) |
+| Forgot it, and email isn't set up | Set up email, for example with `./start_snflwr.sh --setup-email`, then use **Forgot password?** |
+| Too many attempts | Wait half an hour |
+| A child forgot their password | Parent dashboard, **Children**: make a new one |
+| Nobody ever made the owner account | One computer: start again, and it asks. Home server: `./deploy.sh`. School: [First Administrator](ADMIN_BOOTSTRAP.md) |
+| You have to sign in to the chat page once more | This happens after some updates and is no fault |
 
 ---
 
-## API Server Issues
+## The Chat
 
-### Issue: API server won't start
+| What you see | What to do |
+|---|---|
+| No model to choose, or a message that the tutor can't answer now | The admin page gives the reason. The usual one is a graphics card with too little memory: the tutor needs [24 GB](HARDWARE_OPTIMIZATION_GUIDE.md) |
+| The child can't chat at all | A child under 13 needs a parent's consent first: parent dashboard, **Children**. Also look for a daily limit that is used up |
+| "Ask me again in a moment" | One graphics card answers one child at a time: [How many children at once](../deployment/SCALING_GUIDE.md#how-many-children-at-once) |
+| Every reply takes minutes | The tutor runs on the processor. `nvidia-smi` shows whether the card is used. Close games and other programs that use it, and start snflwr.ai again |
+| The first question after a start is slow | The models are still loading. That takes a minute or two |
+| Ordinary schoolwork is refused | Dashboard, **Safety**: press **False Positive** at the message. Sex, dating and puberty are [never answered](../compliance/AGE_16_POLICY.md) |
+| Everything is refused | The safety model doesn't run. The two safety models need about 15 GB of memory (RAM). Close other programs or add memory |
 
-**Symptoms:**
-```
-Address already in use
-```
-
-**Diagnosis:**
-```bash
-# Check if port 8000 is in use
-lsof -i :8000
-netstat -tulpn | grep 8000
-
-# Find process using port
-ps aux | grep uvicorn
-```
-
-**Solution:**
-```bash
-# Kill existing process
-kill <PID>
-
-# Or use different port
-API_PORT=8001 python api/server.py
-
-# Or stop via systemd
-systemctl stop snflwr-api
-```
+Never add another model, connection or key to the chat page to get an answer. Chats through it would
+skip the safety checks.
 
 ---
 
-### Issue: API returns 500 Internal Server Error
+## Emails and Alerts
 
-**Symptoms:**
-- All requests return 500
-- Generic error message
-- No specific details
+[Email Setup](SMTP_SETUP_GUIDE.md#if-it-doesnt-work) has the messages and what to do about each. An
+alert that couldn't be sent is tried again for a week, and it is on the parent dashboard at once.
 
-**Diagnosis:**
-```bash
-# Check error logs
-tail -100 logs/errors.log
-
-# Check application logs
-tail -100 logs/snflwr.log
-
-# Check for Python errors
-journalctl -u snflwr-api -n 100
-```
-
-**Common Causes & Solutions:**
-
-**1. Database connection failed:**
-```bash
-# Test database connection
-python -c "from storage.database import db_manager; print(db_manager.execute_read('SELECT 1'))"
-
-# Fix: Check DATABASE_TYPE in .env
-# Fix: Verify PostgreSQL is running (if using PostgreSQL)
-systemctl status postgresql
-```
-
-**2. Missing environment variables:**
-```bash
-# Check all required variables are set
-grep -v '^#' .env.production | grep '='
-
-# Verify loaded in Python
-python -c "from config import system_config; print(system_config.JWT_SECRET_KEY)"
-```
-
-**3. Import errors:**
-```bash
-# Check for syntax errors
-python -m py_compile api/server.py
-
-# Check for missing dependencies
-pip install -r requirements.txt
-```
+A link in an email opens only on the computer that runs snflwr.ai? That is how the install for one
+computer works. Open the email there, or use the [home server](HOME_NETWORK_ACCESS.md).
 
 ---
 
-### Issue: CORS errors in browser
+## Other Devices at Home
 
-**Symptoms:**
-```
-Access to XMLHttpRequest blocked by CORS policy
-```
-
-**Solution:**
-```bash
-# Check CORS_ORIGINS setting
-grep CORS_ORIGINS .env.production
-
-# Update to include frontend origin
-echo "CORS_ORIGINS=http://localhost:3000,https://app.snflwr.ai" >> .env.production
-
-# Restart API
-systemctl restart snflwr-api
-
-# Verify CORS headers
-curl -I -X OPTIONS http://localhost:8000/api/profiles/list \
-  -H "Origin: http://localhost:3000" \
-  -H "Access-Control-Request-Method: GET"
-```
+Only the home server (`./deploy.sh`) can be used from phones and tablets.
+[Using snflwr.ai from Other Devices](HOME_NETWORK_ACCESS.md) says how to set each one up, and what to
+do when the computer's address changes or a certificate isn't accepted.
 
 ---
 
-## Database Problems
+## Asking for Help
 
-### Issue: Database locked (SQLite)
+Say which version you have (**Updates** on the admin page), which install, what you did and what you
+saw. Copy the error from the log.
 
-**Symptoms:**
-```
-sqlite3.OperationalError: database is locked
-```
+**Read the text before you send it, and take out names and anything a child wrote.** Never send
+`.env`, `.env.home`, `.env.production`, a backup or the database.
 
-**Solution:**
-```bash
-# Check for stale lock files
-ls -la ~/.local/share/snflwr_ai/*.lock
-
-# Remove lock file (only if no processes running)
-rm ~/.local/share/snflwr_ai/snflwr.db-journal
-
-# Switch to WAL mode for better concurrency
-sqlite3 ~/.local/share/snflwr_ai/snflwr.db "PRAGMA journal_mode=WAL;"
-
-# Long-term: Use PostgreSQL for production
-```
-
----
-
-### Issue: PostgreSQL connection refused
-
-**Symptoms:**
-```
-psycopg2.OperationalError: could not connect to server: Connection refused
-```
-
-**Diagnosis:**
-```bash
-# Check PostgreSQL status
-systemctl status postgresql
-pg_isready
-
-# Check if listening on correct port
-netstat -an | grep 5432
-
-# Check PostgreSQL logs
-sudo tail -50 /var/log/postgresql/postgresql-16-main.log
-```
-
-**Solution:**
-```bash
-# Start PostgreSQL
-sudo systemctl start postgresql
-
-# Check configuration
-psql -U snflwr -d snflwr_db -c "SELECT version();"
-
-# Verify connection parameters
-echo "POSTGRES_HOST: $POSTGRES_HOST"
-echo "POSTGRES_PORT: $POSTGRES_PORT"
-echo "POSTGRES_USER: $POSTGRES_USER"
-
-# Test connection
-psql -h localhost -p 5432 -U snflwr -d snflwr_db
-```
-
----
-
-### Issue: Slow database queries
-
-**Symptoms:**
-- API responses >5 seconds
-- High database CPU
-- Query timeouts
-
-**Diagnosis:**
-```bash
-# Check slow queries (PostgreSQL)
-psql -U snflwr -d snflwr_db -c "
-SELECT query, calls, total_time, mean_time
-FROM pg_stat_statements
-ORDER BY mean_time DESC
-LIMIT 10;"
-
-# Check missing indexes
-psql -U snflwr -d snflwr_db -c "
-SELECT schemaname, tablename, attname, n_distinct, correlation
-FROM pg_stats
-WHERE schemaname='public' AND n_distinct > 1000;"
-```
-
-**Solution:**
-```bash
-# Add performance indexes
-python database/add_performance_indexes.py
-
-# Update statistics
-psql -U snflwr -d snflwr_db -c "ANALYZE;"
-
-# Vacuum database
-psql -U snflwr -d snflwr_db -c "VACUUM ANALYZE;"
-
-# Enable query logging
-# Edit postgresql.conf: log_min_duration_statement = 1000
-```
-
----
-
-## Safety Monitoring Issues
-
-### Issue: Safety incidents not logging
-
-**Symptoms:**
-- No entries in safety_incidents table
-- Parent alerts not sent
-- Safety logs empty
-
-**Diagnosis:**
-```bash
-# Check if safety monitoring is enabled
-python -c "from config import system_config; print(f'Enabled: {system_config.ENABLE_SAFETY_MONITORING}')"
-
-# Check safety logs
-tail -50 logs/safety_incidents.log
-
-# Test safety pipeline
-python -c "
-from safety.pipeline import safety_pipeline
-result = safety_pipeline.check_input(text='test message', age=10, profile_id='test_profile')
-print(f'Safe: {result.is_safe}, Stage: {result.stage}, Reason: {result.reason}')
-"
-```
-
-**Solution:**
-```bash
-# Enable safety monitoring
-export ENABLE_SAFETY_MONITORING=true
-systemctl restart snflwr-api
-
-# Verify database table exists
-sqlite3 database.db "SELECT COUNT(*) FROM safety_incidents;"
-
-# Check file permissions
-ls -la logs/safety_incidents.log
-chmod 644 logs/safety_incidents.log
-```
-
----
-
-### Issue: Safety filter too strict/lenient
-
-**Symptoms:**
-- Legitimate content blocked
-- Inappropriate content passing through
-
-**Tuning:**
-```python
-# Edit config.py - Adjust prohibited keywords
-# For stricter filtering:
-PROHIBITED_KEYWORDS['custom'] = ['additional', 'keywords']
-
-# For more lenient:
-# Remove overly broad keywords from PROHIBITED_KEYWORDS
-
-# Test specific content
-from safety.pipeline import safety_pipeline
-test_content = "Your test message here"
-result = safety_pipeline.check_input(text=test_content, age=10, profile_id="test")
-print(f"Safe: {result.is_safe}, Reason: {result.reason}")
-```
-
----
-
-## Performance Problems
-
-### Issue: High CPU usage
-
-**Symptoms:**
-- CPU at 100%
-- Slow response times
-- System unresponsive
-
-**Diagnosis:**
-```bash
-# Check CPU usage
-top -o %CPU
-
-# Check which process
-ps aux --sort=-%cpu | head -10
-
-# Check API workers
-ps aux | grep uvicorn | wc -l
-```
-
-**Solution:**
-```bash
-# Reduce number of workers
-export API_WORKERS=2
-systemctl restart snflwr-api
-
-# Check for CPU-intensive operations
-# Review recent code changes
-git log --oneline -10
-
-# Add caching for expensive operations
-export REDIS_ENABLED=true
-systemctl restart snflwr-api
-
-# Scale horizontally (if using load balancer)
-# Add more servers
-```
-
----
-
-### Issue: High memory usage / Memory leaks
-
-**Symptoms:**
-- Memory usage climbing over time
-- OOMKiller events
-- Service crashes
-
-**Diagnosis:**
-```bash
-# Monitor memory over time
-watch -n 5 'free -m'
-
-# Check memory by process
-ps aux --sort=-%mem | head -10
-
-# Check for memory leaks
-ps -o pid,user,%mem,vsz,rss,cmd -p $(pgrep -f snflwr-api)
-
-# Profile memory usage
-python -m memory_profiler api/server.py
-```
-
-**Solution:**
-```bash
-# Restart service (temporary)
-systemctl restart snflwr-api
-
-# Reduce workers
-export API_WORKERS=2
-
-# Add swap space
-sudo fallocate -l 4G /swapfile
-sudo chmod 600 /swapfile
-sudo mkswap /swapfile
-sudo swapon /swapfile
-
-# Long-term: Fix memory leaks in code
-# Use profiling tools to identify leaks
-```
-
----
-
-## Authentication & Authorization
-
-### Issue: JWT token expired
-
-**Symptoms:**
-```
-401 Unauthorized: Invalid or expired session
-```
-
-**Solution:**
-```bash
-# User needs to login again
-# Tokens expire after JWT_EXPIRATION_HOURS (default: 24h)
-
-# Increase expiration time (if desired)
-echo "JWT_EXPIRATION_HOURS=48" >> .env.production
-systemctl restart snflwr-api
-
-# Check token expiration
-python -c "
-import jwt
-token = 'your_token_here'
-decoded = jwt.decode(token, options={'verify_signature': False})
-print(f'Expires: {decoded.get(\"exp\")}')
-"
-```
-
----
-
-### Issue: Cannot access child profile (403 Forbidden)
-
-**Symptoms:**
-```
-403 Forbidden: This is not your child's profile
-```
-
-**Diagnosis:**
-```bash
-# Verify profile ownership
-python -c "
-from storage.database import db_manager
-profile = db_manager.execute_read(
-    'SELECT parent_id FROM child_profiles WHERE profile_id = ?',
-    ('profile_id_here',)
-)
-print(f'Parent ID: {profile[0][\"parent_id\"]}')
-"
-
-# Check user's role
-python -c "
-from core.authentication import auth_manager
-session = auth_manager.validate_session('token_here')
-print(f'User ID: {session.user_id}, Role: {session.role}')
-"
-```
-
-**Solution:**
-```bash
-# Ensure logged in with correct account
-# Profile belongs to parent_id, not current user
-
-# If admin, admin should have access to all profiles
-# Check role is 'admin' in database
-```
-
----
-
-## Email & Notifications
-
-### Issue: Emails not sending
-
-**Symptoms:**
-- Parent alerts not received
-- Verification emails not arriving
-- No email errors in logs
-
-**Diagnosis:**
-```bash
-# Check SMTP configuration
-grep SMTP .env.production
-
-# Test SMTP connection
-python -c "
-import smtplib
-from config import system_config
-
-server = smtplib.SMTP(system_config.SMTP_HOST, system_config.SMTP_PORT)
-server.starttls()
-server.login(system_config.SMTP_USERNAME, system_config.SMTP_PASSWORD)
-server.quit()
-print('✅ SMTP connection successful')
-"
-
-# Check email service logs
-tail -50 logs/snflwr.log | grep email
-```
-
-**Common Solutions:**
-
-**1. SMTP credentials invalid:**
-```bash
-# Verify SendGrid API key
-curl -X POST https://api.sendgrid.com/v3/mail/send \
-  -H "Authorization: Bearer $SMTP_PASSWORD" \
-  -H "Content-Type: application/json" \
-  -d '{"personalizations":[{"to":[{"email":"test@example.com"}]}],"from":{"email":"noreply@snflwr.ai"},"subject":"Test","content":[{"type":"text/plain","value":"Test"}]}'
-
-# Expected: 202 Accepted
-```
-
-**2. SMTP disabled:**
-```bash
-# Enable SMTP
-echo "SMTP_ENABLED=true" >> .env.production
-systemctl restart snflwr-api
-```
-
-**3. Firewall blocking port 587:**
-```bash
-# Check if port 587 is open
-telnet smtp.sendgrid.net 587
-
-# If blocked, open firewall
-sudo ufw allow out 587/tcp
-```
-
----
-
-### Issue: Emails going to spam
-
-**Solutions:**
-- Set up SPF record: `v=spf1 include:sendgrid.net ~all`
-- Set up DKIM in SendGrid
-- Set up DMARC record
-- Use verified sender domain
-- Avoid spam trigger words in email content
-
----
-
-## Docker & Deployment
-
-### Issue: Docker container won't start
-
-**Symptoms:**
-```
-Error starting userland proxy: listen tcp 0.0.0.0:8000: bind: address already in use
-```
-
-**Solution:**
-```bash
-# Find process using port
-lsof -i :8000
-
-# Stop conflicting container
-docker stop <container_id>
-
-# Or change port mapping
-docker run -p 8001:8000 ...
-
-# Check container logs
-docker logs snflwr-api
-
-# Remove and recreate
-docker-compose down
-docker-compose up -d
-```
-
----
-
-### Issue: Docker build fails
-
-**Symptoms:**
-```
-ERROR [stage-name X/Y] RUN pip install...
-```
-
-**Solutions:**
-```bash
-# Clear Docker build cache
-docker builder prune -a
-
-# Build with no cache
-docker build --no-cache -f docker/Dockerfile -t snflwr-api .
-
-# Check Dockerfile syntax
-docker build --check -f docker/Dockerfile .
-
-# Build with verbose output
-docker build --progress=plain -f docker/Dockerfile -t snflwr-api .
-```
-
----
-
-## Frontend/Open WebUI
-
-### Issue: Frontend can't connect to API
-
-**Symptoms:**
-- Network errors in browser console
-- API calls fail
-- CORS errors
-
-**Solutions:**
-```bash
-# Check snflwr-api is running (OWU connects to its Ollama proxy)
-curl http://localhost:39150/health
-
-# Check CORS configuration
-# Frontend must be in CORS_ORIGINS
-
-# Verify OWU's OLLAMA_BASE_URL points at snflwr-api, not Ollama directly
-# In docker-compose: OLLAMA_BASE_URL=http://snflwr-api:39150
-
-# Check nginx reverse proxy (if used)
-nginx -t
-systemctl reload nginx
-```
-
----
-
-## Diagnostic Tools
-
-### Health Check Script
-
-```bash
-#!/bin/bash
-# health-check.sh - Comprehensive system check
-
-echo "=== snflwr.ai Health Check ==="
-echo ""
-
-# API Health
-echo "1. API Health:"
-curl -s http://localhost:8000/health | jq '.' || echo "❌ API not responding"
-echo ""
-
-# Database
-echo "2. Database:"
-python -c "from storage.database import db_manager; print('✅ Database OK')" 2>&1
-echo ""
-
-# Ollama
-echo "3. Ollama:"
-curl -s http://localhost:11434/api/tags | jq '.models | length' && echo "models available" || echo "❌ Ollama not responding"
-echo ""
-
-# Disk Space
-echo "4. Disk Space:"
-df -h / | tail -1
-echo ""
-
-# Memory
-echo "5. Memory:"
-free -h | grep Mem
-echo ""
-
-# Logs
-echo "6. Recent Errors:"
-tail -5 logs/errors.log 2>/dev/null || echo "No recent errors"
-```
-
-### Log Analysis Script
-
-```bash
-#!/bin/bash
-# analyze-logs.sh - Analyze error patterns
-
-echo "=== Error Analysis (Last Hour) ==="
-
-# Count errors by type
-echo "Error counts:"
-grep ERROR logs/snflwr.log | \
-  awk '{print $5}' | \
-  sort | uniq -c | sort -rn
-
-# Recent critical errors
-echo -e "\nCritical errors:"
-grep CRITICAL logs/snflwr.log | tail -5
-
-# Safety incidents
-echo -e "\nSafety incidents:"
-grep "Safety incident" logs/snflwr.log | tail -5
-```
-
-### Performance Monitoring
-
-```bash
-# Monitor API performance
-watch -n 5 'curl -s http://localhost:8000/api/metrics | grep response_time'
-
-# Monitor database connections
-watch -n 5 'psql -U snflwr -d snflwr_db -c "SELECT count(*) FROM pg_stat_activity;"'
-
-# Monitor system resources
-htop
-```
-
----
-
-## Getting Help
-
-### Before Asking for Help
-
-1. **Check logs:**
-   ```bash
-   tail -100 logs/errors.log
-   tail -100 logs/snflwr.log
-   journalctl -u snflwr-api -n 100
-   ```
-
-2. **Run diagnostics:**
-   ```bash
-   bash health-check.sh
-   ```
-
-3. **Check recent changes:**
-   ```bash
-   git log --oneline -10
-   ```
-
-### When Reporting Issues
-
-Include:
-- snflwr.ai version: `grep VERSION config.py`
-- Python version: `python --version`
-- Operating system: `uname -a`
-- Error messages (full stack trace)
-- Steps to reproduce
-- Expected vs actual behavior
-
-### Support Channels
-
-- **GitHub Issues:** https://github.com/jontyler21/snflwr.ai/issues
-- **Documentation:** https://docs.snflwr.ai
-- **Email:** support@snflwr.ai
-
----
-
-**Document Version:** 1.0
-**Last Updated:** 2025-12-25
-**Next Review:** 2026-01-25 (monthly)
+Report a hole in the security as [SECURITY.md](https://github.com/jontyler21/snflwr.ai/blob/main/SECURITY.md)
+says, not in a public issue.

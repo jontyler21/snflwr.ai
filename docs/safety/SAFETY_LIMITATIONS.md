@@ -137,8 +137,9 @@ chat. That lowers the risk to the child. It does not remove it:
   turn it back on, or open the chat database and the logs directly.
 - With no `SAFETY_CONTACT_EMAIL`, or with email off, no adult is told. The child gets the
   help lines only. A school can't open the tutor to students without both. A home can. A
-  home without email isn't asked for a contact, who could not be reached. `deploy.sh` and the
-  dashboard say so, and `./deploy.sh --setup-email` asks for one after email is set up.
+  home without email isn't asked for a contact, who could not be reached. The start scripts and
+  the dashboard say so, and `--setup-email` (`deploy.sh` or `start_snflwr`) asks for one after
+  email is set up.
 - Nobody who has an account here is told as the safety contact, because a parent could name
   themselves. Accounts refuse the contact's address, and it is compared with every account
   before each email, because an account can be older than the setting. A school's operator

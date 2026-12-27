@@ -232,14 +232,14 @@ chmod +x setup.sh start_snflwr.sh
 .\setup.bat
 ```
 
-The installer creates a virtual environment, installs dependencies, sets up Docker and Ollama, pulls an AI model sized to your hardware, generates credentials, and writes `.env`. Then start:
+The installer sets up Python, Ollama, Docker and the models, about 35 GB. It writes `.env` with keys of its own, and asks for your email address and for an adult outside the family. Then start:
 
 ```bash
 ./start_snflwr.sh          # Linux / macOS
 START_SNFLWR.bat            # Windows (double-click)
 ```
 
-Open **http://localhost:3000** — the startup script launches everything and opens your browser.
+At the first start, make the **owner account** it asks for. The chat opens at **http://localhost:3000**, the parent dashboard at **http://localhost:39150/dashboard**. **[Quick Start](docs/guides/QUICKSTART.md)** has every step, up to the first question of a child under 13, who needs a parent's consent by email.
 
 <details>
 <summary><strong>Already have Python and Ollama?</strong></summary>
@@ -397,7 +397,7 @@ make test-js       # Parent & Admin Dashboard JS tests + syntax checks
 
 ## Monitoring
 
-Enterprise deployments include Grafana dashboards, Prometheus alerting, Uptime Kuma monitoring, and optional Sentry error tracking with PII filtering. See [MONITORING_GUIDE.md](docs/deployment/MONITORING_GUIDE.md).
+The admin page says what doesn't work. The school version adds Prometheus, emails about faults and a Grafana page as an option, and errors can go to a Sentry server without names or chats. See [MONITORING_GUIDE.md](docs/deployment/MONITORING_GUIDE.md).
 
 <br>
 
@@ -405,14 +405,14 @@ Enterprise deployments include Grafana dashboards, Prometheus alerting, Uptime K
 
 | Topic | Links |
 |-------|-------|
-| Getting Started | [Setup](docs/guides/SETUP.md) &middot; [Quickstart](docs/guides/QUICKSTART.md) |
+| Getting Started | [Quick Start](docs/guides/QUICKSTART.md) &middot; [Email](docs/guides/SMTP_SETUP_GUIDE.md) &middot; [For Developers](docs/guides/SETUP.md) |
 | Administration | [First Administrator](docs/guides/ADMIN_BOOTSTRAP.md) |
 | Security | [Database Encryption](docs/guides/DATABASE_ENCRYPTION.md) &middot; [Compliance](docs/compliance/SECURITY_COMPLIANCE.md) |
 | Safety | [Request Flow & Safety](docs/architecture/REQUEST_FLOW_AND_SAFETY.md) &middot; [Rules by Age](docs/safety/GRADE_BASED_FILTERING.md) |
 | Compliance | [COPPA Consent](docs/compliance/COPPA_CONSENT_MECHANISM.md) &middot; [Sex, Dating and Puberty](docs/compliance/AGE_16_POLICY.md) |
 | Deployment | [Production](docs/deployment/PRODUCTION_DEPLOYMENT_GUIDE.md) &middot; [USB](docs/deployment/USB_DEPLOYMENT_GUIDE.md) |
 | Architecture | [Overview](docs/architecture/ARCHITECTURE.md) &middot; [API Examples](docs/architecture/API_EXAMPLES.md) |
-| Troubleshooting | [Guide](docs/guides/TROUBLESHOOTING_GUIDE.md) |
+| Operations | [Troubleshooting](docs/guides/TROUBLESHOOTING_GUIDE.md) &middot; [Backups](docs/guides/DR_RUNBOOK.md) &middot; [Upgrading](docs/guides/UPGRADING.md) &middot; [Emergencies](docs/deployment/INCIDENT_RESPONSE_RUNBOOK.md) |
 
 <br>
 

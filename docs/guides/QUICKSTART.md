@@ -82,6 +82,8 @@ On Windows, use `START_SNFLWR.bat` with the same words.
 | Type the code that this adult got | `./start_snflwr.sh --confirm-safety-contact` |
 | Get a new version | [Upgrading](UPGRADING.md) |
 
+The new settings count after you stop snflwr.ai and start it again.
+
 ## Your data
 
 The data is in the folder `SnflwrAI` in your home folder, unless you chose another place: the encrypted database, the study notes, the logs and the backups. The chat page keeps its own copy of the chats in Docker. That copy is not encrypted with this kind of install, so turn on disk encryption for the computer: [Where Children's Chats Are Stored](CHAT_STORAGE.md).

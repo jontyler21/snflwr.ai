@@ -88,7 +88,8 @@ opened. This is deliberate. The parent dashboard says so when a parent reaches t
 consent step.
 
 Home installs start with email off. To turn it on, run `./deploy.sh --setup-email` on the
-computer that runs snflwr.ai. It sends a test email before saving the settings.
+computer that runs snflwr.ai, or `./start_snflwr.sh --setup-email` for the install on one
+computer. It sends a test email before saving the settings.
 [`SMTP_SETUP_GUIDE.md`](../guides/SMTP_SETUP_GUIDE.md) explains the values for common mail
 providers. Children aged 13 and over, and children whose parents have already
 consented, can chat without it.

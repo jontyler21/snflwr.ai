@@ -2,7 +2,7 @@
 
 Production deployment for schools, districts, and multi-user environments.
 
-For family/home use, see the [root README](../README.md#5-minute-setup) instead.
+For family/home use, see the [root README](../README.md#quick-start) instead.
 
 ---
 
@@ -278,38 +278,19 @@ docker compose --env-file .env.production \
   up -d
 ```
 
-### Centralized Logging (ELK Stack)
-
-Elasticsearch + Logstash + Kibana for log aggregation:
-
-```bash
-docker compose --env-file .env.production \
-  -f docker/compose/docker-compose.yml \
-  -f docker/compose/docker-compose.elk.yml \
-  up -d
-```
-
-### Multi-GPU Ollama Cluster
-
-Load-balanced Ollama across multiple GPUs:
-
-```bash
-docker compose --env-file .env.production \
-  -f docker/compose/docker-compose.yml \
-  -f docker/compose/docker-compose.ollama-cluster.yml \
-  up -d
-```
-
 ### Monitoring (Prometheus + Grafana)
 
-Monitoring configs are in `enterprise/monitoring/`:
+Emails `ADMIN_EMAIL` when a part of snflwr.ai stops working, and draws how busy the server is:
 
-| File | Purpose |
-|------|---------|
-| `prometheus.yml` | Scrape config for API, Redis, PostgreSQL, nginx |
-| `alertmanager.yml` | Alert routing (configure your notification channels) |
-| `alerts.yml` | 25 alert rules (system, app, safety, performance) |
-| `grafana-dashboard.json` | Pre-built dashboard (import into Grafana) |
+```bash
+docker compose --env-file .env.production \
+  -f docker/compose/docker-compose.yml \
+  -f docker/compose/docker-compose.monitoring.yml \
+  up -d
+```
+
+Then use both files in every later command. The [Monitoring
+Guide](../docs/deployment/MONITORING_GUIDE.md) says how to open it and what it reports.
 
 ### Kubernetes
 
@@ -320,10 +301,8 @@ For a cluster of several servers, follow [enterprise/k8s/README.md](k8s/README.m
 ## Scaling
 
 - **Children at once:** one graphics card answers one child at a time. With 4 messages at the same moment, some children were told to try again. See the [Scaling Guide](../docs/deployment/SCALING_GUIDE.md#how-many-children-at-once) before you buy hardware. More API servers don't change this.
-- **Horizontal API scaling:** Adjust `replicas` in compose or use the Kubernetes HPA
 - **More API processes:** Set `API_WORKERS` in `.env.production` (4 by default). Each one opens up to 8 database connections, and the stack's PostgreSQL has room for 16 processes.
-- **Database:** PostgreSQL with connection pooling (PgBouncer recommended for 100+ users)
-- **AI inference:** the Ollama cluster compose is for several cards. It hasn't been tested on real ones
+- **More graphics cards:** not possible yet with this stack, see [More graphics cards](../docs/deployment/SCALING_GUIDE.md#more-graphics-cards)
 
 See [docs/deployment/SCALING_GUIDE.md](../docs/deployment/SCALING_GUIDE.md) for details.
 
@@ -353,6 +332,5 @@ encryption key inside each backup.
 | PostgreSQL setup | [POSTGRESQL_DEPLOYMENT.md](../docs/deployment/POSTGRESQL_DEPLOYMENT.md) |
 | HTTPS/SSL | [HTTPS_DEPLOYMENT_GUIDE.md](../docs/deployment/HTTPS_DEPLOYMENT_GUIDE.md) |
 | Monitoring & alerts | [MONITORING_GUIDE.md](../docs/deployment/MONITORING_GUIDE.md) |
-| Performance tuning | [PERFORMANCE_OPTIMIZATION.md](../docs/deployment/PERFORMANCE_OPTIMIZATION.md) |
 | Incident response | [INCIDENT_RESPONSE_RUNBOOK.md](../docs/deployment/INCIDENT_RESPONSE_RUNBOOK.md) |
 | Credentials management | [PRODUCTION_CREDENTIALS_CHECKLIST.md](../docs/deployment/PRODUCTION_CREDENTIALS_CHECKLIST.md) |

@@ -11,7 +11,7 @@ Setup and configuration guides.
 - [Using snflwr.ai from Other Devices at Home](HOME_NETWORK_ACCESS.md)
 - [Admin Bootstrap](ADMIN_BOOTSTRAP.md)
 - [Upgrading](UPGRADING.md)
-- [Secrets Management Guide](SECRETS_MANAGEMENT_GUIDE.md)
+- [Keys and Passwords](SECRETS_MANAGEMENT_GUIDE.md)
 - [Database Guide](DATABASE_GUIDE.md)
 - [Database Encryption](DATABASE_ENCRYPTION.md)
 - [Where Children's Chats Are Stored](CHAT_STORAGE.md)

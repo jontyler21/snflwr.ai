@@ -18,8 +18,8 @@ See [compose/README.md](compose/README.md) for usage.
 |------|---------|
 | `docker-compose.yml` | Full production stack (all services) |
 | `docker-compose.redis-sentinel.yml` | Redis HA add-on |
-| `docker-compose.elk.yml` | ELK logging add-on |
-| `docker-compose.ollama-cluster.yml` | Multi-GPU Ollama add-on |
+| `docker-compose.monitoring.yml` | Prometheus, Alertmanager and Grafana add-on for the school stack |
+| `docker-compose.ollama-cluster.yml` | Several graphics cards: unfinished, see the [Scaling Guide](../docs/deployment/SCALING_GUIDE.md#more-graphics-cards) |
 
 ## Building Images
 

@@ -125,8 +125,8 @@ def add_default_data():
         admin_count = list(rows[0].values())[0] if rows else 0
 
         if admin_count == 0:
-            logger.info("No admin user found. Please create one using the CLI.")
-            logger.info("Command: python -m scripts.create_admin")
+            logger.info("No administrator yet. The start script asks for the owner account, or "
+                "run: python scripts/bootstrap_admin.py")
 
         # Add default system settings
         default_settings = [
@@ -193,9 +193,9 @@ def main():
     print("=" * 60)
     print(f"\nDatabase location: {system_config.DB_PATH}")
     print("\nNext steps:")
-    print("1. Create an admin user: python -m scripts.create_admin")
-    print("2. Start the API server: python -m api.server")
-    print("3. Access the application")
+    print("1. Start snflwr.ai: start_snflwr.sh, START_SNFLWR.bat or deploy.sh")
+    print("2. Make the owner account when it asks, or later with")
+    print("   python scripts/bootstrap_admin.py")
 
     return 0
 

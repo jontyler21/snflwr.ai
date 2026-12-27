@@ -23,6 +23,7 @@ Parental consent, required notices and security controls. These describe the sof
 ### [Deployment](./deployment/)
 Production deployment guides and operational documentation.
 - [Production Deployment Guide](./deployment/PRODUCTION_DEPLOYMENT_GUIDE.md)
+- [Production Deployment Checklist](./deployment/PRODUCTION_DEPLOYMENT_CHECKLIST.md)
 - [HTTPS Deployment Guide](./deployment/HTTPS_DEPLOYMENT_GUIDE.md)
 - [PostgreSQL Deployment](./deployment/POSTGRESQL_DEPLOYMENT.md)
 - [Scaling Guide](./deployment/SCALING_GUIDE.md)
@@ -32,9 +33,12 @@ Production deployment guides and operational documentation.
 ### [Guides](./guides/)
 Setup and configuration guides.
 - [Quick Start](./guides/QUICKSTART.md)
-- [Full Setup](./guides/SETUP.md)
+- [Setup for Developers](./guides/SETUP.md)
 - [Admin Bootstrap](./guides/ADMIN_BOOTSTRAP.md)
-- [Secrets Management Guide](./guides/SECRETS_MANAGEMENT_GUIDE.md)
+- [Keys and Passwords](./guides/SECRETS_MANAGEMENT_GUIDE.md)
+- [Email Setup](./guides/SMTP_SETUP_GUIDE.md)
+- [Backups and Restore](./guides/DR_RUNBOOK.md)
+- [Upgrading](./guides/UPGRADING.md)
 - [Database Guide](./guides/DATABASE_GUIDE.md)
 - [Troubleshooting Guide](./guides/TROUBLESHOOTING_GUIDE.md)
 
