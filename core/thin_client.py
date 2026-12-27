@@ -39,6 +39,10 @@ def _validate_url(url: str) -> str:
     return url
 
 
+# What came from the server, to tell it from what somebody set on this computer.
+_applied: Dict[str, str] = {}
+
+
 class ThinClientManager:
     """Manages thin client configuration and updates from a management server."""
 
@@ -101,8 +105,9 @@ class ThinClientManager:
         config = manifest.get("config", {})
         for key, value in config.items():
             str_value = str(value)
-            if os.getenv(key) is None:
-                os.environ[key] = str_value
+            if os.getenv(key) not in (None, _applied.get(key)):
+                continue  # set on this computer
+            os.environ[key] = _applied[key] = str_value
 
             # Also update the live singleton so frozen defaults are overridden
             attr = self._CONFIG_TO_ATTR.get(key, key)

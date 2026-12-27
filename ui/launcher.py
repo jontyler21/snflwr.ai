@@ -1055,7 +1055,9 @@ class LauncherWindow:
         """
         from config import system_config
 
-        url = f"http://{system_config.API_HOST}:{system_config.API_PORT}/dashboard"
+        # Not API_HOST. That is where the API listens, 0.0.0.0 as a rule, which Windows
+        # can't open, and a thin client's API runs on another computer.
+        url = f"{system_config.BASE_URL.rstrip('/')}/dashboard"
         try:
             webbrowser.open(url)
             logger.info("Opened parent dashboard in browser: %s", url)
