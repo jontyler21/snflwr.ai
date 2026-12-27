@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-27
+
+### Upgrade notes
+- From 1.5.0 there is nothing to prepare: no change to the database or the settings, and nobody has to consent again. From 1.4.0, follow `docs/guides/UPGRADING.md`. You don't need to install 1.5.0 first.
+
+### Changed
+- A message that holds nothing but a wish to hurt somebody is no longer alerted as a risk of suicide. The parent gets the alert for such a wish.
+
+### Fixed
+- When the check for reports of harm is late, a child who may be writing about their own life gets help lines with the answer. That also goes for the answers that the tutor is busy, too slow or not available. An ordinary message can get them too.
+- A child who writes that somebody threatens to kill them also reads what to do about that person.
+- A wish to hurt somebody gets the reply for such a wish more reliably.
+- A child who writes about saving up pills or a goodbye letter gets the reply about suicide also while no AI model answers.
+- A child who writes about a family member no longer gets the reply about dating and growing up when the check is late.
+
 ## [1.5.0] - 2026-12-25
 
 ### Upgrade notes

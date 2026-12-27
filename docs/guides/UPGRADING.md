@@ -1,10 +1,30 @@
 ---
-title: Upgrading to 1.5.0
+title: Upgrading to 1.5.1
 ---
 
-# Upgrading from 1.4.0 to 1.5.0
+# Upgrading to 1.5.1
 
-Read this before you start. `cat api/__init__.py` shows which version you have. From an older version, go one version at a time, with the guide of each: [1.4.0](https://github.com/jontyler21/snflwr.ai/blob/v1.4.0/docs/guides/UPGRADING.md), [1.3.0](https://github.com/jontyler21/snflwr.ai/blob/v1.3.0/docs/guides/UPGRADING.md), [1.2.0](https://github.com/jontyler21/snflwr.ai/blob/v1.2.0/docs/guides/UPGRADING.md).
+Read this before you start. `cat api/__init__.py` shows which version you have:
+
+- **1.5.0:** read only [From 1.5.0](#from-150).
+- **1.4.0:** read [From 1.4.0](#from-140) and what follows it. You don't need to install 1.5.0 first.
+
+From an older version, go one version at a time, with the guide of each: [1.4.0](https://github.com/jontyler21/snflwr.ai/blob/v1.4.0/docs/guides/UPGRADING.md), [1.3.0](https://github.com/jontyler21/snflwr.ai/blob/v1.3.0/docs/guides/UPGRADING.md), [1.2.0](https://github.com/jontyler21/snflwr.ai/blob/v1.2.0/docs/guides/UPGRADING.md).
+
+## From 1.5.0
+
+There is nothing to prepare. The database and the settings stay as they are, and nobody has to consent again. Make a backup as before every upgrade: step 1 for [homes](#home) or [schools](#school), with another folder name.
+
+- **Home:** `git fetch --tags`, `git checkout v1.5.1`, then `./deploy.sh`.
+- **School:** `git fetch --tags`, `git checkout -m v1.5.1`, `enterprise/build.sh`, and the start command from step 4 for [schools](#school).
+- **Kubernetes:** build and push the new image and run `scripts/k8s_deploy.sh`. No file with settings has changed.
+- **Without Docker:** `git fetch --tags`, `git checkout v1.5.1`, and start snflwr.ai as before.
+
+You may notice help lines below an answer. A child gets them when a message may be about their own life and the check for reports of harm hasn't read it yet. An ordinary message can get them too, so they don't mean that something is wrong.
+
+To go back, use the same commands with `v1.5.0`.
+
+## From 1.4.0
 
 > **1. The chat of every child under 13 closes until a parent consents again.** What parents agree to has changed, so an earlier consent isn't enough. If the school consented for its students, an administrator does it once for all of them. Nothing is deleted for these children. The chat opens within about a minute after the consent. Children of 13 or older aren't affected.
 >
@@ -39,7 +59,7 @@ Read this before you start. `cat api/__init__.py` shows which version you have. 
 
    ```bash
    git fetch --tags
-   git checkout v1.5.0
+   git checkout v1.5.1
    ./deploy.sh
    ```
 
@@ -68,7 +88,7 @@ The old version keeps running while the new one is built, so students are interr
 
    ```bash
    git fetch --tags
-   git checkout -m v1.5.0
+   git checkout -m v1.5.1
    git diff enterprise/nginx/nginx.conf
    enterprise/build.sh
    ```
@@ -102,7 +122,7 @@ python scripts/backup_database.py backup
 
 Save a copy of the `.env` file too, but not together with the backup. It holds the key that opens the data. Look at `PRIVACY_POLICY_URL` in it, as in step 2 for schools.
 
-Then get the new version with `git fetch --tags` and `git checkout v1.5.0`, start snflwr.ai as before, and [consent again](#consent-again).
+Then get the new version with `git fetch --tags` and `git checkout v1.5.1`, start snflwr.ai as before, and [consent again](#consent-again).
 
 ## Consent again
 
