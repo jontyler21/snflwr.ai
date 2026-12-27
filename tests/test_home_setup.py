@@ -393,7 +393,12 @@ def _docker(monkeypatch, inspect, check):
 
     def run(command, **kwargs):
         commands.append(command)
-        code = inspect if command[1] == "inspect" else check(kwargs["input"].strip())
+        if "inspect" in command:
+            # Alone, "docker inspect" also finds an image that has the container's name.
+            assert tuple(command[1:3]) == ("container", "inspect")
+            code = inspect
+        else:
+            code = check(kwargs["input"].strip())
         if isinstance(code, Exception):
             raise code
         return subprocess.CompletedProcess(command, code)
@@ -689,7 +694,9 @@ def test_the_owner_step_promises_no_block_that_is_not_there(monkeypatch, capsys)
 SETUP_STEPS = ("--setup-email", "--setup-safety-contact", "--confirm-safety-contact")
 
 
-@pytest.mark.parametrize("name", ["start_snflwr.sh", "start_snflwr.ps1", "START_SNFLWR.bat"])
+@pytest.mark.parametrize(
+    "name", ["start_snflwr.sh", "start_snflwr.ps1", "START_SNFLWR.bat"]
+)
 def test_each_start_script_has_the_steps_of_deploy_sh(name):
     raw = (Path(__file__).resolve().parents[1] / name).read_bytes()
     text = raw.decode("ascii" if name != "start_snflwr.sh" else "utf-8")

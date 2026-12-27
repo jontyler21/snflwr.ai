@@ -171,8 +171,9 @@ class _StubService:
 
 
 class _Gateway:
-    def __init__(self, port, owui):
+    def __init__(self, port, owui, workdir):
         self._port = port
+        self._workdir = workdir
         self.owui = owui
         self._tls = ssl.create_default_context()
         self._tls.check_hostname = False
@@ -188,6 +189,13 @@ class _Gateway:
             return response.status, dict(response.getheaders()), response.read()
         finally:
             connection.close()
+
+    def logged(self, browser):
+        """The lines of every access log about requests of ``browser``."""
+        lines = []
+        for log in self._workdir.glob("*access.log"):
+            lines += [line for line in log.read_text().splitlines() if browser in line]
+        return lines
 
     def statuses(self, method, paths, workers=40):
         """The status of each path. Every worker keeps its connection, so that
@@ -298,10 +306,7 @@ def _render_config(workdir, https_port, api_port, owui_port, throttled):
         f"    {kind}_temp_path {workdir}/{kind}_temp;\n"
         for kind in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi")
     )
-    # nginx opens its built-in default access log even though each server sets its
-    # own, and only root may write there.
-    access_log = f"    access_log {workdir}/default_access.log;\n"
-    substitute(r"^http \{$", "http {\n" + temp_paths + access_log)
+    substitute(r"^http \{$", "http {\n" + temp_paths)
     if os.geteuid() == 0:
         # Started as root, workers would drop to an account that cannot enter
         # pytest's private temporary directory.
@@ -361,7 +366,7 @@ def _running_gateway(tmp_path_factory, throttled):
     config = _render_config(workdir, port, api.port, owui.port, throttled)
     try:
         with _nginx(workdir, config, port):
-            yield _Gateway(port, owui)
+            yield _Gateway(port, owui, workdir)
     finally:
         api.close()
         owui.close()
@@ -628,6 +633,19 @@ def test_a_link_opens_the_chat_page_but_does_not_write_in_it(gateway):
         assert headers["X-Content-Type-Options"] == "nosniff"
     for link in OPENS:
         assert gateway.request("GET", link)[0] == 200, link
+
+
+@pytest.mark.parametrize(
+    "path", ["/api/parental-consent/verify", "/reset-password", "/verify-email"]
+)
+def test_the_log_does_not_keep_what_an_emailed_link_can_be_used_with(gateway, path):
+    page = f"https://snflwr.example.com{path}?token=s3cret"
+    browser = f"browser for {path}"
+    headers = {"Referer": page, "User-Agent": browser}
+    gateway.request("GET", f"{path}?token=s3cret&profile_id=1", headers)
+    (line,) = gateway.logged(browser)
+    assert "s3cret" not in line and "profile_id" not in line
+    assert f'"GET {path} HTTP/1.1"' in line
 
 
 @pytest.mark.parametrize("path", ["/api/auth/account", "/api/config", "/dashboard"])

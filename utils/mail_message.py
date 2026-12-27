@@ -42,7 +42,9 @@ class _TextOf(HTMLParser):
         elif tag in _BLOCKS:
             self.parts.append("\n")
         elif tag == "a" and self._link:
-            self.parts.append(f" ({self._link})")
+            # Not in round brackets: some programs take the closing one for a part of
+            # the link, and a link to confirm something then doesn't work.
+            self.parts.append(f" <{self._link}>")
             self._link = None
 
     def handle_data(self, data: str) -> None:

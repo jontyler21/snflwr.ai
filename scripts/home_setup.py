@@ -695,9 +695,12 @@ def configure_contact(
             return EXIT_FAILED
         return EXIT_OK  # deploy.sh ends with the warning
 
-    # `docker inspect` answers 1 when there is no such container.
+    # `docker container inspect` answers 1 when there is no such container. Without the
+    # word "container" it also finds the image of that name, which an install that was
+    # interrupted leaves behind.
     installed = container == "" or (
-        container is not None and _exit_code("docker", "inspect", container) != 1
+        container is not None
+        and _exit_code("docker", "container", "inspect", container) != 1
     )
     if installed and _check_address("", container) != _NO_ADDRESS:
         # It is stopped, or older than the check.

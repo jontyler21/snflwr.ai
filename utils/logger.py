@@ -13,6 +13,7 @@ Features:
 
 import contextlib
 import contextvars
+import copy
 import json
 import logging
 import logging.handlers
@@ -23,7 +24,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from config import system_config
 
@@ -155,6 +156,37 @@ class PIISanitizer(logging.Filter):
         text = self._IPV4_PATTERN.sub("[IP_REDACTED]", text)
         text = self._IPV6_PATTERN.sub("[IP_REDACTED]", text)
         return text
+
+
+class LinkTokenFilter(logging.Filter):
+    """Keep the tokens of emailed links out of the web server's access log.
+
+    A link to confirm an address, consent or a new password works for whoever has it.
+    The log is read by people who are not meant to do any of that.
+    """
+
+    _TOKEN = re.compile(r"(?<=[?&]token=)[^&\s]+", re.IGNORECASE)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                self._TOKEN.sub("[hidden]", arg) if isinstance(arg, str) else arg
+                for arg in record.args
+            )
+        return True
+
+
+def web_server_log_config() -> Dict[str, Any]:
+    """uvicorn's own log settings, with ``LinkTokenFilter`` on the access log.
+
+    Every worker process sets up its log from this, so it holds only plain values.
+    """
+    from uvicorn.config import LOGGING_CONFIG
+
+    settings = copy.deepcopy(LOGGING_CONFIG)
+    settings["filters"] = {"link_tokens": {"()": "utils.logger.LinkTokenFilter"}}
+    settings["handlers"]["access"]["filters"] = ["link_tokens"]
+    return settings
 
 
 class _RedactingFormatter(logging.Formatter):
@@ -887,6 +919,8 @@ __all__ = [
     "session_id_var",
     "CorrelationIDFilter",
     "PIISanitizer",
+    "LinkTokenFilter",
+    "web_server_log_config",
     # Safety logging
     "log_safety_incident",
     # Performance metrics

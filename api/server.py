@@ -33,7 +33,7 @@ from api.middleware.security_headers import SecurityHeadersMiddleware
 from api.middleware.timeout import RequestTimeoutMiddleware
 from config import system_config
 from storage.encryption import is_encryption_available
-from utils.logger import get_logger
+from utils.logger import get_logger, web_server_log_config
 from utils.sentry_config import init_sentry
 
 logger = get_logger(__name__)
@@ -316,6 +316,7 @@ def main():
         reload=system_config.API_RELOAD,
         workers=1 if system_config.API_RELOAD else system_config.API_WORKERS,
         log_level=system_config.LOG_LEVEL.lower(),
+        log_config=web_server_log_config(),
         timeout_graceful_shutdown=system_config.API_SHUTDOWN_TIMEOUT_SECONDS,
     )
 

@@ -53,7 +53,7 @@ def test_the_text_keeps_lists_and_links_and_drops_what_nobody_reads():
         '<a href="https://example.com/dashboard">Open it</a>'
     )
     assert text == (
-        "One line\n\n- first\n\n- second\n\nOpen it (https://example.com/dashboard)\n"
+        "One line\n\n- first\n\n- second\n\nOpen it <https://example.com/dashboard>\n"
     )
 
 
