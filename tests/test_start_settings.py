@@ -10,7 +10,7 @@ import yaml
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[1]
-BOTH = {"MASTER_KEY_PASSPHRASE", "WEBUI_SECRET_KEY"}
+MADE = {"MASTER_KEY_PASSPHRASE", "WEBUI_SECRET_KEY", "INTERNAL_API_KEY"}
 # config.py adds these itself, the first time that it is read.
 FROM_CONFIG = {"JWT_SECRET_KEY", "DB_ENCRYPTION_KEY"}
 
@@ -51,11 +51,11 @@ def test_it_adds_what_is_missing_once(install):
     first = install()
     assert first.returncode == 0, first.stderr
     values = dotenv_values(install.env)
-    assert values.keys() - FROM_CONFIG == {"SMTP_HOST"} | BOTH
+    assert values.keys() - FROM_CONFIG == {"SMTP_HOST"} | MADE
     assert values["SMTP_HOST"] == "mail.example.com"
-    assert all(len(values[name]) >= 32 for name in BOTH)
-    assert values["WEBUI_SECRET_KEY"] != values["MASTER_KEY_PASSPHRASE"]
-    assert not any(values[name] in first.stdout + first.stderr for name in BOTH)
+    assert all(len(values[name]) >= 32 for name in MADE)
+    assert len({values[name] for name in MADE}) == len(MADE)
+    assert not any(values[name] in first.stdout + first.stderr for name in MADE)
 
     before = install.env.read_bytes()
     again = install()
@@ -73,16 +73,17 @@ def test_a_value_that_is_there_stays(install):
 
 
 def test_a_value_from_the_environment_counts(install):
-    done = install(MASTER_KEY_PASSPHRASE="from outside", WEBUI_SECRET_KEY="also")
+    done = install(MASTER_KEY_PASSPHRASE="from outside", WEBUI_SECRET_KEY="also", INTERNAL_API_KEY="too")
     assert done.returncode == 0
-    assert not BOTH & dotenv_values(install.env).keys()
+    assert not MADE & dotenv_values(install.env).keys()
 
 
 def test_a_locked_key_never_gets_a_new_passphrase(install):
     (install.data / ".encryption_key").write_bytes(b"snflwr-wrapped-v1:abc:def")
     done = install()
     assert done.returncode == 0 and "Put your copy of it back" in done.stderr
-    assert BOTH & dotenv_values(install.env).keys() == {"WEBUI_SECRET_KEY"}
+    added = MADE & dotenv_values(install.env).keys()
+    assert added == MADE - {"MASTER_KEY_PASSPHRASE"}
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no file modes")

@@ -13,6 +13,7 @@
 import { apiRequest } from '../core/api.js';
 import { el } from '../core/dom.js';
 import { getEmail } from '../core/session.js';
+import { setupCommand } from '../core/setupCommand.js';
 import { askedAgainText } from './chatLogin.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -47,12 +48,12 @@ export function emailNote(email, emailReady) {
 }
 
 /** What the parent of an under-13 child has to do next. */
-export function consentNote({ childName, email, emailReady }) {
+export function consentNote({ childName, email, emailReady, account }) {
   if (!emailReady) {
     return (
       `${childName} is under 13, so we need your consent by email, and email is not set up on the ` +
       'computer that runs snflwr.ai. Set up email there (on a home server, run ' +
-      `./deploy.sh --setup-email), then come back to this step. ${childName} can chat once you have confirmed.`
+      `${setupCommand(account)} --setup-email), then come back to this step. ${childName} can chat once you have confirmed.`
     );
   }
   return (
@@ -318,7 +319,7 @@ export function showSafetySetup({ profile, onDone }) {
           : 'Every message is checked by the safety pipeline. Check this dashboard for alerts until email is set up.';
       }
       if (consentNoteEl) {
-        consentNoteEl.textContent = consentNote({ childName, email: activeEmail, emailReady });
+        consentNoteEl.textContent = consentNote({ childName, email: activeEmail, emailReady, account: acct });
         if (!emailReady) {
           sendBtn.remove(); // it could only fail
           doneBtn.focus();

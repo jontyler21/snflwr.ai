@@ -14,6 +14,15 @@ set "HEADLESS=0"
 if /i "%~1"=="/headless" set "HEADLESS=1"
 if /i "%~1"=="--headless" set "HEADLESS=1"
 
+:: Steps of the setup: turn on alert emails, name an adult who is told about harm at
+:: home, and type the code that this adult got by email
+set "SETUP="
+if /i "%~1"=="--setup-email" set "SETUP=email"
+if /i "%~1"=="--setup-safety-contact" set "SETUP=contact"
+if /i "%~1"=="--confirm-safety-contact" set "SETUP=confirm"
+:: What the texts of the setup steps and the dashboard tell people to type
+set "SNFLWR_SETUP_COMMAND=START_SNFLWR.bat"
+
 echo ==========================================
 echo   snflwr.ai - Startup Script (Windows)
 echo ==========================================
@@ -81,15 +90,19 @@ if not exist "%DB_PATH%" (
     )
 )
 
-:: Load .env file if it exists
+:: Load .env file if it exists. The email settings can be quoted, and Python reads them
+:: from the file itself.
 if exist ".env" (
     for /f "usebackq tokens=1,* delims==" %%a in (".env") do (
         set "line=%%a"
-        if not "!line:~0,1!"=="#" (
+        if not "!line:~0,1!"=="#" if not "!line:~0,5!"=="SMTP_" (
             if not "%%b"=="" set "%%a=%%b"
         )
     )
 )
+
+:: A step of the setup: do it and stop
+if not "%SETUP%"=="" goto :setup_step
 
 :: Check if Redis is running (if enabled)
 if "!REDIS_ENABLED!"=="true" (
@@ -225,9 +238,8 @@ if not "!BASE_MODEL!"=="" (
     )
     if exist "models\Snflwr_AI_Kids.modelfile" (
         echo Building certified tutor wrapper !OLLAMA_DEFAULT_MODEL! from !BASE_MODEL!...
-        python -c "from pathlib import Path; src=Path('models/Snflwr_AI_Kids.modelfile').read_text(); lines=['FROM !BASE_MODEL!' if l.startswith('FROM ') else l for l in src.splitlines()]; Path('data/tmp_tutor.modelfile').write_text('\n'.join(lines)+'\n')"
-        ollama create !OLLAMA_DEFAULT_MODEL! -f data\tmp_tutor.modelfile
-        del /q data\tmp_tutor.modelfile 2>nul
+        :: The installer's own builder: it also puts the tutor on the graphics card.
+        python -c "from installer.ollama_setup import build_snflwr_wrapper as build; build('!BASE_MODEL!')"
     )
 ) else (
     ollama list 2>nul | findstr /b "%OLLAMA_DEFAULT_MODEL%" >nul 2>&1
@@ -500,6 +512,12 @@ if !WEBUI_READY!==1 (
     )
 )
 
+:: The first account on the chat page becomes the owner's, so it is made right away.
+if "!WEBUI_RUNNING!"=="1" (
+    python scripts\home_setup.py owner --webui-url http://localhost:3000 --api-url http://localhost:39150 --no-gateway
+    if !ERRORLEVEL!==3 set "OWNER_MISSING=1"
+)
+
 :running
 echo.
 echo ==========================================
@@ -512,10 +530,21 @@ if "!WEBUI_RUNNING!"=="1" (
 ) else (
     echo   Chat UI:  not available (Docker required^)
 )
-echo   Admin:    http://localhost:39150/admin
-echo   API Docs: http://localhost:39150/docs
+echo   Parent dashboard: http://localhost:39150/dashboard
+echo   Admin dashboard:  http://localhost:39150/admin
 echo   Logs:     %SCRIPT_DIR%logs\api.log
 echo.
+if "!OWNER_MISSING!"=="1" (
+    echo Nobody owns this snflwr.ai yet. Create the owner account now, on the chat page or
+    echo the parent dashboard. Whoever on your network does it first becomes the owner.
+    echo.
+)
+findstr /b /c:"SMTP_ENABLED=true" .env >nul 2>&1
+if !ERRORLEVEL! neq 0 (
+    echo Email is off, so no alert reaches you and children under 13 can't chat.
+    echo Turn it on: START_SNFLWR.bat --setup-email
+    echo.
+)
 echo To stop:
 echo   Press any key in this window
 echo.
@@ -526,7 +555,7 @@ if "%HEADLESS%"=="1" goto :headless_mode
 if "!WEBUI_RUNNING!"=="1" (
     start "" http://localhost:3000
 ) else (
-    start "" http://localhost:39150/docs
+    start "" http://localhost:39150/dashboard
 )
 echo Press any key to stop the server...
 pause >nul
@@ -561,3 +590,22 @@ if "!OLLAMA_STARTED!"=="1" (
 )
 
 echo Server stopped.
+exit /b 0
+
+:setup_step
+if "%SETUP%"=="confirm" (
+    python scripts\home_setup.py confirm-contact --api-container=
+    exit /b
+)
+if "%SETUP%"=="email" (
+    python scripts\home_setup.py email --env-file .env --force
+    if !ERRORLEVEL! neq 0 exit /b 1
+    python scripts\home_setup.py contact --env-file .env --api-container=
+) else (
+    python scripts\home_setup.py contact --env-file .env --api-container= --force
+)
+if !ERRORLEVEL! neq 0 exit /b 1
+echo.
+echo snflwr.ai reads these settings when it starts. If it is running, press a key in its
+echo window to stop it first. Then run START_SNFLWR.bat
+exit /b 0

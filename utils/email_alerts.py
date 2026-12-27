@@ -11,15 +11,16 @@ import smtplib
 import ssl
 import threading
 import time
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from queue import Queue
-from typing import Callable, Dict, Iterator, Optional
+from typing import Callable, ContextManager, Dict, Optional
 
+from config import starts_encrypted
 from safety.alert_guidance import guidance_for, is_topic_note
 from storage.database import db_manager
 from utils.logger import get_logger
 from utils.mail_message import build_message
+from utils.mail_server import signed_in
 
 logger = get_logger(__name__)
 
@@ -82,7 +83,7 @@ class EmailConfig:
 
     # SMTP Configuration (defaults for common providers)
     SMTP_HOST = "smtp.gmail.com"  # Change to your SMTP server
-    SMTP_PORT = 587  # 587 for TLS, 465 for SSL
+    SMTP_PORT = 587
     SMTP_USE_TLS = True
     SMTP_USE_SSL = False
     # One thread sends every email, so a server that hangs would stop all alerts.
@@ -120,9 +121,7 @@ class EmailConfig:
         cls.SMTP_USE_TLS = (
             os.getenv("SMTP_USE_TLS", str(cls.SMTP_USE_TLS)).lower() == "true"
         )
-        cls.SMTP_USE_SSL = (
-            os.getenv("SMTP_USE_SSL", str(cls.SMTP_USE_SSL)).lower() == "true"
-        )
+        cls.SMTP_USE_SSL = starts_encrypted(cls.SMTP_PORT, os.getenv("SMTP_USE_SSL"))
         cls.FROM_EMAIL = (
             os.getenv("SMTP_FROM_EMAIL") or os.getenv("FROM_EMAIL") or cls.FROM_EMAIL
         )
@@ -1152,29 +1151,8 @@ class EmailAlertSystem:
             server.sendmail(self.config.FROM_EMAIL, to_email, message.as_string())
         return True
 
-    @contextmanager
-    def _connect(self) -> Iterator[smtplib.SMTP]:
-        """A signed-in connection to the mail server, whose certificate is checked."""
-        server: smtplib.SMTP
-        if self.config.SMTP_USE_SSL:
-            server = smtplib.SMTP_SSL(
-                self.config.SMTP_HOST,
-                self.config.SMTP_PORT,
-                context=ssl.create_default_context(),
-                timeout=self.config.SMTP_TIMEOUT,
-            )
-        else:
-            server = smtplib.SMTP(
-                self.config.SMTP_HOST,
-                self.config.SMTP_PORT,
-                timeout=self.config.SMTP_TIMEOUT,
-            )
-        with server as connection:
-            if self.config.SMTP_USE_TLS and not self.config.SMTP_USE_SSL:
-                connection.starttls(context=ssl.create_default_context())
-            if self.config.SMTP_USERNAME and self.config.SMTP_PASSWORD:
-                connection.login(self.config.SMTP_USERNAME, self.config.SMTP_PASSWORD)
-            yield connection
+    def _connect(self) -> ContextManager[smtplib.SMTP]:
+        return signed_in(self.config, self.config.SMTP_TIMEOUT)
 
     def connection_problem(self) -> Optional[str]:
         """Sign in to the mail server without sending anything.

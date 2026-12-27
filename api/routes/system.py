@@ -30,6 +30,7 @@ from pydantic import BaseModel
 
 from api import __version__
 from api.middleware.csrf_protection import set_csrf_cookie
+from api.routes.admin.auth import sign_in_owner
 from config import system_config
 from core.system_setup import (
     SetupAlreadyCompletedError,
@@ -97,7 +98,7 @@ async def root():
 
 
 @router.get("/api/system/setup-status")
-async def setup_status():
+def setup_status():
     """
     Check if the system has been set up (has at least one admin account).
 
@@ -127,7 +128,7 @@ class SetupRequest(BaseModel):
 
 
 @router.post("/api/system/setup")
-async def run_setup(
+def run_setup(
     request: SetupRequest,
     response: Response,
     _rate=Depends(_check_setup_rate_limit),
@@ -135,7 +136,7 @@ async def run_setup(
     """
     First-time web setup wizard.
 
-    Creates the initial parent account and (optionally) the first child profile.
+    Creates the owner, on the chat page too, and (optionally) the first child profile.
     This endpoint only works when the system has zero accounts — it refuses to
     run once any account exists, preventing abuse.
     """
@@ -147,6 +148,7 @@ async def run_setup(
             child_name=request.child_name,
             child_age=request.child_age,
             child_grade_level=request.child_grade_level,
+            sign_in_owner=sign_in_owner,
         )
     except SetupAlreadyCompletedError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc

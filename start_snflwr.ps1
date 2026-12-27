@@ -7,7 +7,13 @@
 # Or use START_SNFLWR.bat instead (no execution policy needed).
 
 param(
-    [switch]$Headless
+    [switch]$Headless,
+    # --setup-email             turn on safety alert emails to parents
+    # --setup-safety-contact    name an adult who is told about harm at home
+    # --confirm-safety-contact  type the code that this adult got by email
+    [Parameter(Position = 0)]
+    [ValidateSet("", "--setup-email", "--setup-safety-contact", "--confirm-safety-contact")]
+    [string]$Setup = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,6 +21,8 @@ $ErrorActionPreference = "Stop"
 # .env, the tutor's instructions and what Python prints are all UTF-8
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }  # no console
 $env:PYTHONUTF8 = "1"
+# What the texts of the setup steps and the dashboard tell people to type.
+$env:SNFLWR_SETUP_COMMAND = ".\start_snflwr.ps1"
 
 # Resolve script directory so paths work regardless of cwd
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
@@ -78,13 +86,35 @@ if (-not (Test-Path $DB_PATH)) {
 # Load .env file if it exists
 if (Test-Path ".env") {
     Get-Content ".env" -Encoding UTF8 | ForEach-Object {
-        if ($_ -and -not $_.StartsWith("#")) {
+        # The email settings can be quoted, and Python reads them from the file itself.
+        if ($_ -and -not $_.StartsWith("#") -and -not $_.StartsWith("SMTP_")) {
             $parts = $_ -split "=", 2
             if ($parts.Count -eq 2) {
                 [Environment]::SetEnvironmentVariable($parts[0].Trim(), $parts[1].Trim(), "Process")
             }
         }
     }
+}
+
+# A step of the setup: do it and stop
+if ($Setup) {
+    $homeSetup = "scripts/home_setup.py"
+    if ($Setup -eq "--confirm-safety-contact") {
+        python $homeSetup confirm-contact --api-container=
+        exit $LASTEXITCODE
+    }
+    if ($Setup -eq "--setup-email") {
+        python $homeSetup email --env-file .env --force
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        python $homeSetup contact --env-file .env --api-container=
+    } else {
+        python $homeSetup contact --env-file .env --api-container= --force
+    }
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    Write-Host ""
+    Write-Host "snflwr.ai reads these settings when it starts. If it is running, press Ctrl+C in"
+    Write-Host "its window first. Then run .\start_snflwr.ps1"
+    exit 0
 }
 
 # Check if Redis is running (if enabled)
@@ -183,6 +213,14 @@ try {
     $vramRaw = (& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
     if ($vramRaw) { $vramGB = [math]::Floor([double]$vramRaw / 1024) }
 } catch { $vramGB = 0 }
+
+# The installer writes the certified tutor's own name into .env. That is no choice of
+# another model: the registry below still says what the tutor is built from.
+if ($env:OLLAMA_DEFAULT_MODEL) {
+    $py = if (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { "python3" }
+    & $py "scripts/certified_tutor.py" "--is-certified" $env:OLLAMA_DEFAULT_MODEL 2>$null
+    if ($LASTEXITCODE -eq 0) { $env:OLLAMA_DEFAULT_MODEL = "" }
+}
 
 if ($env:BASE_MODEL) {
     $chatModel = $env:BASE_MODEL
@@ -582,6 +620,14 @@ if ($composeCmd) {
     }
 }
 
+# The first account on the chat page becomes the owner's, so it is made right away.
+$ownerMissing = $false
+if ($webuiRunning) {
+    python scripts/home_setup.py owner --webui-url http://localhost:3000 `
+        --api-url http://localhost:39150 --no-gateway
+    $ownerMissing = ($LASTEXITCODE -eq 3)
+}
+
 Write-Host ""
 Write-Host "==========================================" -ForegroundColor Cyan
 Write-Host "  snflwr.ai is running!" -ForegroundColor Green
@@ -593,19 +639,29 @@ if ($webuiRunning) {
 } else {
     Write-Host "  Chat UI:  not available (Docker required)" -ForegroundColor Yellow
 }
-Write-Host "  API:      http://localhost:39150"
-Write-Host "  API Docs: http://localhost:39150/docs"
+Write-Host "  Parent dashboard: http://localhost:39150/dashboard"
+Write-Host "  Admin dashboard:  http://localhost:39150/admin"
 Write-Host "  Logs:     $ScriptDir\logs\api.log"
 Write-Host ""
+if ($ownerMissing) {
+    Write-Host "Nobody owns this snflwr.ai yet. Create the owner account now, on the chat page or" -ForegroundColor Yellow
+    Write-Host "the parent dashboard. Whoever on your network does it first becomes the owner." -ForegroundColor Yellow
+    Write-Host ""
+}
+if (-not (Select-String -Path ".env" -Pattern "^SMTP_ENABLED=true" -Quiet -ErrorAction SilentlyContinue)) {
+    Write-Host "Email is off, so no alert reaches you and children under 13 can't chat." -ForegroundColor Yellow
+    Write-Host "Turn it on: .\start_snflwr.ps1 --setup-email" -ForegroundColor Yellow
+    Write-Host ""
+}
 Write-Host "To stop:"
 Write-Host "  Press Ctrl+C"
 Write-Host ""
 
-# Open browser -- chat UI if available, otherwise API docs
+# Open browser -- chat UI if available, otherwise the parent dashboard
 if ($webuiRunning) {
     Start-Process "http://localhost:3000"
 } else {
-    Start-Process "http://localhost:39150/docs"
+    Start-Process "http://localhost:39150/dashboard"
 }
 
 # Keep script running -- cleanup on exit

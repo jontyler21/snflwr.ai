@@ -347,7 +347,7 @@ export function render(container) {
     setSubtitle('First-Time Setup — Create Owner Account');
 
     errBox.appendChild(
-      statusBox('info', 'Welcome to snflwr.ai! Create your initial parent/admin account to get started.')
+      statusBox('info', 'Welcome to snflwr.ai! Create the account that manages it. You sign in to the chat page with the same email address and password.')
     );
 
     const form = el('form', { id: 'setup-form', novalidate: '' });

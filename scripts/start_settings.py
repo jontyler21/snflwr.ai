@@ -7,6 +7,8 @@ The start scripts run this before anything else reads the settings. It adds a li
 - MASTER_KEY_PASSPHRASE locks the key to names, emails and chats. Without it a backup
   can't contain that key, and nobody could read the backup on another computer.
 - WEBUI_SECRET_KEY signs the chat page's logins.
+- INTERNAL_API_KEY is what snflwr.ai's own programs show the API. With email turned on
+  the API doesn't start without it (validate_production_security in config.py).
 
 deploy.sh does the same for the home install with Docker.
 """
@@ -26,6 +28,7 @@ _MEANING = {
     "MASTER_KEY_PASSPHRASE": "Opens the key to names, emails and chats, here and in "
     "backups. Never change it.",
     "WEBUI_SECRET_KEY": "Signs the logins of the chat page.",
+    "INTERNAL_API_KEY": "What snflwr.ai's own programs show the API.",
 }
 
 

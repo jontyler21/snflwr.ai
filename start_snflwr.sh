@@ -11,9 +11,23 @@ cd "$SCRIPT_DIR"
 
 # Headless mode: skip tail at the end (used by GUI launcher)
 HEADLESS=false
-if [ "$1" = "--headless" ]; then
-    HEADLESS=true
-fi
+SETUP=""
+case "${1:-}" in
+    "") ;;
+    --headless) HEADLESS=true ;;
+    --setup-email | --setup-safety-contact | --confirm-safety-contact) SETUP="$1" ;;
+    *)
+        echo "Usage: ./start_snflwr.sh [option]"
+        echo "  (none)                     Start snflwr.ai"
+        echo "  --setup-email              Turn on safety alert emails to parents"
+        echo "  --setup-safety-contact     Name an adult who is told about harm at home"
+        echo "  --confirm-safety-contact   Type the code that this adult got by email"
+        [ "$1" = "--help" ] && exit 0
+        exit 1
+        ;;
+esac
+# What the texts of the setup steps and the dashboard tell people to type.
+export SNFLWR_SETUP_COMMAND="./start_snflwr.sh"
 
 echo "=========================================="
 echo "  snflwr.ai - Startup Script"
@@ -129,6 +143,28 @@ if [ -f ".env" ]; then
     set -a
     source .env
     set +a
+fi
+
+# A step of the setup: do it and stop
+if [ -n "$SETUP" ]; then
+    home_setup() { python scripts/home_setup.py "$@"; }
+    case "$SETUP" in
+        --setup-email)
+            home_setup email --env-file .env --force || exit 1
+            home_setup contact --env-file .env --api-container ""
+            ;;
+        --setup-safety-contact)
+            home_setup contact --env-file .env --api-container "" --force || exit 1
+            ;;
+        --confirm-safety-contact)
+            home_setup confirm-contact --api-container ""
+            exit
+            ;;
+    esac
+    echo ""
+    echo "snflwr.ai reads these settings when it starts. If it is running, press Ctrl+C in"
+    echo "its window first. Then run ./start_snflwr.sh"
+    exit 0
 fi
 
 # Check if Redis is running (required for authentication rate limiting)
@@ -268,10 +304,16 @@ if [ "$LOADED_MODELS" = "0" ]; then
     echo -e "${YELLOW}No models loaded in Ollama yet — a model will be pulled below.${NC}"
 fi
 
+# The installer writes the certified tutor's own name into .env. That is no choice of
+# another model: the registry below still says what the tutor is built from.
+if [ -n "$OLLAMA_DEFAULT_MODEL" ] \
+    && python scripts/certified_tutor.py --is-certified "$OLLAMA_DEFAULT_MODEL"; then
+    OLLAMA_DEFAULT_MODEL=""
+fi
+
 # Determine the BASE model — prefer env var (BASE_MODEL or legacy
-# OLLAMA_DEFAULT_MODEL pointing at a base-model tag), otherwise detect from
-# hardware. The user-facing chat model is always 'snflwr.ai', built locally
-# below as a wrapper around this base.
+# OLLAMA_DEFAULT_MODEL pointing at a base-model tag), otherwise ask the registry.
+TUTOR_MODEL=""
 if [ -n "$BASE_MODEL" ]; then
     CHAT_MODEL="$BASE_MODEL"
 elif [ -n "$OLLAMA_DEFAULT_MODEL" ] && [ "$OLLAMA_DEFAULT_MODEL" != "snflwr.ai" ]; then
@@ -349,7 +391,12 @@ fi
 # BASE_MODEL/OLLAMA_DEFAULT_MODEL override keeps the legacy `snflwr.ai` name,
 # and the floor will refuse to tutor with it -- which is the documented, stated
 # behaviour of a deliberate override, not a silent failure.
-: "${TUTOR_MODEL:=snflwr.ai}"
+if [ -z "$TUTOR_MODEL" ]; then
+    TUTOR_MODEL="snflwr.ai"
+    echo -e "${YELLOW}The tutor stays off: your settings name the model '${CHAT_MODEL}', and only the${NC}"
+    echo -e "${YELLOW}certified tutor may teach. To use it, delete the lines that begin with BASE_MODEL=${NC}"
+    echo -e "${YELLOW}and OLLAMA_DEFAULT_MODEL= from .env and start again.${NC}"
+fi
 export BASE_MODEL="$CHAT_MODEL"
 export OLLAMA_DEFAULT_MODEL="$TUTOR_MODEL"
 # The registry also pins the context the tutoring run was sealed at. Dropping it
@@ -846,6 +893,15 @@ else
     echo "Continuing with API server only."
 fi
 
+# The first account on the chat page becomes the owner's, so it is made right away.
+OWNER_MISSING=false
+if [ "$WEBUI_RUNNING" = true ]; then
+    OWNER_RC=0
+    python scripts/home_setup.py owner --webui-url http://localhost:3000 \
+        --api-url http://localhost:39150 --no-gateway || OWNER_RC=$?
+    [ "$OWNER_RC" -eq 3 ] && OWNER_MISSING=true
+fi
+
 # GPU self-heal watchdog: on a GPU box, the NVIDIA container toolkit can silently
 # drop the Ollama container's GPU access after a host daemon-reload, leaving the
 # tutor 20x slower on CPU with no error. Watch for it and auto-restart Ollama to
@@ -864,8 +920,19 @@ echo -e "${GREEN}[OK] snflwr.ai is running!${NC}"
 echo "=========================================="
 echo ""
 echo -e "  Chat UI:          ${GREEN}http://localhost:3000${NC}"
+echo -e "  Parent dashboard: ${GREEN}http://localhost:39150/dashboard${NC}"
 echo -e "  Admin dashboard:  ${GREEN}http://localhost:39150/admin${NC}"
 echo ""
+if [ "$OWNER_MISSING" = true ]; then
+    echo -e "${YELLOW}Nobody owns this snflwr.ai yet. Create the owner account now, on the chat page or${NC}"
+    echo -e "${YELLOW}the parent dashboard. Whoever on your network does it first becomes the owner.${NC}"
+    echo ""
+fi
+if [ "${SMTP_ENABLED:-false}" != "true" ]; then
+    echo -e "${YELLOW}Email is off, so no alert reaches you and children under 13 can't chat.${NC}"
+    echo -e "${YELLOW}Turn it on: ./start_snflwr.sh --setup-email${NC}"
+    echo ""
+fi
 echo "To stop:"
 echo "  - Press Ctrl+C"
 echo ""

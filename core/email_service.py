@@ -9,7 +9,6 @@ Handles SMTP email delivery for safety notifications
 
 import asyncio
 import smtplib
-import ssl
 from datetime import datetime, timezone
 from html import escape as html_escape
 from typing import List, Optional, Tuple
@@ -22,6 +21,7 @@ from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, mask_email, sanitize_log_value
 from utils.mail_message import build_message
+from utils.mail_server import signed_in
 
 logger = get_logger(__name__)
 
@@ -1309,23 +1309,7 @@ class EmailService:
                 text_body=text_body or None,
             )
 
-            # Create SSL context
-            context = ssl.create_default_context()
-
-            # Send email
-            with smtplib.SMTP(
-                system_config.SMTP_HOST, system_config.SMTP_PORT, timeout=30
-            ) as server:
-                if system_config.SMTP_USE_TLS:
-                    server.starttls(context=context)
-
-                # Login if credentials provided
-                if system_config.SMTP_USERNAME and system_config.SMTP_PASSWORD:
-                    server.login(
-                        system_config.SMTP_USERNAME, system_config.SMTP_PASSWORD
-                    )
-
-                # Send email
+            with signed_in(system_config, timeout=30) as server:
                 server.sendmail(
                     system_config.SMTP_FROM_EMAIL, to_email, message.as_string()
                 )
@@ -1380,23 +1364,13 @@ class EmailService:
             return False, "SMTP not enabled"
 
         try:
-            context = ssl.create_default_context()
-
-            with smtplib.SMTP(
-                system_config.SMTP_HOST, system_config.SMTP_PORT, timeout=10
-            ) as server:
-                if system_config.SMTP_USE_TLS:
-                    server.starttls(context=context)
-
-                if system_config.SMTP_USERNAME and system_config.SMTP_PASSWORD:
-                    server.login(
-                        system_config.SMTP_USERNAME, system_config.SMTP_PASSWORD
-                    )
+            with signed_in(system_config, timeout=10):
+                pass
 
             logger.info("SMTP connection test successful")
             return True, None
 
-        except smtplib.SMTPException as e:
+        except (smtplib.SMTPException, OSError) as e:
             error_msg = str(e)
             logger.error(f"SMTP connection test failed: {error_msg}")
             return False, error_msg

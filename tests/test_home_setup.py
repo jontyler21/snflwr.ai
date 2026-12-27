@@ -285,8 +285,14 @@ def smtp(monkeypatch):
         def send_message(self, message):
             Server.sent.append(message)
 
+    class EncryptedServer(Server):
+        def __init__(self, host, port, timeout=None, context=None):
+            assert context is not None
+            Server.steps.append(("connect encrypted", host, port))
+
     Server.sent, Server.steps = [], []
     monkeypatch.setattr(hs.smtplib, "SMTP", Server)
+    monkeypatch.setattr(hs.smtplib, "SMTP_SSL", EncryptedServer)
     return Server
 
 
@@ -315,13 +321,23 @@ def test_settings_that_do_not_work_are_never_saved(env, typed, smtp):
 
 def test_outlook_is_refused_and_custom_server_accepted(env, typed, smtp):
     typed(
-        ["pat@outlook.com", "pat@example.org", "mail.example.org", "465", "2525", ""],
+        ["pat@outlook.com", "pat@example.org", "mail.example.org", "0", "2525", ""],
         ["it's", "s3cret$x"],
     )
     assert hs.configure_email(env, force=True) == hs.EXIT_OK
     assert smtp.steps[0] == ("connect", "mail.example.org", 2525)
     assert env.get("SMTP_USERNAME") == "pat@example.org"
     assert env.get("SMTP_PASSWORD") == "s3cret$x"
+
+
+def test_a_provider_that_only_offers_port_465_can_be_used(env, typed, smtp):
+    typed(["pat@example.org", "mail.example.org", "465", ""], ["s3cret"])
+    assert hs.configure_email(env, force=True) == hs.EXIT_OK
+    assert smtp.steps == [
+        ("connect encrypted", "mail.example.org", 465),
+        ("login", "pat@example.org", "s3cret"),
+    ]
+    assert len(smtp.sent) == 1 and env.get("SMTP_PORT") == "465"
 
 
 def test_declining_changes_nothing(env, typed):
@@ -476,7 +492,7 @@ def test_the_code_is_typed_until_it_is_right(typed, monkeypatch, capsys):
     # Others on the computer can see the list of processes. The API keeps the state as
     # its own user, so a file it writes stays readable for it.
     assert "WXYZ" not in str(commands)
-    assert ["exec", "-i", "-u", "snflwr", "api"] == commands[-1][1:6]
+    assert ["exec", "-i", "-u", "snflwr", "api"] == list(commands[-1][1:6])
 
 
 def test_giving_up_on_the_code_confirms_nothing(typed, monkeypatch):
@@ -556,7 +572,7 @@ def test_the_outside_adult_needs_email_and_a_terminal(env, typed, monkeypatch):
 
 
 def test_ctrl_c_at_the_owner_prompt_keeps_the_network_out(monkeypatch):
-    def interrupt(*_):
+    def interrupt(*_, **__):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(hs, "ensure_owner", interrupt)
@@ -638,3 +654,50 @@ def test_deploy_makes_the_password_before_anything_starts_and_says_where_it_is()
     made = script.index('home_setup.py" notes-key')
     assert made < script.index("# Export env vars for compose")
     assert "Name and password: VAULT_AUTH_USER in" in script[made:]
+
+
+# --- without containers (start_snflwr) ----------------------------------------
+
+
+def test_without_a_container_the_address_is_checked_right_here(
+    env, typed, monkeypatch, capsys
+):
+    env.update({"SMTP_ENABLED": "true"})
+    monkeypatch.setattr(hs, "COMMAND", "./start_snflwr.sh")
+    answers = {"": 5, "nurse@school.org": 0}
+    commands = _docker(monkeypatch, 1, answers.__getitem__)
+    typed(["nurse@school.org"] * 2)
+    assert hs.configure_contact(env, force=True, container="") == hs.EXIT_OK
+    assert env.get("SAFETY_CONTACT_EMAIL") == "nurse@school.org"
+    assert {command[:2] for command in commands} == {(hs.sys.executable, hs._CHECK)}
+    assert "@" not in str(commands)
+    assert "./start_snflwr.sh --confirm-safety-contact" in capsys.readouterr().out
+
+
+def test_the_owner_step_promises_no_block_that_is_not_there(monkeypatch, capsys):
+    monkeypatch.setattr(hs, "interactive", lambda: True)
+    monkeypatch.setattr(hs, "_call", lambda *_: {"onboarding": True})
+    monkeypatch.setattr(hs, "_ask", lambda *_: (_ for _ in ()).throw(EOFError))
+    for options, promised in ((["--no-gateway"], False), ([], True)):
+        args = ["owner", "--webui-url", "http://x", "--api-url", "http://x", *options]
+        assert hs.main(args) == hs.EXIT_NEEDS_OWNER
+        said = capsys.readouterr().out
+        assert ("Other devices stay blocked" in said) is promised
+        assert ("whoever on your network makes it" in said) is not promised
+
+
+SETUP_STEPS = ("--setup-email", "--setup-safety-contact", "--confirm-safety-contact")
+
+
+@pytest.mark.parametrize("name", ["start_snflwr.sh", "start_snflwr.ps1", "START_SNFLWR.bat"])
+def test_each_start_script_has_the_steps_of_deploy_sh(name):
+    raw = (Path(__file__).resolve().parents[1] / name).read_bytes()
+    text = raw.decode("ascii" if name != "start_snflwr.sh" else "utf-8")
+    deploy = (Path(__file__).resolve().parents[1] / "deploy.sh").read_text("utf-8")
+    for step in SETUP_STEPS:
+        assert step in text and step in deploy
+    assert "--no-gateway" in text and "SNFLWR_SETUP_COMMAND" in text
+    # The accounts are on this computer, so no container is asked for them.
+    assert text.count("--api-container") == 3
+    if name.endswith(".bat"):
+        assert raw.count(b"\n") == raw.count(b"\r\n")

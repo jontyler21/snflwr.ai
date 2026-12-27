@@ -21,6 +21,8 @@ owns it. Same family as the guarded-upgrade fix (#300).
 
 import pathlib
 import re
+import subprocess
+import sys
 
 import pytest
 
@@ -64,8 +66,6 @@ def test_installer_carries_the_certified_context_through():
 
 def test_the_registry_answer_is_a_model_the_plan_will_tutor_with():
     """End to end: what the installer would export must pass the floor."""
-    import subprocess
-    import sys
 
     out = subprocess.run(
         [sys.executable, "scripts/certified_tutor.py", "--vram-gb", "23",
@@ -99,3 +99,85 @@ def test_a_base_model_is_not_treated_as_having_a_baked_system():
 
     for model in ("gemma4:31b", "gemma4:e4b", "llama-guard3:8b", ""):
         assert model not in _BAKED_SYSTEM_MODELS
+
+
+def _start_script_chooses(tmp_path, **settings):
+    """Run the part of start_snflwr.sh that picks the tutor, on a 24 GB card."""
+    begin = INSTALLER.index("# The installer writes the certified tutor's own name")
+    end = INSTALLER.index("# Pull base model if not already available")
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name, answer in {
+        "ollama": "exit 0",
+        "nvidia-smi": 'case "$1" in *name*) echo Card;; *) echo 24564;; esac',
+        "python3": f'exec {sys.executable} "$@"',
+        "python": f'exec {sys.executable} "$@"',
+    }.items():
+        (tools / name).write_text(f"#!/bin/sh\n{answer}\n")
+        (tools / name).chmod(0o755)
+    script = (
+        f"set -e; SCRIPT_DIR={ROOT}; VRAM_GB=23; RAM_GB=32; HAS_GPU=true\n"
+        + INSTALLER[begin:end]
+        + '\necho "TUTOR=$OLLAMA_DEFAULT_MODEL FROM=$BASE_MODEL"'
+    )
+    done = subprocess.run(
+        ["bash", "-c", script],
+        cwd=ROOT,
+        env={
+            "PATH": f"{tools}:/usr/bin:/bin",
+            "SNFLWR_SKIP_DOTENV": "1",
+            "SNFLWR_DATA_DIR": str(tmp_path),
+            "LOG_PATH": str(tmp_path / "logs"),
+            **settings,
+        },
+        capture_output=True,
+        text=True,
+        timeout=100,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    return done.stdout
+
+
+@pytest.mark.parametrize("named", ["{}", "{}:latest"])
+def test_the_tutor_the_installer_wrote_down_is_the_one_that_starts(tmp_path, named):
+    """It was taken for a base model, wrapped as `snflwr.ai`, and nothing tutored."""
+    from core.serving_plan import CERTIFIED_BACKBONES
+
+    tutor = CERTIFIED_BACKBONES[0]
+    said = _start_script_chooses(
+        tmp_path, OLLAMA_DEFAULT_MODEL=named.format(tutor.model)
+    )
+    assert f"TUTOR={tutor.model} FROM={tutor.base}" in said
+    assert "stays off" not in said
+
+
+def test_another_model_in_the_settings_is_said_to_keep_the_tutor_off(tmp_path):
+    said = _start_script_chooses(tmp_path, OLLAMA_DEFAULT_MODEL="llama3:8b")
+    assert "TUTOR=snflwr.ai FROM=llama3:8b" in said
+    assert "The tutor stays off" in said
+
+
+def test_the_installer_takes_neither_its_own_tutor_nor_a_stray_model_as_the_base(
+    monkeypatch,
+):
+    from core import serving_plan
+    from installer import ollama_setup
+
+    tutor = serving_plan.CERTIFIED_BACKBONES[0]
+    made = []
+    monkeypatch.delenv("BASE_MODEL", raising=False)
+    monkeypatch.setenv("OLLAMA_DEFAULT_MODEL", tutor.model)
+    monkeypatch.setattr(serving_plan, "_detect_vram_gb", lambda: 24.0)
+    monkeypatch.setattr(serving_plan, "detect_free_vram_gb", lambda: 23.5)
+    monkeypatch.setattr(ollama_setup, "check_ollama_installed", lambda: True)
+    monkeypatch.setattr(ollama_setup, "ensure_ollama_running", lambda: True)
+    monkeypatch.setattr(
+        ollama_setup, "pull_default_model", lambda base: made.append(base) or True
+    )
+    monkeypatch.setattr(
+        ollama_setup,
+        "build_snflwr_wrapper",
+        lambda base, target_model: made.append(target_model) or True,
+    )
+    assert ollama_setup.setup_ollama() == tutor.model
+    assert made == [tutor.base, tutor.model]

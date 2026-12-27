@@ -22,6 +22,12 @@ from datetime import datetime, timezone
 import httpx
 
 
+@pytest.fixture(autouse=True)
+def no_chat_page(monkeypatch):
+    """Whatever runs on this computer, these tests meet no chat page."""
+    monkeypatch.setenv("OPEN_WEBUI_INTERNAL_URL", "http://127.0.0.1:9")
+
+
 @pytest.fixture(scope="module")
 def anyio_backend():
     return "asyncio"
@@ -111,13 +117,14 @@ class TestHealthEndpoints:
         assert response.status_code in (401, 403)
 
     @pytest.mark.asyncio
-    async def test_detailed_health_with_admin(self, app, admin_session):
+    async def test_detailed_health_with_admin(self, app, admin_session, tmp_path):
         with patch("api.middleware.auth.auth_manager") as mock_am, \
              patch("storage.database.db_manager") as mock_db, \
              patch("config.system_config") as mock_sc, \
              patch("utils.circuit_breaker.ollama_circuit") as mock_cb:
             mock_am.validate_session.return_value = (True, admin_session)
             mock_db.adapter.execute_query.return_value = [{"1": 1}]
+            mock_sc.APP_DATA_DIR = tmp_path
             mock_sc.DATABASE_TYPE = "sqlite"
             mock_sc.ENABLE_SAFETY_MONITORING = True
             mock_sc.OLLAMA_HOST = "http://localhost:11434"

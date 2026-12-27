@@ -84,11 +84,36 @@ def test_check_smtp_delivery_handshake_and_missing_config(monkeypatch):
 
     fake_smtp = MagicMock()
     fake_smtp.__enter__.return_value = fake_smtp
-    res_ok = sv.check_smtp_delivery(smtp_factory=lambda *a, **kw: fake_smtp)
+    monkeypatch.setattr("smtplib.SMTP", lambda *a, **kw: fake_smtp)
+    res_ok = sv.check_smtp_delivery()
     assert res_ok.passed is True
     fake_smtp.starttls.assert_called_once()
     fake_smtp.login.assert_called_once_with("alerts@example.test", "secret")
     fake_smtp.noop.assert_called_once()
+    fake_smtp.sendmail.assert_not_called()
+
+
+def test_a_test_email_is_really_sent(monkeypatch):
+    monkeypatch.setenv("SMTP_ENABLED", "true")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("SMTP_PORT", "465")
+    monkeypatch.delenv("SMTP_USE_SSL", raising=False)
+    monkeypatch.delenv("SMTP_FROM_EMAIL", raising=False)
+    server = MagicMock()
+    server.__enter__.return_value = server
+    monkeypatch.setattr("smtplib.SMTP_SSL", lambda *a, **kw: server)
+    without_sender = sv.check_smtp_delivery(recipient="ops@example.test")
+    assert not without_sender.passed and "SMTP_FROM_EMAIL" in without_sender.detail
+
+    monkeypatch.setenv("SMTP_FROM_EMAIL", "alerts@example.test")
+    assert sv.check_smtp_delivery(recipient="ops@example.test").passed
+    sender, recipient, message = server.sendmail.call_args.args
+    assert (sender, recipient) == ("alerts@example.test", "ops@example.test")
+    assert "Subject: snflwr.ai test email" in message
+    server.starttls.assert_not_called()  # port 465 is encrypted already
+
+    server.sendmail.side_effect = OSError("gone")
+    assert not sv.check_smtp_delivery(recipient="ops@example.test").passed
 
 
 def test_check_license_server_webhook_validates_hmac_signatures():
@@ -171,7 +196,8 @@ def test_check_smtp_accepts_canonical_smtp_username(monkeypatch):
 
     fake_smtp = MagicMock()
     fake_smtp.__enter__.return_value = fake_smtp
-    res = sv.check_smtp_delivery(smtp_factory=lambda *a, **kw: fake_smtp)
+    monkeypatch.setattr("smtplib.SMTP", lambda *a, **kw: fake_smtp)
+    res = sv.check_smtp_delivery()
     assert res.passed is True
     fake_smtp.login.assert_called_once_with("apikey", "sg-secret")
 

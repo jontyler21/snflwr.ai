@@ -10,6 +10,7 @@
  */
 
 import { el } from '../core/dom.js';
+import { setupCommand } from '../core/setupCommand.js';
 
 export const EMAIL_OFF_TEXT =
   'snflwr.ai cannot email you if something your child writes needs your attention. Check this dashboard often until email is set up. If a child says that a parent, grandparent or another adult at home is hurting them, snflwr.ai does not tell the parent account, and without email no other adult can be told either. This note is about your setup and does not mean that a child reported something.';
@@ -43,16 +44,16 @@ function notice(title, details) {
   ]);
 }
 
-export function emailAlertsNotice() {
+export function emailAlertsNotice(account) {
   return notice('Email alerts are off', [
     EMAIL_OFF_TEXT,
-    'To turn them on for a home server, run ./deploy.sh --setup-email on the computer that runs snflwr.ai. It then asks for an adult outside the family.',
+    `To turn them on for a home server, run ${setupCommand(account)} --setup-email on the computer that runs snflwr.ai. It then asks for an adult outside the family.`,
   ]);
 }
 
 export function emailFailingNotice(account) {
   return notice('Email alerts are not going out', [
     emailFailingReason(account) + ' ' + EMAIL_FAILING_TEXT,
-    'On a home server, run ./deploy.sh --setup-email on the computer that runs snflwr.ai to check the settings. At a school, tell the person who runs snflwr.ai. This note goes away within 20 minutes after email works again.',
+    `On a home server, run ${setupCommand(account)} --setup-email on the computer that runs snflwr.ai to check the settings. At a school, tell the person who runs snflwr.ai. This note goes away within 20 minutes after email works again.`,
   ]);
 }

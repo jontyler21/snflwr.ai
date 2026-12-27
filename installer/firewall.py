@@ -6,7 +6,6 @@ import subprocess
 
 from .ui import ask_yes_no, print_header, print_info, print_success, print_warning
 
-
 # ── Firewall ──────────────────────────────────────────────────────────
 
 # Ports used by snflwr.ai (port, description)

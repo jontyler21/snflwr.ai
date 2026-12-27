@@ -4,7 +4,6 @@ Parent/admin authentication
 """
 
 from concurrent.futures import ThreadPoolExecutor
-
 from typing import Optional
 
 import requests  # type: ignore[import-untyped]
@@ -97,7 +96,11 @@ def _chat_page_address(email: str) -> Optional[str]:
         f"{find} password_hash = ? AND is_active = TRUE AND username NOT LIKE ?",
         (_CHAT_SIGN_IN, "%@%"),
     )
-    return identifier if forgotten else None
+    if forgotten:
+        return identifier
+    # Before the first account here, the owner can exist on the chat page alone. Their
+    # first sign-in brings them over, on this page as on the admin page.
+    return None if query("SELECT parent_id FROM accounts LIMIT 1") else identifier
 
 
 def _authenticate(email: str, password: str):
@@ -358,6 +361,7 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             # False on an install with no mail provider: neither safety alerts nor
             # the under-13 consent email can reach the parent.
             "email_ready": bool(email_service.enabled),
+            "setup_command": system_config.SETUP_COMMAND,
             # Why the mail server can't be used at the moment, else None. Never
             # depends on an alert (utils/email_health.py).
             "email_problem": email_health.problem() if email_service.enabled else None,

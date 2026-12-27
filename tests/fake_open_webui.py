@@ -8,6 +8,7 @@ account.
 
 import itertools
 import json as jsonlib
+import threading
 from urllib.parse import urlparse
 
 import requests
@@ -19,6 +20,7 @@ class FakeOpenWebUI:
     def __init__(self, monkeypatch):
         self.users = []
         self._ids = itertools.count(1)
+        self._sign_up = threading.Lock()
         self.reachable = True
         self.linked = {}  # an account of snflwr.ai -> its id here
         # What /auths/add gives a new account instead of the role it was asked for.
@@ -65,9 +67,12 @@ class FakeOpenWebUI:
         if path == "/api/config":
             return 200, {"onboarding": True} if not self.users else {}
         if path == "/api/v1/auths/signup":
-            if self.users:
-                return 403, {"detail": "You do not have permission"}
-            return 200, self._signed_in(self._new(body, "admin"))
+            if len(body["password"].encode()) > 72:
+                return 400, {"detail": "Uh-oh! The password you entered is too long."}
+            with self._sign_up:
+                if self.users:
+                    return 403, {"detail": "You do not have permission"}
+                return 200, self._signed_in(self._new(body, "admin"))
         if path == "/api/v1/auths/signin":
             user = self.user(body["email"].lower())
             if not user or user["password"] != body["password"]:

@@ -141,7 +141,7 @@ export async function render(container) {
     );
   }
 
-  if (emailAlertsOff(account)) container.appendChild(emailAlertsNotice());
+  if (emailAlertsOff(account)) container.appendChild(emailAlertsNotice(account));
   if (emailFailingReason(account)) container.appendChild(emailFailingNotice(account));
   if (safetyCheckBehind(account)) container.appendChild(safetyCheckNotice());
   if (safetyContactMissing(account)) container.appendChild(safetyContactNotice(account));

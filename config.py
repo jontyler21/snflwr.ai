@@ -54,6 +54,16 @@ INSECURE_JWT_DEFAULTS = {
 _PLACEHOLDER_MARKER = "change-this"
 
 
+def starts_encrypted(port: int, setting: Optional[str]) -> bool:
+    """Whether the mail server is encrypted from the first byte (SMTP_USE_SSL).
+
+    Port 465 is only for that, so it needs no setting of its own.
+    """
+    if setting:
+        return setting.strip().lower() == "true"
+    return port == 465
+
+
 # GUIDANCE_GATE_MODEL when the tutor itself decides what is homework.
 GATE_BY_TUTOR = "tutor"
 
@@ -410,6 +420,13 @@ class _SystemConfig:
     SMTP_FROM_EMAIL: str = os.getenv("SMTP_FROM_EMAIL", "noreply@snflwr.ai")
     SMTP_FROM_NAME: str = os.getenv("SMTP_FROM_NAME", "snflwr.ai Safety Monitor")
     SMTP_USE_TLS: bool = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
+    # Encrypted from the first byte, which port 465 is for. The other ports start in
+    # the open and are encrypted by SMTP_USE_TLS (STARTTLS).
+    SMTP_USE_SSL: bool = starts_encrypted(SMTP_PORT, os.getenv("SMTP_USE_SSL"))
+
+    # What the person at a home server types to change its settings, for the texts that
+    # say so. The start_snflwr scripts set it to their own name.
+    SETUP_COMMAND: str = os.getenv("SNFLWR_SETUP_COMMAND") or "./deploy.sh"
 
     # Admin email for audit failure alerts
     ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "")

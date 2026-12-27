@@ -271,6 +271,7 @@ class TestSendEmail:
             mock_cfg.SMTP_HOST = "smtp.test.com"
             mock_cfg.SMTP_PORT = 587
             mock_cfg.SMTP_USE_TLS = True
+            mock_cfg.SMTP_USE_SSL = False
             mock_cfg.SMTP_USERNAME = "user"
             mock_cfg.SMTP_PASSWORD = "pass"
             mock_cfg.SMTP_FROM_EMAIL = "noreply@test.com"
@@ -325,6 +326,7 @@ class TestSendEmail:
             mock_cfg.SMTP_HOST = "smtp.test.com"
             mock_cfg.SMTP_PORT = 587
             mock_cfg.SMTP_USE_TLS = False
+            mock_cfg.SMTP_USE_SSL = False
             mock_cfg.SMTP_USERNAME = ""
             mock_cfg.SMTP_PASSWORD = ""
             mock_cfg.SMTP_FROM_EMAIL = "from@test.com"
@@ -385,6 +387,7 @@ class TestSendSafetyAlert:
             mock_cfg.SMTP_HOST = "smtp.test.com"
             mock_cfg.SMTP_PORT = 587
             mock_cfg.SMTP_USE_TLS = True
+            mock_cfg.SMTP_USE_SSL = False
             mock_cfg.SMTP_USERNAME = "u"
             mock_cfg.SMTP_PASSWORD = "p"
             mock_cfg.SMTP_FROM_EMAIL = "from@test.com"
@@ -505,6 +508,7 @@ class TestTestConnection:
             mock_cfg.SMTP_HOST = "smtp.test.com"
             mock_cfg.SMTP_PORT = 587
             mock_cfg.SMTP_USE_TLS = True
+            mock_cfg.SMTP_USE_SSL = False
             mock_cfg.SMTP_USERNAME = "u"
             mock_cfg.SMTP_PASSWORD = "p"
             from core.email_service import EmailService
@@ -528,6 +532,7 @@ class TestTestConnection:
             mock_cfg.SMTP_HOST = "smtp.test.com"
             mock_cfg.SMTP_PORT = 587
             mock_cfg.SMTP_USE_TLS = False
+            mock_cfg.SMTP_USE_SSL = False
             mock_cfg.SMTP_USERNAME = ""
             mock_cfg.SMTP_PASSWORD = ""
             from core.email_service import EmailService
@@ -554,6 +559,7 @@ class TestTestConnection:
             mock_cfg.SMTP_HOST = "smtp.test.com"
             mock_cfg.SMTP_PORT = 587
             mock_cfg.SMTP_USE_TLS = True
+            mock_cfg.SMTP_USE_SSL = False
             mock_cfg.SMTP_USERNAME = "user"
             mock_cfg.SMTP_PASSWORD = "pass"
             from core.email_service import EmailService
@@ -628,6 +634,7 @@ class TestSendVerificationEmail:
             mock_cfg.SMTP_HOST = "smtp.test.com"
             mock_cfg.SMTP_PORT = 587
             mock_cfg.SMTP_USE_TLS = False
+            mock_cfg.SMTP_USE_SSL = False
             mock_cfg.SMTP_USERNAME = ""
             mock_cfg.SMTP_PASSWORD = ""
             mock_cfg.SMTP_FROM_EMAIL = "from@test.com"
@@ -725,6 +732,7 @@ class TestSendPasswordResetEmail:
             mock_cfg.SMTP_HOST = "smtp.test.com"
             mock_cfg.SMTP_PORT = 587
             mock_cfg.SMTP_USE_TLS = False
+            mock_cfg.SMTP_USE_SSL = False
             mock_cfg.SMTP_USERNAME = ""
             mock_cfg.SMTP_PASSWORD = ""
             mock_cfg.SMTP_FROM_EMAIL = "from@test.com"
@@ -759,6 +767,7 @@ class TestSendPasswordResetEmail:
             mock_cfg.SMTP_HOST = "smtp.test.com"
             mock_cfg.SMTP_PORT = 587
             mock_cfg.SMTP_USE_TLS = False
+            mock_cfg.SMTP_USE_SSL = False
             mock_cfg.SMTP_USERNAME = ""
             mock_cfg.SMTP_PASSWORD = ""
             mock_cfg.SMTP_FROM_EMAIL = "from@test.com"
@@ -793,6 +802,7 @@ class TestSendParentalConsentRequest:
             mock_cfg.SMTP_HOST = "smtp.test.com"
             mock_cfg.SMTP_PORT = 587
             mock_cfg.SMTP_USE_TLS = False
+            mock_cfg.SMTP_USE_SSL = False
             mock_cfg.SMTP_USERNAME = ""
             mock_cfg.SMTP_PASSWORD = ""
             mock_cfg.SMTP_FROM_EMAIL = "from@test.com"
@@ -866,6 +876,7 @@ class TestSendSafetyAlertHighSeverity:
             mock_cfg.SMTP_HOST = "smtp.test.com"
             mock_cfg.SMTP_PORT = 587
             mock_cfg.SMTP_USE_TLS = False
+            mock_cfg.SMTP_USE_SSL = False
             mock_cfg.SMTP_USERNAME = ""
             mock_cfg.SMTP_PASSWORD = ""
             mock_cfg.SMTP_FROM_EMAIL = "from@test.com"
@@ -901,6 +912,7 @@ class TestSendSafetyAlertHighSeverity:
             mock_cfg.SMTP_HOST = "smtp.test.com"
             mock_cfg.SMTP_PORT = 587
             mock_cfg.SMTP_USE_TLS = False
+            mock_cfg.SMTP_USE_SSL = False
             mock_cfg.SMTP_USERNAME = ""
             mock_cfg.SMTP_PASSWORD = ""
             mock_cfg.SMTP_FROM_EMAIL = "from@test.com"

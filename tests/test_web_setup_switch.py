@@ -18,6 +18,11 @@ from core.system_setup import (
 )
 
 
+@pytest.fixture(autouse=True)
+def no_chat_page(monkeypatch):
+    monkeypatch.setenv("OPEN_WEBUI_INTERNAL_URL", "http://127.0.0.1:9")
+
+
 @pytest.fixture
 def empty_database():
     with patch("storage.database.db_manager") as db:
@@ -39,6 +44,7 @@ def test_wizard_creates_nothing_when_turned_off(empty_database, monkeypatch):
                 email="stranger@example.com",
                 password="Sunflower-42!",
                 verify_password="Sunflower-42!",
+                sign_in_owner=lambda _email, _password: None,
             )
     auth.create_parent_account.assert_not_called()
 

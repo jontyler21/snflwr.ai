@@ -25,9 +25,11 @@ itself was consolidated after five hardcoded copies drifted apart (2026-09-10).
 Usage:
     certified_tutor.py [--vram-gb N] [--check-free [--current-num-ctx N]]
                        [--format tsv|env|model|base]
+    certified_tutor.py --is-certified NAME
 
 Exit codes:
     0  a certified backbone fits; details on stdout
+    1  NAME is no certified tutor (--is-certified only)
     3  nothing certified fits this hardware; the requirement is on stdout
     4  the card is large enough but too full right now (--check-free only);
        what to do about it is on stdout
@@ -60,6 +62,7 @@ with contextlib.redirect_stdout(io.StringIO()):
         _detect_vram_gb,
         detect_free_vram_gb,
         free_vram_refusal,
+        is_certified,
     )
 
 
@@ -94,7 +97,15 @@ def main(argv: list | None = None) -> int:
         choices=("tsv", "env", "model", "base"),
         help="tsv: model<TAB>base<TAB>num_ctx; env: shell assignments",
     )
+    ap.add_argument(
+        "--is-certified",
+        metavar="NAME",
+        help="only say whether NAME is the name of a certified tutor",
+    )
     args = ap.parse_args(argv)
+
+    if args.is_certified is not None:
+        return 0 if is_certified(args.is_certified) else 1
 
     vram_gb = args.vram_gb
     if vram_gb is None:

@@ -500,6 +500,13 @@ def _truthy(name: str) -> bool:
 # --------------------------------------------------------------------------
 
 
+def is_certified(model: str) -> bool:
+    """Whether ``model`` names a certified tutor, and not the model one is built from."""
+    return model.strip().removesuffix(":latest") in {
+        entry.model for entry in CERTIFIED_BACKBONES
+    }
+
+
 def _certified_for(engine: str, vram_gb: float) -> Optional[CertifiedBackbone]:
     """Largest certified backbone for this engine that fits, or None."""
     candidates = [

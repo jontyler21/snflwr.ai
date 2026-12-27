@@ -120,15 +120,16 @@ def check_system_requirements():
         pass
 
     if total_ram_gb is not None:
-        if total_ram_gb >= 8:
-            print_success(f"RAM: {total_ram_gb:.0f} GB (8 GB minimum met)")
+        # A computer sold with 24 GB reports a little less.
+        if total_ram_gb >= 22:
+            print_success(f"RAM: {total_ram_gb:.0f} GB")
         else:
             print_warning(
-                f"RAM: {total_ram_gb:.1f} GB — 8 GB recommended for the default model"
+                f"RAM: {total_ram_gb:.1f} GB. snflwr.ai needs 24 GB: the two models "
+                "that check every message take about 15 GB"
             )
-            print_info("  The installer will offer a smaller model option later.")
     else:
-        print_info("RAM: could not detect (8 GB recommended)")
+        print_info("RAM: could not detect (24 GB needed)")
 
     # --- GPU ---
     gpu_results = []
@@ -266,7 +267,7 @@ def check_system_requirements():
             else:
                 print_info(f"GPU: {msg}")
     else:
-        print_info("GPU: No GPU detected — CPU-only (slower, but works fine)")
+        print_info("GPU: No GPU detected. The tutor needs a graphics card with 24 GB")
 
     # --- Disk space ---
     try:
@@ -274,15 +275,13 @@ def check_system_requirements():
 
         usage = _shutil.disk_usage(os.getcwd())
         free_gb = usage.free / (1024**3)
-        # Minimum realistic need: ~2 GB (smallest model + deps + db)
-        # Default model (8B): ~6 GB total. 8 GB free is comfortable.
-        if free_gb >= 8:
+        # The models are about 35 GB, and Docker's chat page and the Python packages
+        # take most of the rest.
+        if free_gb >= 60:
             print_success(f"Disk: {free_gb:.0f} GB free")
-        elif free_gb >= 3:
-            print_info(f"Disk: {free_gb:.1f} GB free — enough for smaller models")
         else:
             print_warning(
-                f"Disk: {free_gb:.1f} GB free — may be tight (smallest model needs ~2 GB)"
+                f"Disk: {free_gb:.1f} GB free. A new install needs about 60 GB"
             )
     except (OSError, ValueError):
         pass
@@ -483,23 +482,3 @@ def check_system_requirements():
 
     print()
     return total_ram_gb
-
-
-def detect_existing_model() -> str:
-    """Check if Ollama already has a model pulled. Returns the model tag or ''."""
-    try:
-        result = subprocess.run(
-            ["ollama", "list"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=True,
-        )
-        for line in result.stdout.splitlines()[1:]:  # skip header row
-            parts = line.split()
-            if parts:
-                return parts[0]  # return the first available model
-    except (subprocess.CalledProcessError, FileNotFoundError, IndexError):
-        pass
-    return ""

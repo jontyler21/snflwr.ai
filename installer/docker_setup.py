@@ -7,7 +7,6 @@ import time
 
 from .ui import print_error, print_info, print_success, print_warning
 
-
 # Minimum Docker versions: client 20.10+ (compose v2 plugin support),
 # server API 1.41+ (compose spec).  These shipped in late 2020.
 _MIN_DOCKER_VERSION = (20, 10)

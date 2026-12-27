@@ -39,6 +39,8 @@ from utils.logger import get_logger
 logger = get_logger(__name__)
 
 _TIMEOUT_SECONDS = 30
+# The sign-in page waits for this answer.
+_ASK_SECONDS = 5
 _GRANT_SECONDS = 120
 # A sign-in is replaced this long before it ends, so none ends during a request.
 _SPARE_SECONDS = 60
@@ -149,6 +151,48 @@ def sign_out(who: SignIn, http: Optional[requests.Session] = None) -> None:
         )
     except requests.RequestException as exc:
         logger.debug("A sign-in at the chat page was not ended: %s", type(exc).__name__)
+
+
+def owner_exists() -> Optional[bool]:
+    """Whether the chat page has its first account, which owns it. None: no answer.
+
+    Until somebody makes that account, whoever opens the chat page can.
+    """
+    try:
+        response = requests.get(
+            system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/") + "/api/config",
+            timeout=_ASK_SECONDS,
+        )
+        response.raise_for_status()
+        return not response.json().get("onboarding")
+    except (requests.RequestException, ValueError, AttributeError) as exc:
+        logger.info("The chat page did not say if it has an owner: %s", exc)
+        return None
+
+
+def create_owner(email: str, password: str) -> None:
+    """Make the first account of the chat page, which becomes its administrator.
+
+    Raises ``ChatPageError`` with the chat page's own reason when it refuses.
+    """
+    try:
+        response = requests.post(
+            system_config.OPEN_WEBUI_INTERNAL_URL.rstrip("/") + "/api/v1/auths/signup",
+            json={"name": email.split("@")[0], "email": email, "password": password},
+            timeout=_TIMEOUT_SECONDS,
+        )
+        answer = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("The chat page did not answer: %s", type(exc).__name__)
+        raise ChatPageUnavailable("The chat page did not answer.") from exc
+    if not isinstance(answer, dict) or response.status_code >= 500:
+        raise ChatPageUnavailable(
+            f"The chat page answered with an error ({response.status_code})."
+        )
+    if response.status_code != 200:
+        raise ChatPageError(str(answer.get("detail") or "The chat page refused."))
+    if answer.get("role") != "admin":
+        raise ChatPageError("Somebody else made the first account on the chat page.")
 
 
 def _addresses(account: Any) -> List[str]:

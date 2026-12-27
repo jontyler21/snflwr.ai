@@ -179,6 +179,7 @@ class TestEmailService:
             mock_config.SMTP_ENABLED = False
             mock_config.SMTP_HOST = "localhost"
             mock_config.SMTP_PORT = 587
+            mock_config.SMTP_USE_SSL = False
             mock_config.SMTP_FROM_NAME = "snflwr.ai"
             mock_config.SMTP_FROM_EMAIL = "noreply@example.com"
             mock_config.BASE_URL = "http://localhost:8080"

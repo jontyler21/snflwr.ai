@@ -29,6 +29,7 @@ pytest.importorskip("email_validator")
 import core.authentication as authentication
 import core.retention as retention
 from api.routes import auth as auth_routes
+from api.routes.admin.auth import sign_in_owner
 from api.routes.metrics import PrometheusMetrics
 from api.server import app
 from config import system_config
@@ -740,7 +741,83 @@ def test_the_wait_for_a_link_does_not_show_who_has_an_account(
     assert known.json() == unknown.json()
 
 
-def test_only_one_of_many_visitors_becomes_the_first_administrator(db):
+@pytest.fixture
+def new_chat_page(monkeypatch):
+    """The chat page before its first account."""
+    return FakeOpenWebUI(monkeypatch)
+
+
+def _set_up(loop, email="pat@example.com", password=PASSWORD):
+    form = {"email": email, "password": password, "verify_password": password}
+    return Browser(loop).request("POST", "/api/system/setup", form)
+
+
+def _setup_is_offered(loop):
+    status = Browser(loop).request("GET", "/api/system/setup-status").json()
+    return status["needs_setup"]
+
+
+def test_the_wizard_makes_one_owner_for_the_chat_page_and_here(
+    db, loop, new_chat_page
+):
+    assert _setup_is_offered(loop)
+    made = _set_up(loop)
+    assert made.status_code == 200, made.text
+    assert new_chat_page.roles() == {"pat@example.com": "admin"}
+    [account] = db.execute_query("SELECT parent_id, role, password_hash FROM accounts")
+    assert made.json()["user_id"] == account["parent_id"]
+    # The chat page keeps the password. A copy here would go on working after a change.
+    assert (account["role"], account["password_hash"]) == ("admin", "OPENWEBUI_AUTH")
+    assert not _setup_is_offered(loop)
+
+    owner = Caller(loop, "/api/admin/login", "pat@example.com")
+    assert owner.id == account["parent_id"]
+
+
+def test_the_wizard_leaves_an_owned_chat_page_to_its_owner(db, loop, new_chat_page):
+    new_chat_page.add("pat@example.com", "admin", PASSWORD)
+    assert not _setup_is_offered(loop)
+    refused = _set_up(loop, "visitor@example.com")
+    assert refused.status_code == 403
+    assert "on the chat page" in refused.json()["detail"]
+    assert _count(db, "accounts") == 0
+    Caller(loop, "/api/auth/login", "pat@example.com")
+
+
+@pytest.mark.parametrize("password", ["short", "Aa1!" + "x" * 80])
+def test_the_wizard_says_why_a_password_is_refused(db, loop, new_chat_page, password):
+    refused = _set_up(loop, password=password)
+    assert refused.status_code == 400
+    assert "password" in refused.json()["detail"].lower()
+    assert not new_chat_page.users and _count(db, "accounts") == 0
+
+
+def test_the_wizard_works_while_the_chat_page_is_down(db, loop, new_chat_page):
+    new_chat_page.reachable = False
+    assert _setup_is_offered(loop)
+    assert _set_up(loop).status_code == 200
+    assert _count(db, "accounts") == 1
+
+    # Their account on the chat page belongs to the one that they have here.
+    new_chat_page.reachable = True
+    new_chat_page.add("pat@example.com", "admin", PASSWORD)
+    Caller(loop, "/api/admin/login", "pat@example.com")
+    assert _count(db, "accounts") == 1
+
+
+def test_only_one_of_many_visitors_becomes_the_owner_of_a_new_chat_page(
+    db, new_chat_page
+):
+    assert _visitors_who_set_up(db) == 1
+    assert len(new_chat_page.users) == 1
+
+
+def test_only_one_of_many_visitors_becomes_the_first_administrator(db, new_chat_page):
+    new_chat_page.reachable = False
+    assert _visitors_who_set_up(db) == 1
+
+
+def _visitors_who_set_up(db):
     together = threading.Barrier(8)
 
     def set_up(number):
@@ -750,14 +827,16 @@ def test_only_one_of_many_visitors_becomes_the_first_administrator(db):
                 email=f"visitor{number}@example.com",
                 password=PASSWORD,
                 verify_password=PASSWORD,
+                sign_in_owner=sign_in_owner,
             )
         except SetupAlreadyCompletedError:
             return False
         return True
 
     with ThreadPoolExecutor(max_workers=8) as visitors:
-        assert sum(visitors.map(set_up, range(8))) == 1
+        done = sum(visitors.map(set_up, range(8)))
     assert _count(db, "accounts") == 1
+    return done
 
 
 def test_study_note_counts_are_those_of_the_parents_own_children(
