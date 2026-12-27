@@ -101,3 +101,11 @@ class TestMinutesSinceMidnight:
 
     def test_never_recorded_use_is_capped(self, minutes):
         assert minutes(started=300) == 60  # 4 hours at most, 3 of them yesterday
+
+
+def test_an_email_gives_the_time_of_the_family(monkeypatch):
+    written = datetime(2026, 12, 27, 4, 41, tzinfo=timezone.utc)
+    monkeypatch.setattr(system_config, "HOUSEHOLD_TIMEZONE", "America/Chicago")
+    assert local_day.say_when(written) == "2026-12-26 22:41 CST"
+    monkeypatch.setattr(system_config, "HOUSEHOLD_TIMEZONE", "UTC")
+    assert local_day.say_when(written) == "2026-12-27 04:41 UTC"

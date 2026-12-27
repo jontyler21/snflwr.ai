@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 from config import safety_config, system_config
 from core.consent_notice import WHAT_IS_NEW
 from core.email_crypto import get_email_crypto
+from core.local_day import say_when
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, mask_email, sanitize_log_value
@@ -123,14 +124,14 @@ class EmailTemplate:
                 - Child Profile: {safe_child_name}<br>
                 - Severity: {safe_severity}<br>
                 - Incident Count: {safe_incident_count}<br>
-                - Time: {datetime.now(timezone.utc).strftime('%B %d, %Y at %I:%M %p')}<br>
+                - Time: {say_when(datetime.now(timezone.utc))}<br>
             </div>
 
             <p><strong>Reason:</strong> {safe_description}</p>
 
             {'<div class="snippet"><strong>Conversation Excerpt:</strong><br>' + safe_snippet + '</div>' if safe_snippet else ''}
 
-            <p><strong>[WARN] Recommended Action:</strong></p>
+            <p><strong>Recommended Action:</strong></p>
             <ul>
                 <li>Review your child's recent activity in the parent dashboard</li>
                 <li>Ask your child how they are doing, and stay calm. They are not in trouble</li>
@@ -177,7 +178,7 @@ class EmailTemplate:
 
         safe_parent_name = _clean(parent_name)
         safe_child_name = _clean(child_name)
-        subject = f"[WARN] Safety Notice for {_one_line(child_name)}"
+        subject = f"Safety Notice for {_one_line(child_name)}"
         safe_severity = html_escape(severity.upper())
         safe_incident_count = html_escape(str(incident_count))
         safe_description = html_escape(description)
@@ -200,7 +201,7 @@ class EmailTemplate:
 <body>
     <div class="container">
         <div class="header">
-            <h1>[WARN] Safety Notice</h1>
+            <h1>Safety Notice</h1>
         </div>
 
         <div class="content">
@@ -213,7 +214,7 @@ class EmailTemplate:
                 - Child Profile: {safe_child_name}<br>
                 - Severity: {safe_severity}<br>
                 - Incident Count: {safe_incident_count}<br>
-                - Time: {datetime.now(timezone.utc).strftime('%B %d, %Y at %I:%M %p')}<br>
+                - Time: {say_when(datetime.now(timezone.utc))}<br>
             </div>
 
             <p><strong>Details:</strong> {safe_description}</p>

@@ -1,4 +1,5 @@
-"""When "today" starts for the family or school this install serves.
+"""The clock of the family or school this install serves: when "today" starts there, and
+how an email says when something happened.
 
 A daily limit has to turn over at the household's midnight. Timestamps are stored
 in UTC, and containers run in UTC, so counting by the UTC date gave a child in New
@@ -51,3 +52,8 @@ def day_start(now: Optional[datetime] = None) -> datetime:
     # still starts at its own midnight.
     midnight = datetime(local.year, local.month, local.day, tzinfo=zone)
     return midnight.astimezone(timezone.utc)
+
+
+def say_when(moment: datetime) -> str:
+    """A moment as a person there reads it off their clock: "2026-12-27 05:41 CST"."""
+    return moment.astimezone(household_timezone()).strftime("%Y-%m-%d %H:%M %Z")

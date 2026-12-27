@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 
 import core.profile_manager.field_crypto as field_crypto
 from core.email_crypto import get_email_crypto
+from core.local_day import say_when
 from safety import alerts_to_send
 from safety.alert_guidance import guidance_for, is_topic_note
 from safety.school_staff import alerts_go_to_staff
@@ -233,7 +234,7 @@ class _IncidentEscalationMixin:
             incident_type=facts["incident_type"],
             severity=facts["severity"],
             incident_id=incident_id,
-            timestamp=written_at.strftime("%Y-%m-%d %H:%M:%S"),
+            timestamp=say_when(written_at),
             for_staff=for_staff,
             written_at=written_at,
             may_be_sent=lambda: self._may_be_sent(incident_id, kept),

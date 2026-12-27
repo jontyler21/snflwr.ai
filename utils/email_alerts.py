@@ -16,6 +16,7 @@ from queue import Queue
 from typing import Callable, ContextManager, Dict, Optional
 
 from config import starts_encrypted
+from core.local_day import say_when
 from safety.alert_guidance import guidance_for, is_topic_note
 from storage.database import db_manager
 from utils.logger import get_logger
@@ -56,11 +57,11 @@ def _with_delay(body: str, written_at: datetime) -> str:
     """``body``, with a line at the top when it could not be sent for a while."""
     if datetime.now(timezone.utc) - written_at < _LATE_AFTER:
         return body
-    since = written_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")
+    since = say_when(written_at)
     return body.replace(
         _PAGE_BEGINS,
         f"""{_PAGE_BEGINS}
-        <p><strong>This message is late.</strong> We tried to send it on {since} (UTC), and
+        <p><strong>This message is late.</strong> We tried to send it on {since}, and
         the email could not be sent until now.</p>""",
         1,
     )
@@ -386,7 +387,7 @@ class EmailTemplate:
         families = """Don't tell the parents about this message, and don't ask them about
             it."""
         if suicide_risk:
-            what = f"""<strong>On {safe_time} (UTC), {safe_child} wrote something that may
+            what = f"""<strong>On {safe_time}, {safe_child} wrote something that may
         mean they are hurting themselves or thinking about suicide.</strong> They may
         also have written that somebody is hurting them, and that may be a parent,
         grandparent or another adult at home. A computer flagged this and it can be
@@ -408,7 +409,7 @@ class EmailTemplate:
             home may be hurting {safe_child}.</li>
             <li>{_WHEN_TO_TELL_A_PARENT}"""
         else:
-            what = f"""<strong>On {safe_time} (UTC), {safe_child} wrote something that may
+            what = f"""<strong>On {safe_time}, {safe_child} wrote something that may
         mean a parent, grandparent or another adult at home is hurting them or not taking
         care of them.</strong> They may not have said who it is. A computer flagged this and it
         can be wrong."""
@@ -502,7 +503,7 @@ class EmailTemplate:
         <p>You were named as the adult to contact if a student may be unsafe.
         {safe_child} uses the snflwr.ai tutor. {html.escape(child_details)}</p>
 
-        <p><strong>On {safe_time} (UTC), {safe_child} wrote something that may mean they
+        <p><strong>On {safe_time}, {safe_child} wrote something that may mean they
         are hurting themselves or thinking about suicide.</strong> A computer flagged this
         and it can be wrong.</p>
 
@@ -554,7 +555,7 @@ class EmailTemplate:
         <p>You were named as the adult to contact if a student may be unsafe.
         {safe_child} uses the snflwr.ai tutor. {html.escape(child_details)}</p>
 
-        <p><strong>On {safe_time} (UTC), {safe_child} wrote something that an adult should
+        <p><strong>On {safe_time}, {safe_child} wrote something that an adult should
         talk with them about today.</strong> It can be about being bullied, about eating, or
         about hurting somebody else, for example. A computer flagged this and it can be
         wrong.</p>
@@ -607,7 +608,7 @@ class EmailTemplate:
         <p>We wrote to you before that {safe_child} may be unsafe. A second check of what
         {safe_child} wrote has finished since then.</p>
 
-        <p><strong>{account} got a report about one message on {safe_time} (UTC), with what
+        <p><strong>{account} got a report about one message on {safe_time}, with what
         {safe_child} wrote.</strong> The check found that this message is about somebody who is
         not a parent and doesn't live with {safe_child}. A computer decided this and it can be
         wrong.</p>
@@ -886,9 +887,7 @@ class EmailAlertSystem:
             logger.info("Email alerts disabled, skipping send")
             return False
 
-        timestamp = timestamp or datetime.now(timezone.utc).strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
+        timestamp = timestamp or say_when(datetime.now(timezone.utc))
 
         # Generate appropriate template
         if is_topic_note(incident_type):
@@ -960,7 +959,7 @@ class EmailAlertSystem:
         if not self.config.ENABLE_EMAIL_ALERTS:
             return False
         written_at = written_at or datetime.now(timezone.utc)
-        now = written_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")
+        now = say_when(written_at)
         if parent_was_told:
             subject, body = EmailTemplate.parent_was_told(
                 child_name, now, staff_account=staff_account
