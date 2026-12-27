@@ -28,7 +28,7 @@ none of this.
 well.
 
 ```bash
-docker exec snflwr-api curl -s http://localhost:39150/health
+docker exec snflwr-api python -c "import os, urllib.request as u; print(u.urlopen('http://localhost:' + os.environ['API_PORT'] + '/health').read().decode())"
 ```
 
 ---
@@ -104,7 +104,7 @@ scrape_configs:
       type: Bearer
       credentials_file: /etc/prometheus/snflwr-metrics-token
     static_configs:
-      - targets: ["snflwr-api:39150"]
+      - targets: ["snflwr-api:8000"]
 ```
 
 Set the same value as `PROMETHEUS_METRICS_TOKEN` for the API. Without the variable, `/metrics`

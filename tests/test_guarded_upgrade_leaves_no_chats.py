@@ -51,7 +51,8 @@ def changed():
 
 line = " ".join(args)
 if args[0] == "inspect":
-    print("healthy")
+    cards = os.environ.get("GRAPHICS_CARDS", "0")
+    print(cards if "DeviceRequests" in line else "healthy")
 elif args[0] == "cp":
     if args[1].startswith("snflwr-frontend:"):
         shutil.copy(here(args[1]), args[2])
@@ -81,9 +82,13 @@ elif args[0] == "run":
                            here(args[i + 1]), here(args[i + 2])])
     sys.exit(done.returncode)
 elif "OLLAMA_DEFAULT_MODEL" in line:
-    print("snflwr.ai-31b")
+    print("" if os.environ.get("NO_MODEL") else "snflwr.ai-31b")
 elif "ollama list" in line:
-    print("NAME\nsnflwr.ai-31b:latest")
+    print("NAME" if os.environ.get("NO_MODEL") else "NAME\nsnflwr.ai-31b:latest")
+elif "get_plan" in line:
+    sys.exit(0 if os.environ.get("TUTORING_OFF") else 1)
+elif "/api/tags" in line and os.environ.get("NO_MODEL"):
+    sys.exit(4)
 elif "owui_db_snapshot.py" in line:
     i = args.index("python")
     done = subprocess.run([sys.executable, *map(here, args[i + 1:])])
@@ -237,6 +242,31 @@ def test_a_version_that_snflwr_cannot_sign_in_to_is_not_kept(upgrade, access, ke
     """Nothing could delete a child's chats there. 3: no administrator yet."""
     upgrade(ACCESS=access)
     assert _version(upgrade.folder) == f"OWU_IMAGE_TAG={kept}"
+
+
+def test_a_computer_that_cannot_run_the_tutor_gets_the_new_chat_page(upgrade):
+    result = upgrade(NO_MODEL="1", TUTORING_OFF="1")
+    assert result.returncode == 0, result.stdout
+    assert _version(upgrade.folder) == "OWU_IMAGE_TAG=v2"
+
+
+def test_no_model_is_a_fault_where_the_tutor_is_on(upgrade):
+    result = upgrade(NO_MODEL="1")
+    assert "returned no models" in result.stdout
+    assert _version(upgrade.folder) == "OWU_IMAGE_TAG=v1"
+
+
+@pytest.mark.parametrize("cards,asked_for", [("0", False), ("1", True)])
+def test_a_graphics_card_is_asked_for_only_where_ollama_has_one(
+    upgrade, cards, asked_for
+):
+    """Docker can't start Ollama with a card that isn't there, and then no chat page."""
+    result = upgrade(GRAPHICS_CARDS=cards)
+    assert result.returncode == 0, result.stdout
+    calls = (upgrade.folder / "calls").read_text().splitlines()
+    started = [call for call in calls if call.startswith("compose") and " up " in call]
+    assert started
+    assert all(("gpu.yml" in call) is asked_for for call in started)
 
 
 def test_deploy_names_every_old_copy_in_tmp(tmp_path):

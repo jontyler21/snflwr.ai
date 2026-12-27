@@ -7,11 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-27
+
+### Upgrade notes
+- **Install this version soon, above all if snflwr.ai starts with `start_snflwr`.** It protects the sign-in and the first set-up of that install better, and the chat page has the security fixes of Open WebUI up to 0.14.3.
+- `docs/guides/UPGRADING.md` has the steps for each kind of install, also from 1.5.0 and 1.4.0.
+- **The chat page moves to Open WebUI 0.14.3, which changes how chats are stored. Back up first.** The change happens by itself when the new version starts, and all chats stay. At home, `./deploy.sh` tests the new chat page and goes back by itself if something is wrong. The new chat page needs about 8 GB of free disk space during the upgrade.
+- **To go back to an older release, change the chat database back first, before you check out the older release.** At home: `./deploy.sh --upgrade owui v0.11.3`. School: `scripts/chat_page_back.sh compose v0.11.3`. Kubernetes: `scripts/chat_page_back.sh k8s v0.11.3`. Installs that start with `start_snflwr`: see `docs/guides/UPGRADE_FRAMEWORK.md`. All chats stay, also those written since the update. Afterwards, an administrator signs in to the admin page once before adding children.
+- A home that chose another version of Open WebUI than v0.11.3 keeps it if it is newer than v0.14.3.
+- **Installs that start with `start_snflwr`:** the first start adds missing secrets to `.env`. Copy that file to a safe place again. Everybody signs in to the chat page once more.
+- **Schools** that keep their own copy of `nginx.conf` need the new `location ^~ /api/v1/auths/oauth/`.
+- **Schools that watch the server with their own Prometheus:** the names in `/metrics` have changed. `alertmanager.yml` and `grafana-dashboard.json` are replaced by `docker/compose/docker-compose.monitoring.yml`, which needs `PROMETHEUS_METRICS_TOKEN` and `GRAFANA_PASSWORD` in `.env.production`. The Monitoring Guide has the steps.
+- This version changes the database (migrations 0016 and 0017). Older releases still work with it.
+
+### Security
+- The chat page has the security fixes of Open WebUI up to 0.14.3.
+- snflwr.ai no longer stores an administrator's sign-in to the chat page.
+- Installs that start with `start_snflwr`: the owner account is made before the chat page can be reached, each install has its own secret for the chat page, and the checked tutor is the only model provider.
+- License server: a limit on sign-in tries.
+
+### Added
+- **Alert emails wait for the mail server.** An alert that the mail server doesn't take is stored encrypted and sent again for up to a week, also after a restart. An email that goes out late says so.
+- Installs that start with `start_snflwr`: the owner account is made at the first start, and `--setup-email`, `--setup-safety-contact` and `--confirm-safety-contact` work as with `./deploy.sh`. The installer asks for the email settings too.
+- Installs that start with `start_snflwr`: a backup of everything once a day, with the chat page's data.
+- Mail servers on port 465, and `SMTP_USE_SSL` for other ports that are encrypted from the start.
+- Schools: `docker-compose.monitoring.yml` starts Prometheus, Alertmanager and Grafana, with emails to `ADMIN_EMAIL` when a part stops working.
+- License server: tests in CI, and an image.
+
+### Changed
+- The chat page looks a little different. The start page shows a child's last chats in place of the suggested questions once there are some.
+- The new features of Open WebUI are off, because they would lead around the safety checks or let students share with others.
+- Administrators no longer have to sign in to the admin page again every four weeks to add children.
+- Installs that start with `start_snflwr`: the chat page reaches the tutor through Docker Desktop's normal network.
+- Starting snflwr.ai ends only a snflwr.ai server that still runs. Another program on the same port is named and left alone.
+- First-time setup and the chat page make the same owner account.
+- Times in emails are in the family's time zone, and every email has a plain-text part.
+- When the safety model gives no answer, it is asked again whether a child hurts themselves.
+- Lessons that begin with "tell me", and sums about a parent, are not taken for reports.
+- `/metrics` reports whether the tutor, the safety checks and email work.
+- The guides for start, email, production, monitoring, emergencies, keys, scaling and troubleshooting are rewritten.
+
 ### Fixed
+- `deploy.sh` and `start_snflwr.sh` no longer stop on a Mac when they change a settings file.
+- At home, `./deploy.sh --upgrade` works on a computer without a graphics card for the tutor, and such a computer gets new versions of the chat page like any other.
 - Running the installer again keeps the keys to your data. Before, it wrote a new `.env` without them, and the database could no longer be opened. If that happened to you, the old keys may still be in `.env.backup`.
 - Restoring a damaged backup no longer loses the newest entries of the database in use.
 - The setup wizard no longer leaves out a child whose age or grade was entered wrong, makes a chat login for every name, and makes none for a child under 13 before a parent's consent.
 - The desktop launcher opens the dashboard at an address that works on Windows and on thin clients. Addresses set on a thin client are kept.
+
+### Removed
+- The old Flask dashboard with `PARENT_DASHBOARD_PASSWORD`, and other code that nothing started. The parent dashboard at `/dashboard` stays.
+- The ELK logging add-on. The file for several graphics cards is marked as unfinished, and its ports open on the server only.
+- The installer's school option. Schools use `enterprise/README.md`.
 
 ## [1.5.1] - 2026-12-27
 

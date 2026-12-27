@@ -364,7 +364,8 @@ def test_deploy_upgrades_an_older_chat_page_through_the_guard(
             "PATH": os.environ["PATH"],
             "SCRIPT_DIR": str(tmp_path),
             "ENV_FILE": "env",
-            "CERT_MODEL": "x",
+            # Also on a computer that can't run the tutor.
+            "CERT_MODEL": "",
             "OWU_RELEASE": "v0.14.3",
             "OWU_IMAGE_TAG": installed,
         },

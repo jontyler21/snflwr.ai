@@ -36,6 +36,8 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 ENV_FILE="$REPO_DIR/.env.home"
 COMPOSE_BASE="$REPO_DIR/docker/compose/docker-compose.home.yml"
 COMPOSE_GPU="$REPO_DIR/docker/compose/docker-compose.gpu.yml"
+# Set once before anything changes, because an upgrade replaces the container it is read from.
+USES_GPU=no
 SMOKE_TIMEOUT=180
 DB_IN_CONTAINER="/app/backend/data/webui.db"
 # The rollback point holds the children's chats, so it stays in the volume beside the
@@ -74,9 +76,16 @@ err()  { echo "  $(_r '[x]') $*" >&2; }
 step() { echo ""; echo "  $1"; echo "  ${1//?/-}"; }
 
 # --- shared helpers ----------------------------------------------------------
+uses_gpu() {
+    # As deploy.sh started it. Docker can't start Ollama when asked for a graphics card
+    # that isn't there, and the chat page waits for Ollama, so both would stay off.
+    [[ "$(docker inspect snflwr-ollama \
+        --format '{{len .HostConfig.DeviceRequests}}' 2>/dev/null)" =~ ^[1-9] ]]
+}
+
 compose() {
     local files=(-f "$COMPOSE_BASE")
-    [[ -f "$COMPOSE_GPU" ]] && files+=(-f "$COMPOSE_GPU")
+    [[ "$USES_GPU" == "yes" ]] && files+=(-f "$COMPOSE_GPU")
     docker compose "${files[@]}" --env-file "$ENV_FILE" "$@"
 }
 
@@ -117,6 +126,10 @@ served_model() {
 resolve_served_model() {
     # Called ONCE from the main flow, directly and not in a subshell, so the
     # globals actually persist. Everything else reads SERVED_MODEL.
+    #
+    # The chat page's upgrade doesn't touch a model, and a computer whose graphics card
+    # is too small for the tutor has none. Its chat page needs updates all the same.
+    [[ "$COMPONENT" == "owui" ]] && return 0
     SERVED_MODEL="$(served_model)" || return 1
     MODEL_BACKUP_TAG="${SERVED_MODEL}:preupgrade-bak"
     info "serving model: ${SERVED_MODEL} (rollback tag ${MODEL_BACKUP_TAG})"
@@ -132,7 +145,8 @@ get_env_var() {  # get_env_var VAR DEFAULT
 
 set_env_var() {  # set_env_var VAR VALUE
     if grep -q "^$1=" "$ENV_FILE" 2>/dev/null; then
-        sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"
+        # With a suffix, because sed on a Mac takes what follows a bare -i for one.
+        sed -i.bak "s|^$1=.*|$1=$2|" "$ENV_FILE" && rm -f "$ENV_FILE.bak"
     else
         echo "$1=$2" >> "$ENV_FILE"
     fi
@@ -158,8 +172,23 @@ run_with_key() {
 }
 
 # Authenticated proxy check shared by owui + ollama smoke tests: the proxy
-# returns models for an authenticated caller AND rejects anonymous ones.
+# returns models for an authenticated caller AND rejects anonymous ones. No models are
+# right only where snflwr.ai doesn't tutor, because no graphics card is large enough.
 proxy_auth_ok() {
+    local rc=0
+    proxy_answers || rc=$?
+    [[ $rc -eq 4 ]] || return $rc
+    if docker exec snflwr-api python -c '
+import sys
+from core.serving_plan import get_plan
+sys.exit(1 if get_plan(refresh=True).tutoring_enabled else 0)' >/dev/null 2>&1; then
+        info "no tutor on this computer, so the proxy offers no model"
+        return 0
+    fi
+    err "authenticated /api/tags returned no models"
+    return 1
+}
+proxy_answers() {  # 4: it knows the key and has no model to offer
     run_with_key '
 import sys, urllib.request, urllib.error, json
 key = sys.stdin.read().strip()
@@ -169,8 +198,6 @@ try:
     models = json.load(urllib.request.urlopen(req, timeout=15)).get("models", [])
 except Exception as e:
     print("FAIL: authenticated /api/tags errored: %s" % e, file=sys.stderr); sys.exit(1)
-if not models:
-    print("FAIL: authenticated /api/tags returned no models", file=sys.stderr); sys.exit(1)
 try:
     urllib.request.urlopen(base, timeout=15)
     print("FAIL: proxy accepted an UNAUTHENTICATED /api/tags", file=sys.stderr); sys.exit(1)
@@ -179,6 +206,8 @@ except urllib.error.HTTPError as e:
         print("FAIL: anonymous /api/tags returned %s, expected 401" % e.code, file=sys.stderr); sys.exit(1)
 except Exception as e:
     print("FAIL: anonymous /api/tags errored: %s" % e, file=sys.stderr); sys.exit(1)
+if not models:
+    sys.exit(4)
 print("OK: %d model(s) via authenticated proxy; anonymous rejected" % len(models))
 '
 }
@@ -512,7 +541,7 @@ if ! docker inspect snflwr-frontend &>/dev/null; then
 fi
 
 # Resolve the served wrapper model BEFORE anything is pulled, snapshotted or
-# built. Every component touches it: `model` rebuilds it, `ollama` smoke-tests
+# built. Two components touch it: `model` rebuilds it, `ollama` smoke-tests
 # that it still generates. Resolving here, once and outside any subshell, is
 # what stops this script operating on a model nobody serves -- and it aborts
 # rather than falling back, because a silent no-op reported as success is the
@@ -521,6 +550,8 @@ if ! resolve_served_model; then
     err "could not resolve which model this deployment serves; refusing to continue"
     exit 1
 fi
+
+if uses_gpu; then USES_GPU=yes; fi
 
 CURRENT="$(${COMPONENT}_current)"
 info "Current: ${CURRENT}"
