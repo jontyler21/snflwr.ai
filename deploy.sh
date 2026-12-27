@@ -1316,7 +1316,7 @@ fi
 # $ENV_FILE keeps the version of the chat page that is installed. A release that brings a
 # newer one changes how the chats are stored, so that step goes through the guarded
 # upgrade: it keeps a copy to go back to, tests the new version, and goes back by itself.
-if [[ -n "$CERT_MODEL" ]] && python3 - "$OWU_IMAGE_TAG" "$OWU_RELEASE" <<'PYTHON'
+if python3 - "$OWU_IMAGE_TAG" "$OWU_RELEASE" <<'PYTHON'
 import re, sys
 installed, release = (re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag) for tag in sys.argv[1:])
 # Another kind of tag was chosen by hand, so it stays.
