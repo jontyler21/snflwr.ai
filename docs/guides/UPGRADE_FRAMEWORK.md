@@ -56,10 +56,10 @@ A newer Open WebUI changes its database when it first starts, and an older one c
 read the result. The newer version can change it back, and **all chats stay**, also
 those written since the update. Do that from the release in use, **before** you check
 out an older release of snflwr.ai. The version at the end is the one that the older
-release uses. For 1.4.0 and 1.5.0 it is `v0.11.3`, and for another release this shows it:
+release uses. From 1.4.0 to 1.5.1 it is `v0.11.3`, and for another release this shows it:
 
 ```bash
-git show v1.5.0:docker/compose/docker-compose.yml | grep open-webui:v
+git show v1.5.1:docker/compose/docker-compose.yml | grep open-webui:v
 ```
 
 - **Home** (`deploy.sh`): `./deploy.sh --upgrade owui v0.11.3`. It tests the older
