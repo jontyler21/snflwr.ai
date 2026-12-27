@@ -1,550 +1,85 @@
 ---
 ---
 
-# SMTP Email Setup Guide
-## Configuring Parent Safety Alert Notifications
+# Email Setup Guide
 
-**Last Updated:** 2025-12-21
-**Needed for:** the consent of parents of children under 13, and alerts by email
+snflwr.ai sends its emails through a mail account that you give it. It needs one for:
 
----
+- alerts to parents when a child may be at risk
+- the message to the adult outside the family, or to the school's counselor
+- the consent of parents of children under 13, who can't chat without it
+- codes that confirm an address, new passwords, and notes about faults
 
-## Overview
+## Set it up
 
-snflwr.ai sends automated email alerts to parents when safety incidents are detected. This guide explains how to configure SMTP email delivery using various email providers.
+| Install | Command |
+|---|---|
+| One computer | `./start_snflwr.sh --setup-email`, on Windows `START_SNFLWR.bat --setup-email` |
+| Home server | `./deploy.sh --setup-email` |
+| School | `python3 scripts/setup_production.py` asks for it. To change it later, edit `.env.production`, see [below](#the-settings), and run the start command again |
 
-### Alert Types
+At home the command asks for the address and the password, sends you a test email, and saves the settings only if the mail server took it. Look into the mailbox, and into the spam folder, to see that it arrived.
 
-1. **Critical Alerts** 🚨
-   - Self-harm or suicide-related content
-   - Child exploitation attempts
-   - Immediate parent notification required
-
-2. **High Priority Alerts** ⚠️
-   - Multiple major safety incidents
-   - Pattern of concerning behavior
-   - Requires parent review
-
-3. **Moderate Alerts** ℹ️
-   - Informational safety notifications
-   - Normal filtering activity
-   - No immediate action required
-
----
-
-## Home server
-
-If you installed with `./deploy.sh`, run this instead of following the rest of
-the guide. It asks for the settings, sends you a test email, and saves them only
-if it arrives at your mail provider:
+At a school, check the settings after the start:
 
 ```bash
-./deploy.sh --setup-email
+docker exec -u snflwr snflwr-api python scripts/validate_env.py --test-smtp
 ```
 
----
+## Which mail account
 
-## Quick Start (SendGrid - Recommended)
+**You need an app password**, not the password that you sign in with. Most providers show the page for it only after you turn on two-step verification.
 
-**Why SendGrid?**
-- Free tier: 100 emails/day (sufficient for most families/small schools)
-- Reliable delivery
-- Easy setup
-- Good reputation (avoids spam folders)
+| Provider | Server | Port | Notes |
+|---|---|---|---|
+| Gmail | `smtp.gmail.com` | 587 | [Make an app password](https://myaccount.google.com/apppasswords). A school or work account needs its administrator to allow them |
+| iCloud Mail | `smtp.mail.me.com` | 587 | Make an app-specific password at [account.apple.com](https://account.apple.com) |
+| Yahoo Mail | `smtp.mail.yahoo.com` | 587 | Make one under [Account security](https://login.yahoo.com/account/security) |
+| Outlook.com, Hotmail | none | | **Doesn't work.** Personal Microsoft accounts no longer take a password from a program |
+| Microsoft 365 | `smtp.office365.com` | 587 | **Don't start with it.** Microsoft is [turning password sign-in off](https://techcommunity.microsoft.com/blog/exchange/reminder-smtp-auth-basic-authentication-will-be-disabled-by-default-soon/4583078) for sending, from the end of January 2027. If you use it today, move to another service |
+| SendGrid | `smtp.sendgrid.net` | 587 | The user name is the word `apikey`, the password an API key with the permission Mail Send. Verify the sender address there. It has had [no free plan](https://www.twilio.com/en-us/changelog/sendgrid-free-plan) since 2025 |
+| Any other | ask the provider | 587 or 465 | |
 
-### SendGrid Setup
+For a school, use a sending service or your own mail server, with an address on the school's domain. Set up SPF, DKIM and DMARC for the domain as the service describes, so that the emails don't land in spam. A free personal account allows only a few hundred emails a day.
 
-1. **Create Account**
-   - Go to [https://signup.sendgrid.com/](https://signup.sendgrid.com/)
-   - Sign up for free account
-   - Verify your email address
+## The settings
 
-2. **Create API Key**
-   - Go to Settings → API Keys
-   - Click "Create API Key"
-   - Name: "snflwr.ai"
-   - Permissions: "Full Access" (or "Mail Send" only)
-   - Copy the API key (you'll only see it once!)
-
-3. **Verify Sender Identity**
-   - Go to Settings → Sender Authentication
-   - Click "Verify a Single Sender"
-   - Enter your email address (e.g., admin@yourschool.org)
-   - Check your email and click verification link
-
-4. **Configure snflwr.ai**
-   ```bash
-   # Set environment variables
-   export SMTP_ENABLED=true
-   export SMTP_HOST=smtp.sendgrid.net
-   export SMTP_PORT=587
-   export SMTP_USERNAME=apikey
-   export SMTP_PASSWORD=SG.your_api_key_here
-   export SMTP_FROM_EMAIL=your_verified_email@example.com
-   export SMTP_FROM_NAME="snflwr.ai Safety Monitor"
-   export SMTP_USE_TLS=true
-   ```
-
-5. **Test Email Delivery**
-   ```bash
-   python << 'EOF'
-   from core.email_service import email_service
-
-   # Test SMTP connection
-   success, error = email_service.test_connection()
-
-   if success:
-       print("✅ SMTP connection successful!")
-   else:
-       print(f"❌ SMTP connection failed: {error}")
-   EOF
-   ```
-
----
-
-## Gmail Setup (Alternative)
-
-**Limitations:**
-- Maximum 500 emails/day
-- May require "Less Secure Apps" enabled
-- Not recommended for production (use SendGrid instead)
-
-### Gmail Configuration
-
-1. **Enable 2-Factor Authentication**
-   - Go to myaccount.google.com/security
-   - Enable 2-Step Verification
-
-2. **Generate App Password**
-   - Go to myaccount.google.com/apppasswords
-   - Select app: "Mail"
-   - Select device: "Other (Custom name)"
-   - Name: "snflwr.ai"
-   - Click "Generate"
-   - Copy the 16-character password
-
-3. **Configure Environment**
-   ```bash
-   export SMTP_ENABLED=true
-   export SMTP_HOST=smtp.gmail.com
-   export SMTP_PORT=587
-   export SMTP_USERNAME=your.email@gmail.com
-   export SMTP_PASSWORD=your_16_char_app_password
-   export SMTP_FROM_EMAIL=your.email@gmail.com
-   export SMTP_FROM_NAME="snflwr.ai Safety Monitor"
-   export SMTP_USE_TLS=true
-   ```
-
----
-
-## Microsoft 365 / Outlook Setup
-
-### Outlook.com Configuration
-
-1. **Enable App Passwords**
-   - Go to account.microsoft.com/security
-   - Click "Advanced security options"
-   - Enable "App passwords"
-   - Create new app password for "snflwr.ai"
-
-2. **Configure Environment**
-   ```bash
-   export SMTP_ENABLED=true
-   export SMTP_HOST=smtp-mail.outlook.com
-   export SMTP_PORT=587
-   export SMTP_USERNAME=your.email@outlook.com
-   export SMTP_PASSWORD=your_app_password
-   export SMTP_FROM_EMAIL=your.email@outlook.com
-   export SMTP_FROM_NAME="snflwr.ai Safety Monitor"
-   export SMTP_USE_TLS=true
-   ```
-
-### Microsoft 365 (School/Enterprise)
-
-1. **Get SMTP Credentials from IT**
-   - Contact your IT administrator
-   - Request SMTP relay credentials
-   - Typical host: smtp.office365.com:587
-
-2. **Configure with IT-provided credentials**
-
----
-
-## Custom SMTP Server
-
-If you have your own SMTP server:
+They are in `.env` (one computer), `.env.home` (home server) or `.env.production` (school):
 
 ```bash
-export SMTP_ENABLED=true
-export SMTP_HOST=mail.yourserver.com
-export SMTP_PORT=587  # or 465 for SSL, 25 for non-TLS
-export SMTP_USERNAME=smtp_username
-export SMTP_PASSWORD=smtp_password
-export SMTP_FROM_EMAIL=noreply@yourserver.com
-export SMTP_FROM_NAME="snflwr.ai Safety Monitor"
-export SMTP_USE_TLS=true  # Set to false for port 25
-```
-
----
-
-## Environment Variable Configuration
-
-### Option 1: .env File (Recommended)
-
-Create `.env` file in project root:
-
-```bash
-# Email Configuration
 SMTP_ENABLED=true
-SMTP_HOST=smtp.sendgrid.net
+SMTP_HOST=smtp.example.org
 SMTP_PORT=587
-SMTP_USERNAME=apikey
-SMTP_PASSWORD=SG.your_api_key_here
-SMTP_FROM_EMAIL=admin@example.com
-SMTP_FROM_NAME=snflwr.ai Safety Monitor
+SMTP_USERNAME=snflwr@example.org
+SMTP_PASSWORD='the app password'
+SMTP_FROM_EMAIL=snflwr@example.org
+SMTP_FROM_NAME='snflwr.ai Safety Monitor'
 SMTP_USE_TLS=true
 ```
 
-### Option 2: System Environment Variables
+- Port 587 begins unencrypted and `SMTP_USE_TLS` turns encryption on. Port 465 is encrypted from the start, which snflwr.ai knows from the number. For another port that is encrypted from the start, add `SMTP_USE_SSL=true`.
+- Put single quotes around a value with `$`, `#` or spaces.
+- `ADMIN_EMAIL` gets the notes about faults, such as a failed backup.
+- `BASE_URL` is the address in the links. With the install for one computer it is `http://localhost:39150`, so **the links open only on that computer**, not on a phone. The home server and the school version use an address that works on other devices.
 
-**Linux/macOS:**
-```bash
-# Add to ~/.bashrc or ~/.bash_profile
-export SMTP_ENABLED=true
-export SMTP_HOST=smtp.sendgrid.net
-export SMTP_PORT=587
-export SMTP_USERNAME=apikey
-export SMTP_PASSWORD=SG.your_api_key_here
-export SMTP_FROM_EMAIL=admin@example.com
-export SMTP_FROM_NAME="snflwr.ai Safety Monitor"
-export SMTP_USE_TLS=true
-```
+## The mail server's certificate
 
-**Windows:**
-```cmd
-# Add to system environment variables
-setx SMTP_ENABLED true
-setx SMTP_HOST smtp.sendgrid.net
-setx SMTP_PORT 587
-setx SMTP_USERNAME apikey
-setx SMTP_PASSWORD SG.your_api_key_here
-setx SMTP_FROM_EMAIL admin@example.com
-setx SMTP_FROM_NAME "snflwr.ai Safety Monitor"
-setx SMTP_USE_TLS true
-```
+Emails name a child, so nothing is sent through a server whose certificate has expired, is self-signed or belongs to another name. snflwr.ai tries the mail server every 15 minutes without sending anything. While it can't be used, the parent dashboard and the admin page say so and give the reason: the certificate, the sign-in or the connection.
 
----
+## When an email can't be sent
 
-## Testing Email Delivery
+An alert that the mail server doesn't take is kept, encrypted, and tried again for a week, also after a restart. An email that goes out late says so. The alert is on the parent dashboard at once in any case.
 
-### Test 1: SMTP Connection
+A mail server that takes an email can still lose it or put it into spam, and snflwr.ai can't see that. So send yourself a test alert after the setup, as the [Quick Start](QUICKSTART.md#4-add-a-child) describes, and mark the first emails as "not spam".
 
-```python
-from core.email_service import email_service
+## If it doesn't work
 
-# Test connection
-success, error = email_service.test_connection()
-print(f"Connection: {'✅ Success' if success else '❌ Failed - ' + error}")
-```
+| Message | What to do |
+|---|---|
+| The sign-in was refused | Use an app password. For SendGrid the user name is `apikey` |
+| The connection failed or timed out | Look at the server name and port. Some networks block 587: try 465 |
+| The certificate can't be trusted | The name in `SMTP_HOST` must be the one in the certificate. An antivirus program that reads emails can also be the cause |
+| The sender was refused | `SMTP_FROM_EMAIL` must be an address that the account may send from |
+| No email arrives, and no fault is shown | Look into spam, and ask the mail provider what became of it |
 
-### Test 2: Send Test Alert
-
-```python
-from core.email_service import email_service
-
-# Send test safety alert
-success, error = email_service.send_safety_alert(
-    parent_id="test_parent_id",
-    child_name="Test Child",
-    severity="high",
-    incident_count=1,
-    description="Test alert - ignore",
-    snippet="This is a test message"
-)
-
-print(f"Email sent: {'✅ Success' if success else '❌ Failed - ' + error}")
-```
-
----
-
-## Parent Email Preferences
-
-Parents can control email notifications through the parent dashboard:
-
-### Enable/Disable Notifications
-
-```sql
--- Enable email notifications for a parent
-UPDATE users
-SET email_notifications_enabled = 1
-WHERE user_id = 'parent_id';
-
--- Disable email notifications for a parent
-UPDATE users
-SET email_notifications_enabled = 0
-WHERE user_id = 'parent_id';
-```
-
-### API Endpoint (Future)
-
-```http
-POST /api/parents/preferences
-Authorization: Bearer <parent_token>
-
-{
-  "email_notifications_enabled": true
-}
-```
-
----
-
-## Email Templates
-
-### Critical Alert Email
-
-```
-Subject: 🚨 URGENT: Safety Alert for [Child Name]
-
-Dear [Parent Name],
-
-This is an urgent safety alert regarding your child's use of snflwr.ai.
-
-Alert Details:
-• Child Profile: [Child Name]
-• Severity: CRITICAL
-• Incident Count: [Count]
-• Time: [Timestamp]
-
-Reason: [Description]
-
-Conversation Excerpt:
-[Snippet]
-
-Recommended Action:
-• Review your child's recent activity in the parent dashboard
-• Have a conversation with your child about safe AI use
-• Review and adjust safety settings if needed
-
-[View Dashboard Button]
-
-What happens next?
-The snflwr.ai safety filter automatically blocks inappropriate content
-and redirects your child to educational topics. No unsafe content reaches
-your child. This alert is for your awareness and to help you support your
-child's digital safety.
-```
-
----
-
-## Troubleshooting
-
-### "SMTP connection failed"
-
-**Check:**
-1. SMTP credentials are correct
-2. Firewall allows outbound connections on port 587
-3. SMTP_HOST and SMTP_PORT are correct
-4. SMTP_USE_TLS matches your provider's requirements
-
-**Test manually:**
-```bash
-telnet smtp.sendgrid.net 587
-# Should connect successfully
-```
-
-### "Authentication failed"
-
-**Check:**
-1. SMTP_USERNAME is correct
-2. SMTP_PASSWORD is correct (for SendGrid, should start with "SG.")
-3. For Gmail, ensure you're using App Password, not regular password
-4. Account is not locked or suspended
-
-### "Email not received"
-
-**Check:**
-1. Parent email address is correct in database
-2. Check spam/junk folder
-3. Verify sender email is verified with your provider
-4. Check email service logs for delivery failures
-
-**View audit log:**
-```sql
-SELECT *
-FROM audit_log
-WHERE event_type = 'email_notification'
-ORDER BY timestamp DESC
-LIMIT 10;
-```
-
-### "Rate limit exceeded"
-
-**SendGrid Free Tier:** 100 emails/day
-- Reduce alert frequency
-- Upgrade to paid plan
-- Batch daily summary instead of individual alerts
-
-**Gmail:** 500 emails/day
-- Switch to SendGrid
-- Use multiple Gmail accounts
-- Upgrade to Google Workspace
-
----
-
-## Security Best Practices
-
-### 1. Never Commit Credentials
-
-❌ **Never do this:**
-```python
-SMTP_PASSWORD = "SG.actual_password_here"  # DON'T!
-```
-
-✅ **Always do this:**
-```bash
-# Use environment variables
-export SMTP_PASSWORD=SG.actual_password_here
-```
-
-### 2. Use App Passwords
-
-- Never use your main account password
-- Always generate app-specific passwords
-- Rotate passwords regularly
-
-### 3. Monitor Email Logs
-
-```sql
--- Check recent email attempts
-SELECT
-    timestamp,
-    user_id,
-    action,
-    details,
-    success
-FROM audit_log
-WHERE event_type = 'email_notification'
-AND timestamp > datetime('now', '-7 days')
-ORDER BY timestamp DESC;
-```
-
-### 4. Limit Email Frequency
-
-Parents can receive many alerts. Consider:
-- Daily digest emails instead of individual alerts
-- Severity-based filtering (only send critical alerts)
-- Time-based throttling (max 1 email per hour)
-
----
-
-## Production Checklist
-
-Before going live:
-
-- [ ] SMTP provider account created (SendGrid recommended)
-- [ ] API key or app password generated
-- [ ] Sender email address verified
-- [ ] Environment variables configured
-- [ ] SMTP connection tested successfully
-- [ ] Test email sent and received
-- [ ] Email templates reviewed and customized
-- [ ] Parent email preferences configured
-- [ ] Audit logging verified
-- [ ] Spam folder checked (ensure delivery)
-- [ ] Email rate limits understood
-- [ ] Backup email provider configured (optional)
-
----
-
-## Email Audit Trail
-
-Safety alerts, address checks and password resets are logged to the `audit_log` table. Consent emails, deletion notices and digests are not:
-
-```sql
-SELECT
-    timestamp,
-    user_id as parent_id,
-    details,
-    success
-FROM audit_log
-WHERE event_type = 'email_notification'
-ORDER BY timestamp DESC;
-```
-
-**Logged Information:**
-- Timestamp of email attempt
-- Parent ID (user_id)
-- Email address (partial, for privacy)
-- Status (sent/failed/skipped/not_sent)
-- Error message (if failed)
-
----
-
-## FAQ
-
-**Q: How many emails will parents receive?**
-A: Depends on child activity and safety incidents. Typically 0-2 per week for normal usage. Critical incidents trigger immediate emails.
-
-**Q: Can parents opt out of emails?**
-A: Yes, parents can disable email notifications in their dashboard. However, we recommend keeping them enabled for safety.
-
-**Q: What if SMTP is not configured?**
-A: Alerts are still created and visible in the parent dashboard. No emails are sent. This is logged in the audit trail.
-
-**Q: Can I customize email templates?**
-A: Yes! Edit `core/email_service.py` → `EmailTemplate` class to customize subject lines and HTML content.
-
-**Q: How do I test without spamming parents?**
-A: Set `SMTP_ENABLED=false` during development. Emails are logged but not sent.
-
-**Q: What's the best email provider?**
-A: SendGrid (free tier) for most deployments. Reliable, free, and easy to set up.
-
----
-
-## Support
-
-**Documentation:**
-- Email Service Code: `core/email_service.py`
-- Safety Monitor Integration: `safety/safety_monitor.py`
-- Configuration: `config.py` (lines 90-98)
-
-**Logs:**
-```bash
-# View email-related logs
-tail -f logs/snflwr_ai.log | grep -i email
-```
-
-**Get Help:**
-- Check audit_log table for email attempts
-- Test SMTP connection manually
-- Verify environment variables are loaded
-- Check email provider status pages
-
----
-
-## Next Steps
-
-After SMTP setup:
-
-1. **Test with real parent account**
-   - Create parent account
-   - Trigger safety incident
-   - Verify email received
-
-2. **Monitor delivery rates**
-   - Check audit logs daily
-   - Ensure high delivery success rate
-   - Fix any recurring failures
-
-3. **Customize templates**
-   - Add school logo
-   - Update contact information
-   - Adjust tone/messaging
-
-4. **Set up monitoring**
-   - Alert on email failures
-   - Track delivery rates
-   - Monitor rate limits
-
-Email notifications are now configured!
+The reason is also in the log: `logs/api.log`, `./deploy.sh --logs` or `docker logs snflwr-api`.

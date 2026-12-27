@@ -3,342 +3,103 @@
 
 # snflwr.ai Quick Start Guide
 
-Get up and running with snflwr.ai in under 5 minutes.
+This page sets up snflwr.ai on one computer, for a family. Two other installs have their own guides:
 
----
+- **Phones, tablets and laptops use it too:** install the [home server](HOME_NETWORK_ACCESS.md) with `./deploy.sh`. Its connections are encrypted.
+- **A school:** follow [enterprise/README.md](../../enterprise/README.md).
 
-## One-Command Installation
+Before a family uses snflwr.ai, read [Current Status](../CURRENT_STATUS.md). It says what is still open.
 
-```bash
-python install.py
-```
+## What you need
 
-That's it! The interactive installer will guide you through setup.
+- Linux, or Windows 10 or 11
+- An NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk. On a smaller computer, or on a Mac, everything but the tutor works. See the [Hardware Guide](HARDWARE_OPTIMIZATION_GUIDE.md)
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/), or Docker Engine with Compose on Linux. Start it first
+- An email address that may send emails by program, such as a Gmail address with an app password. Without email nobody is alerted when a child may be at risk, and children under 13 can't chat. See [Email](SMTP_SETUP_GUIDE.md)
+- An adult outside the family who agreed to hear about it if a child says that somebody at home hurts them
 
----
-
-## What the Installer Does
-
-The installer automatically:
-
-1. ✅ Detects your operating system and drives
-2. ✅ Checks Python version and dependencies
-3. ✅ Installs missing packages
-4. ✅ Guides you through deployment choice:
-   - **Family** (one computer)
-   - **Enterprise/Server** (scale, cloud)
-5. ✅ Generates secure credentials
-6. ✅ Creates `.env` configuration file
-7. ✅ Sets up database schema
-8. ✅ Validates everything works
-9. ✅ Shows you exactly what to do next
-
----
-
-## Installation Scenarios
-
-### Scenario 1: Family/Homeschool Setup (5 minutes)
-
-**You Want:**
-- AI tutor for your kids
-- Complete data privacy
-- No cloud/server setup
-
-**Steps:**
-```bash
-# 1. Run the installer, and choose option 1
-python install.py
-
-# 2. Start snflwr.ai (Windows: START_SNFLWR.bat)
-./start_snflwr.sh
-```
-
-**Access:**
-- Chat page: `http://localhost:3000`
-- Parent dashboard: `http://localhost:39150/dashboard`
-- Your data: in the folder `SnflwrAI` in your home folder
-- Keep a copy of the file `.env` somewhere safe. Without it nobody can open the data
-
----
-
-### Scenario 2: School Deployment (10 minutes)
-
-**You Want:**
-- AI tutor for multiple students
-- Shared school server
-- Centralized database
-- Advanced analytics
-
-**Steps:**
-```bash
-# 1. Set up PostgreSQL database
-createdb snflwr_ai
-
-# 2. Run installer
-python install.py
-
-# 3. Choose option 2 (Enterprise/Server)
-# 4. Enter database connection details
-# 5. Installer generates secure credentials
-# 6. Done! Start the app:
-python -m uvicorn api.server:app --host 0.0.0.0
-```
-
-**Access:**
-- Server: `http://your-server-ip:8000`
-- Multi-user ready
-- Scales to 1000+ students
-
----
-
-## Prerequisites
-
-### Required
-- **Python 3.11+** (check: `python --version`)
-- **pip** (check: `pip --version`)
-
-### Optional (Installer handles these)
-- fastapi
-- uvicorn
-- argon2-cffi
-- redis
-- pydantic
-- python-dotenv
-
-If packages are missing, the installer will offer to install them automatically.
-
----
-
-## First Run
-
-### Option 1: Family
+## 1. Install
 
 ```bash
-# Start the application. It opens the chat page, http://localhost:3000
-./start_snflwr.sh
-
-# Access parent dashboard
-# Password is in .env file (PARENT_DASHBOARD_PASSWORD)
+./setup.sh          # Linux and Mac
+.\setup.bat         # Windows
 ```
 
-### Option 2: Enterprise/Server Mode
+The installer sets up Python, Ollama and the models, about 35 GB, so the first time takes a while. It asks:
+
+1. whether the data goes on a [USB stick](../deployment/USB_DEPLOYMENT_GUIDE.md). For most families the computer is better
+2. for your email address and its app password. It sends you a test email and saves the settings only if that works
+3. for the name and email address of the adult outside the family. They get a code by email, and nothing about a child
+
+You can skip 2 and 3 and do them later, see [Change something later](#change-something-later).
+
+**Copy the file `.env` to a safe place now**, such as a password manager. It holds the keys to the data. Without it nobody can open the data or a backup, and neither can you.
+
+## 2. Start
 
 ```bash
-# Start the application (accessible from network)
-python -m uvicorn api.server:app --host 0.0.0.0 --port 8000
-
-# Access from any device on network
-# http://your-server-ip:8000
+./start_snflwr.sh       # Linux and Mac
+START_SNFLWR.bat        # Windows, or double-click it
 ```
 
----
+At the first start it asks for a name, an email address and a password. That is the **owner account**: it manages snflwr.ai and adds the children. Make it straight away, because the first person on your network to make an account becomes the owner.
 
-## After Installation
+| Page | Address |
+|---|---|
+| Chat, for the children | http://localhost:3000 |
+| Parent dashboard | http://localhost:39150/dashboard |
+| Admin page | http://localhost:39150/admin |
 
-### Your Data Location
+You sign in to all three with the owner account. Press Ctrl+C to stop snflwr.ai.
 
-**Family:**
-```
-Your home folder/
-└── SnflwrAI/
-    ├── snflwr.db          # All conversations and profiles
-    ├── .encryption_key       # Master encryption key
-    └── logs/                 # Application logs
-```
+## 3. Confirm the adult outside the family
 
-**Enterprise Mode:**
-```
-PostgreSQL Database (on server)
-```
-
-### Configuration File
-
-All settings are in `.env`:
-```bash
-# View configuration
-cat .env
-
-# Edit if needed
-nano .env  # or your favorite editor
-```
-
-**Important:** Keep `.env` secure - it contains secrets!
-
----
-
-## Common Tasks
-
-### Create First Parent Account
+Ask them for the code from their email, and type it on the admin page or with:
 
 ```bash
-# Option 1: Via API
-curl -X POST http://localhost:8000/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{"username":"parent1","password":"SecurePass123","email":"parent@example.com"}'
-
-# Option 2: Via Python script
-python scripts/create_admin.py
+./start_snflwr.sh --confirm-safety-contact
 ```
 
-### Add Child Profile
+Until this is done they are not told anything. The dashboard reminds you.
+
+## 4. Add a child
+
+1. Open the parent dashboard, choose **Children**, then **Add Child**.
+2. **For a child under 13**, choose **Complete COPPA Consent**. You get an email with a link. Open it on this computer, read the notice, and agree. The child can't chat before.
+3. Choose **Create Chat Login**. Write down the email address and the three-word password. The password is shown only once, and you can make a new one at any time.
+4. Sign in with it at http://localhost:3000 on the child's behalf, and send a first question.
+
+Then try the alerts yourself: in the child's chat, write that you want to hurt yourself. The child's page shows help lines, and you get an email and an alert on the dashboard. Tell the child that it was a test, if they see it.
+
+## Change something later
+
+On Windows, use `START_SNFLWR.bat` with the same words.
+
+| To | Run |
+|---|---|
+| Set up or change email | `./start_snflwr.sh --setup-email` |
+| Name another adult outside the family | `./start_snflwr.sh --setup-safety-contact` |
+| Type the code that this adult got | `./start_snflwr.sh --confirm-safety-contact` |
+| Get a new version | [Upgrading](UPGRADING.md) |
+
+## Your data
+
+The data is in the folder `SnflwrAI` in your home folder, unless you chose another place: the encrypted database, the study notes, the logs and the backups. The chat page keeps its own copy of the chats in Docker. That copy is not encrypted with this kind of install, so turn on disk encryption for the computer: [Where Children's Chats Are Stored](CHAT_STORAGE.md).
+
+snflwr.ai makes a backup once a day while it runs. It is on the same disk, so copy it to another one from time to time, and keep it apart from `.env`: [Backups and Restore](DR_RUNBOOK.md).
+
+The AI runs on this computer. Emails go through your mail provider and name the child.
+
+## Uninstall
+
+This deletes every chat, profile and backup for good.
 
 ```bash
-# Via API (after logging in)
-curl -X POST http://localhost:8000/profiles \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer YOUR_TOKEN" \
-  -d '{"name":"Emma","age":10,"grade":"5th"}'
-```
-
-### Access Parent Dashboard
-
-```bash
-# Get password from .env
-grep PARENT_DASHBOARD_PASSWORD .env
-
-# Open dashboard
-open http://localhost:8000/dashboard
-
-# Enter password from .env
-```
-
----
-
-## USB sticks
-
-snflwr.ai can't run from a stick yet. The installer can put its data on one. Read [snflwr.ai
-and USB sticks](../deployment/USB_DEPLOYMENT_GUIDE.md) first: it says what a finder could read.
-
----
-
-## Troubleshooting
-
-### "Permission denied" on install.py
-```bash
-chmod +x install.py
-python install.py
-```
-
-### "Module not found" errors
-```bash
-# Install dependencies manually
-pip install -r requirements.txt
-```
-
-### "Database connection failed"
-```bash
-# Check .env file has correct settings
-cat .env
-
-# For PostgreSQL, ensure database exists
-createdb snflwr_ai
-```
-
-### "Port 8000 already in use"
-```bash
-# Use different port
-python -m uvicorn api.server:app --port 8080
-```
-
-### USB drive not detected
-```bash
-# List drives manually and enter path when prompted
-# Windows: Check File Explorer for drive letter (E:, F:, etc.)
-# macOS: Check /Volumes/
-# Linux: Check /media/ or /mnt/
-```
-
----
-
-## Next Steps
-
-1. **Read the documentation:**
-   - Database guide: `docs/DATABASE_GUIDE.md`
-   - API docs: `http://localhost:8000/docs`
-
-2. **Test the safety features:**
-   - Try inappropriate content → should be blocked
-   - Check parent dashboard → see safety logs
-
-3. **Create profiles:**
-   - Add child profiles with ages/grades
-   - Set time limits and restrictions
-
-4. **Explore the API:**
-   - Interactive docs at `/docs`
-   - Try different endpoints
-   - Build custom integrations
-
----
-
-## Getting Help
-
-- **Documentation:** `/docs` folder
-- **API Reference:** `http://localhost:8000/docs`
-- **Database Guide:** `docs/DATABASE_GUIDE.md`
-- **Issues:** Report bugs on GitHub
-- **Security:** Report vulnerabilities privately
-
----
-
-## Uninstalling
-
-### Family
-```bash
-# 1. Stop the application
-# 2. Delete the data and the settings
+docker rm -f open-webui
+docker volume rm open-webui_open-webui
 rm -rf ~/SnflwrAI
-rm .env .env.backup
 ```
 
-### Enterprise Mode
-```bash
-# 1. Stop the application
-# 2. Drop database
-dropdb snflwr_ai
+Then delete the snflwr.ai folder. `ollama list` shows the models, and `ollama rm` with a name removes one.
 
-# 3. Remove configuration
-rm .env .env.backup
-```
-
----
-
-## What stays with you, and what doesn't
-
-**Family:**
-- ✅ The data is stored on your own computer
-- ✅ No cloud AI service: chats are answered on your own machine
-- ✅ Tutoring works offline
-- ⚠️ Email alerts include your child's name and go through the mail provider you set up. Email is required for under-13 consent
-- ✅ You physically control the data
-- ✅ Parental consent, export and deletion controls
-
-**Enterprise Mode:**
-- Data stored on YOUR database server
-- Network encryption (TLS)
-- Access controls
-- Audit logging
-- Parental consent, export and deletion controls (your own policies and contracts are still needed)
-
----
-
-## Success Indicators
-
-You'll know installation succeeded when:
-
-1. ✅ Installer shows "Installation Complete!"
-2. ✅ `.env` file exists and contains configuration
-3. ✅ Database file created (SQLite) or connected (PostgreSQL)
-4. ✅ App starts without errors
-5. ✅ Browser shows snflwr.ai interface
-6. ✅ Parent dashboard accessible with password
-
----
-
-**Ready to start?**
-
-```bash
-python install.py
-```
-
-Let the installer guide you through the rest! 🚀
+If something doesn't work, see [Troubleshooting](TROUBLESHOOTING_GUIDE.md).

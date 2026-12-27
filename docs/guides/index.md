@@ -7,7 +7,7 @@ title: Guides
 Setup and configuration guides.
 
 - [Quick Start](QUICKSTART.md)
-- [Full Setup](SETUP.md)
+- [Setup for Developers](SETUP.md)
 - [Using snflwr.ai from Other Devices at Home](HOME_NETWORK_ACCESS.md)
 - [Admin Bootstrap](ADMIN_BOOTSTRAP.md)
 - [Upgrading](UPGRADING.md)
@@ -17,7 +17,6 @@ Setup and configuration guides.
 - [Where Children's Chats Are Stored](CHAT_STORAGE.md)
 - [How Long Data Is Kept](DATA_RETENTION.md)
 - [Database Optimization](DATABASE_OPTIMIZATION.md)
-- [SMTP Setup Guide](SMTP_SETUP_GUIDE.md)
-- [SendGrid Setup](SENDGRID_SETUP.md)
+- [Email Setup Guide](SMTP_SETUP_GUIDE.md)
 - [Hardware Optimization Guide](HARDWARE_OPTIMIZATION_GUIDE.md)
 - [Troubleshooting Guide](TROUBLESHOOTING_GUIDE.md)
