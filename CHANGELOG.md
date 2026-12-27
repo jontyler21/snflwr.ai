@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **To go back to an older release, change the chat database back first, before you check out the older release.** At home: `./deploy.sh --upgrade owui v0.11.3`. School: `scripts/chat_page_back.sh compose v0.11.3`. Kubernetes: `scripts/chat_page_back.sh k8s v0.11.3`. Installs that start with `start_snflwr`: see `docs/guides/UPGRADE_FRAMEWORK.md`. All chats stay, also those written since the update. Afterwards, an administrator signs in to the admin page once before adding children.
 - A home that chose another version of Open WebUI than v0.11.3 keeps it if it is newer than v0.14.3.
 - **Installs that start with `start_snflwr`:** the first start adds missing secrets to `.env`. Copy that file to a safe place again. Everybody signs in to the chat page once more.
-- **Schools** that keep their own copy of `nginx.conf` need the new `location ^~ /api/v1/auths/oauth/`.
+- **Schools** that keep their own copy of `nginx.conf` need the new `location ^~ /api/v1/auths/oauth/` and `log_format no_tokens`.
 - **Schools that watch the server with their own Prometheus:** the names in `/metrics` have changed. `alertmanager.yml` and `grafana-dashboard.json` are replaced by `docker/compose/docker-compose.monitoring.yml`, which needs `PROMETHEUS_METRICS_TOKEN` and `GRAFANA_PASSWORD` in `.env.production`. The Monitoring Guide has the steps.
 - This version changes the database (migrations 0016 and 0017). Older releases still work with it.
 
@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - snflwr.ai no longer stores an administrator's sign-in to the chat page.
 - Installs that start with `start_snflwr`: the owner account is made before the chat page can be reached, each install has its own secret for the chat page, and the checked tutor is the only model provider.
 - License server: a limit on sign-in tries.
+- The server's logs, also those of a school's nginx, no longer hold the token of an emailed link for consent, a new password or a new address.
 
 ### Added
 - **Alert emails wait for the mail server.** An alert that the mail server doesn't take is stored encrypted and sent again for up to a week, also after a restart. An email that goes out late says so.
@@ -50,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `deploy.sh` and `start_snflwr.sh` no longer stop on a Mac when they change a settings file.
 - At home, `./deploy.sh --upgrade` works on a computer without a graphics card for the tutor, and such a computer gets new versions of the chat page like any other.
+- An install at home that was interrupted and started again asks for the adult outside the home.
 - Running the installer again keeps the keys to your data. Before, it wrote a new `.env` without them, and the database could no longer be opened. If that happened to you, the old keys may still be in `.env.backup`.
 - Restoring a damaged backup no longer loses the newest entries of the database in use.
 - The setup wizard no longer leaves out a child whose age or grade was entered wrong, makes a chat login for every name, and makes none for a child under 13 before a parent's consent.
