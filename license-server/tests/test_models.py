@@ -4,8 +4,8 @@ from app import db, models
 
 
 @pytest.mark.asyncio
-async def test_create_and_read_account():
-    engine = db.make_engine("sqlite+aiosqlite:///:memory:")
+async def test_create_and_read_account(tmp_path):
+    engine = db.make_engine(f"sqlite+aiosqlite:///{tmp_path / 'models.db'}")
     await db.init_models(engine)
     Session = db.make_session_factory(engine)
     async with Session() as s:

@@ -25,6 +25,7 @@ def _event_ts(attributes) -> int | None:
     except (ValueError, TypeError):
         return None
 
+
 _STATUS_MAP = {
     "active": "active",
     "on_trial": "trialing",
@@ -33,6 +34,27 @@ _STATUS_MAP = {
     "expired": "revoked",
     "unpaid": "revoked",
 }
+
+
+# Far more than an event has. The body is read before its signature can be checked.
+_LARGEST_BODY = 1_000_000
+
+
+async def _read_body(request: Request) -> bytes:
+    body = bytearray()
+    async for part in request.stream():
+        body += part
+        if len(body) > _LARGEST_BODY:
+            raise HTTPException(status_code=413, detail="too large")
+    return bytes(body)
+
+
+def _is_about_the_subscription(event_name: str) -> bool:
+    """Other payment events carry an invoice, whose status is not the subscription's."""
+    return event_name == "subscription_payment_refunded" or (
+        event_name.startswith("subscription_")
+        and not event_name.startswith("subscription_payment_")
+    )
 
 
 def verify_signature(raw_body: bytes, signature_hex: str, secret: str) -> bool:
@@ -73,7 +95,7 @@ _Session = db.make_session_factory(_engine)
 
 @router.post("/webhooks/mor")
 async def receive_webhook(request: Request, x_signature: str = Header(default="")):
-    raw = await request.body()
+    raw = await _read_body(request)
     if not verify_signature(raw, x_signature, settings.LS_WEBHOOK_SECRET):
         raise HTTPException(status_code=401, detail="bad signature")
     payload = json.loads(raw)
@@ -81,8 +103,9 @@ async def receive_webhook(request: Request, x_signature: str = Header(default=""
     data = payload.get("data", {})
     attributes = data.get("attributes", {})
     email = (attributes.get("user_email") or "").strip().lower()
-    ls_sub_id = str(data.get("id", ""))
-    if not email or not event_name.startswith("subscription"):
+    # A refund is about an invoice, which names its subscription.
+    ls_sub_id = str(attributes.get("subscription_id") or data.get("id", ""))
+    if not email or not _is_about_the_subscription(event_name):
         return {"ok": True, "ignored": True}
     mapped = map_event(event_name, attributes)
     now = int(datetime.now(timezone.utc).timestamp())

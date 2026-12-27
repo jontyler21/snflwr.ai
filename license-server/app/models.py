@@ -25,11 +25,20 @@ class Subscription(Base):
     last_event_ts: Mapped[int] = mapped_column(Integer, default=0)
 
 
-class AuthCode(Base):
-    __tablename__ = "auth_codes"
+class SignInCode(Base):
+    __tablename__ = "sign_in_codes"
     email: Mapped[str] = mapped_column(String, primary_key=True)
     code_hash: Mapped[str] = mapped_column(String)
     expires_at: Mapped[int] = mapped_column(Integer)
+    tries: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Attempts(Base):
+    """How often something was asked for in the current hour (app/limits.py)."""
+    __tablename__ = "attempts"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer)
+    ends_at: Mapped[int] = mapped_column(Integer, index=True)
 
 
 class Activation(Base):

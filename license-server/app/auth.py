@@ -1,16 +1,31 @@
+import asyncio
 import hashlib
+import hmac
+import logging
 import secrets
+import smtplib
 import time
-from fastapi import APIRouter, HTTPException, Header
-from pydantic import BaseModel, EmailStr
-from app.config import settings
-from app import store, db, email, tokens
 
+from fastapi import APIRouter, Header, HTTPException, Request
+from pydantic import BaseModel, EmailStr, Field
+
+from app import db, email, limits, store, tokens
+from app.config import settings
+
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # Reuse the signing key for session tokens (signed, stateless, expiring).
 _priv = None
 _pub = None
+
+_HOUR = 3600
+# A code has a million values. With these limits somebody who guesses without a pause for a
+# whole day has a chance of about 1 in 4,000 for one address.
+_CODES_PER_EMAIL = 5
+_TRIES_PER_EMAIL = 10
+_CODES_PER_NETWORK = 20
+_TRIES_PER_NETWORK = 40
 
 
 def _keys():
@@ -25,8 +40,15 @@ def _gen_code() -> str:
     return f"{secrets.randbelow(1000000):06d}"
 
 
-def hash_code(code: str) -> str:
-    return hashlib.sha256(code.encode()).hexdigest()
+def _digest(purpose: str, value: str) -> str:
+    """A keyed hash. A plain one of six digits is undone by trying them all."""
+    priv, _ = _keys()
+    key = hashlib.sha256(b"snflwr sign-in\0" + priv.private_bytes_raw()).digest()
+    return hmac.new(key, f"{purpose}\0{value}".encode(), hashlib.sha256).hexdigest()
+
+
+def hash_code(address: str, code: str) -> str:
+    return _digest("code", f"{address.strip().lower()}\0{code}")
 
 
 def new_session_token(account_id: str) -> str:
@@ -56,28 +78,59 @@ class StartReq(BaseModel):
 
 class VerifyReq(BaseModel):
     email: EmailStr
-    code: str
+    code: str = Field(max_length=32)
+
+
+async def _count(what: str, request: Request, address: str, per_email: int, per_network: int):
+    """Count this attempt, and refuse it when there were too many.
+
+    The answer is the same for an address that has an account and for one that has none.
+    """
+    network = limits.network_of(request.client.host if request.client else "")
+    async with _Session() as s:
+        await limits.forget_old(s)
+        by_network = await limits.seconds_to_wait(
+            s, _digest(f"{what} network", network), per_network, _HOUR)
+        # Whoever is over the first limit can't use up what is left for an address.
+        wait = by_network or await limits.seconds_to_wait(
+            s, _digest(f"{what} email", address.strip().lower()), per_email, _HOUR)
+        await s.commit()
+    if wait:
+        raise HTTPException(
+            status_code=429, detail="too many tries, wait a while",
+            headers={"Retry-After": str(wait)})
 
 
 @router.post("/auth/start")
-async def auth_start(req: StartReq):
+async def auth_start(req: StartReq, request: Request):
+    address = str(req.email)
+    await _count("start", request, address, _CODES_PER_EMAIL, _CODES_PER_NETWORK)
     code = _gen_code()
     async with _Session() as s:
         await store.set_auth_code(
-            s, str(req.email), hash_code(code), int(time.time()) + settings.CODE_TTL_SECONDS)
+            s, address, hash_code(address, code),
+            int(time.time()) + settings.CODE_TTL_SECONDS)
         await s.commit()
-    email.send_code(str(req.email), code)
+    try:
+        # In a thread: a slow mail server must not stop everybody else's requests.
+        await asyncio.to_thread(email.send_code, address, code)
+    except (smtplib.SMTPException, OSError) as exc:
+        logger.error("a sign-in code could not be sent: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="the code could not be sent") from exc
     return {"ok": True}
 
 
 @router.post("/auth/verify")
-async def auth_verify(req: VerifyReq):
+async def auth_verify(req: VerifyReq, request: Request):
+    address = str(req.email)
+    await _count("verify", request, address, _TRIES_PER_EMAIL, _TRIES_PER_NETWORK)
     async with _Session() as s:
-        row = await store.pop_auth_code(s, str(req.email))
+        right = await store.use_auth_code(
+            s, address, hash_code(address, req.code.strip()), int(time.time()))
         await s.commit()
-    if row is None or row.expires_at < int(time.time()) or row.code_hash != hash_code(req.code):
+    if not right:
         raise HTTPException(status_code=401, detail="invalid or expired code")
-    return {"session": new_session_token(store.account_id_for_email(str(req.email)))}
+    return {"session": new_session_token(store.account_id_for_email(address))}
 
 
 def get_session_account(authorization: str = Header(default="")) -> str:

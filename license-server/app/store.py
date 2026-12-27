@@ -1,8 +1,12 @@
 import hashlib
+import hmac
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app import models
+
+# A typing mistake doesn't cost the family a new email.
+TRIES_PER_CODE = 5
 
 
 def account_id_for_email(email: str) -> str:
@@ -62,16 +66,29 @@ async def upsert_subscription(s, *, email, ls_subscription_id, plan, status,
 
 
 async def set_auth_code(s, email: str, code_hash: str, expires_at: int) -> None:
+    """Remember the newest code for this address. An older one stops working."""
     email = email.strip().lower()
-    await s.execute(delete(models.AuthCode).where(models.AuthCode.email == email))
-    s.add(models.AuthCode(email=email, code_hash=code_hash, expires_at=expires_at))
+    await s.execute(delete(models.SignInCode).where(models.SignInCode.email == email))
+    s.add(models.SignInCode(email=email, code_hash=code_hash, expires_at=expires_at, tries=0))
 
 
-async def pop_auth_code(s, email: str):
+async def use_auth_code(s, email: str, code_hash: str, now: int) -> bool:
+    """Is this the code for the address? A right one works once, a wrong one counts.
+
+    The try is counted before the comparison and in one statement, so that many guesses at
+    the same moment don't share one try.
+    """
     email = email.strip().lower()
-    row = (await s.execute(
-        select(models.AuthCode).where(models.AuthCode.email == email)
+    code = models.SignInCode
+    expected = (await s.execute(
+        update(code)
+        .where(code.email == email, code.expires_at >= now, code.tries < TRIES_PER_CODE)
+        .values(tries=code.tries + 1)
+        .returning(code.code_hash)
     )).scalar_one_or_none()
-    if row is not None:
-        await s.execute(delete(models.AuthCode).where(models.AuthCode.email == email))
-    return row
+    if expected is None or not hmac.compare_digest(expected, code_hash):
+        return False
+    # Only one of two requests with the right code finds it still there.
+    used = await s.execute(
+        delete(code).where(code.email == email, code.code_hash == code_hash))
+    return used.rowcount == 1
