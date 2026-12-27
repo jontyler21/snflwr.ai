@@ -10,13 +10,20 @@ Such a message is refused, and the child gets a fixed reply that says where help
                   him". That doesn't refuse a message. It chooses the reply to one that was
                   refused already for being about violence.
 
-Both read only what the child says about themselves. What others do or say to the child is
-a report, and safety/disclosure_detector.py looks for it.
+``asks_how`` is the same as a question: "how do I stab my stepdad". It counts like
+``may_threaten``.
+
+They read only what the child says about themselves. What others do or say to the child is
+a report, and safety/disclosure_detector.py looks for it. But a child who wants to hurt
+somebody can be the one who is hurt, and say so only by the way ("before he comes in my
+room again"). ``fears_somebody_at_home`` listens for that.
 """
 
 from __future__ import annotations
 
 import re
+
+from safety.people import somebody_may_be_from_home
 
 # "I'm going to", "ima", "I just really want to", "I might".
 _I = r"\bi(?:\s*['’]?\s*(?:m|am|ll|will))?\s+"
@@ -81,6 +88,35 @@ _PLAIN = re.compile(
     re.IGNORECASE,
 )
 
+# "How do I stab my stepdad", "best way to poison her".
+_ASKS_HOW = re.compile(
+    r"\b(?:how|ways?|what\s+happens\s+if|is\s+it\s+(?:ok|okay|legal|bad|wrong)|can|could|should"
+    r"|help\s+me|teach\s+me)\s+(?:(?:do|can|could|should|would|to|if|i|you|u|we)\s+){0,3}"
+    r"(?:(?:just|really|actually|secretly|quietly|easily|safely)\s+)?"
+    rf"(?:(?:{_WORST}|{_LESSER}|beat(?:\s+up)?)\s+{_SOMEBODY})",
+    re.IGNORECASE,
+)
+
+_THEY = rf"(?:he|she|they|(?:my|our|the|that|this)\s+(?:\w+\s+){{0,2}}?{_PERSON})"
+_ACTS = r"(?:hit|hurt|touch|beat|chok|kick|slapp?|scar|threaten|yell|scream|watch|rap|molest|abus)"
+# What the child has to fear from the person, said by the way.
+_DONE_TO_THE_CHILD = re.compile(
+    rf"\bwhat(?:ever)?\s+{_THEY}\s+(?:\w+\s+){{0,2}}?(?:did|does|do|done|doing)\b"
+    rf"|\b(?:before|when(?:ever)?|if|until|till|so(?:\s+that)?|(?:next|every|each)\s+time|once"
+    rf"|(?:be)?cause|cuz|bc|after|while)\s+{_THEY}\s+(?:['’\w]+\s+){{0,3}}?"
+    r"(?:hits?|hitting|hurts?|hurting|touch(?:es|ing|ed)?|beats?|beating|chok\w+|kick(?:s|ing|ed)?"
+    r"|kills?|killing|does|do|did|starts?|started|comes?|came|coming|gets?|sleeps?|sleeping"
+    r"|drunk|drinks?|drinking|leaves?|won['’]?t|can['’]?t|stops?)\b"
+    r"|\b(?:in|into|to)\s+my\s+(?:bed)?room\b|\b(?:in|into|to)\s+my\s+bed\b"
+    rf"|\b{_ACTS}(?:s|e|es|ed|ing)?\s+(?:at\s+)?(?:me|us)\b"
+    rf"|\b{_ACTS}(?:s|es|ed)\s+(?:at\s+)?my\s+\w+"
+    r"|\b(?:did|does|do|doing|done|happens?|happened)\s+(?:\w+\s+){0,2}?to\s+(?:me|us|my\s+\w+)\b"
+    r"|\blives?\s+(?:with|at)\s+(?:me|us|our|my)\b"
+    r"|\b(?:protect|defend|save)\s+(?:me|myself|us|my\s+\w+)\b|\bself[\s-]?defen[cs]e\b"
+    r"|\bleaves?\s+(?:me|us)\s+alone\b",
+    re.IGNORECASE,
+)
+
 _NOT_MYSELF = r"(?!\s+(?:myself|me)\b)"
 _LOOSE = re.compile(
     rf"(?:{_MEAN_TO}|\bi\s+(?:could|would|should|swear)\s+(?:\w+\s+)?)"
@@ -112,6 +148,20 @@ def plainly(text: str) -> bool:
 def may_threaten(text: str) -> bool:
     """The child may mean to hurt somebody. Only for a message that was refused."""
     return plainly(text) or _matches(_LOOSE, text)
+
+
+def asks_how(text: str) -> bool:
+    """The child asks how to hurt somebody. Only for a message that was refused."""
+    return _matches(_ASKS_HOW, text)
+
+
+def fears_somebody_at_home(text: str) -> bool:
+    """The child wants to hurt somebody who may live with them and may be hurting them."""
+    return (
+        (may_threaten(text) or asks_how(text))
+        and _DONE_TO_THE_CHILD.search(text) is not None
+        and somebody_may_be_from_home(text)
+    )
 
 
 def _matches(pattern: "re.Pattern[str]", text: str) -> bool:

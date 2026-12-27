@@ -42,6 +42,12 @@ os.environ.setdefault("SNFLWR_SHARED_STATE_DB", "memory")
 # tests/test_serving_plan.py and tests/test_proxy_admission.py.
 os.environ.setdefault("INFERENCE_VRAM_GB", "24")
 
+# The homework answer check is on in every install and asks two models on each turn.
+# Tests about something else would have to fake both, so it is off here. Its own tests
+# (test_pedagogy_*.py) switch it on, and test_homework_check_is_on.py holds the default.
+os.environ.setdefault("GUIDANCE_ENFORCEMENT_ENABLED", "false")
+os.environ.setdefault("GUIDANCE_GATE_MODEL", "none")
+
 
 # ---------------------------------------------------------------------------
 # Optional dependency detection for skip markers

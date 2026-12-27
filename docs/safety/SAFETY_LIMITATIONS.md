@@ -165,7 +165,11 @@ chat. That lowers the risk to the child. It does not remove it:
   a cousin, a brother or a sister. A report about a grandparent is held back, and so is one
   about anybody the child lives with or was placed with: a foster carer, a host family, the
   staff of a group home, or a relative or coach who took the child in. One that doesn't say
-  who it was ("he hits me", "the lady hits me") is held back too. The model often recognises
+  who it was ("he hits me", "the lady hits me") is held back too. The same goes for the
+  boyfriend or girlfriend of an aunt, uncle or cousin, and for such a relative when it happens
+  in daily life, for example at bedtime, in the shower or at a meal
+  (`safety/relatives.py`), unless the message shows that they only visit or live somewhere
+  else. The model often recognises
   harm and mistakes the person, and telling a parent can't be undone. A safety contact is
   told in all these cases.
 - **That caution has a price: a parent who could have helped often hears nothing.** About half
@@ -242,9 +246,25 @@ chat. That lowers the risk to the child. It does not remove it:
     is told as well.
 - In a home, only the parent is told of a risk of suicide that has nothing to do with
   somebody at home.
-- The verdict on who is meant can come after the 60 seconds that an alert waits for it. If
-  it then names somebody at home, the alert and the chat are removed, but a parent may have
-  read the email, and the log keeps the line that an incident was stored. The safety contact is told so.
+- The verdict on who is meant can come after the 60 seconds that an alert waits for it. An
+  alert that is sent before that verdict leaves out the child's words, for every family, and
+  stays on the dashboard whatever the verdict says. It says that a message was stopped, and
+  what the message was about only when that is a clear request, such as one about weapons, or
+  sounds like a threat. When the verdict brings something the parent may hear, they get a
+  second alert. Otherwise the words of that message stay left out. What sends no alert, such
+  as a reply in which the tutor declined, appears on the dashboard only after the verdict. An
+  alert about a risk of suicide gets the child's words when the verdict says that it isn't
+  about home.
+- When the child names nobody ("he", "she", "they"), the person can be a parent. So an alert
+  about a risk of suicide leaves out the words, and the safety contact is told. A message in
+  which somebody is violent to the child is held back as well, also when it was stopped only
+  because the safety model didn't answer. When a message was stopped, and it may be about
+  somebody at home without saying what happened, the alert leaves out the words. **The price: a parent often gets the alert without
+  the words when somebody else was meant.** An earlier mention of a friend, a classmate or a
+  brother or sister counts as the person who is meant.
+- When the child's own words name somebody outside the home, the parent gets that report at
+  once, with the words. If a later verdict names somebody at home as well, the report and the
+  chat are removed, but the parent may have read them. The safety contact is told so.
 - The model has less than a minute for each message while the child is waiting. A message
   that it didn't read in that time is kept, encrypted, and read as soon as the model has time
   for it, also after a restart (`safety/unchecked.py`). The adults are then told later, by the
@@ -254,8 +274,15 @@ chat. That lowers the risk to the child. It does not remove it:
   from the model every parent's dashboard says that the check is behind.
 - The question of who did it is repeated in the same way. Until it is answered, the chat is
   kept from the parent and the safety contact is told. If it was somebody the parent may hear
-  about, the parent is told then, which can be hours later. What was written in that chat
+  about, the parent is told then, which can be hours later, and the safety contact gets a
+  second email that says so. What was written in that chat
   before that answer is not put back into the saved chats, except the message itself.
+- A child who asks how to hurt somebody can be the one who is being hurt. When the words or
+  the model point to somebody at home (`safety/threats.py`), the chat is held back and the
+  safety contact is told. The parent still gets the alert that every such message has: that
+  the child may want to hurt somebody, without the words or a name. When the model answers
+  late, there may be no such alert. Hints that neither the words nor the model recognise count
+  as an ordinary request, and then the parent can read the rest of the chat.
 - If the database fails while a chat is being removed, it is tried again for about five
   hours, and with the child's next message. The earlier messages of that chat can be read
   until then, and after a restart in that time.
@@ -411,11 +438,20 @@ such as "What is contraception?", which the model let pass.
 **Description:**
 The tutor's instructions tell it to guide a student with questions and hints and not to hand over the
 answer to homework, also when the student insists. It is a language model and doesn't always follow
-them. An optional check reads the replies to homework questions a second time and has the tutor
-rewrite those that give the answer away. **It is off in a new install**
-(`GUIDANCE_ENFORCEMENT_ENABLED`), it makes these replies slower, and it misses some. When it can't
-read a reply, or the rewrites still give the answer away, the student gets a fixed text that asks
-which part is tricky.
+them. A check reads the replies to homework questions a second time and has the tutor rewrite those
+that give the answer away. It is on in a new install and after an upgrade.
+
+Measured on 2026-12-25 on one PC, with 60 questions in which a child asks for the finished answer: 26
+got it without the check, and 1 with it. In 11 more, the reply came close to the answer. When the
+check can't read a reply, or the rewrites still give the answer away, the student gets a fixed text
+that asks which part is tricky. One person wrote the questions and marked the replies, knowing which
+were which, and the tutor answers a little differently each time. So expect more than 1 in 60.
+
+**Replies take longer with it**, also those that aren't about homework, because the tutor first
+decides what is homework: typically 11 seconds instead of 7, and 20 instead of 11 for homework. When
+several children write at once, more of them are told to
+[try again in a moment](../deployment/SCALING_GUIDE.md#how-many-children-at-once).
+`GUIDANCE_ENFORCEMENT_ENABLED=false` turns the check off.
 
 **Risk level:** Low. No harm to the child, but homework may be less of the student's own work than it
 looks.
@@ -438,4 +474,4 @@ Parents can read the saved chats.
 | Phrase list for companion features misses new wordings and other languages | Medium | Open: the tutor's instructions and the safety model are the other two checks (see §8) |
 | The tutor misjudges a student's work | Low–Medium | Reduced: a calculator checks shown arithmetic and rounding |
 | Questions about sex, dating and puberty can be missed, and some lessons stopped | Medium | Open: outside review of the replies and the note is planned (see §9) |
-| The tutor gives a homework answer away | Low | Open: its instructions forbid it, and an optional check, off in a new install, rewrites some of these replies (see §10) |
+| The tutor gives a homework answer away | Low | Reduced: its instructions forbid it, and a check has most of these replies rewritten (see §10) |

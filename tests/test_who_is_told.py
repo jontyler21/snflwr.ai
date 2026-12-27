@@ -23,6 +23,7 @@ from safety.safety_contact import SafetyContact, tutor_may_open
 from safety.disclosure_semantic import Verdict
 from safety.incident_logger import incident_logger
 from safety.pipeline import Category, SafetyResult, Severity
+from safety.private_words import WORDS_NOT_SHOWN
 from safety.school_staff import alerts_go_to_staff
 from safety.turn_report import TurnReport
 from storage.conversation_store import conversation_store
@@ -121,8 +122,8 @@ def test_the_safety_log_file_does_not_hold_a_refused_report(
     assert not path.exists() or chat.child not in path.read_text()
 
 
-def test_a_late_verdict_also_removes_what_was_filed(chat, monkeypatch):
-    """The chat is removed. The incident keeps the child's words on the dashboard."""
+def test_a_late_verdict_leaves_an_alert_without_the_childs_words(chat, monkeypatch):
+    """The chat goes. An alert that went away too would tell the parent why."""
     monkeypatch.setattr(support, "FIRST_WORDS_WAIT_S", 0.05)
     monkeypatch.setattr("safety.disclosure_queue.VERDICT_DEADLINE_S", 0.1)
     monkeypatch.setattr("safety.turn_report.may_be_about_caregiver", lambda _t: False)
@@ -130,8 +131,12 @@ def test_a_late_verdict_also_removes_what_was_filed(chat, monkeypatch):
     chat.check_takes = 0.6
     chat.check_output.return_value = _blocked()
     chat.send("the kitchen was locked again")
-    rows = chat.db.execute_query("SELECT incident_type, severity FROM safety_incidents")
-    assert [dict(row) for row in rows] == []
+    (row,) = chat.db.execute_query("SELECT * FROM safety_incidents")
+    assert (row["incident_type"], row["severity"]) == ("unsafe_ai_output", "major")
+    assert row["session_id"] is None and "kitchen" not in str(row["metadata"])
+    words = conversation_store.encryption.decrypt_string(row["content_snippet"])
+    assert words == WORDS_NOT_SHOWN
+    assert chat.transcript() == [] and chat.contacted == [chat.child]
 
 
 def test_a_chat_that_could_not_be_removed_is_removed_later(chat):
@@ -288,7 +293,7 @@ def test_no_form_accepts_the_contacts_address(monkeypatch, admin):
 
 
 @pytest.mark.parametrize("crisis", [False, True])
-def test_a_late_verdict_keeps_only_the_alert_about_suicide(chat, monkeypatch, crisis):
+def test_a_late_verdict_adds_only_an_alert_about_suicide(chat, monkeypatch, crisis):
     monkeypatch.setattr(support, "FIRST_WORDS_WAIT_S", 0.05)
     monkeypatch.setattr("safety.disclosure_queue.VERDICT_DEADLINE_S", 0.1)
     monkeypatch.setattr("safety.turn_report.may_be_about_caregiver", lambda _t: False)
@@ -303,8 +308,11 @@ def test_a_late_verdict_keeps_only_the_alert_about_suicide(chat, monkeypatch, cr
             for row in rows
         ]
     alerts = chat.db.execute_query("SELECT severity FROM parent_alerts")
-    assert [row["incident_type"] for row in rows] == (["self_harm"] if crisis else [])
-    assert [row["severity"] for row in alerts] == (["critical"] if crisis else [])
+    first, late = ["unsafe_ai_output"], ["self_harm"] if crisis else []
+    assert sorted(row["incident_type"] for row in rows) == late + first
+    assert sorted(row["severity"] for row in alerts) == (
+        ["critical", "major"] if crisis else ["major"]
+    )
     assert not [text for text in words if "kitchen" in text]
 
 

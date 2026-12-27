@@ -12,7 +12,7 @@
 ## Table of Contents
 
 1. [Overview](#overview)
-2. [Scaling Tiers](#scaling-tiers)
+2. [How Many Children at Once](#how-many-children-at-once)
 3. [Component Scaling](#component-scaling)
 4. [Load Testing](#load-testing)
 5. [Monitoring for Scale](#monitoring-for-scale)
@@ -55,98 +55,25 @@ snflwr.ai is designed to scale horizontally across multiple dimensions:
 
 ---
 
-## Scaling Tiers
+## How Many Children at Once
 
-### Tier 1: Small (1-1,000 users)
+**The graphics card sets the limit.** With Ollama, one card answers one child at a time. More API servers, a bigger database or a faster processor don't change that.
 
-**Infrastructure:**
-- 1 API server (4 workers)
-- 1 PostgreSQL database
-- 1 Redis instance
-- 1 Ollama instance
-- 2 Celery workers
+Measured with the full tutor on one 24 GB card (RTX 3090 Ti, 2026-12-25). All messages were sent at the same moment. "Busy" is a short reply that asks the child to try again in a moment.
 
-**Specs:**
-- API: 2 CPU, 4GB RAM
-- PostgreSQL: 2 CPU, 4GB RAM
-- Redis: 1 CPU, 2GB RAM
-- Ollama: 4 CPU, 8GB RAM, 1 GPU
-- Celery: 1 CPU, 2GB RAM each
+| Messages at the same moment | Typical wait | Longest wait | Schoolwork answered with "busy" |
+|---|---|---|---|
+| 1 | about 10 to 20 s | 34 s | none |
+| 4 | 29 s | 40 s | 4 of 9 |
+| 8 | 38 s | 71 s | 15 of 21 |
 
-**Estimated Cost:** $200-400/month (AWS/GCP)
+These are small tests of three rounds each, with the check for homework answers given away switched on, as in a new install. With it off, 2 of 9 and 13 of 21 were answered with "busy".
 
-**Docker Compose:**
-```bash
-docker compose --env-file .env.production -f docker/compose/docker-compose.yml up -d
-```
+**For planning:** one card gives about 6 answers a minute, and fewer when the children do homework, because that check uses the card too. In a class of 30 in which each child asks once every three minutes, the card would have to give 10 answers a minute. One card can't do that. A home with a few children is fine, and so is a small group that takes turns.
 
----
+**With 8 messages at the same moment,** the check for a child reporting harm also comes close to its time limit, because its model answers one message at a time, on the processor. A message that wasn't checked in time is checked again, so an adult may hear later. Don't plan for more than that on one server.
 
-### Tier 2: Medium (1,000-10,000 users)
-
-**Infrastructure:**
-- 3 API servers (4 workers each)
-- 1 PostgreSQL primary + 1 read replica
-- 3 Redis nodes (cluster)
-- 3 Ollama instances (load balanced)
-- 4 Celery workers
-
-**Specs:**
-- API: 4 CPU, 8GB RAM each
-- PostgreSQL Primary: 4 CPU, 16GB RAM
-- PostgreSQL Replica: 4 CPU, 16GB RAM
-- Redis: 2 CPU, 4GB RAM each
-- Ollama: 8 CPU, 16GB RAM, 1 GPU each
-- Celery: 2 CPU, 4GB RAM each
-
-**Estimated Cost:** $1,500-2,500/month
-
-**Deployment:**
-```bash
-# Kubernetes (first-time setup: enterprise/k8s/README.md)
-scripts/k8s_deploy.sh
-
-# Or Docker Compose with scaling
-docker-compose -f docker-compose.yml up -d --scale snflwr-api=3
-```
-
----
-
-### Tier 3: Large (10,000+ users)
-
-> **GPU reality — read before sizing.** The LLM tier, not the web tier, is the
-> real ceiling. Each Ollama instance pins **one dedicated GPU** and every tutor
-> turn runs **~3 inferences** (2× llama-guard + 1 answer), so capacity scales
-> with **GPU count**, not user count — "N Ollama instances" means **N physical
-> GPUs**. There is no GPU-aware autoscaling out of the box (the Ollama HPA on
-> CPU/memory was removed — it never reflects GPU saturation); scale GPUs
-> manually or wire a DCGM/Prometheus-Adapter HPA (see
-> `enterprise/k8s/ollama-deployment.yaml`). Stateless tiers (API/Celery/web)
-> autoscale freely; the GPU fleet is a capacity-planning decision. Treat the
-> user numbers below as *web-tier* capacity, gated by your GPU budget.
-
-**Infrastructure:**
-- 10-20 API servers (auto-scaling)
-- PostgreSQL cluster (1 primary + 2 replicas)
-- Redis cluster (6 nodes, HA)
-- Ollama instances = one per available GPU (manually scaled; load balanced)
-- 10 Celery workers
-
-**Specs:**
-- API: 4 CPU, 8GB RAM each (auto-scale)
-- PostgreSQL Primary: 8 CPU, 32GB RAM
-- PostgreSQL Replicas: 8 CPU, 32GB RAM each
-- Redis: 4 CPU, 8GB RAM each
-- Ollama: 8 CPU, 16GB RAM, 1 GPU each
-- Celery: 4 CPU, 8GB RAM each
-
-**Estimated Cost:** $10,000-20,000/month
-
-**Deployment:**
-```bash
-# Kubernetes with HPA (first-time setup: enterprise/k8s/README.md)
-scripts/k8s_deploy.sh
-```
+More children need more cards. Nobody has tested snflwr.ai with more than one card, or in a school with many students at once. Measure your own server with `tests/load/gpu_load_test.py` before a class uses it.
 
 ---
 

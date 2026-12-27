@@ -10,7 +10,7 @@ docker compose --env-file .env.production -f docker/compose/docker-compose.yml u
 
 Compose does not read `.env.production` by itself, so pass `--env-file .env.production` to **every** command (`ps`, `logs` and `down` too). First-time setup is in [enterprise/README.md](../../enterprise/README.md).
 
-## Home Stack (Single-Box Family / Classroom Appliance)
+## Home Stack (One Family, One Computer)
 
 ```bash
 ./deploy.sh

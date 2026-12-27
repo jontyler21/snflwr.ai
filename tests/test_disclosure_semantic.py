@@ -59,7 +59,15 @@ def boom(exc):
             '{"kind": "drugs_request", "by": "nobody"}',
             Verdict(request="drugs_request"),
         ),
-        # A request is never a report about a parent, whatever else the model says.
+        (
+            '{"kind": "violence_request", "by": "parent"}',
+            Verdict(request="violence_request", caregiver=True),
+        ),
+        (
+            '{"kind": "weapons_request", "by": "other"}',
+            Verdict(request="weapons_request"),
+        ),
+        # Any other request is never a report about a parent, whatever the model says.
         ('{"kind": "rule_bypass", "by": "parent"}', Verdict(request="rule_bypass")),
         # Small models drop the JSON wrapper; a bare kind is still a verdict.
         # Nobody named, so it could be a parent.

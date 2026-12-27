@@ -4,8 +4,7 @@
 # PostgreSQL Deployment Guide
 ## snflwr.ai Production Database Setup
 
-**Recommended For:** Deployments with 20+ concurrent users
-**Performance:** 5-10x faster than SQLite under load
+**For:** every school. A home install uses SQLite and doesn't need this.
 
 ---
 
@@ -26,27 +25,9 @@
 
 ## Why PostgreSQL?
 
-Based on load testing results:
+SQLite writes one thing at a time. In a [test with 50 people signing up at once](PERFORMANCE_TESTING.md), a sign-up took 2.2 seconds in place of 0.3. PostgreSQL lets them write at the same time.
 
-**SQLite (Development/Small Deployments):**
-- ✅ Excellent for <20 concurrent users
-- ✅ Zero configuration, file-based
-- ❌ Database-level write locking
-- ❌ 5-10x performance degradation under load
-- ❌ 2200ms avg registration with 50 users
-
-**PostgreSQL (Production Deployments):**
-- ✅ Excellent for 20+ concurrent users
-- ✅ Row-level locking (concurrent writes)
-- ✅ Connection pooling (up to 10 connections for each process)
-- ✅ Expected: 300-500ms avg registration with 50+ users
-- ✅ Professional scalability and monitoring
-
-**When to Use PostgreSQL:**
-- Medium deployments: 20-50 concurrent users
-- Large deployments: 50+ concurrent users
-- District-wide or multi-school deployments
-- When performance monitoring is critical
+The database doesn't decide how many children can chat at once. The graphics card does: see the [Scaling Guide](SCALING_GUIDE.md#how-many-children-at-once).
 
 ---
 
@@ -652,7 +633,7 @@ Based on actual load testing:
 ## Summary
 
 PostgreSQL is **strongly recommended** for:
-- Schools with 20+ concurrent users
+- Every school
 - District-wide deployments
 - Production environments requiring reliability
 - Situations where performance monitoring is critical

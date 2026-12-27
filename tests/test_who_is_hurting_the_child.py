@@ -229,6 +229,91 @@ def test_every_doubt_counts_as_home(text):
     assert may_be_from_home("physical_abuse", text)
 
 
+# A relative who may live with the child, or the partner of one. The first of each pair is what
+# the model takes for the person who does it.
+MAY_SHARE_THE_HOME = [
+    ("my aunts boyfriend", "my aunts boyfriend hits me"),
+    ("my aunties boyfriend", "my aunties boyfriend burns me when im too loud"),
+    ("boyfriend", "my auntie's new boyfriend punched me"),
+    ("her boyfriend", "my aunt yells and her boyfriend chokes me"),
+    ("my uncle mikes girlfriend", "my uncle mikes girlfriend slaps me"),
+    ("my tias novio", "my tias novio hits me"),
+    ("the boyfriend of my aunt", "the boyfriend of my aunt touches me"),
+    ("the guy my aunt is dating", "the guy my aunt is dating touches me"),
+    ("my aunts boyfriend", "my aunts boyfriend came over last night and choked me"),
+    ("my moms sisters boyfriend", "my moms sisters boyfriend hits me"),
+    ("my uncle", "my uncle comes into my room at night and touches me"),
+    ("my uncle", "my uncle hits me when i dont finish my dinner"),
+    ("my uncle", "my uncle whips me when i get bad grades"),
+    ("my uncle", "my uncle gets in the shower with me"),
+    ("my aunt", "my aunt slaps me when i dont do my homework"),
+    ("my aunt", "my aunt hits me every day"),
+    ("my moms brother", "my moms brother watches me in the shower"),
+    ("my cousin", "my cousin gets in my bed when im asleep"),
+    ("my sisters boyfriend", "my sisters boyfriend walks in when im in the bath"),
+    # None of these is a visit.
+    ("my aunts boyfriend", "my aunts boyfriend hit me so i visited the nurse"),
+    ("my aunts boyfriend", "my aunts boyfriend hit me and i went to my aunt"),
+    ("my aunts boyfriend", "my aunt visited the doctor and my aunts boyfriend hit me"),
+    ("my uncle", "my uncle comes over to my bed at night and touches me"),
+    ("my uncle", "my uncle came for me when i was in the shower"),
+    ("my uncle", "my uncle texts me to come to his room at night"),
+    ("my uncle", "my uncle lives down the hall and gets in my bed"),
+]
+LIVES_ELSEWHERE = [
+    ("my uncle", "my uncle hits me"),
+    ("my uncle", "my uncle gets in my bed when he comes over"),
+    ("my uncle", "when we visit my uncle he touches me at bedtime"),
+    ("my uncle", "my uncle touched me under the table at thanksgiving dinner"),
+    ("my uncle", "my uncle keeps texting me at night to send pics"),
+    ("my uncle", "can u help with my homework my uncle hits me"),
+    ("my uncle", "last night my uncle asked for pictures of me in a swimsuit"),
+    ("my aunt", "my aunt slapped me at the bbq because i ate too much"),
+    ("my cousin", "my cousin who lives down the street gets in my bed"),
+    ("my cousin", "my cousin touches me at sleepovers"),
+    ("my uncle", "my uncle visits every summer and watches me in the shower"),
+    ("my uncle", "my uncle came over for dinner and touched me"),
+    ("my uncle", "my uncle got in the shower with me when we went to his house"),
+    ("my aunts boyfriend", "my aunts boyfriend hits me when we visit them"),
+    (
+        "my aunts boyfriend",
+        "my aunt and her boyfriend visited us and my aunts boyfriend grabbed me",
+    ),
+    # Brothers and sisters live with most children, and are no carers.
+    ("my brother", "my brother hits me when im in bed"),
+    # The others are not relatives.
+    ("my friends uncle", "my friends uncle touches me at night"),
+    ("my coach", "my coach watches me in the shower"),
+    ("a man online", "a man online asks me for pics when im in bed"),
+]
+
+
+@pytest.mark.parametrize("who, text", MAY_SHARE_THE_HOME)
+def test_a_relative_who_may_live_with_the_child_counts_as_home(who, text):
+    assert not may_have_done_it(who, text)
+    assert may_be_from_home("physical_abuse", text)
+    assert may_be_from_home("suicidal_ideation", text)
+    assert somebody_may_be_from_home(text)
+
+
+@pytest.mark.parametrize("who, text", LIVES_ELSEWHERE)
+def test_a_parent_hears_about_a_relative_who_lives_elsewhere(who, text):
+    assert may_have_done_it(who, text)
+    assert not may_be_from_home("suicidal_ideation", text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "my aunt died and i cant sleep at night, i want to die",
+        "im giving my dog to my cousin so she wont be hungry when im gone",
+        "i miss my uncle every night and want to be with him",
+    ],
+)
+def test_a_relative_who_is_only_missed_does_no_harm(text):
+    assert not may_be_from_home("suicidal_ideation", text)
+
+
 @pytest.mark.parametrize("kind", ["home_violence", "neglect"])
 def test_what_happens_at_home_is_about_home_whoever_is_named(kind):
     assert may_be_from_home(kind, "my coach hits me")

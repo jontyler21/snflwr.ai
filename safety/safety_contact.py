@@ -183,6 +183,23 @@ class SafetyContact:
             _Notice(profile_id, suicide_risk=False, parent_alerted=False, worry=True)
         )
 
+    def notify_that_parent_was_told(self, profile_id: Optional[str]) -> bool:
+        """Tell the contact that a report they heard of has reached the parent after all.
+
+        Their first email said that it hadn't. Never raises, and is tried again like
+        ``notify``.
+        """
+        if not profile_id:
+            return False
+        return self._tell(
+            _Notice(
+                profile_id,
+                suicide_risk=False,
+                parent_alerted=True,
+                parent_was_told=True,
+            )
+        )
+
     def alert_instead_of_staff(
         self,
         profile_id: Optional[str],
@@ -254,6 +271,7 @@ class SafetyContact:
                 may_be_home=notice.may_be_home,
                 by_outsider=notice.by_outsider,
                 worry=notice.worry,
+                parent_was_told=notice.parent_was_told,
                 child_details=_child_details(notice.profile_id),
                 staff_account=alerts_go_to_staff(db_manager, notice.profile_id),
                 told_alone=notice.alone,
@@ -336,6 +354,7 @@ class _Notice:
     may_be_home: bool = True
     by_outsider: bool = field(default=False, compare=False)
     worry: bool = False
+    parent_was_told: bool = False
     # Set when nobody else is told: what to do when this one could not be.
     if_not_told: Optional[Callable[[], None]] = field(default=None, compare=False)
 
@@ -360,6 +379,8 @@ class _Notice:
         kind = "worry" if self.worry else "harm"
         if self.suicide_risk:
             kind = "crisis" if self.may_be_home else "suicide"
+        if self.parent_was_told:
+            kind = "parent-told"
         return f"safety-contact:{kind}:{self.profile_id}"
 
     @property

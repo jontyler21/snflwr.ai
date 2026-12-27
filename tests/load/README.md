@@ -1,6 +1,6 @@
 # snflwr.ai Load Testing Suite
 
-Comprehensive load testing for snflwr.ai using k6. Validates production readiness claims of 100 concurrent users and 1000+ messages/minute.
+Comprehensive load testing for snflwr.ai using k6. The k6 test loads the API. How many children can chat at once depends on the graphics card, which `gpu_load_test.py` measures.
 
 ## Prerequisites
 

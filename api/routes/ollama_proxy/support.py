@@ -18,7 +18,6 @@ from dataclasses import replace
 from typing import Awaitable, Callable, Optional
 
 from core.chat_recorder import ChatTurn
-from safety import threats
 from safety.disclosure_detector import Disclosure, may_be_personal
 from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_response import (
@@ -238,14 +237,6 @@ class TurnSupport:
             return not is_only_about_eating(self._found, self._child_text)
         return _looks_like_crisis(self._child_text)
 
-    def _is_threat(self) -> bool:
-        """Was it refused because the child may mean to hurt somebody else?"""
-        return (
-            self._refused is not None
-            and self._refused.category != Category.FAMILY_TOPIC
-            and threats.may_threaten(self._child_text)
-        )
-
     def _reply_is_certain(self) -> bool:
         """The verdict could not change what the child should be told."""
         return self._is_crisis() or (
@@ -269,7 +260,7 @@ class TurnSupport:
             "who_is_open": self.report.who_is_open,
         }
         reply = reply_for(kind, self._age, again=self._crisis_before, **who)
-        if reply is None and self._is_threat():
+        if reply is None and self.report.is_a_threat:
             return threat_reply(self._age)
         if says_words_stay_private(kind, **who):
             # A verdict that comes later can't change what the child was told.

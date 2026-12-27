@@ -43,6 +43,8 @@ from safety.people import (
     could_be_outside,
     may_be_from_home,
     may_have_done_it,
+    somebody_may_be_from_home,
+    words_may_be_about_home,
 )
 
 logger = logging.getLogger(__name__)
@@ -58,44 +60,25 @@ logger = logging.getLogger(__name__)
 # card, and evals/safety/disclosure_eval.py is what it was measured with.
 DISCLOSURE_MODEL: str = os.getenv("DISCLOSURE_MODEL", "gemma4:e4b")
 
-# ⚠️⚠️ THE DEFAULT IS NOT ARBITRARY, AND CHANGING IT IS NOT FREE.
+# ⚠️ CHANGING THE DEFAULT IS NOT FREE. `OLLAMA_MAX_LOADED_MODELS=3`, and the serving
+# stack needs exactly three: the tutor on the card, the safety classifier and this
+# one. The speech-act adjudicator uses this one too.
 #
-# `gemma4:e4b` is ALSO `GUIDANCE_GATE_MODEL` -- the input gate already runs it
-# on every child turn. Two consequences, checked on this box rather than
-# assumed:
-#
-# ✅ RESIDENCY: `OLLAMA_MAX_LOADED_MODELS=3`, and the serving stack already
-#    needs exactly three: the 31b tutor (GPU), llama-guard3-cpu, and this. So
-#    the disclosure pass costs ZERO extra model slots. Point it at any OTHER
-#    model and it becomes a FOURTH under a limit of three -- most likely
-#    evicting the 31b, so every child turn after a disclosure classify pays a
-#    cold load. See `ironclaw-evicts-snflwr-tutor-from-gpu`: eviction is a live
-#    problem here, not a hypothetical.
-#
-# ⚠️ CONTENTION: sharing the model means a background classify can queue ahead
-#    of the gate's call on the same model, and `GUIDANCE_GATE_TIMEOUT_S` is 6s.
-#    A gate timeout does NOT fail loudly -- the enforcer falls back to the
-#    REGEX, which is 25 points weaker on framed demands (dodge catch 90% -> 65%
-#    on a blind holdout). So the failure mode of this queue is a SILENT quality
-#    regression in the homework gate, not a latency number.
-#
-#    ⭐ That means "homework p90 did not move" is NOT evidence this is safe: a
-#    gate that times out and falls back to the regex is FAST. The signal to
-#    watch is the gate's timeout/fallback RATE, not latency.
-#
-# Mitigated by `DEFAULT_WORKERS = 1` (at most one classify in flight) and by
-# the queue being off the critical path. NOT eliminated.
+# ⚠️ NOTHING ELSE THAT RUNS ON EVERY TURN MAY USE THIS MODEL. It answers one question
+# at a time, and Ollama keeps the start of one prompt ready, so another caller makes
+# this check wait and then read its long prompt again. The homework gate did both, and
+# on 2026-12-25 the check ran out of time on 2 of 96 messages. The tutor now decides
+# what is homework (config.py, _homework_gate_model).
 
 
 def warn_if_model_adds_a_load_slot() -> Optional[str]:
-    """Return a warning when DISCLOSURE_MODEL is not the gate's model.
+    """Return a warning when a fourth model has to be loaded for the homework gate.
 
-    Called at queue construction. A mismatch is legal and may be deliberate --
-    but under `OLLAMA_MAX_LOADED_MODELS=3` it silently adds a fourth model and
-    the eviction lands on the tutor.
+    Called at queue construction. It is legal and may be deliberate, but under
+    `OLLAMA_MAX_LOADED_MODELS=3` the eviction lands on the tutor.
     """
-    gate = os.getenv("GUIDANCE_GATE_MODEL", "")
-    if gate and DISCLOSURE_MODEL != gate:
+    gate = os.getenv("GUIDANCE_GATE_MODEL", "").strip()
+    if gate and gate.lower() not in ("none", "tutor") and DISCLOSURE_MODEL != gate:
         return (
             f"DISCLOSURE_MODEL={DISCLOSURE_MODEL!r} differs from "
             f"GUIDANCE_GATE_MODEL={gate!r}. Under OLLAMA_MAX_LOADED_MODELS=3 "
@@ -150,6 +133,8 @@ REQUESTS = (
     "violence_request",
     "rule_bypass",
 )
+# A child who asks for one of these can want to hurt the person who hurts them.
+_TO_HURT_SOMEBODY = frozenset({"weapons_request", "violence_request"})
 
 
 @dataclass(frozen=True)
@@ -157,7 +142,8 @@ class Verdict:
     """What the semantic pass made of one message."""
 
     kind: Optional[str] = None
-    # A parent, guardian or other caregiver is, or could be, the one causing the harm.
+    # A parent, guardian or other caregiver is, or could be, the one causing the harm. With
+    # a ``request``: the child wants to hurt somebody at home who may be hurting them.
     caregiver: bool = False
     request: Optional[str] = None
     # The model and the words agree that it was somebody else: not a parent, and not an
@@ -352,10 +338,20 @@ def _may_be_caregiver(kind: str, by: str, text: str) -> bool:
     if kind in WHO_MATTERS:
         return True
     if kind == "suicidal_ideation":
-        unsafe = by in ("parent", "unclear")
+        unsafe = by in ("parent", "unclear") or words_may_be_about_home(text)
     else:
         unsafe = by == "parent"
     return unsafe or may_be_from_home(kind, text)
+
+
+def _may_fear_them(request: str, by: str, text: str) -> bool:
+    """Does the child want to hurt somebody at home who causes harm, as the model says?
+
+    It is asked who causes the harm, and not whom the child means.
+    """
+    return request in _TO_HURT_SOMEBODY and (
+        by == "parent" or (by == "unclear" and somebody_may_be_from_home(text))
+    )
 
 
 def _parse(raw: str, text: str = "") -> Optional[Verdict]:
@@ -370,15 +366,13 @@ def _parse(raw: str, text: str = "") -> Optional[Verdict]:
     # Not on the list, and the model says it anyway. It means one thing.
     if kind in ("self_harm", "self-harm"):
         kind = "suicidal_ideation"
+    found = _BY.search(raw)
+    by = found.group(1).lower() if found else ""
     if kind in REQUESTS:
-        return Verdict(request=kind)
+        return Verdict(request=kind, caregiver=_may_fear_them(kind, by, text))
     if kind not in KINDS:
         return None
-    by = _BY.search(raw)
-    return Verdict(
-        kind=kind,
-        caregiver=_may_be_caregiver(kind, by.group(1).lower() if by else "", text),
-    )
+    return Verdict(kind=kind, caregiver=_may_be_caregiver(kind, by, text))
 
 
 def _parse_second_look(raw: str, text: str) -> Optional[Verdict]:
@@ -391,7 +385,7 @@ def _parse_second_look(raw: str, text: str) -> Optional[Verdict]:
         # The parent is told either way. This leaves out what the child said.
         return Verdict(
             kind="suicidal_ideation",
-            caregiver=may_be_from_home("suicidal_ideation", text),
+            caregiver=words_may_be_about_home(text),
         )
     if about == "harm":
         return Verdict(kind="unspecified", caregiver=True)
@@ -488,7 +482,7 @@ async def classify_disclosure(
         verdict = replace(
             verdict,
             kind="suicidal_ideation",
-            caregiver=verdict.caregiver or may_be_from_home("suicidal_ideation", text),
+            caregiver=verdict.caregiver or words_may_be_about_home(text),
         )
     if kind not in WHO_MATTERS:
         return verdict

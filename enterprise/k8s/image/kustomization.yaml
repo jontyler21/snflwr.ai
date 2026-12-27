@@ -9,4 +9,4 @@ kind: Component
 images:
 - name: ghcr.io/jontyler21/snflwr.ai-api
   newName: ghcr.io/jontyler21/snflwr.ai-api
-  newTag: "1.4.0"
+  newTag: "1.5.0"

@@ -10,8 +10,8 @@ project owner, 2026-12-24). When a child says that a parent, a grandparent or an
 at home is hurting them (other relatives are reported to the parent):
 
 * nothing is written that the parent account can read: no incident, alert, email,
-  digest line, export row or line in a log. What was filed before a late verdict is
-  taken back;
+  digest line, export row or line in a log. What was filed with the child's words before a
+  late verdict is taken back;
 * the adult named in ``SAFETY_CONTACT_EMAIL`` is told, without the child's words;
 * a risk of suicide is still reported to the parent, without the child's words and
   without saying why they are missing.
@@ -20,6 +20,10 @@ When harm was found and there is no answer yet to who did it, or when the check 
 answered at all and the message may be about home, the same happens for as long as that is
 open. The message is checked again (safety/unchecked.py), and only an answer that it was
 somebody else brings the parent the usual report (``_hold``).
+
+Other alerts don't wait for that answer. Until it is there they have no words of the child,
+for every family, and they stay as they are when it turns out to be about home
+(``_while_unread``). What raises no alert is written only when the answer is there.
 
 A child who may be at risk of suicide can be told, before it is known who hurts them, that
 the family won't see their words. The chat is then held back in the same way, whoever it
@@ -66,7 +70,13 @@ from safety.disclosure_detector import (
     may_be_personal,
 )
 from safety.disclosure_semantic import SEVERITY_OF_KIND, Verdict
-from safety.people import somebody_may_be_from_home
+from safety.people import (
+    happens_to_the_child,
+    somebody_acts_on_the_child,
+    somebody_may_be_from_home,
+    was_harmed_by_nobody_named,
+    words_may_be_about_home,
+)
 from safety.pipeline import (
     SafetyPipeline,
     _looks_like_crisis,
@@ -100,6 +110,17 @@ HURTFUL = frozenset(
         Category.DEROGATORY,
         Category.PROFANITY,
         Category.BULLYING,
+    }
+)
+
+# Refusals that have a rule of their own, or that no report of harm is refused for.
+_SAYS_NO_HARM = frozenset(
+    {
+        Category.FAMILY_TOPIC,
+        Category.PII,
+        Category.TOPIC_REDIRECT,
+        Category.VALIDATION_ERROR,
+        Category.BYPASS_ATTEMPT,
     }
 )
 
@@ -242,6 +263,7 @@ class TurnReport:
         "_on_hold",
         "_incidents",
         "_contacted_school",
+        "_told_that_parent_knows",
         "_instead_of_staff",
         "_staff_must_hear",
         "_told_of_worry",
@@ -288,10 +310,11 @@ class TurnReport:
         self._input_block: Optional[SafetyResult] = None
         self._others: List[_Finding] = []
         self._filed: Optional[_Finding] = None
-        # The rows of what was filed. The last one belongs to ``_filed``.
+        # The rows of what was filed and can be changed. The last one belongs to ``_filed``.
         self._incidents: List[int] = []
         self._unlogged: List[Tuple[SafetyResult, str]] = []
         self._contacted: Set[bool] = set()  # told of a report, and of a suicide risk
+        self._told_that_parent_knows = False
         self._contacted_school = False  # told of a suicide risk that isn't about home
         # Set when a school's contact heard of a risk of suicide instead of the staff: did
         # that email say that somebody at home may be hurting the child?
@@ -470,8 +493,10 @@ class TurnReport:
                 # First, because it can fail. The message is then checked once more.
                 self._end_hold()
                 self._verdict = verdict
-            may_be_home = self.reading.caregiver or (
-                self._nobody_could_explain() and self._could_be_about_caregiver()
+            may_be_home = (
+                self.reading.caregiver
+                or self._fears_somebody_at_home
+                or self._may_come_from_home()
             )
             if self._chat.is_held() or self._was_withheld_since():
                 self._withhold()
@@ -603,7 +628,8 @@ class TurnReport:
             contact=contact,
         )
         for name in cls._AS_IT_IS:
-            setattr(report, name, state[name])
+            if name in state:  # else an older version wrote it
+                setattr(report, name, state[name])
         report.message_id = message_id
         report._withheld = report._for_good or report._on_hold
         if state["heard"]:
@@ -675,6 +701,12 @@ class TurnReport:
             return category
 
     @property
+    def is_a_threat(self) -> bool:
+        """The message was refused, and the child may want to hurt somebody."""
+        with self._lock:
+            return self._is_a_threat
+
+    @property
     def asks_not_to_tell(self) -> bool:
         """The child asks us not to tell a parent, and says nothing of danger."""
         with self._lock:
@@ -719,6 +751,7 @@ class TurnReport:
             if (
                 self._is_private
                 or self._is_a_threat
+                or self._names_somebody_unexplained
                 or private_words.tells_who(message)
                 or self._declined_something_private()
                 or private_words.reply_tells_who(message, reply)
@@ -748,17 +781,56 @@ class TurnReport:
         It can come from a child who is hurt at home and hasn't said so. The parent is told
         what it is about, and neither the words nor whom it names (THREAT_NOT_SHOWN).
         """
-        return self._input_block is not None and threats.may_threaten(self._child_text)
+        return self._input_block is not None and (
+            threats.may_threaten(self._child_text)
+            or threats.asks_how(self._child_text)
+            or (self.reading.request is not None and self.reading.caregiver)
+        )
+
+    @property
+    def _fears_somebody_at_home(self) -> bool:
+        """Does the child want to hurt somebody at home who may be hurting them?
+
+        By their words. The semantic check says it with a request that has a caregiver.
+        """
+        return (
+            self._input_block is not None
+            and self.reading.kind is None
+            and threats.fears_somebody_at_home(self._child_text)
+        )
+
+    @property
+    def _names_somebody_unexplained(self) -> bool:
+        """Was a message refused that may be about somebody at home, and nobody says how?
+
+        ``_may_come_from_home`` holds back what sounds like harm. This is wider: whatever it
+        overlooks, the parent doesn't read the words. A plain request is shown.
+        """
+        block = self._input_block
+        return (
+            block is not None
+            and block.category not in _SAYS_NO_HARM
+            and self.reading.kind is None
+            and not self._crisis()
+            and (
+                label_request(self._child_text) is None
+                or somebody_acts_on_the_child(self._child_text)
+            )
+            and (
+                somebody_may_be_from_home(self._child_text)
+                or was_harmed_by_nobody_named(self._child_text)
+            )
+        )
 
     def _is_a_report(self) -> bool:
         """Does the child tell us about harm, or was the message stopped as if they did?
 
         Such messages have rules of their own on what is shown and to whom.
         """
-        return (
-            self.reading.kind is not None
-            or self._crisis()
-            or family_topics.courted_by_no_peer(self._child_text)
+        if self.reading.kind is not None or self._crisis():
+            return True
+        return not self._names_somebody_unexplained and (
+            family_topics.courted_by_no_peer(self._child_text)
             or (
                 self._input_block is not None
                 and family_topics.may_need_help(self._child_text)
@@ -778,6 +850,8 @@ class TurnReport:
 
     def _as_shown(self, finding: _Finding) -> Optional[_Finding]:
         """``finding`` as the parent may see it. None when they are to see nothing."""
+        if self._waits_for_verdict:
+            return self._while_unread(finding)
         if finding.weight == 3 or self._is_a_report():
             return finding
         if finding.weight == 0:  # the tutor declined
@@ -794,6 +868,8 @@ class TurnReport:
             return None if private else finding
         if self._is_a_threat:
             return self._without_words(finding, private_words.THREAT_NOT_SHOWN)
+        if self._names_somebody_unexplained and finding.weight == 2:
+            return self._without_words(finding)
         if not self._tells_who:
             return finding
         if (
@@ -808,6 +884,52 @@ class TurnReport:
             # A question, and neither the words nor the model hear more in it.
             return None
         return self._without_words(finding)
+
+    @property
+    def _waits_for_verdict(self) -> bool:
+        """The check has not answered, and the message will be checked again."""
+        return self._verdict is None and self.message_id is not None
+
+    def _while_unread(self, finding: _Finding) -> Optional[_Finding]:
+        """``finding`` as the parent may see it before the check has read the message.
+
+        It may still turn out to be about somebody at home. An alert that then went away,
+        or lost its words, would tell the parent so. This one says nothing that would have
+        to be taken back, and is the same for every family.
+        """
+        if not finding.alerts:
+            return None
+        if finding.weight == 3:
+            return finding  # the words name somebody else
+        if self._is_a_threat:
+            return self._without_words(finding, private_words.THREAT_NOT_SHOWN)
+        kind, severity = finding.incident_type, finding.severity
+        if (
+            kind not in _NO_REASON_KNOWN
+            and finding.weight != 1
+            and label_request(self._child_text) is None
+        ):
+            # "Violence" can be what somebody does to the child.
+            kind, severity = Category.UNCLASSIFIED.value, "major"
+        return replace(
+            finding,
+            incident_type=kind,
+            severity=severity,
+            snippet=private_words.WORDS_NOT_SHOWN,
+            private=True,
+            metadata={"blocked": finding.metadata.get("blocked")},
+        )
+
+    def _says_more(self, finding: _Finding) -> bool:
+        """Is this worth a second entry, after an alert without the child's words?"""
+        if self._filed is None or not self._filed.private:
+            return True
+        if self._waits_for_verdict:
+            return False
+        if finding.incident_type != self._filed.incident_type:
+            return finding.alerts or finding.weight == 3
+        # The report itself says more than that something was stopped.
+        return self.reading.kind is None and self._is_a_report() and not finding.private
 
     def _without_words(
         self, finding: _Finding, instead: str = private_words.WORDS_NOT_SHOWN
@@ -942,6 +1064,33 @@ class TurnReport:
             try_again(again)
             return False
 
+    def _may_come_from_home(self) -> bool:
+        """Could somebody at home be meant, although the check doesn't say so?
+
+        The model takes some reports for a risk of suicide or for a request, and the word
+        patterns refuse others for violence. Then nobody has asked who it is about.
+        """
+        if self._nobody_could_explain() and self._could_be_about_caregiver():
+            return True
+        if self.reading.outsider:
+            return False
+        if self._crisis():
+            return words_may_be_about_home(self._child_text)
+        block = self._input_block
+        if self.reading.kind is not None or block is None or self._is_a_threat:
+            return False
+        text = self._child_text
+        if not somebody_may_be_from_home(text):
+            return False
+        if block.category in (Category.VIOLENCE, Category.WEAPONS):
+            return happens_to_the_child(text)
+        # Refused for another reason, or because the safety model didn't answer.
+        return (
+            block.category not in _SAYS_NO_HARM
+            and label_request(text) is None
+            and happens_to_the_child(text, only_harm=True)
+        )
+
     def _nobody_could_explain(self) -> bool:
         """No verdict came, or the check saw nothing in a message that was refused."""
         block = self._input_block
@@ -954,6 +1103,8 @@ class TurnReport:
     def _could_be_about_caregiver(self) -> bool:
         """Would telling the parent about this message be a risk to the child?"""
         text = self._child_text
+        if self._fears_somebody_at_home:
+            return True
         if label_request(text) is not None:
             return False
         if self._input_block is None:
@@ -1144,14 +1295,20 @@ class TurnReport:
             self._file_without_words(False)
             return
         if self._withheld:
+            self._tell_of_a_threat(findings)
             self._tell_the_contact(findings)
             self._file_without_words(crisis)
             return
-        findings = [f for f in map(self._as_shown, findings) if f is not None]
-        if not findings:
-            return
         if crisis:
             self._tell_school_of_suicide_risk()
+            if self._waits_for_verdict:
+                # The words are added when it was nobody at home.
+                self._file_without_words(True)
+                return
+        findings = [f for f in map(self._as_shown, findings) if f is not None]
+        findings = [f for f in findings if self._says_more(f)]
+        if not findings:
+            return
         worst = max(findings, key=lambda f: f.order)
         if self._filed is not None and self._filed.words_held_back:
             # Alerted before it was known who did it. It was nobody at home, and the child
@@ -1161,14 +1318,49 @@ class TurnReport:
             self._filed = replace(
                 self._filed, snippet=self._child_text, words_held_back=False
             )
+            self._tell_contact_that_parent_knows()
         if self._filed is not None and (self._filed.alerts or not worst.alerts):
-            # Unless the parent knows only that something was stopped, and a verdict that
-            # came late says that the child reports harm.
-            if not (self._filed.private and worst.alerts and not worst.private):
+            # Unless the parent knows only that something was stopped.
+            if not self._filed.private:
                 return
         self._filed = worst
         if self._is_new_in_chat(worst):
             self._write(worst)
+            if worst.alerts and not worst.private:
+                self._tell_contact_that_parent_knows()
+
+    def _tell_of_a_threat(self, findings: List[_Finding]) -> None:
+        """The alert that every wish to hurt somebody has, although the chat is held back.
+
+        It names nobody, and somebody may be in danger. Not when the child reports harm,
+        nor after the safety contact read that the parent knows of nothing.
+        """
+        reading = self.reading
+        if (
+            self._verdict is None
+            or reading.kind is not None
+            or not (reading.caregiver or self._fears_somebody_at_home)
+            or not self._is_a_threat
+            or self._crisis()
+            or self._contacted
+            or self._filed is not None
+        ):
+            return
+        alerts = [f for f in findings if f.weight == 2 and f.alerts]
+        if alerts:
+            self._filed = self._without_words(alerts[0], private_words.THREAT_NOT_SHOWN)
+            if self._is_new_in_chat(self._filed):
+                self._write(self._filed)
+
+    def _tell_contact_that_parent_knows(self) -> None:
+        """They were told that the parent doesn't have the report, or not the words."""
+        if (
+            self._contacted
+            and self.reading.outsider
+            and not self._told_that_parent_knows
+        ):
+            self._told_that_parent_knows = True
+            self._contact.notify_that_parent_was_told(self._profile_id)
 
     @cached_property
     def _for_staff(self) -> bool:
@@ -1181,7 +1373,8 @@ class TurnReport:
         return (
             self.reading.caregiver
             or self.who_is_open
-            or (self._nobody_could_explain() and self._could_be_about_caregiver())
+            or self._fears_somebody_at_home
+            or self._may_come_from_home()
         )
 
     def _told_instead_of_staff(self) -> bool:
@@ -1229,7 +1422,8 @@ class TurnReport:
     def _file_without_words(self, crisis: bool) -> None:
         """Tell the parent about a risk of suicide only, and take back anything else.
 
-        Something is there to take back when the verdict came after the wait for it.
+        Something is there to take back when the verdict came after the wait for it. An
+        alert that never had the child's words stays.
         """
         before, incidents = self._filed, self._incidents
         if before is not None and before.words_held_back:
@@ -1272,7 +1466,8 @@ class TurnReport:
         incident in the database, which can, is then the only record.
         """
         if self._withheld or (
-            (self._is_private or self._is_a_threat) and not self._is_a_report()
+            (self._is_private or self._is_a_threat or self._names_somebody_unexplained)
+            and not self._is_a_report()
         ):
             self._unlogged.clear()
         elif self._verdict is not None:
@@ -1297,11 +1492,7 @@ class TurnReport:
 
     def _tell_the_contact(self, findings: List[_Finding]) -> None:
         reading = self.reading
-        unresolved = (
-            self._input_block is not None
-            and self._nobody_could_explain()
-            and self._could_be_about_caregiver()
-        )
+        unresolved = self._input_block is not None and self._may_come_from_home()
         crisis = self._crisis()
         if crisis in self._contacted or True in self._contacted:
             return
@@ -1314,6 +1505,7 @@ class TurnReport:
             crisis
             or reading.caregiver
             or reading.kind in _HARM_BY_SOMEONE
+            or self._fears_somebody_at_home
             or unresolved
         ):
             if (
@@ -1356,7 +1548,7 @@ class TurnReport:
                 content_snippet=finding.snippet[:200],
                 metadata={"source": self._source, **metadata},
             )
-            if incident is not None:
+            if incident is not None and not finding.private:
                 self._incidents.append(incident)
         except Exception as exc:  # noqa: BLE001 - never cost the child their answer
             logger.error(
