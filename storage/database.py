@@ -53,7 +53,12 @@ def _redact_sensitive_params(params: Tuple) -> str:
 def _log_failed_query(query: str, params: Tuple) -> None:
     if any(
         table in query
-        for table in ("withheld_chats", "chats_on_hold", "planned_topic_notes")
+        for table in (
+            "withheld_chats",
+            "chats_on_hold",
+            "planned_topic_notes",
+            "alerts_to_send",
+        )
     ):
         # Written when a child reported harm at home, or asked about a private topic. The
         # parent of a home server reads this log.

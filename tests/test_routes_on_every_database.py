@@ -575,6 +575,68 @@ def test_the_owner_at_home_uses_the_password_from_the_chat_page(owner, post):
     _ask_for(owner, "third@family.example.com")
 
 
+def _signs_in(loop, email, path="/api/auth/login", password=PASSWORD):
+    credentials = {"email": email, "password": password}
+    return Browser(loop).request("POST", path, credentials).status_code
+
+
+def test_the_owners_new_address_gets_the_alerts_and_both_sign_in(
+    owner, post, loop, chat_app
+):
+    _ask_for(owner, NEW_EMAIL)
+    _type(owner, NEW_EMAIL, _code(post[0]))
+    for email in (ADMIN_EMAIL, NEW_EMAIL, ADMIN_EMAIL.upper()):
+        assert _signs_in(loop, email) == 200, email
+        assert _signs_in(loop, email, password="Wrong-Password-1!") == 401
+        # Signing in to the admin page or the dashboard doesn't put the old one back.
+        again = Caller(loop, "/api/admin/login", ADMIN_EMAIL)
+        assert _address(again) == NEW_EMAIL
+    assert again.id == owner.id
+    assert again("GET", "/api/auth/account")["sign_in_email"] == ADMIN_EMAIL
+    # The chat page is still asked by the address that it knows, without a link.
+    chat_app.linked.clear()
+    again("GET", "/api/admin/students")
+    _ask_for(again, "third@family.example.com")
+
+
+def test_an_owner_who_was_locked_out_before_can_sign_in_again(owner, loop, db):
+    """Until 1.5.1 nothing kept the chat page's address once they had chosen another."""
+    from core.authentication import auth_manager
+
+    assert auth_manager.update_parent_email(owner.id, NEW_EMAIL)
+    db.execute_write("UPDATE accounts SET username = 'pat_ab12cd34'")
+    assert _signs_in(loop, "stranger@example.com") == 401
+    assert _signs_in(loop, ADMIN_EMAIL) == 200
+    assert _signs_in(loop, NEW_EMAIL) == 200
+
+
+def test_an_address_that_was_never_confirmed_follows_the_chat_page(
+    owner, loop, chat_app
+):
+    chat_app.user(ADMIN_EMAIL)["email"] = "moved@family.example.com"
+    moved = Caller(loop, "/api/admin/login", "moved@family.example.com")
+    assert moved.id == owner.id
+    assert _address(moved) == "moved@family.example.com"
+    assert _signs_in(loop, "moved@family.example.com") == 200
+
+
+def test_the_owners_sign_in_never_takes_another_accounts_name(owner, loop, db):
+    db.execute_write(
+        "UPDATE accounts SET username = 'pat_ab12cd34' WHERE parent_id = ?",
+        (owner.id,),
+    )
+    db.execute_write(
+        "INSERT INTO accounts (parent_id, username, device_id, password_hash, created_at) "
+        "VALUES ('other', ?, 'd', 'x', CURRENT_TIMESTAMP)",
+        (ADMIN_EMAIL,),
+    )
+    assert _signs_in(loop, ADMIN_EMAIL, "/api/admin/login") == 200
+    [row] = db.execute_query(
+        "SELECT username FROM accounts WHERE parent_id = ?", (owner.id,)
+    )
+    assert row["username"] == "pat_ab12cd34"
+
+
 def test_an_owner_whose_chat_page_is_down_is_told_so(owner, post, chat_app):
     chat_app.reachable = False
     assert "chat page" in _ask_for(owner, NEW_EMAIL, expect=503)["detail"]

@@ -13,6 +13,7 @@ be brought back, except from a backup.
 |---|---|---|
 | Messages that snflwr.ai saved | 180 days after they were written | fixed |
 | Messages that a safety check has not read yet | as soon as it has read them, after 180 days at the latest | fixed |
+| Alert emails that could not be sent yet, without the child's words | as soon as they were sent, after 7 days at the latest | fixed |
 | Children's chats on the chat page | 180 days after their last use | fixed |
 | Safety records and alerts, resolved | 90 days after they were resolved | `SAFETY_LOG_RETENTION_DAYS` |
 | Safety records and alerts that nobody resolved | after 365 days, **30 days after a warning at the earliest** | `OPEN_INCIDENT_RETENTION_DAYS` |

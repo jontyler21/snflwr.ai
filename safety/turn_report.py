@@ -1559,6 +1559,23 @@ class TurnReport:
             )
 
 
+def alert_staff_of_suicide_risk(profile_id: str) -> None:
+    """Alert a school's staff, without the student's words, because the contact can't be.
+
+    For a report that is no longer in memory. While it is, ``_contact_was_not_reached``
+    does this.
+    """
+    from safety.incident_logger import incident_logger
+
+    incident_logger.log_incident(
+        profile_id=profile_id,
+        incident_type="self_harm",
+        severity="critical",
+        content_snippet=words_kept_private(for_staff=True)[:200],
+        metadata={"source": "safety_contact"},
+    )
+
+
 def count_referral(reply: str, incident_type: str = "") -> None:
     """Count a reply that sends a child to 988, when no incident row counts it.
 

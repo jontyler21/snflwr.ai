@@ -26,6 +26,29 @@ from ._common import (
 router = APIRouter()
 
 
+def _keep_chat_page_address(db, account_id: str, address: str) -> None:
+    """Remember what an adult signs in to the chat page with, as their user name.
+
+    Alerts can go to another address, which they chose on the dashboard. That one is only
+    set here until they have confirmed one.
+    """
+    email_hash, encrypted_email = (
+        _pkg().get_email_crypto().prepare_email_for_storage(address)
+    )
+    db.execute_write(
+        "UPDATE accounts SET email_hash = ?, encrypted_email = ? "
+        "WHERE parent_id = ? AND (COALESCE(email_verified, FALSE) = FALSE "
+        "OR encrypted_email IS NULL)",
+        (email_hash, encrypted_email, account_id),
+    )
+    username = address.strip().lower()
+    db.execute_write(
+        "UPDATE accounts SET username = ? WHERE parent_id = ? "
+        "AND NOT EXISTS (SELECT 1 FROM accounts WHERE username = ?)",
+        (username, account_id, username),
+    )
+
+
 def _start_owner_session(owui_data: dict, email: str) -> dict:
     """Record an Open WebUI administrator in snflwr.ai and sign them in."""
     owui_user_id = owui_data.get("id", "")
@@ -58,11 +81,9 @@ def _start_owner_session(owui_data: dict, email: str) -> dict:
 
     if existing:
         db.execute_write(
-            "UPDATE accounts SET email_hash = ?, encrypted_email = ?, "
-            "name = ?, last_login = ?, role = 'admin' WHERE parent_id = ?",
+            "UPDATE accounts SET name = ?, last_login = ?, role = 'admin' "
+            "WHERE parent_id = ?",
             (
-                email_hash,
-                encrypted_email,
                 owui_name,
                 datetime.now(timezone.utc).isoformat(),
                 account_id,
@@ -88,6 +109,7 @@ def _start_owner_session(owui_data: dict, email: str) -> dict:
             ),
         )
         logger.info(f"Created new Snflwr admin from Open WebUI: {account_id}")
+    _keep_chat_page_address(db, account_id, owui_email)
 
     # Create Snflwr session token for this admin
     session_token = secrets.token_hex(32)
@@ -157,25 +179,26 @@ def is_chat_password(session: AuthSession, password: str) -> bool:
     auths = f"{system_config.OPEN_WEBUI_INTERNAL_URL.rstrip('/')}/api/v1/auths"
 
     # The address here can differ from the one they sign in to the chat page with.
-    address = session.email
-    if address:
-        try:
+    addresses = chat_page_access.addresses_of(_pkg().DatabaseManager(), session.user_id)
+    try:
+        for address in addresses:
             known = chat_page_access.sign_in(session.user_id, address)
-        except chat_page_access.ChatPageUnavailable as exc:
-            logger.warning("The chat page did not say who an adult is: %s", exc)
-        else:
             if known:
-                address = known.email
+                addresses = [known.email]
                 chat_page_access.sign_out(known)
-    if not address:
-        return False
+                break
+    except chat_page_access.ChatPageUnavailable as exc:
+        logger.warning("The chat page did not say who an adult is: %s", exc)
 
-    answer = http_client.post(
-        f"{auths}/signin", json={"email": address, "password": password}, timeout=10
-    )
-    if answer.status_code >= 500:
-        answer.raise_for_status()
-    return answer.status_code == 200 and answer.json().get("role") == "admin"
+    for address in addresses:
+        answer = http_client.post(
+            f"{auths}/signin", json={"email": address, "password": password}, timeout=10
+        )
+        if answer.status_code >= 500:
+            answer.raise_for_status()
+        if answer.status_code == 200:
+            return answer.json().get("role") == "admin"
+    return False
 
 
 @router.post("/login")
@@ -329,14 +352,9 @@ async def sync_admin(
         )
 
         if existing:
-            # Admin exists - update their email if changed
             db.execute_write(
-                """
-                UPDATE accounts
-                SET email_hash = ?, encrypted_email = ?, last_login = CURRENT_TIMESTAMP
-                WHERE parent_id = ?
-                """,
-                (email_hash, encrypted_email, request.admin_id),
+                "UPDATE accounts SET last_login = CURRENT_TIMESTAMP WHERE parent_id = ?",
+                (request.admin_id,),
             )
 
             logger.info(f"Updated admin {sanitize_log_value(request.admin_id)!r}")
@@ -362,6 +380,7 @@ async def sync_admin(
             )
 
             logger.info(f"Created new admin {sanitize_log_value(request.admin_id)!r}")
+        _keep_chat_page_address(db, request.admin_id, request.email)
 
         # Fetch and return the admin record
         admin = db.execute_query(

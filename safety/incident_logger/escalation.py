@@ -5,9 +5,11 @@ Extracted verbatim from the former monolithic safety/incident_logger.py.
 
 import asyncio
 from datetime import datetime, timezone
+from typing import Any, Dict, Optional
 
 import core.profile_manager.field_crypto as field_crypto
 from core.email_crypto import get_email_crypto
+from safety import alerts_to_send
 from safety.alert_guidance import guidance_for, is_topic_note
 from safety.school_staff import alerts_go_to_staff
 from storage.db_adapters import DB_ERRORS
@@ -130,10 +132,7 @@ class _IncidentEscalationMixin:
 
             parent_id = result[0]["parent_id"]
             for_staff = alerts_go_to_staff(self.db, profile_id)
-            child_name = field_crypto.decrypt_name(
-                field_crypto.col(result[0], "encrypted_name"),
-                field_crypto.col(result[0], "name"),
-            ) or ("A student" if for_staff else "Your child")
+            child_name = self._name_in_alerts(result[0], for_staff)
             child_age = result[0]["age"]
 
             # Create in-app alert
@@ -165,36 +164,22 @@ class _IncidentEscalationMixin:
                 ),
             )
 
-            # Send email alert if configured
-            email_system = get_email_system()
-            if email_system:
-                # Get encrypted parent email from accounts table
-                parent_result = self.db.execute_query(
-                    "SELECT encrypted_email FROM accounts WHERE parent_id = ?",
-                    (parent_id,),
+            address = self._address_for_alerts(parent_id)
+            if address:
+                facts = {
+                    "to": alerts_to_send.PARENT,
+                    "incident_id": incident_id,
+                    "incident_type": incident_type,
+                    "severity": severity,
+                }
+                # Kept until it was sent. A topic note is not: it is on the dashboard, and
+                # nobody is in danger.
+                kept = (
+                    None
+                    if is_topic_note(incident_type)
+                    else alerts_to_send.keep(profile_id, facts)
                 )
-
-                if parent_result and parent_result[0]["encrypted_email"]:
-                    # Decrypt email for notification
-                    email_crypto = get_email_crypto()
-                    parent_email = email_crypto.decrypt_email(
-                        parent_result[0]["encrypted_email"]
-                    )
-
-                    email_system.send_safety_alert(
-                        parent_email=parent_email,
-                        child_name=child_name,
-                        incident_type=incident_type,
-                        severity=severity,
-                        incident_id=incident_id,
-                        timestamp=datetime.now(timezone.utc).strftime(
-                            "%Y-%m-%d %H:%M:%S"
-                        ),
-                        for_staff=for_staff,
-                    )
-                    logger.info(
-                        "Email alert queued for parent (encrypted storage)"
-                    )  # Don't log actual email
+                self._email_alert(address, child_name, facts, kept, for_staff=for_staff)
 
             # Mark incident as parent-notified
             self.mark_parent_notified(incident_id)
@@ -216,6 +201,100 @@ class _IncidentEscalationMixin:
                     f"({e}) stopped the alert to the parent. Review immediately."
                 ),
             )
+
+    def _address_for_alerts(self, parent_id: str) -> Optional[str]:
+        """Where alerts about this parent's children go. None when they get no email."""
+        email_system = get_email_system()
+        if not email_system or not email_system.config.ENABLE_EMAIL_ALERTS:
+            return None
+        rows = self.db.execute_query(
+            "SELECT encrypted_email FROM accounts WHERE parent_id = ?", (parent_id,)
+        )
+        if not rows or not rows[0]["encrypted_email"]:
+            return None
+        return get_email_crypto().decrypt_email(rows[0]["encrypted_email"])
+
+    def _email_alert(
+        self,
+        address: str,
+        child_name: str,
+        facts: Dict[str, Any],
+        kept: Optional[alerts_to_send.KeptAlert],
+        *,
+        for_staff: bool,
+        again: bool = False,
+    ) -> None:
+        """Queue the email about one incident."""
+        incident_id = facts["incident_id"]
+        written_at = kept.written_at if kept else datetime.now(timezone.utc)
+        get_email_system().send_safety_alert(
+            parent_email=address,
+            child_name=child_name,
+            incident_type=facts["incident_type"],
+            severity=facts["severity"],
+            incident_id=incident_id,
+            timestamp=written_at.strftime("%Y-%m-%d %H:%M:%S"),
+            for_staff=for_staff,
+            written_at=written_at,
+            may_be_sent=lambda: self._may_be_sent(incident_id, kept),
+            on_success=kept.done if kept else None,
+            on_failure=kept.not_sent if kept else None,
+            again=again,
+        )
+        logger.info(
+            "Email alert queued for parent (encrypted storage)"
+        )  # Don't log actual email
+
+    def _may_be_sent(
+        self, incident_id: int, kept: Optional[alerts_to_send.KeptAlert]
+    ) -> bool:
+        """False when the report was taken back while its email was waiting."""
+        try:
+            there = self.db.execute_query(
+                "SELECT 1 FROM safety_incidents WHERE incident_id = ?", (incident_id,)
+            )
+        except DB_ERRORS as e:
+            # It may be about the parent, and it is on the dashboard if it isn't.
+            logger.warning("An alert waits for the database (%s)", type(e).__name__)
+            if kept is not None:
+                kept.not_sent()
+            return kept is None
+        if not there:
+            if kept is not None:
+                kept.done()
+            return False
+        return kept is None or kept.may_be_sent()
+
+    def email_again(self, kept: alerts_to_send.KeptAlert) -> None:
+        """One more try for an alert whose email was not sent. See alerts_to_send."""
+        profile = self.db.execute_query(
+            "SELECT parent_id, name, encrypted_name FROM child_profiles "
+            "WHERE profile_id = ?",
+            (kept.profile_id,),
+        )
+        if not profile:
+            kept.done()
+            return
+        address = self._address_for_alerts(profile[0]["parent_id"])
+        if not address:
+            kept.not_sent()  # the account may get one
+            return
+        for_staff = alerts_go_to_staff(self.db, kept.profile_id)
+        self._email_alert(
+            address,
+            self._name_in_alerts(profile[0], for_staff),
+            kept.what,
+            kept,
+            for_staff=for_staff,
+            again=True,
+        )
+
+    @staticmethod
+    def _name_in_alerts(profile, for_staff: bool) -> str:
+        return field_crypto.decrypt_name(
+            field_crypto.col(profile, "encrypted_name"),
+            field_crypto.col(profile, "name"),
+        ) or ("A student" if for_staff else "Your child")
 
     def _format_alert_message(
         self,

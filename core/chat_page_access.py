@@ -27,7 +27,7 @@ import hashlib
 import hmac
 import json
 import time
-from typing import Any, Dict, Iterator, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 import requests  # type: ignore[import-untyped]
 
@@ -151,17 +151,40 @@ def sign_out(who: SignIn, http: Optional[requests.Session] = None) -> None:
         logger.debug("A sign-in at the chat page was not ended: %s", type(exc).__name__)
 
 
+def _addresses(account: Any) -> List[str]:
+    """What this adult may sign in to the chat page with, the likely one first.
+
+    Alerts can go to another address, which they chose on the dashboard. The user name is
+    the one that the chat page last had for them.
+    """
+    username = account["username"] or ""
+    sealed = account["encrypted_email"]
+    alerts_go_to = get_email_crypto().decrypt_email(sealed) if sealed else ""
+    found = [username] if "@" in username else []
+    if alerts_go_to and alerts_go_to.lower() != username.lower():
+        found.append(alerts_go_to)
+    return found
+
+
+def addresses_of(db: Any, account_id: str) -> List[str]:
+    """What this adult may sign in to the chat page with, the likely one first."""
+    rows = db.execute_query(
+        "SELECT username, encrypted_email FROM accounts WHERE parent_id = ?",
+        (account_id,),
+    )
+    return _addresses(rows[0]) if rows else []
+
+
 def _administrators(db: Any) -> Iterator[Tuple[str, str]]:
     """Adults who run snflwr.ai, the last to sign in first."""
     rows = db.execute_query(
-        "SELECT parent_id, encrypted_email FROM accounts "
+        "SELECT parent_id, username, encrypted_email FROM accounts "
         "WHERE role = 'admin' AND is_active = TRUE AND encrypted_email IS NOT NULL "
         f"AND {NOT_A_CHILDS_ACCOUNT.format(account='accounts.parent_id')} "
         "ORDER BY last_login DESC"
     )
     for row in rows:
-        email = get_email_crypto().decrypt_email(row["encrypted_email"])
-        if email:
+        for email in _addresses(row):
             yield row["parent_id"], email
 
 

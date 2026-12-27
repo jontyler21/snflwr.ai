@@ -11,8 +11,6 @@ import asyncio
 import smtplib
 import ssl
 from datetime import datetime, timezone
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 from html import escape as html_escape
 from typing import List, Optional, Tuple
 from urllib.parse import urlparse
@@ -23,6 +21,7 @@ from core.email_crypto import get_email_crypto
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, mask_email, sanitize_log_value
+from utils.mail_message import build_message
 
 logger = get_logger(__name__)
 
@@ -1301,21 +1300,14 @@ class EmailService:
             tuple: (success, error_message or None)
         """
         try:
-            # Create message
-            message = MIMEMultipart("alternative")
-            message["Subject"] = subject
-            message["From"] = (
-                f"{system_config.SMTP_FROM_NAME} <{system_config.SMTP_FROM_EMAIL}>"
+            message = build_message(
+                from_name=system_config.SMTP_FROM_NAME,
+                from_email=system_config.SMTP_FROM_EMAIL,
+                to_email=to_email,
+                subject=subject,
+                html_body=html_body,
+                text_body=text_body or None,
             )
-            message["To"] = to_email
-
-            # multipart/alternative lists the preferred part last
-            if text_body:
-                message.attach(MIMEText(text_body, "plain"))
-
-            # Attach HTML body
-            html_part = MIMEText(html_body, "html")
-            message.attach(html_part)
 
             # Create SSL context
             context = ssl.create_default_context()
