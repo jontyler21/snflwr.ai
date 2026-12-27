@@ -221,53 +221,58 @@ def test_the_documented_requirement_matches_the_registry():
         )
 
 
-def test_the_setup_guide_builds_the_tutor_that_the_app_serves(tmp_path):
-    """Its steps are typed by hand, so they are run here, with a stand-in for Ollama."""
+def test_the_start_script_builds_the_tutor_that_the_app_serves(tmp_path):
+    """Its own lines are run here, with stand-ins for Ollama and a card of 24 GB."""
     import os
-    import shutil
     import subprocess
 
     from core.serving_plan import certified_prompt_for, fingerprint_system_prompt
     from resource_detection import recommend_num_gpu
 
-    guide = (ROOT / "docs/guides/SETUP.md").read_text(encoding="utf-8")
-    download, build = (
-        re.search(rf"### {step}.*?```bash\n(.*?)```", guide, re.S).group(1)
-        for step in ("3. Download", "4. Build")
-    )
-    (tmp_path / "data").mkdir()
-    (tmp_path / "bin").mkdir()
-    shutil.copytree(ROOT / "models", tmp_path / "models")
-    ollama = tmp_path / "bin" / "ollama"
-    ollama.write_text('#!/bin/sh\necho "$@" >> calls\n')
-    ollama.chmod(0o755)
+    script = ROOT / "start_snflwr.sh"
+    text = script.read_text(encoding="utf-8")
+    build = text[
+        text.index("# Build (or rebuild) the snflwr.ai wrapper") : text.index(
+            "# Pull child-safety model if enabled"
+        )
+    ]
+    for name, body in {
+        "ollama": 'echo "$1 $2" >> "$OUT/calls"\ncp "$4" "$OUT/modelfile"',
+        "nvidia-smi": "echo 24564",
+    }.items():
+        (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tmp_path / name).chmod(0o755)
+
+    [tutor] = CERTIFIED_BACKBONES
     subprocess.run(
-        ["bash", "-ec", download + build],
-        cwd=tmp_path,
-        env={**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"},
+        ["bash", "-ec", build, str(script)],
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "OUT": str(tmp_path),
+            "TMPDIR": str(tmp_path),
+            "TUTOR_MODEL": tutor.model,
+            "CHAT_MODEL": tutor.base,
+        },
         check=True,
     )
 
-    [tutor] = CERTIFIED_BACKBONES
-    calls = (tmp_path / "calls").read_text().split("\n")
-    assert f"pull {tutor.base}" in calls
-    assert f"create {tutor.model} -f data/tutor.modelfile" in calls
-    modelfile = (tmp_path / "data" / "tutor.modelfile").read_text(encoding="utf-8")
+    assert (tmp_path / "calls").read_text() == f"create {tutor.model}\n"
+    modelfile = (tmp_path / "modelfile").read_text(encoding="utf-8")
     assert f"FROM {tutor.base}\n" in modelfile
     assert f"PARAMETER num_ctx {tutor.num_ctx}\n" in modelfile
     assert f"PARAMETER num_gpu {recommend_num_gpu(tutor.base, 24)}\n" in modelfile
     system = re.search(r'SYSTEM """(.*?)"""', modelfile, re.S).group(1)
     assert fingerprint_system_prompt(system) == certified_prompt_for(tutor.model)
-    assert _assignments(guide, "OLLAMA_DEFAULT_MODEL") == [tutor.model]
-    assert _assignments(guide, "INFERENCE_NUM_CTX") == [str(tutor.num_ctx)]
+    assert not list(tmp_path.glob("tmp.*")), "a working file was left behind"
 
 
 def test_the_guides_name_the_safety_models_that_the_app_uses():
     from config import safety_config
 
     classifier = safety_config.SAFETY_MODEL
-    for guide in ("SETUP.md", "HARDWARE_OPTIMIZATION_GUIDE.md"):
-        text = (ROOT / "docs/guides" / guide).read_text(encoding="utf-8")
+    for guide in ("README.md", "docs/guides/HARDWARE_OPTIMIZATION_GUIDE.md"):
+        text = (ROOT / guide).read_text(encoding="utf-8")
         assert classifier in text
         assert "llama-guard" not in text
 

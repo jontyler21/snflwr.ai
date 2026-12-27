@@ -969,9 +969,11 @@ def test_no_child_is_added_while_the_chat_page_is_down(db, admin, chat_app, rout
 def test_a_students_rights_are_never_used_to_add_children(
     db, student_admin, admin, chat_app
 ):
+    # The chat page knows none of the administrator's addresses.
+    nobody = "nobody@school.example.com"
     db.execute_write(
-        "UPDATE accounts SET encrypted_email = ? WHERE parent_id = ?",
-        (get_email_crypto().encrypt_email("nobody@school.example.com"), admin.id),
+        "UPDATE accounts SET username = ?, encrypted_email = ? WHERE parent_id = ?",
+        (nobody, get_email_crypto().encrypt_email(nobody), admin.id),
     )
     chat_app.linked.clear()
     admin("POST", *LOGIN_ROUTES["one student"](admin), expect=409)

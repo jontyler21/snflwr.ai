@@ -79,11 +79,17 @@ def _launch_chromium(pw):
         return pw.chromium.launch(executable_path=chrome)
 
 
+# The chat page gives every account an id of this form, and the owner keeps it here.
+_ADMINISTRATOR_ID = "3f0c6a52-6d0e-4b55-9d0b-0c4f8f3f7a11"
+
+
 class _OwuiStubHandler(BaseHTTPRequestHandler):
     """Minimal local Open WebUI stub for family provisioning & bulk import."""
 
-    # Whether the administrator already has an account at the chat page.
+    # Whether its first account is made, which is the administrator's.
     has_administrator = False
+    # Whether that account may not sign in there any more.
+    refuses_the_administrator = False
 
     def log_message(self, format, *args):  # noqa: A002 - BaseHTTPRequestHandler API
         return
@@ -111,7 +117,12 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
             if self.headers.get("Authorization") != "Bearer owui-stub-token":
                 self._send_json(401, {"detail": "Not authenticated"})
                 return
-            self._send_json(200, {"id": "owui-admin", "role": "admin"})
+            self._send_json(200, {"id": _ADMINISTRATOR_ID, "role": "admin"})
+            return
+        if self.path == "/api/config":
+            # The real page says so until its first account is made.
+            waits_for_its_owner = {} if self.has_administrator else {"onboarding": True}
+            self._send_json(200, {"status": True, **waits_for_its_owner})
             return
         self._send_json(200, {"status": "ok"})
 
@@ -129,16 +140,32 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if self.path == "/api/v1/auths/signup":
+            if self.has_administrator:
+                self._send_json(403, {"detail": "Signing up is turned off."})
+                return
+            type(self).has_administrator = True
+            self._send_json(
+                200,
+                {
+                    "id": _ADMINISTRATOR_ID,
+                    "name": body["name"],
+                    "email": body["email"],
+                    "token": "owui-stub-token",
+                    "role": "admin",
+                },
+            )
+            return
         if self.path == "/api/v1/auths/oauth/oidc/token/exchange":
             # The administrator's address is the only one that the tests need here.
-            if not self.has_administrator:
+            if not self.has_administrator or self.refuses_the_administrator:
                 self._send_json(403, {"detail": "User not found."})
                 return
             claims = json.loads(base64.urlsafe_b64decode(body["token"].split(".")[0]))
             self._send_json(
                 200,
                 {
-                    "id": "owui-admin",
+                    "id": _ADMINISTRATOR_ID,
                     "email": claims["email"],
                     "token": "owui-stub-token",
                     "role": "admin",
@@ -153,7 +180,7 @@ class _OwuiStubHandler(BaseHTTPRequestHandler):
             self._send_json(
                 200,
                 {
-                    "id": "owui-admin",
+                    "id": _ADMINISTRATOR_ID,
                     "token": "owui-stub-token",
                     "role": "admin",
                 },
@@ -396,12 +423,14 @@ def test_parent_dashboard_full_lifecycle(live_stack, browser_instance):
         page.fill("#new-name", "Alex Rivera")
         page.fill("#new-age", "14")
         page.select_option("#new-grade", "9th")
+        _OwuiStubHandler.refuses_the_administrator = True
         page.click('.modal button[type="submit"]')
 
-        # The administrator isn't at the chat page yet, so no chat login can be made.
+        # The chat page doesn't know the administrator, so no chat login can be made.
         # The parent is told what to do and carries on.
         page.wait_for_selector("text=Alex Rivera cannot sign in to the chat yet")
         assert "/admin" in page.inner_text(".modal .msg-error")
+        _OwuiStubHandler.refuses_the_administrator = False
         page.click('.modal button:has-text("Continue")')
 
         # Safety setup modal appears after that — dismiss it cleanly

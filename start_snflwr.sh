@@ -457,7 +457,8 @@ print(ctx or recommend_num_ctx(_ram, vram_gb=${_VRAM_GB:-0}, model_tag='${CHAT_M
 " 2>/dev/null)
     case "$_NUM_CTX" in
         ''|*[!0-9]*) echo "  (could not compute num_ctx; keeping the committed value)" ;;
-        *) sed -i "s|^PARAMETER num_ctx .*|PARAMETER num_ctx ${_NUM_CTX}|" "$TMP_MODELFILE"
+        *) sed -i.bak "s|^PARAMETER num_ctx .*|PARAMETER num_ctx ${_NUM_CTX}|" "$TMP_MODELFILE"
+           rm -f "$TMP_MODELFILE.bak"
            echo "  tutor context window baked at ${_NUM_CTX}" ;;
     esac
     if ollama create "$TUTOR_MODEL" -f "$TMP_MODELFILE" >/dev/null 2>&1; then

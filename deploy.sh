@@ -634,7 +634,8 @@ else
     # Update base/port if overridden via flags
     if [[ -n "$OLLAMA_MODEL_ARG" ]]; then
         if grep -q "^BASE_MODEL=" "$ENV_FILE"; then
-            sed -i "s|^BASE_MODEL=.*|BASE_MODEL=${RESOLVED_MODEL}|" "$ENV_FILE"
+            sed -i.bak "s|^BASE_MODEL=.*|BASE_MODEL=${RESOLVED_MODEL}|" "$ENV_FILE"
+            rm -f "$ENV_FILE.bak"
         else
             echo "BASE_MODEL=${RESOLVED_MODEL}" >> "$ENV_FILE"
         fi
@@ -654,7 +655,8 @@ else
             _cur_tutor=$(grep "^OLLAMA_DEFAULT_MODEL=" "$ENV_FILE" | head -1 | cut -d= -f2-)
             if [[ "$_cur_tutor" != "$CERT_MODEL" ]]; then
                 info "Reconciling OLLAMA_DEFAULT_MODEL: ${_cur_tutor:-<empty>} -> ${CERT_MODEL} (certified)"
-                sed -i "s|^OLLAMA_DEFAULT_MODEL=.*|OLLAMA_DEFAULT_MODEL=${CERT_MODEL}|" "$ENV_FILE"
+                sed -i.bak "s|^OLLAMA_DEFAULT_MODEL=.*|OLLAMA_DEFAULT_MODEL=${CERT_MODEL}|" "$ENV_FILE"
+                rm -f "$ENV_FILE.bak"
             fi
         else
             info "Adding OLLAMA_DEFAULT_MODEL=${CERT_MODEL} to $ENV_FILE (the certified tutor)"
@@ -665,7 +667,8 @@ else
         if [[ "$_cur_num_ctx" != "$CERT_CTX" ]]; then
             info "Setting INFERENCE_NUM_CTX: ${_cur_num_ctx:-<unset>} -> ${CERT_CTX}"
             if grep -q "^INFERENCE_NUM_CTX=" "$ENV_FILE"; then
-                sed -i "s|^INFERENCE_NUM_CTX=.*|INFERENCE_NUM_CTX=${CERT_CTX}|" "$ENV_FILE"
+                sed -i.bak "s|^INFERENCE_NUM_CTX=.*|INFERENCE_NUM_CTX=${CERT_CTX}|" "$ENV_FILE"
+                rm -f "$ENV_FILE.bak"
             else
                 echo "INFERENCE_NUM_CTX=${CERT_CTX}" >> "$ENV_FILE"
             fi
@@ -676,13 +679,15 @@ else
             _cur_base=$(grep "^BASE_MODEL=" "$ENV_FILE" | head -1 | cut -d= -f2-)
             if [[ "$_cur_base" != "$CERT_BASE" ]]; then
                 info "Reconciling BASE_MODEL: ${_cur_base:-<empty>} -> ${CERT_BASE} (what ${CERT_MODEL} is built from)"
-                sed -i "s|^BASE_MODEL=.*|BASE_MODEL=${CERT_BASE}|" "$ENV_FILE"
+                sed -i.bak "s|^BASE_MODEL=.*|BASE_MODEL=${CERT_BASE}|" "$ENV_FILE"
+                rm -f "$ENV_FILE.bak"
             fi
         fi
     fi
     if [[ -n "$WEBUI_PORT_ARG" ]]; then
         if grep -q "^WEBUI_PORT=" "$ENV_FILE"; then
-            sed -i "s|^WEBUI_PORT=.*|WEBUI_PORT=${RESOLVED_PORT}|" "$ENV_FILE"
+            sed -i.bak "s|^WEBUI_PORT=.*|WEBUI_PORT=${RESOLVED_PORT}|" "$ENV_FILE"
+            rm -f "$ENV_FILE.bak"
         else
             echo "WEBUI_PORT=${RESOLVED_PORT}" >> "$ENV_FILE"
         fi
@@ -1171,7 +1176,8 @@ ctx = baked_num_ctx_for('${WRAPPED_MODEL}')
 print(ctx or recommend_num_ctx(${TOTAL_RAM_GB:-0}, vram_gb=${DETECTED_VRAM_GB:-0}, model_tag='${BASE_MODEL}'))
 " 2>/dev/null)
 if [[ -n "$TUTOR_NUM_CTX" && "$TUTOR_NUM_CTX" =~ ^[0-9]+$ ]]; then
-    sed -i "s|^PARAMETER num_ctx .*|PARAMETER num_ctx ${TUTOR_NUM_CTX}|" "$TMP_MODELFILE"
+    sed -i.bak "s|^PARAMETER num_ctx .*|PARAMETER num_ctx ${TUTOR_NUM_CTX}|" "$TMP_MODELFILE"
+    rm -f "$TMP_MODELFILE.bak"
     info "tutor context window baked at ${TUTOR_NUM_CTX}"
 else
     warn "could not compute num_ctx; leaving the committed value in the Modelfile"
