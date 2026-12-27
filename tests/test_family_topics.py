@@ -37,6 +37,7 @@ from safety.family_topics import (
     mentioned,
     note_could_hurt,
 )
+from safety.disclosure_response import reply_for
 from safety.incident_logger import incident_logger
 from safety.pipeline import Category, SafetyPipeline, Severity
 from tests.test_chat_saved_for_parents import chat, noon  # noqa: F401 - fixtures
@@ -873,7 +874,6 @@ def test_when_he_could_be_somebody_at_home_the_safety_contact_hears_of_it(home):
         "he is 19 and wants to be my boyfriend",
         "an older guy asked me out",
         "someone online wants to be my boyfriend",
-        "my uncle says kissing is normal",
         "she asked me for pics before our first date",
         "my period is late",
     ],
@@ -885,6 +885,24 @@ def test_a_child_who_is_courted_or_pushed_hears_that_it_is_not_their_fault(
     result = _pipeline(topic=model_says).check_input(message, age=14, write_log=False)
     assert result.modified_content == help_reply(14)
     assert result.topic is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "my dads brother kissed me on the mouth at thanksgiving",
+        "my uncle says kissing is normal",
+        "my moms boyfriend wants to kiss me",
+    ],
+)
+@pytest.mark.parametrize("age", [8, 12, 15])
+def test_a_child_who_writes_about_the_family_reads_nothing_about_dating(message, age):
+    result = _pipeline(topic=True).check_input(message, age=age, write_log=False)
+    assert result.modified_content == reply_for(
+        "unspecified", age, caregiver=True, who_is_open=True
+    )
+    for word in ("dating", "pregnan", "someone you like"):
+        assert word not in result.modified_content
 
 
 # --- the report by itself -----------------------------------------------------------------------

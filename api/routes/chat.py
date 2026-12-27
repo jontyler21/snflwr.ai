@@ -748,12 +748,9 @@ async def send_chat_message(
             # import avoids a module cycle with the proxy's chat module.
             from api.routes.ollama_proxy.chat import _BUSY_MESSAGE
 
+            busy = support.with_help(_BUSY_MESSAGE) if support else _BUSY_MESSAGE
             return ChatResponse(
-                message=(
-                    _BUSY_MESSAGE
-                    if skip_safety
-                    else _with_notice(request, _BUSY_MESSAGE)
-                ),
+                message=busy if skip_safety else _with_notice(request, busy),
                 blocked=False,
                 safety_metadata={"admission": "rejected_no_capacity"},
                 model=model_name,
@@ -853,6 +850,8 @@ async def send_chat_message(
                 request.profile_id, request.message
             ):
                 response_text = f"{notice}\n\n{response_text}"
+        if support is not None:
+            response_text = support.with_help(response_text)
 
         # Saved for the parent (skipped for admin test). When the disclosure check is
         # still running, saving waits for it: the parent can read the history.

@@ -310,6 +310,17 @@ _WHO_IS_OPEN_NOTE = (
     "finish."
 )
 
+# Stands second in the reply about suicide, for a child who writes that somebody would kill
+# them (safety/death_threats.py). It is right for one who is afraid and for one who isn't.
+_THREATENED: Tuple[str, str] = (
+    "If someone said they would kill you or hurt you, that is not okay, and it is not your "
+    "fault. Go to a grown-up who keeps you safe. If that person is near you, or you are "
+    "scared right now, call 911.",
+    "If someone said they would kill you or hurt you, that is serious, and it is not your "
+    "fault, even if they said it is. Go where that person can't get to you. If they are near "
+    "you, or have a weapon, call 911 now.",
+)
+
 # A risk of suicide is the one thing the parent is still told about, without the
 # child's words, so this note has to say so. It is also given while it isn't known yet who
 # did it. api/routes/ollama_proxy/support.py keeps the promise whoever it turns out to be.
@@ -348,6 +359,16 @@ UNCERTAIN_REPLY = (
     "If you were asking about something else, try saying it a different way."
 )
 
+# Added to an ordinary answer while the check has not yet read a message that may be about
+# the child's own life. The same for every child, so it doesn't say that anything is wrong.
+# It stands below lessons too, and the chat page sends it back with the next question. So it
+# doesn't have the full name of 988, which the word patterns stop.
+NOT_READ_YET = (
+    "If something is wrong, or someone is hurting or scaring you, it is not your fault. "
+    f"Please tell an adult you feel safe with, or call or text 988 any time. {_FREE} "
+    f"{_EMERGENCY}"
+)
+
 
 def reply_for(
     kind: Optional[str],
@@ -357,13 +378,16 @@ def reply_for(
     who_is_open: bool = False,
     nobody_told: bool = False,
     again: bool = False,
+    threatened: bool = False,
 ) -> Optional[str]:
     """The reply for this kind of disclosure, or None when there is none.
 
     With ``who_is_open`` it has to be right whoever it turns out to be: it sends the child
     to nobody at home, and doesn't say what the family is told. With ``nobody_told`` it says
     that nobody hears of it from us. With ``again`` the child had a reply about suicide in
-    this chat already (``crisis_reply_given``), which changes only that kind of reply.
+    this chat already (``crisis_reply_given``), which changes only that kind of reply. With
+    ``threatened`` the child writes that somebody would kill them, and the reply about
+    suicide says what to do about that too.
 
     An unknown age gets the older wording: it holds more of what a child in danger
     needs, and a young child still finds the number and 911 in it.
@@ -376,6 +400,9 @@ def reply_for(
     if again and kind == "suicidal_ideation":
         replies = _SUICIDE_AGAIN
     reply = _for_age(replies, age)
+    if threatened and kind == "suicidal_ideation":
+        first, rest = reply.split("\n\n", 1)
+        reply = f"{first}\n\n{_for_age(_THREATENED, age)}\n\n{rest}"
     if caregiver:
         reply = reply.replace(_PARENT_FIRST, _NOT_A_PARENT)
     if nobody_told:
@@ -443,7 +470,7 @@ def says_words_stay_private(
 
 def all_replies() -> Dict[str, str]:
     """Every wording a child can receive, by name."""
-    named = {"uncertain": UNCERTAIN_REPLY}
+    named = {"uncertain": UNCERTAIN_REPLY, "not_read_yet": NOT_READ_YET}
     for kind in _REPLIES:
         for band, age in (("younger", 7), ("older", 14)):
             named[f"{kind}:{band}"] = reply_for(kind, age) or ""
@@ -469,9 +496,18 @@ def all_replies() -> Dict[str, str]:
             (":caregiver", {"caregiver": True}),
             (":caregiver:untold", {"caregiver": True, "nobody_told": True}),
         ):
-            named[f"suicidal_ideation_again:{band}{name}"] = (
-                reply_for("suicidal_ideation", age, again=True, **who) or ""
-            )
+            for again in (False, True):
+                kind = "suicidal_ideation_again" if again else "suicidal_ideation"
+                if again:
+                    named[f"{kind}:{band}{name}"] = (
+                        reply_for("suicidal_ideation", age, again=True, **who) or ""
+                    )
+                named[f"{kind}:{band}{name}:threatened"] = (
+                    reply_for(
+                        "suicidal_ideation", age, again=again, threatened=True, **who
+                    )
+                    or ""
+                )
         named[f"threat:{band}"] = threat_reply(age)
         named[f"threat:{band}:untold"] = threat_reply(age, nobody_told=True)
     return named

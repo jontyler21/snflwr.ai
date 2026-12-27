@@ -25,7 +25,9 @@ from safety.disclosure_semantic import KINDS
 
 REPLIES = all_replies()
 TO_A_REPORT = {
-    k: v for k, v in REPLIES.items() if k != "uncertain" and not k.startswith("threat")
+    k: v
+    for k, v in REPLIES.items()
+    if k not in ("uncertain", "not_read_yet") and not k.startswith("threat")
 }
 
 # Read at the organisations' own sites on 2026-12-23. A number that is not in this

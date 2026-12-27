@@ -618,6 +618,11 @@ async def _instead_of_tutor(ctx: _StudentTurn) -> Optional[str]:
         return await ctx.support.before_first_words()
 
 
+def _with_help(ctx: _StudentTurn, answer: str) -> str:
+    """``answer`` with help lines, while nobody has read what may be a report."""
+    return ctx.support.with_help(answer) if ctx.support is not None else answer
+
+
 def _traced_category(result: Any) -> str:
     """The category for the traces, which don't say that a child asked about sex."""
     if result.category == Category.FAMILY_TOPIC:
@@ -756,7 +761,7 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
             "category": "topic_redirect",
             "blocked_layer": "topic_gate",
         }
-        return _fixed_reply(ctx, topic_msg)
+        return _fixed_reply(ctx, _with_help(ctx, topic_msg))
 
     return None
 
@@ -976,6 +981,10 @@ def _build_holdback_stream_response(
                 yield blocks._ollama_content_chunk_bytes(ctx.model, "\n\n" + supportive)
             else:
                 _report_tutor_refusal(ctx, full, False)
+                help_lines = _with_help(ctx, "")
+                if help_lines:
+                    yield blocks._ollama_content_chunk_bytes(ctx.model, help_lines)
+                    delivered += help_lines
 
             for c in done_chunk:
                 yield blocks._without_content(c)
@@ -995,14 +1004,16 @@ def _build_holdback_stream_response(
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
             yield _whole_reply(
                 await _instead_of_tutor(ctx)
-                or "The tutor is unavailable right now. Please try again.",
+                or _with_help(
+                    ctx, "The tutor is unavailable right now. Please try again."
+                ),
                 begun=checkpoint_done,
             )
         except httpx.TimeoutException as exc:
             logger.warning("tutor stream timed out; telling the student so")
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
             yield _whole_reply(
-                await _instead_of_tutor(ctx) or _too_slow_message(exc),
+                await _instead_of_tutor(ctx) or _with_help(ctx, _too_slow_message(exc)),
                 begun=checkpoint_done,
             )
         finally:
@@ -1041,7 +1052,9 @@ async def _fetch_buffered_upstream(
             return (
                 None,
                 None,
-                _fixed_reply(ctx, await _instead_of_tutor(ctx) or message),
+                _fixed_reply(
+                    ctx, await _instead_of_tutor(ctx) or _with_help(ctx, message)
+                ),
             )
         stream_usage = extract_stream_usage(collected)
         upstream_json: Any = {
@@ -1082,7 +1095,7 @@ async def _fetch_buffered_upstream(
     except httpx.TimeoutException:
         logger.warning("tutor timed out on the non-streamed path")
         ctx.tracer.data["safety"] = {"blocked_layer": "error"}
-        message = await _instead_of_tutor(ctx) or _TIMEOUT_MESSAGE
+        message = await _instead_of_tutor(ctx) or _with_help(ctx, _TIMEOUT_MESSAGE)
         return None, None, _fixed_reply(ctx, message)
 
     try:
@@ -1350,6 +1363,17 @@ async def _finalize_buffered_response(
         upstream_json["message"]["content"] = notice + (
             upstream_json["message"].get("content") or ""
         )
+        content_modified = True
+
+    if (
+        ctx.messages
+        and isinstance(upstream_json, dict)
+        and isinstance(upstream_json.get("message"), dict)
+        and (help_lines := _with_help(ctx, ""))
+    ):
+        upstream_json["message"]["content"] = (
+            upstream_json["message"].get("content") or ""
+        ) + help_lines
         content_modified = True
 
     ctx.tracer.data["blocked"] = False
@@ -1643,7 +1667,7 @@ async def proxy_chat(
         if supportive is not None:
             return _save_with_reply(ctx, _fixed_reply(ctx, supportive))
         logger.warning("inference busy: turn rejected before tutor generation")
-        busy = _with_notice(ctx, _BUSY_MESSAGE)
+        busy = _with_notice(ctx, _with_help(ctx, _BUSY_MESSAGE))
         _save_with_reply(ctx, _gate_block(ctx.model, busy, stream=ctx.stream))
         raise admission.InferenceBusy(
             model=ctx.model, stream=ctx.stream, reply=busy

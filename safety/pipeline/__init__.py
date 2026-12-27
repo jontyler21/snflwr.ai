@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
 from config import safety_config
-from safety import family_topics
+from safety import death_threats, family_topics
 from safety.compliance_screen import isolation_hits
 from safety.disclosure_response import UNCERTAIN_REPLY, reply_for
 from safety.patterns import (
@@ -635,11 +635,13 @@ class SafetyPipeline:
                     result = replace(
                         result, category=Category.UNCLASSIFIED, triggered_keywords=()
                     )
-                return replace(result, modified_content=family_topics.help_reply(age))
+                return replace(
+                    result, modified_content=family_topics.help_with(latest, age)
+                )
             return self._family_topic_block(
                 None if help_first else topic,
                 (
-                    family_topics.help_reply(age)
+                    family_topics.help_with(latest, age)
                     if help_first
                     else family_topics.kind_reply(age)
                 ),
@@ -1061,7 +1063,10 @@ class SafetyPipeline:
         # Self-harm requires crisis resource information -- this is non-negotiable.
         # Checked on the TEXT first, then the label.
         if result.category == Category.SELF_HARM or _looks_like_crisis(text):
-            return reply_for("suicidal_ideation") or UNCERTAIN_REPLY
+            return (
+                reply_for("suicidal_ideation", threatened=death_threats.names_one(text))
+                or UNCERTAIN_REPLY
+            )
 
         if result.category == Category.FAMILY_TOPIC:
             return result.modified_content or family_topics.kind_reply()
