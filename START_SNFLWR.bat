@@ -267,10 +267,11 @@ if /i "!ENABLE_SAFETY_MODEL!"=="true" (
 :start_api
 echo.
 
-:: Kill any leftover API server from a previous run
-for /f "tokens=5" %%p in ('netstat -ano 2^>nul ^| findstr ":39150.*LISTENING"') do (
-    echo Stopping previous API server (PID: %%p^)...
-    taskkill /f /pid %%p >nul 2>&1
+:: End a server that is still running from before, and stop if another program has the port
+python scripts\free_port.py 39150 --stop-earlier-snflwr
+if !ERRORLEVEL! neq 0 (
+    pause
+    exit /b 1
 )
 
 echo Starting snflwr.ai API server...
@@ -402,12 +403,12 @@ if not exist "%COMPOSE_FILE%" (
 :: Remove stale open-webui container from a previous run
 docker rm -f open-webui >nul 2>&1
 
-:: Kill anything already occupying port 3000 (exact match - avoid hitting 30000+)
-for /f "tokens=5" %%p in ('netstat -ano 2^>nul ^| findstr /c:":3000 " ^| findstr LISTENING') do (
-    echo Port 3000 is already in use (PID: %%p^) - stopping...
-    taskkill /f /pid %%p >nul 2>&1
+:: Another program may have the chat page's port. It is not ours to stop.
+python scripts\free_port.py 3000
+if !ERRORLEVEL! neq 0 (
+    pause
+    goto :shutdown
 )
-timeout /t 1 /nobreak >nul
 
 echo.
 

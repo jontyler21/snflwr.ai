@@ -543,19 +543,8 @@ echo ""
 echo -e "${GREEN}[OK] Prerequisites check complete${NC}"
 echo ""
 
-# Kill any leftover API server from a previous run
-EXISTING_PIDS=$(lsof -ti :39150 2>/dev/null || true)
-if [ -n "$EXISTING_PIDS" ]; then
-    echo -e "${YELLOW}Stopping previous API server (PIDs: $EXISTING_PIDS)...${NC}"
-    echo "$EXISTING_PIDS" | xargs kill 2>/dev/null || true
-    sleep 2
-    # Force kill any survivors
-    REMAINING=$(lsof -ti :39150 2>/dev/null || true)
-    if [ -n "$REMAINING" ]; then
-        echo "$REMAINING" | xargs kill -9 2>/dev/null || true
-        sleep 1
-    fi
-fi
+# End a server that is still running from before, and stop if another program has the port
+python scripts/free_port.py 39150 --stop-earlier-snflwr || exit 1
 
 # Register cleanup BEFORE starting the API server so there is no gap
 # where a set -e failure or signal could leak a running process.
@@ -820,30 +809,8 @@ fi
 # Also stop a leftover open-webui container from a previous run
 docker rm -f open-webui 2>/dev/null || true
 
-PORT3000_PIDS=""
-if command -v lsof &>/dev/null; then
-    PORT3000_PIDS=$(lsof -ti :3000 2>/dev/null || true)
-elif command -v ss &>/dev/null; then
-    PORT3000_PIDS=$(ss -tlnp sport = :3000 2>/dev/null | grep -oP 'pid=\K[0-9]+' || true)
-elif command -v fuser &>/dev/null; then
-    PORT3000_PIDS=$(fuser 3000/tcp 2>/dev/null || true)
-fi
-if [ -n "$PORT3000_PIDS" ]; then
-    echo -e "${YELLOW}Port 3000 is already in use — stopping the occupying process...${NC}"
-    echo "$PORT3000_PIDS" | xargs kill 2>/dev/null || true
-    sleep 2
-    # Force-kill any survivors
-    REMAINING3000=""
-    if command -v lsof &>/dev/null; then
-        REMAINING3000=$(lsof -ti :3000 2>/dev/null || true)
-    elif command -v fuser &>/dev/null; then
-        REMAINING3000=$(fuser 3000/tcp 2>/dev/null || true)
-    fi
-    if [ -n "$REMAINING3000" ]; then
-        echo "$REMAINING3000" | xargs kill -9 2>/dev/null || true
-        sleep 1
-    fi
-fi
+# Another program may have the chat page's port. It is not ours to stop.
+python scripts/free_port.py 3000 || exit 1
 
 # Always attempt to start — a cached image from a previous run may still work
 WEBUI_RUNNING=false

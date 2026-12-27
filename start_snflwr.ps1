@@ -373,15 +373,9 @@ Write-Host ""
 Write-Host "Prerequisites check complete" -ForegroundColor Green
 Write-Host ""
 
-# Kill any leftover API server from a previous run
-$existingPids = (Get-NetTCPConnection -LocalPort 39150 -ErrorAction SilentlyContinue).OwningProcess | Sort-Object -Unique
-foreach ($pid in $existingPids) {
-    if ($pid -and $pid -ne 0) {
-        Write-Host "Stopping previous API server (PID: $pid)..." -ForegroundColor Yellow
-        Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue
-    }
-}
-if ($existingPids) { Start-Sleep -Seconds 2 }
+# End a server that is still running from before, and stop if another program has the port
+python scripts/free_port.py 39150 --stop-earlier-snflwr
+if ($LASTEXITCODE -ne 0) { exit 1 }
 
 # Start snflwr.ai API server in background
 Write-Host "Starting snflwr.ai API server..." -ForegroundColor Green
@@ -393,6 +387,11 @@ $apiProcess = Start-Process -FilePath "python" -ArgumentList "-m api.server" `
     -RedirectStandardOutput "logs\api.log" -RedirectStandardError "logs\api-error.log" `
     -PassThru -WindowStyle Hidden
 $apiPid = $apiProcess.Id
+
+# The server has a process of its own for each worker, and they outlive the first one
+function Stop-Api {
+    try { taskkill /F /T /PID $apiPid 2>&1 | Out-Null } catch {}
+}
 Write-Host "API server PID: $apiPid"
 
 # Wait for API to start
@@ -411,7 +410,7 @@ for ($i = 0; $i -lt 30; $i++) {
 if (-not $apiReady) {
     Write-Host "ERROR: API server failed to start" -ForegroundColor Red
     Write-Host "Check logs\api.log for details"
-    Stop-Process -Id $apiPid -ErrorAction SilentlyContinue
+    Stop-Api
     exit 1
 }
 
@@ -535,15 +534,12 @@ if ($composeCmd) {
         # Remove stale open-webui container from a previous run
         docker rm -f open-webui 2>$null | Out-Null
 
-        # Kill anything already occupying port 3000
-        $port3000Pids = (Get-NetTCPConnection -LocalPort 3000 -ErrorAction SilentlyContinue).OwningProcess | Sort-Object -Unique
-        foreach ($pid in $port3000Pids) {
-            if ($pid -and $pid -ne 0) {
-                Write-Host "Port 3000 is already in use (PID: $pid) - stopping..." -ForegroundColor Yellow
-                Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue
-            }
+        # Another program may have the chat page's port. It is not ours to stop.
+        python scripts/free_port.py 3000
+        if ($LASTEXITCODE -ne 0) {
+            Stop-Api
+            exit 1
         }
-        if ($port3000Pids) { Start-Sleep -Seconds 2 }
 
         # Pull the Open WebUI image first (shows download progress on first run)
         Write-Host ""
@@ -675,7 +671,7 @@ try {
     }
 } finally {
     Write-Host "Stopping services..." -ForegroundColor Yellow
-    Stop-Process -Id $apiPid -ErrorAction SilentlyContinue
+    Stop-Api
     if ($webuiRunning) {
         try { $null = Invoke-Compose -ComposeArgs @("-f", $composeFile, "down") } catch {}
     }

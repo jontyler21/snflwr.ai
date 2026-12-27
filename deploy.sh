@@ -153,7 +153,8 @@ check_port() {
     # 2. Check for non-Docker processes occupying the port
     local pids=""
     if command -v lsof &>/dev/null; then
-        pids=$(lsof -ti :"${port}" 2>/dev/null || true)
+        # Only who waits there: a browser with the page open doesn't take the port
+        pids=$(lsof -nP -t -iTCP:"${port}" -sTCP:LISTEN 2>/dev/null || true)
     elif command -v ss &>/dev/null; then
         pids=$(ss -tlnp sport = :"${port}" 2>/dev/null | grep -oP 'pid=\K[0-9]+' || true)
     elif command -v fuser &>/dev/null; then
@@ -1239,11 +1240,10 @@ elif [[ $SMOKE_RC -eq 3 ]]; then
     # from running at all; on 2026-09-24 that was reported as "serving the wrong
     # code" and told the operator to roll back a child-safety fix. It must also
     # not be reported as success -- the check did not run.
-    warn "SAFETY BEHAVIOUR NOT VERIFIED: a check could not run (usually the"
-    warn "co-tenant holding the GPU). This deploy is NOT confirmed safe and is"
-    warn "NOT known broken. Take a GPU lease and re-run before any child uses it:"
-    warn "  curl -s -X POST http://localhost:11460/lease -H 'Content-Type: application/json' \\"
-    warn "       -d '{\"who\":\"snflwr\",\"reason\":\"postdeploy verify\",\"seconds\":600,\"mode\":\"exclusive\"}'"
+    warn "SAFETY BEHAVIOUR NOT VERIFIED: a check could not run, usually because another"
+    warn "program was using the graphics card. This install is NOT confirmed safe and is"
+    warn "NOT known broken. Close that program and run the check again before any child"
+    warn "uses it:"
     warn "  docker exec snflwr-api python scripts/postdeploy_smoke.py"
 elif [[ $SMOKE_RC -eq 4 ]]; then
     # Too early, or too little memory. The version before would not do better, so
