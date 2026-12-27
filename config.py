@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
+from urllib.parse import urlsplit
 
 # Load .env files if present (production first, then dev fallback).
 # .env.production takes priority — it's what setup_production.py generates.
@@ -498,6 +499,14 @@ class _SystemConfig:
 
     # Base URL for the application
     BASE_URL: str = os.getenv("BASE_URL", "http://localhost:39150")
+
+    def links_open_only_here(self) -> bool:
+        """Whether a link in an email works on no device but this computer.
+
+        So it is on a home install that no other device reaches by an address of its own.
+        """
+        return urlsplit(self.BASE_URL).hostname in ("localhost", "127.0.0.1", "::1")
+
     # Public URL of the parent-facing privacy notice. COPPA §312.4(c)(1)(v)
     # requires the consent email to link it; the email omits the link (and logs
     # a warning) while this is unset, because the policy is not yet published.

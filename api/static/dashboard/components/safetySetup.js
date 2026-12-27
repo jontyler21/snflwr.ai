@@ -48,6 +48,13 @@ export function emailNote(email, emailReady) {
 }
 
 /** What the parent of an under-13 child has to do next. */
+/** Where to open the link of the email. Many parents read their email on a phone. */
+export function linkNote(account) {
+  return account && account.links_open_only_here
+    ? ' The link opens only on the computer that runs snflwr.ai, so read the email there.'
+    : '';
+}
+
 export function consentNote({ childName, email, emailReady, account }) {
   if (!emailReady) {
     return (
@@ -58,7 +65,7 @@ export function consentNote({ childName, email, emailReady, account }) {
   }
   return (
     `Because ${childName} is under 13, COPPA requires your verifiable consent before they can chat. ` +
-    `Click below to email the consent form${email ? ' to ' + maskEmail(email) : ''}. ` +
+    `Click below to email the consent form${email ? ' to ' + maskEmail(email) : ''}.${linkNote(account)} ` +
     `After you confirm, make ${childName}'s chat login on the Children page.`
   );
 }
@@ -126,6 +133,7 @@ export function showSafetySetup({ profile, onDone }) {
 
   let activeEmail = getEmail() || '';
   let emailReady = true; // until the server says otherwise
+  let account = null;
 
   const overlay = el('div', { class: 'modal-overlay sfx-overlay' });
   const modal = el('div', {
@@ -284,7 +292,7 @@ export function showSafetySetup({ profile, onDone }) {
           statusEl.className = 'sfx-consent-status is-ok';
           statusEl.replaceChildren(
             checkIcon(),
-            el('span', { text: `Consent link sent to ${maskEmail(activeEmail)}. Open it to activate ${childName}.` }),
+            el('span', { text: `Consent link sent to ${maskEmail(activeEmail)}. Open it to activate ${childName}.${linkNote(account)}` }),
           );
           sendBtn.textContent = 'Resend consent email';
           sendBtn.disabled = false;
@@ -308,6 +316,7 @@ export function showSafetySetup({ profile, onDone }) {
   // Pull stored notification_email from server so email changes in Settings are honored.
   apiRequest('GET', '/api/auth/account')
     .then((acct) => {
+      account = acct;
       const stored = acct && (acct.notification_email || acct.sign_in_email);
       if (stored) activeEmail = stored;
       emailReady = !(acct && acct.email_ready === false);

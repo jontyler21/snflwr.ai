@@ -951,7 +951,7 @@ else
     if [ "$WEBUI_RUNNING" = true ]; then
         open_browser "http://localhost:3000"
     else
-        open_browser "http://localhost:39150/admin"
+        open_browser "http://localhost:39150/dashboard"
     fi
     tail -f logs/api.log || true
 fi

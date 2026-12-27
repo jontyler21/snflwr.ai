@@ -77,10 +77,16 @@ def set_up_alerts():
     be skipped here and done later with the start script.
     """
     print_header("Safety Alerts")
-    script = Path(__file__).resolve().parent.parent / "scripts" / "home_setup.py"
-    for step in (["email"], ["contact", "--api-container="]):
+    scripts = Path(__file__).resolve().parent.parent / "scripts"
+    home_setup = str(scripts / "home_setup.py")
+    for command in (
+        # Alerts need a secret that this one makes. The start script would do it later.
+        [str(scripts / "start_settings.py")],
+        [home_setup, "email", "--env-file", ".env"],
+        [home_setup, "contact", "--env-file", ".env", "--api-container="],
+    ):
         subprocess.run(
-            [sys.executable, str(script), *step, "--env-file", ".env"],
+            [sys.executable, *command],
             env={**os.environ, "SNFLWR_SETUP_COMMAND": start_command()},
             check=False,
         )

@@ -10,7 +10,6 @@ from dotenv import dotenv_values
 from installer import cli
 from installer import config as installer_config
 
-ROOT = Path(__file__).resolve().parents[1]
 STICK = "/media/pat/Pat's blue stick/SnflwrAI"
 
 
@@ -57,12 +56,14 @@ def test_the_installer_asks_for_email_and_the_outside_adult(monkeypatch):
         cli.subprocess, "run", lambda command, **options: ran.append((command, options))
     )
     cli.set_up_alerts()
-    assert [command[2:] for command, _ in ran] == [
-        ["email", "--env-file", ".env"],
-        ["contact", "--api-container=", "--env-file", ".env"],
+    steps = [[Path(command[1]).name, *command[2:]] for command, _ in ran]
+    assert steps == [
+        ["start_settings.py"],
+        ["home_setup.py", "email", "--env-file", ".env"],
+        ["home_setup.py", "contact", "--env-file", ".env", "--api-container="],
     ]
     for command, options in ran:
-        assert Path(command[1]) == ROOT / "scripts" / "home_setup.py"
+        assert Path(command[1]).is_file()
         assert options["env"]["SNFLWR_SETUP_COMMAND"] == cli.start_command()
 
 

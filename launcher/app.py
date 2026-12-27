@@ -343,18 +343,14 @@ class LauncherApp:
             except Exception:
                 pass
 
-        # Stop Docker containers (detached, not killed by process group kill)
-        compose_dir = BASE_DIR / "frontend" / "open-webui"
-        compose_file = compose_dir / "docker-compose.yaml"
-        hostnet_file = compose_dir / "docker-compose.hostnet.yaml"
-        if compose_file.exists():
+        # The chat page runs in Docker, so ending the start script doesn't always end it.
+        # `stop` gives it time to finish writing its database.
+        for command in (["stop", "-t", "20"], ["rm"]):
             try:
-                cmd = ["docker", "compose", "-f", str(compose_file)]
-                if platform.system() == "Linux" and hostnet_file.exists():
-                    cmd.extend(["-f", str(hostnet_file)])
-                cmd.append("down")
-                subprocess.run(cmd, capture_output=True, timeout=15)
-            except Exception:
+                subprocess.run(
+                    ["docker", *command, "open-webui"], capture_output=True, timeout=40
+                )
+            except (OSError, subprocess.SubprocessError):
                 pass
 
         self.process = None
@@ -372,7 +368,7 @@ class LauncherApp:
         if webui_up:
             webbrowser.open("http://localhost:3000")
         elif api_up:
-            webbrowser.open("http://localhost:39150/admin")
+            webbrowser.open("http://localhost:39150/dashboard")
         else:
             # Nothing is up yet — try the chat UI anyway in case it comes up
             webbrowser.open("http://localhost:3000")

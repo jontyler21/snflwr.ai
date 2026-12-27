@@ -362,6 +362,7 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             # the under-13 consent email can reach the parent.
             "email_ready": bool(email_service.enabled),
             "setup_command": system_config.SETUP_COMMAND,
+            "links_open_only_here": system_config.links_open_only_here(),
             # Why the mail server can't be used at the moment, else None. Never
             # depends on an alert (utils/email_health.py).
             "email_problem": email_health.problem() if email_service.enabled else None,

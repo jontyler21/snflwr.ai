@@ -16,10 +16,14 @@ deploy.sh does the same for the home install with Docker.
 import os
 import secrets
 import sys
+import warnings
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+# This program is the answer to that warning.
+warnings.filterwarnings("ignore", message="INTERNAL_API_KEY not set")
 
 import config  # noqa: E402 - it also loads .env into the environment
 
