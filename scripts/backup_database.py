@@ -1127,6 +1127,10 @@ def restore_sqlite(backup_file: Path) -> bool:
     try:
         db_path = system_config.DB_PATH
 
+        # First, because a backup that can't be read must leave the live database
+        # alone. Its newest rows may only be in the WAL that is moved away below.
+        restore_source, temp_file = _unpack_if_needed(backup_file)
+
         # Backup current database, with its WAL, and clear the sidecars so they
         # are not replayed onto the restored file.
         if db_path.exists():
@@ -1137,8 +1141,6 @@ def restore_sqlite(backup_file: Path) -> bool:
             logger.info(f"Current database backed up to: {backup_current}")
         else:
             _move_sidecars(db_path, db_path.with_suffix(".db.pre-restore"))
-
-        restore_source, temp_file = _unpack_if_needed(backup_file)
 
         # Restore database
         shutil.copy2(restore_source, db_path)

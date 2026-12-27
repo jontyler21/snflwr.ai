@@ -9,8 +9,6 @@ from tkinter import messagebox
 from pathlib import Path
 from typing import Optional, Callable, List, Dict
 import re
-import secrets
-import string
 
 try:
     import customtkinter as ctk
@@ -18,7 +16,9 @@ except ImportError:
     ctk = None
 
 from config import system_config
+from core import child_login
 from core.authentication import auth_manager
+from core.coppa_gate import needs_consent
 from core.profile_manager import ProfileManager
 from utils.logger import get_logger
 
@@ -611,12 +611,12 @@ class SetupWizard:
             else:
                 self.next_button.config(state=tk.NORMAL)
     
-    def _add_child_to_list(self):
-        """Add current form data to the child profiles list"""
+    def _add_child_to_list(self) -> bool:
+        """Add current form data to the child profiles list, unless something is wrong"""
         name = self.child_name_entry.get().strip()
         if not name or len(name) < 2:
             messagebox.showwarning("Required", "Please enter the child's name (at least 2 characters).")
-            return
+            return False
 
         try:
             age = int(self.age_spinbox.get())
@@ -624,18 +624,18 @@ class SetupWizard:
                 raise ValueError()
         except (ValueError, TypeError):
             messagebox.showwarning("Invalid Age", "Age must be between 5 and 18.")
-            return
+            return False
 
         grade = self.grade_combo.get() if hasattr(self, 'grade_combo') else "5th"
         if not grade:
             messagebox.showwarning("Required", "Please select a grade.")
-            return
+            return False
 
         # Check for duplicate name
         for p in self.child_profiles:
             if p["name"].lower() == name.lower():
                 messagebox.showwarning("Duplicate", f"A profile for '{name}' has already been added.")
-                return
+                return False
 
         self.child_profiles.append({"name": name, "age": age, "grade": grade})
         logger.info(f"Added child profile to wizard list: {name}, age {age}, grade {grade}")
@@ -646,6 +646,7 @@ class SetupWizard:
             self.age_spinbox.delete(0, tk.END)
         # Refresh the displayed list
         self._refresh_profiles_list()
+        return True
 
     def _remove_child_from_list(self, index):
         """Remove a child profile from the list by index"""
@@ -719,9 +720,9 @@ class SetupWizard:
         # have a partially filled form that hasn't been added yet
         if self.current_step == 2:
             name = self.child_name_entry.get().strip() if hasattr(self, 'child_name_entry') else ""
-            if name and len(name) >= 2:
-                # Auto-add the current form entry before proceeding
-                self._add_child_to_list()
+            if name and not self._add_child_to_list():
+                # It said what is wrong. Going on would leave this child out.
+                return
             self.skip_child_profile = len(self.child_profiles) == 0
 
         # Save data
@@ -856,6 +857,11 @@ class SetupWizard:
                     )
                     logger.info(f"Child profile created: {profile.profile_id} ({child['name']})")
 
+                    if needs_consent(child["age"], False):
+                        # The chat page saves what a child writes, so there is no
+                        # login before consent. The dashboard makes it afterwards.
+                        continue
+
                     # Create Open WebUI login for this child
                     creds = self._create_owui_student_account(
                         owui_token, child["name"], profile.profile_id
@@ -883,24 +889,6 @@ class SetupWizard:
             self.current_step = 1
             self._show_step(1)
     
-    @staticmethod
-    def _generate_password(length=12):
-        """Generate a random password that meets all requirements"""
-        # Ensure at least one of each required character type
-        pwd = [
-            secrets.choice(string.ascii_uppercase),
-            secrets.choice(string.ascii_lowercase),
-            secrets.choice(string.digits),
-            secrets.choice("!@#$%^&*"),
-        ]
-        # Fill remaining length with mixed characters
-        alphabet = string.ascii_letters + string.digits + "!@#$%^&*"
-        pwd += [secrets.choice(alphabet) for _ in range(length - len(pwd))]
-        # Shuffle so the required chars aren't always at the start
-        import random
-        random.shuffle(pwd)
-        return "".join(pwd)
-
     def _get_owui_admin_token(self) -> str:
         """Sign into Open WebUI as the parent (admin) and return the JWT token.
 
@@ -957,12 +945,8 @@ class SetupWizard:
             return None
 
         open_webui_url = system_config.OPEN_WEBUI_URL.rstrip("/")
-        # Generate credentials
-        safe_name = re.sub(r"[^a-zA-Z0-9]", "", child_name).lower()
-        email = f"{safe_name}@snflwr.local"
-        password = self._generate_password()
 
-        try:
+        def create(email: str, password: str):
             resp = http_client.post(
                 f"{open_webui_url}/api/v1/auths/add",
                 json={
@@ -975,24 +959,34 @@ class SetupWizard:
                 timeout=10,
             )
             if resp.status_code == 200:
-                owui_user_id = resp.json().get("id", "")
-                # Link the Open WebUI user ID to the snflwr profile
-                try:
-                    from storage.database import db_manager
-                    db_manager.execute_write(
-                        "UPDATE child_profiles SET owui_user_id = ? WHERE profile_id = ?",
-                        (owui_user_id, profile_id),
-                    )
-                except Exception as e:
-                    logger.warning(f"Failed to link owui_user_id to profile: {e}")
+                return resp.json().get("id"), None
+            if resp.status_code == 400 and re.search(
+                "already|registered|taken", resp.text, re.IGNORECASE
+            ):
+                return None, child_login.NAME_TAKEN
+            return None, f"{resp.status_code} {resp.text}"
 
-                logger.info(f"Created Open WebUI account for {child_name}: {email}")
-                return {"name": child_name, "email": email, "password": password}
-            else:
+        try:
+            owui_user_id, email, password, error = child_login.create_login(
+                create, child_name
+            )
+            if not owui_user_id:
                 logger.warning(
-                    f"Failed to create Open WebUI account for {child_name}: "
-                    f"{resp.status_code} {resp.text}"
+                    f"Failed to create Open WebUI account for {child_name}: {error}"
                 )
+                return None
+            # Link the Open WebUI user ID to the snflwr profile
+            try:
+                from storage.database import db_manager
+                db_manager.execute_write(
+                    "UPDATE child_profiles SET owui_user_id = ? WHERE profile_id = ?",
+                    (owui_user_id, profile_id),
+                )
+            except Exception as e:
+                logger.warning(f"Failed to link owui_user_id to profile: {e}")
+
+            logger.info(f"Created Open WebUI account for {child_name}: {email}")
+            return {"name": child_name, "email": email, "password": password}
         except Exception as e:
             logger.warning(f"Open WebUI account creation failed for {child_name}: {e}")
 

@@ -26,6 +26,8 @@ Nobody has to consent again, and no chat is deleted. Make a backup first: step 1
 - **Kubernetes:** build and push the new image and run `scripts/k8s_deploy.sh`. `configmap.yaml` and `ingress.yaml` haven't changed since 1.5.0.
 - **Without Docker** (`start_snflwr`): `git fetch --tags`, `git checkout v1.6.0`, and start snflwr.ai as before. The first start adds missing secrets to `.env`. **Copy that file to a safe place again**, because it holds the key that opens your data. Everybody signs in to the chat page once more, with the same name and password.
 
+**Did you run the installer (`install.py`) a second time with an older version, and snflwr.ai can't open its data since then?** The older installer wrote a new `.env` without the keys. The old ones may still be in `.env.backup`, in the same folder. Copy that file to a safe place before you do anything else. From 1.6.0 on, the installer keeps the keys.
+
 ## From 1.4.0
 
 > **1. The chat of every child under 13 closes until a parent consents again.** What parents agree to has changed, so an earlier consent isn't enough. If the school consented for its students, an administrator does it once for all of them. Nothing is deleted for these children. The chat opens within about a minute after the consent. Children of 13 or older aren't affected.

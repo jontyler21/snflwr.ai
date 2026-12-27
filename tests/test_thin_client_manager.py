@@ -156,13 +156,31 @@ class TestApplyConfig:
             os.environ.pop(key, None)
 
     def test_preserves_local_overrides(self, manager, fake_config):
+        """In the settings too: that is where the launcher reads its addresses."""
         os.environ["OLLAMA_BASE_URL"] = "http://local-override:11434"
+        fake_config.OLLAMA_HOST = "http://local-override:11434"
 
         try:
             manager.apply_config(SAMPLE_MANIFEST)
             assert os.environ["OLLAMA_BASE_URL"] == "http://local-override:11434"
+            assert fake_config.OLLAMA_HOST == "http://local-override:11434"
         finally:
-            os.environ.pop("OLLAMA_BASE_URL", None)
+            for key in SAMPLE_MANIFEST["config"]:
+                os.environ.pop(key, None)
+
+    def test_a_new_address_from_the_server_replaces_its_old_one(
+        self, manager, fake_config
+    ):
+        """After "Retry", the launcher reads the manifest again."""
+        os.environ.pop("BASE_URL", None)
+        try:
+            manager.apply_config(SAMPLE_MANIFEST)
+            manager.apply_config({"config": {"BASE_URL": "http://moved:39150"}})
+            assert os.environ["BASE_URL"] == "http://moved:39150"
+            assert fake_config.BASE_URL == "http://moved:39150"
+        finally:
+            for key in SAMPLE_MANIFEST["config"]:
+                os.environ.pop(key, None)
 
     def test_updates_singleton(self, manager, fake_config):
         os.environ.pop("OLLAMA_BASE_URL", None)

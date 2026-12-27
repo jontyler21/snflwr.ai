@@ -358,6 +358,87 @@ class TestSkipChildProfile:
 
 
 # ===========================================================================
+# Setup Wizard — Children and Their Chat Logins
+# ===========================================================================
+
+
+class TestChildrenOfTheWizard:
+    """No child is left out, and each gets a login that nobody else has."""
+
+    @pytest.mark.parametrize("already_added", [0, 1])
+    @patch("ui.setup_wizard.messagebox")
+    def test_next_waits_until_the_typed_child_is_right(
+        self, mock_mb, wizard, already_added
+    ):
+        wizard.child_profiles = [{"name": "Ben", "age": 14, "grade": "9th"}][
+            :already_added
+        ]
+        wizard.current_step = 2
+        wizard.child_name_entry = MagicMock()
+        wizard.child_name_entry.get.return_value = "Emma"
+        wizard.age_spinbox = MagicMock()
+        wizard.age_spinbox.get.return_value = "100"
+        wizard.grade_combo = MagicMock()
+        wizard.grade_combo.get.return_value = "5th"
+
+        wizard._on_next()
+        mock_mb.showwarning.assert_called_once()
+        assert wizard.current_step == 2
+
+        wizard.age_spinbox.get.return_value = "10"
+        wizard._on_next()
+        assert wizard.current_step == 3
+        assert wizard.child_profiles[-1]["name"] == "Emma"
+        assert wizard.skip_child_profile is False
+
+    @patch("storage.database.db_manager")
+    def test_every_child_gets_a_login(self, mock_db, wizard):
+        """Two of the same name, and names without a single Latin letter."""
+        accounts = {}
+
+        def add_user(url, json, headers, timeout):
+            name = json["email"].partition("@")[0]
+            if not name or json["email"] in accounts:
+                detail = "This email is already registered." if name else "Invalid"
+                return MagicMock(status_code=400, text=detail)
+            accounts[json["email"]] = f"id-{len(accounts)}"
+            return MagicMock(
+                status_code=200, json=lambda: {"id": accounts[json["email"]]}
+            )
+
+        with patch("requests.post", side_effect=add_user):
+            logins = [
+                wizard._create_owui_student_account("token", name, f"profile-{name}")
+                for name in ("Ana", "Ana!", "美玲", "Олег")
+            ]
+        assert [login["email"] for login in logins] == list(accounts)
+        linked = [call_.args[1] for call_ in mock_db.execute_write.call_args_list]
+        assert [user_id for user_id, _ in linked] == list(accounts.values())
+
+    @patch("ui.setup_wizard.ProfileManager")
+    @patch("ui.setup_wizard.auth_manager")
+    def test_no_chat_login_before_consent(self, mock_auth, mock_pm_cls, wizard):
+        """The chat page saves what a child writes, also when nobody answers."""
+        wizard.parent_username = "testuser"
+        wizard.child_profiles = [
+            {"name": "Emma", "age": 12, "grade": "7th"},
+            {"name": "Ben", "age": 13, "grade": "8th"},
+        ]
+        wizard.progress_label = MagicMock()
+        mock_auth.create_parent_account.return_value = (True, "parent_001")
+        mock_auth.authenticate_parent.return_value = (True, {"parent_id": "parent_001"})
+
+        with patch.object(wizard, "_get_owui_admin_token", return_value="token"):
+            with patch.object(
+                wizard, "_create_owui_student_account", return_value=None
+            ) as create_login:
+                wizard._create_account()
+
+        assert mock_pm_cls.return_value.create_profile.call_count == 2
+        assert [call_.args[1] for call_ in create_login.call_args_list] == ["Ben"]
+
+
+# ===========================================================================
 # Setup Wizard — Save/Restore Data
 # ===========================================================================
 
@@ -728,6 +809,9 @@ def test_launch_parent_dashboard_opens_browser(monkeypatch):
     import ui.launcher as launcher_mod
     from config import system_config
 
+    # The API listens on 0.0.0.0, which is not an address that Windows can open.
+    monkeypatch.setattr(system_config, "API_HOST", "0.0.0.0")
+    monkeypatch.setattr(system_config, "BASE_URL", "http://school-server:39150/")
     opened = {}
     monkeypatch.setattr(
         launcher_mod.webbrowser,
@@ -740,5 +824,4 @@ def test_launch_parent_dashboard_opens_browser(monkeypatch):
     launcher = launcher_mod.LauncherWindow.__new__(launcher_mod.LauncherWindow)
     launcher._launch_parent_dashboard({"parent_id": "p1"})
 
-    expected = f"http://{system_config.API_HOST}:{system_config.API_PORT}/dashboard"
-    assert opened["url"] == expected
+    assert opened["url"] == "http://school-server:39150/dashboard"

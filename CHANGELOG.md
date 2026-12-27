@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `deploy.sh` and `start_snflwr.sh` no longer stop on a Mac when they change a settings file.
 - At home, `./deploy.sh --upgrade` works on a computer without a graphics card for the tutor, and such a computer gets new versions of the chat page like any other.
+- Running the installer again keeps the keys to your data. Before, it wrote a new `.env` without them, and the database could no longer be opened. If that happened to you, the old keys may still be in `.env.backup`.
+- Restoring a damaged backup no longer loses the newest entries of the database in use.
+- The setup wizard no longer leaves out a child whose age or grade was entered wrong, makes a chat login for every name, and makes none for a child under 13 before a parent's consent.
+- The desktop launcher opens the dashboard at an address that works on Windows and on thin clients. Addresses set on a thin client are kept.
 
 ### Removed
 - The old Flask dashboard with `PARENT_DASHBOARD_PASSWORD`, and other code that nothing started. The parent dashboard at `/dashboard` stays.

@@ -4,9 +4,12 @@ They are not in snflwr.ai's own database, so a backup of that alone would lose t
 Everything here is a real file: a live WAL database, real archives, the real script.
 """
 
+import gzip
 import os
+import shutil
 import sqlite3
 import subprocess
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -418,6 +421,27 @@ def test_a_replaced_database_is_kept_from_the_restore_on(home):
     assert bd.restore_sqlite(Path(saved))
     manager.cleanup_old_backups()
     assert (home / "data" / "snflwr.db.pre-restore").exists()
+
+
+def test_a_damaged_backup_leaves_the_live_database_as_it_was(home):
+    """The app stopped without emptying the WAL, which holds the newest rows."""
+    live = home / "data" / "snflwr.db"
+    running = home / "running.db"
+    with closing(sqlite3.connect(running)) as app:
+        app.execute("PRAGMA journal_mode=WAL")
+        app.execute("CREATE TABLE newest (name TEXT)")
+        app.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        app.execute("INSERT INTO newest VALUES ('Ada')")
+        app.commit()
+        for suffix in ("", "-wal"):
+            shutil.copy(f"{running}{suffix}", f"{live}{suffix}")
+
+    backup = home / "snflwr_sqlite_20260131_030000.db.gz"
+    backup.write_bytes(gzip.compress(b"a database" * 1000)[:-20])
+    assert bd.restore_sqlite(backup) is False
+    assert not list(home.glob(".*.partial"))
+    with closing(sqlite3.connect(live)) as after:
+        assert after.execute("SELECT name FROM newest").fetchall() == [("Ada",)]
 
 
 # ---------------------------------------------------------------------------
