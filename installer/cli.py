@@ -54,8 +54,8 @@ def show_next_steps(config):
         print("   http://localhost:3000")
         print("   (opens automatically when you start the application)\n")
 
-        print("3. Parent Dashboard Password:")
-        print("   (saved to .env file — keep this file secure!)\n")
+        print("3. Open the parent dashboard:")
+        print("   http://localhost:39150/dashboard\n")
 
         data_dir = os.environ.get("SNFLWR_DATA_DIR", "")
         if "SnflwrAI" in data_dir:

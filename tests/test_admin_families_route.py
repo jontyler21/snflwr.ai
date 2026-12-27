@@ -10,7 +10,6 @@ import os
 import pytest
 from unittest.mock import patch, AsyncMock
 
-os.environ.setdefault("PARENT_DASHBOARD_PASSWORD", "test-secret-password-32chars!!")
 os.environ.setdefault("DB_ENCRYPTION_ENABLED", "false")
 os.environ.setdefault("DB_TYPE", "sqlite")
 

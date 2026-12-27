@@ -488,7 +488,7 @@ def test_installer_create_env_file_includes_created_at(tmp_path, monkeypatch):
     cfg = {
         "DATABASE_TYPE": "postgresql", "INTERNAL_API_KEY": "ikey",
         "WEBUI_SECRET_KEY": "w", "DB_ENCRYPTION_KEY": "d", "REDIS_PASSWORD": "r",
-        "JWT_SECRET_KEY": "j", "PARENT_DASHBOARD_PASSWORD": "p",
+        "JWT_SECRET_KEY": "j",
         "POSTGRES_HOST": "h", "POSTGRES_PORT": "5432", "POSTGRES_USER": "u",
         "POSTGRES_PASSWORD": "pw", "POSTGRES_DATABASE": "db",
         "BASE_URL": "http://x", "ENVIRONMENT": "production",

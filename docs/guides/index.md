@@ -19,6 +19,5 @@ Setup and configuration guides.
 - [Database Optimization](DATABASE_OPTIMIZATION.md)
 - [SMTP Setup Guide](SMTP_SETUP_GUIDE.md)
 - [SendGrid Setup](SENDGRID_SETUP.md)
-- [Onboarding Setup](ONBOARDING_SETUP.md)
 - [Hardware Optimization Guide](HARDWARE_OPTIMIZATION_GUIDE.md)
 - [Troubleshooting Guide](TROUBLESHOOTING_GUIDE.md)

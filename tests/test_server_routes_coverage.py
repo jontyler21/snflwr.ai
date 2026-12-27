@@ -18,7 +18,6 @@ from unittest.mock import patch, MagicMock, AsyncMock
 from datetime import datetime, timezone
 
 # Set env var before imports
-os.environ.setdefault("PARENT_DASHBOARD_PASSWORD", "test-secret-password-32chars!!")
 
 import httpx
 

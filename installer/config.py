@@ -48,7 +48,6 @@ def create_env_file(config):
         # Security settings
         f.write("\n# Security Configuration\n")
         f.write(f"JWT_SECRET_KEY={config['JWT_SECRET_KEY']}\n")
-        f.write(f"PARENT_DASHBOARD_PASSWORD={config['PARENT_DASHBOARD_PASSWORD']}\n")
 
         # Ollama model (used by startup scripts)
         if "OLLAMA_DEFAULT_MODEL" in config:
@@ -126,7 +125,7 @@ def save_credentials_file(config):
         # Always present
         f.write("## snflwr.ai API\n\n")
         f.write(f"- **JWT Secret Key:** (see .env file)\n")
-        f.write(f"- **Parent Dashboard Password:** (see .env file)\n\n")
+        f.write("\n")
 
         # Database
         f.write("## Database\n\n")

@@ -43,7 +43,6 @@ def _settings(data: Path, port: int) -> dict[str, str]:
         "DB_ENCRYPTION_KEY": secrets.token_hex(32),
         "JWT_SECRET_KEY": secrets.token_hex(32),
         "INTERNAL_API_KEY": secrets.token_hex(32),
-        "PARENT_DASHBOARD_PASSWORD": secrets.token_urlsafe(16) + "aA1!",
         "REDIS_ENABLED": "false",
         "API_HOST": "127.0.0.1",
         "API_PORT": str(port),

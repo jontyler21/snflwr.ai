@@ -42,8 +42,8 @@ before you pull it out, or the database can be damaged.
 |---|---|
 | Database: names, email addresses, saved chats, safety records | **No.** It is encrypted with AES-256, and the key is in `.env` on the computer |
 | Study Vault notes that the tutor saved about a child's schoolwork | **Yes.** They are plain text files, in folders `vault` and below |
-| `.encryption_key`, a second key for single fields | Yes. It doesn't open the database |
-| Backups | The database: **no**. The study notes: **yes**, with the second key |
+| `.encryption_key`, a second key for single fields | On installs made with a version up to 1.5.1, yes. It doesn't open the database. On newer ones **no**: it is locked, and `.env` opens it |
+| Backups | The database: **no**. The study notes: with that second key |
 | Log files | **Yes.** They say when snflwr.ai was used, without names or messages |
 
 So encrypt the whole stick. If it is lost without that, treat the study notes as seen by

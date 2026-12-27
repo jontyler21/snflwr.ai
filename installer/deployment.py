@@ -169,14 +169,4 @@ def setup_security():
     config["JWT_SECRET_KEY"] = generate_secure_token()
     print_success("JWT secret generated")
 
-    # Parent Dashboard Password
-    print_info("\nParent Dashboard Access")
-    auto_dashboard = ask_yes_no("Generate secure dashboard password?", default=True)
-    if auto_dashboard:
-        config["PARENT_DASHBOARD_PASSWORD"] = generate_secure_token()
-        print_success("Dashboard password generated")
-        print_warning("Dashboard password generated and saved to .env file")
-    else:
-        config["PARENT_DASHBOARD_PASSWORD"] = ask_question("Dashboard password")
-
     return config

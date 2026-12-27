@@ -137,7 +137,7 @@ Files in `safety/` use broad `except Exception` blocks intentionally to **fail c
 - New features must include tests
 - Bug fixes should include a regression test
 - The coverage ratchet in `pytest.ini` (`--cov-fail-under`) must not decrease
-- Tests that need optional packages (`psycopg2`, `Flask`, `email-validator`) should use `pytest.importorskip`
+- Tests that need optional packages (`psycopg2`, `email-validator`) should use `pytest.importorskip`
 
 ### Privacy
 

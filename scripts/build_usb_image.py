@@ -192,7 +192,6 @@ class USBImageBuilder:
 
         # Generate secure secrets
         jwt_secret = secrets.token_hex(32)
-        dashboard_password = secrets.token_hex(16)
 
         # Create .env template
         env_content = f"""# snflwr.ai USB Deployment Configuration
@@ -209,7 +208,6 @@ LOG_PATH=./logs
 
 # Security Configuration
 JWT_SECRET_KEY={jwt_secret}
-PARENT_DASHBOARD_PASSWORD={dashboard_password}
 
 # Disable services not available on USB
 REDIS_ENABLED=false
@@ -222,9 +220,6 @@ OFFHOST_BACKUP_ENABLED=false
 # Application Settings
 ENVIRONMENT=production
 LOG_LEVEL=INFO
-
-# IMPORTANT: Save this dashboard password!
-# Parent Dashboard: http://localhost:8000/dashboard
 """
 
         env_path = self.usb_root / ".env"
@@ -233,19 +228,6 @@ LOG_LEVEL=INFO
             f.write(env_content)
 
         print_success("Created .env configuration")
-        print_warning("Dashboard password saved to .env file")
-
-        # Save dashboard reference file (no secrets - password is in .env)
-        password_file = self.usb_root / "DASHBOARD_INFO.txt"
-        fd = os.open(str(password_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write("snflwr.ai Parent Dashboard\n")
-            f.write("========================================\n\n")
-            f.write("URL: http://localhost:8000/dashboard\n\n")
-            f.write("Your password is stored in the .env file.\n")
-            f.write("Look for PARENT_DASHBOARD_PASSWORD in .env\n")
-
-        print_success("Created DASHBOARD_INFO.txt")
 
     def create_launcher_scripts(self):
         """Create platform-specific launcher scripts"""
@@ -693,8 +675,7 @@ read -p "Press Enter to exit..."
 ### First-Time Setup
 1. Run the launcher script
 2. Access parent dashboard: http://localhost:8000/dashboard
-3. Dashboard password is in `.env` (see `DASHBOARD_INFO.txt` for details)
-4. Create your first child profile
+3. Create your first child profile
 
 ## [TIP] Usage Tips
 
@@ -755,7 +736,6 @@ chmod +x run_snflwr.sh
 - Keep the USB in a secure location
 - Never share your dashboard password
 - Regularly backup `data/snflwr.db`
-- The dashboard password is in `.env` (see `DASHBOARD_INFO.txt` for details)
 
 ## [STATS] What Data is Stored?
 
