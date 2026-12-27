@@ -121,20 +121,6 @@ async def lifespan(app: FastAPI):
     logger.info(f"Startup timeout: {STARTUP_TIMEOUT_SECONDS}s")
     logger.info("=" * 60)
 
-    # Initialize Prometheus metrics
-    try:
-        from api import __version__
-        from utils.metrics import init_app_info
-
-        init_app_info(
-            version=__version__, environment=os.getenv("ENVIRONMENT", "development")
-        )
-        logger.info("Prometheus metrics initialized")
-    except ImportError:
-        logger.warning(
-            "Prometheus metrics not available (prometheus_client not installed)"
-        )
-
     # Ensure database schema exists (creates tables if missing)
     try:
         from storage.database import db_manager

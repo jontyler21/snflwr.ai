@@ -502,43 +502,6 @@ class TestAuditLogUnexpectedError:
 
 
 # --------------------------------------------------------------------------
-# Metrics import fallback (lines 550-551)
-# --------------------------------------------------------------------------
-
-class TestMetricsFallback:
-
-    def test_metrics_flag_exists(self):
-        """_metrics_available should be a boolean regardless of whether utils.metrics exists."""
-        import api.middleware.auth as auth_mod
-        assert isinstance(auth_mod._metrics_available, bool)
-
-    def test_metrics_import_fallback_path(self):
-        """Reload auth module with utils.metrics blocked to cover lines 550-551."""
-        import importlib
-        import sys
-        from api.middleware import auth as auth_mod
-
-        metrics_mod = sys.modules.get("utils.metrics")
-        # Snapshot to restore original function objects after reload — see the
-        # detailed note in test_redis_import_fallback_path. Restoring via a
-        # second reload would leak a new require_admin and break later tests'
-        # FastAPI dependency_overrides (identity-keyed).
-        saved_dict = dict(auth_mod.__dict__)
-        try:
-            sys.modules["utils.metrics"] = None
-            importlib.reload(auth_mod)
-            assert auth_mod._metrics_available is False
-        finally:
-            if metrics_mod is not None:
-                sys.modules["utils.metrics"] = metrics_mod
-            else:
-                sys.modules.pop("utils.metrics", None)
-            # Rebind the original objects (preserves require_admin identity).
-            auth_mod.__dict__.clear()
-            auth_mod.__dict__.update(saved_dict)
-
-
-# --------------------------------------------------------------------------
 # Rate limiter init failures (lines 634-636, 649-650, 655-656)
 # --------------------------------------------------------------------------
 
@@ -773,7 +736,7 @@ class TestRateLimiterReset:
 
 
 # --------------------------------------------------------------------------
-# Rate limit metrics recording + check_rate_limit dependency (lines 834-835)
+# check_rate_limit dependency
 # --------------------------------------------------------------------------
 
 class TestCheckRateLimitDependency:
@@ -802,17 +765,3 @@ class TestCheckRateLimitDependency:
             rl.check_rate_limit.return_value = True
             # Should not raise
             await check_rate_limit(session=session, limit_type="api")
-
-    def test_metrics_recorded_when_available(self):
-        """When _metrics_available is True, record_rate_limit_check is called."""
-        from api.middleware.auth import RedisRateLimiter
-
-        with patch("api.middleware.auth.RedisRateLimiter._initialize_redis"):
-            rl = RedisRateLimiter()
-        rl._redis = None
-        rl._sqlite_limiter = None
-
-        with patch("api.middleware.auth._metrics_available", True), \
-             patch("api.middleware.auth.record_rate_limit_check") as mock_record:
-            rl.check_rate_limit("user1")
-            mock_record.assert_called_once_with(True)

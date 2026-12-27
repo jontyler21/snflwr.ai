@@ -1,0 +1,105 @@
+# Prometheus, Alertmanager and Grafana for the school stack. Optional.
+#
+#   docker compose --env-file .env.production \
+#     -f docker/compose/docker-compose.yml \
+#     -f docker/compose/docker-compose.monitoring.yml \
+#     up -d
+#
+# .env.production needs PROMETHEUS_METRICS_TOKEN and GRAFANA_PASSWORD. The setup wizard
+# writes both. Grafana opens only on the server itself, at http://localhost:3005, with the
+# name "admin". Alerts go to ADMIN_EMAIL through the mail server that snflwr.ai uses.
+# Nothing here holds a child's name or words, only numbers.
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    container_name: snflwr-prometheus
+    entrypoint: ["/bin/sh", "-c"]
+    # Prometheus reads the token from a file, not from its environment
+    command:
+      - >-
+        umask 077 && printf '%s' "$$PROMETHEUS_METRICS_TOKEN" > /tmp/metrics-token &&
+        exec /bin/prometheus
+        --config.file=/etc/prometheus/prometheus.yml
+        --storage.tsdb.path=/prometheus
+        --storage.tsdb.retention.time=30d
+    environment:
+      - PROMETHEUS_METRICS_TOKEN=${PROMETHEUS_METRICS_TOKEN:?Set it in .env.production, see enterprise/README.md}
+    volumes:
+      - ../../enterprise/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../../enterprise/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - snflwr-net
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    container_name: snflwr-alertmanager
+    entrypoint: ["/bin/sh", "/etc/alertmanager/start.sh"]
+    environment:
+      - ADMIN_EMAIL=${ADMIN_EMAIL:?Set it in .env.production}
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USERNAME=${SMTP_USERNAME}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+      - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
+      - SMTP_USE_TLS=${SMTP_USE_TLS:-true}
+      - SMTP_USE_SSL=${SMTP_USE_SSL:-}
+    volumes:
+      - ../../enterprise/monitoring/start-alertmanager.sh:/etc/alertmanager/start.sh:ro
+      - alertmanager-data:/alertmanager
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - snflwr-net
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    container_name: snflwr-grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3005}:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:?Set it in .env.production, see enterprise/README.md}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+      # Nothing goes out from here
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+      - GF_PLUGINS_PREINSTALL_DISABLED=true
+      - GF_NEWS_NEWS_FEED_ENABLED=false
+      - GF_SNAPSHOTS_EXTERNAL_ENABLED=false
+    volumes:
+      - ../../enterprise/monitoring/grafana/datasource.yml:/etc/grafana/provisioning/datasources/snflwr.yml:ro
+      - ../../enterprise/monitoring/grafana/provisioning.yml:/etc/grafana/provisioning/dashboards/snflwr.yml:ro
+      - ../../enterprise/monitoring/grafana/snflwr.json:/etc/snflwr-dashboards/snflwr.json:ro
+      - grafana-data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+    networks:
+      - snflwr-net
+
+volumes:
+  prometheus-data:
+    driver: local
+  alertmanager-data:
+    driver: local
+  grafana-data:
+    driver: local

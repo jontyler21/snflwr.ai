@@ -9,7 +9,7 @@ Covers:
 
 import os
 import pytest
-from unittest.mock import patch, MagicMock, PropertyMock
+from unittest.mock import AsyncMock, patch, MagicMock, PropertyMock
 from datetime import datetime, timezone
 
 
@@ -139,56 +139,73 @@ class TestPrometheusMetricsClass:
             result = metrics.get_safety_metrics()
         assert isinstance(result, list)
 
-    def test_get_performance_metrics(self, metrics):
-        """Should retrieve performance metrics from logger."""
-        with patch("api.routes.metrics.logger_manager") as mock_lm:
-            mock_perf = MagicMock()
-            mock_perf.get_statistics.return_value = {
-                "avg": 15.5,
-                "max": 100.0,
-                "count": 1000
-            }
-            mock_lm.performance_logger = mock_perf
+    @pytest.mark.asyncio
+    async def test_generate_all_metrics(self, metrics):
+        """All kinds of metrics are in the text, and each name is described once."""
+        incidents = [
+            metrics._format_metric("snflwr_x", 1, "gauge", "Help", {"severity": s})
+            for s in ("minor", "major")
+        ]
+        with patch.object(metrics, "get_system_metrics", return_value=["snflwr_system 1"]), \
+             patch.object(metrics, "get_application_metrics", return_value=["snflwr_app 1"]), \
+             patch.object(metrics, "get_safety_metrics", return_value=incidents), \
+             patch.object(metrics, "get_service_metrics", new=AsyncMock(return_value=["snflwr_up 1"])):
+            result = await metrics.generate_all_metrics()
 
-            result = metrics.get_performance_metrics()
+        assert result == (
+            "snflwr_system 1\nsnflwr_app 1\n"
+            "# HELP snflwr_x Help\n# TYPE snflwr_x gauge\n"
+            'snflwr_x{severity="minor"} 1\nsnflwr_x{severity="major"} 1\n'
+            "snflwr_up 1\n"
+        )
 
-        assert len(result) > 0
-        joined = "\n".join(result)
-        assert "avg_ms" in joined
-        assert "max_ms" in joined
+    @pytest.mark.asyncio
+    async def test_service_metrics_say_what_works(self, metrics):
+        with patch.object(metrics, "_tutor_works", new=AsyncMock(return_value=True)), \
+             patch.object(metrics, "_safety_model_works", new=AsyncMock(return_value=False)), \
+             patch.object(metrics, "_harm_check_works", new=AsyncMock(side_effect=OSError("away"))), \
+             patch.object(metrics, "_email_works", new=AsyncMock(return_value=True)), \
+             patch("api.routes.metrics.system_config") as cfg:
+            cfg.SMTP_ENABLED = True
+            text = "\n".join(await metrics.get_service_metrics())
+            cfg.SMTP_ENABLED = False
+            without_email = "\n".join(await metrics.get_service_metrics())
 
-    def test_get_performance_metrics_no_stats(self, metrics):
-        """Should handle case where no stats exist yet."""
-        with patch("api.routes.metrics.logger_manager") as mock_lm:
-            mock_perf = MagicMock()
-            mock_perf.get_statistics.return_value = None
-            mock_lm.performance_logger = mock_perf
+        assert 'snflwr_service_up{service="tutor"} 1' in text
+        assert 'snflwr_service_up{service="safety_model"} 0' in text
+        assert 'snflwr_service_up{service="harm_check"} 0' in text
+        assert 'snflwr_service_up{service="email"} 1' in text
+        assert "email" not in without_email
 
-            result = metrics.get_performance_metrics()
-        assert isinstance(result, list)
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("enabled, reachable", [(True, True), (True, False), (False, True)])
+    async def test_the_tutor_works_only_with_its_engine(self, metrics, enabled, reachable):
+        engine = MagicMock()
+        engine.health = AsyncMock(return_value=MagicMock(reachable=reachable))
+        with patch("core.serving_plan.get_plan", return_value=MagicMock(tutoring_enabled=enabled)), \
+             patch("core.inference.client.get_client", return_value=engine):
+            assert await metrics._tutor_works() is (enabled and reachable)
 
-    def test_get_performance_metrics_error(self, metrics):
-        """Exceptions should be caught."""
-        with patch("api.routes.metrics.logger_manager") as mock_lm:
-            mock_lm.performance_logger = MagicMock(
-                get_statistics=MagicMock(side_effect=AttributeError("no attr"))
-            )
-            result = metrics.get_performance_metrics()
-        assert isinstance(result, list)
+    @pytest.mark.asyncio
+    async def test_the_other_parts_are_asked_where_the_dashboards_ask(self, metrics):
+        from safety.disclosure_health import UNAVAILABLE
+        with patch("safety.pipeline.safety_pipeline._classifier", MagicMock(_state="degraded")), \
+             patch("safety.disclosure_health.disclosure_check_health.status",
+                   return_value={"state": UNAVAILABLE}), \
+             patch("utils.email_health.problem", return_value="certificate"):
+            assert not await metrics._safety_model_works()
+            assert not await metrics._harm_check_works()
+            assert not await metrics._email_works()
 
-    def test_generate_all_metrics(self, metrics):
-        """Should concatenate all metric types."""
-        with patch.object(metrics, "get_system_metrics", return_value=["# SYSTEM"]), \
-             patch.object(metrics, "get_application_metrics", return_value=["# APP"]), \
-             patch.object(metrics, "get_safety_metrics", return_value=["# SAFETY"]), \
-             patch.object(metrics, "get_performance_metrics", return_value=["# PERF"]):
-            result = metrics.generate_all_metrics()
-
-        assert "# SYSTEM" in result
-        assert "# APP" in result
-        assert "# SAFETY" in result
-        assert "# PERF" in result
-        assert result.endswith("\n")
+    def test_uptime_is_that_of_the_server_and_not_of_one_worker(self):
+        """Any worker may answer, and all of them have to give the same number."""
+        import psutil
+        from api.routes import metrics
+        own = psutil.Process(os.getpid())
+        assert metrics._server_started_at() == own.create_time()
+        parent = MagicMock(pid=own.ppid())
+        with patch("api.routes.metrics.multiprocessing.parent_process", return_value=parent):
+            assert metrics._server_started_at() == own.parent().create_time()
 
 
 class TestMetricsRouteEndpoints:
@@ -208,8 +225,7 @@ class TestMetricsRouteEndpoints:
              patch("api.routes.metrics.psutil.virtual_memory") as mock_mem, \
              patch("api.routes.metrics.psutil.disk_usage") as mock_disk, \
              patch("api.routes.metrics.db_manager") as mock_db, \
-             patch("api.routes.metrics.system_config") as mock_cfg, \
-             patch("api.routes.metrics.logger_manager") as mock_lm:
+             patch("api.routes.metrics.system_config") as mock_cfg:
             mock_am.validate_session.return_value = (True, admin_session)
             mock_mem.return_value = MagicMock(total=8e9, used=4e9, percent=50.0)
             mock_disk.return_value = MagicMock(total=100e9, used=50e9, percent=50.0)
@@ -217,7 +233,6 @@ class TestMetricsRouteEndpoints:
             mock_cfg.REDIS_ENABLED = False
             mock_cfg.ENABLE_SAFETY_MONITORING = True
             mock_db.execute_read.return_value = [{"count": 0}]
-            mock_lm.performance_logger.get_statistics.return_value = None
 
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 response = await client.get(
@@ -235,14 +250,12 @@ class TestMetricsRouteEndpoints:
              patch("api.routes.metrics.psutil.virtual_memory") as mock_mem, \
              patch("api.routes.metrics.psutil.disk_usage") as mock_disk, \
              patch("api.routes.metrics.system_config") as mock_cfg, \
-             patch("api.routes.metrics.db_manager") as mock_db, \
-             patch("api.routes.metrics.logger_manager") as mock_lm:
+             patch("api.routes.metrics.db_manager") as mock_db:
             mock_am.validate_session.return_value = (True, admin_session)
             mock_mem.return_value = MagicMock(total=8e9, used=4e9, percent=50.0)
             mock_disk.return_value = MagicMock(total=100e9, used=50e9, percent=50.0)
             mock_cfg.APP_DATA_DIR = "/tmp"
             mock_db.execute_read.side_effect = sqlite3.Error("db fail")
-            mock_lm.performance_logger.get_statistics.return_value = None
 
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 response = await client.get(

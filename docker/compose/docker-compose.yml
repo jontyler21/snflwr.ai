@@ -260,6 +260,8 @@ services:
       # Links in parent emails (consent, verification, password reset).
       - BASE_URL=${BASE_URL:?Set BASE_URL in .env.production}
       - PRIVACY_POLICY_URL=${PRIVACY_POLICY_URL:-}
+      # Opens /metrics to the Prometheus of docker-compose.monitoring.yml. Empty: closed.
+      - PROMETHEUS_METRICS_TOKEN=${PROMETHEUS_METRICS_TOKEN:-}
       # Locks the encryption key inside each backup, and the key file itself when it
       # is first created or restored. The API and the worker share that file, so both
       # need the same value, and neither can open a locked file without it.
@@ -345,6 +347,7 @@ services:
       - SMTP_ENABLED=${SMTP_ENABLED:?Set it to true in .env.production, with the other SMTP settings. Without email nobody is told when a child reports harm by a parent, and students cannot use the tutor (see enterprise/README.md)}
       - SMTP_HOST=${SMTP_HOST}
       - SMTP_PORT=${SMTP_PORT}
+      - SMTP_USE_SSL=${SMTP_USE_SSL:-}
       - SMTP_USERNAME=${SMTP_USERNAME}
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
@@ -645,6 +648,7 @@ services:
       - SMTP_ENABLED=${SMTP_ENABLED:?Set it to true in .env.production, with the other SMTP settings. Without email nobody is told when a child reports harm by a parent, and students cannot use the tutor (see enterprise/README.md)}
       - SMTP_HOST=${SMTP_HOST}
       - SMTP_PORT=${SMTP_PORT}
+      - SMTP_USE_SSL=${SMTP_USE_SSL:-}
       - SMTP_USERNAME=${SMTP_USERNAME}
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}

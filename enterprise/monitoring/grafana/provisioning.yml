@@ -1,0 +1,7 @@
+# Tells Grafana where the dashboards are. The data source is in datasource.yml.
+apiVersion: 1
+providers:
+  - name: snflwr
+    type: file
+    options:
+      path: /etc/snflwr-dashboards

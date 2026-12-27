@@ -579,15 +579,6 @@ def audit_log(
 
 from datetime import datetime, timedelta, timezone
 
-# Import metrics (optional to avoid circular imports)
-_metrics_available = False
-try:
-    from utils.metrics import record_rate_limit_check
-
-    _metrics_available = True
-except ImportError:
-    pass
-
 
 class SqliteRateLimiter:
     """Persistent sliding-window rate limiter backed by SQLite.
@@ -737,10 +728,6 @@ class RedisRateLimiter:
             result = self._check_fallback_rate_limit(
                 key, limit_type, max_requests, window_seconds
             )
-
-        # Record metrics
-        if _metrics_available:
-            record_rate_limit_check(result)
 
         return result
 

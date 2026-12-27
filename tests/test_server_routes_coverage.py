@@ -508,33 +508,21 @@ class TestSetupDbErrors:
 
 
 class TestMetricsEndpointAuth:
-    """Test /metrics endpoint token authentication."""
+    """/metrics is for Prometheus, which has a token of its own."""
 
     @pytest.mark.asyncio
-    async def test_metrics_with_token_set_wrong_key(self, app):
-        """Set PROMETHEUS_METRICS_TOKEN and use wrong key -> 401."""
-        import os
-        with patch.dict(os.environ, {"PROMETHEUS_METRICS_TOKEN": "secret-token"}):
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-                response = await client.get(
-                    "/metrics",
-                    headers={"Authorization": "Bearer wrong-token"}
-                )
-        assert response.status_code in (401, 503)
-
-    @pytest.mark.asyncio
-    async def test_metrics_with_correct_token(self, app):
-        """Set PROMETHEUS_METRICS_TOKEN and use correct key -> 200 or 503."""
-        import os
-        with patch.dict(os.environ, {"PROMETHEUS_METRICS_TOKEN": "secret-token"}):
-            with patch("utils.metrics.get_metrics", return_value=b"# metrics"), \
-                 patch("utils.metrics.get_content_type", return_value="text/plain"):
-                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-                    response = await client.get(
-                        "/metrics",
-                        headers={"Authorization": "Bearer secret-token"}
-                    )
-        assert response.status_code in (200, 503)
+    @pytest.mark.parametrize("token, sent, status", [
+        ("", "Bearer ", 503),
+        ("secret-token", "Bearer wrong-token", 401),
+        ("secret-token", "", 401),
+        ("secret-token", "Bearer secret-token", 200),
+    ])
+    async def test_metrics_need_the_token(self, app, monkeypatch, token, sent, status):
+        monkeypatch.setenv("PROMETHEUS_METRICS_TOKEN", token)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/metrics", headers={"Authorization": sent})
+        assert response.status_code == status
+        assert ("snflwr_uptime_seconds" in response.text) is (status == 200)
 
 
 class TestSecurityHeadersCoverage:

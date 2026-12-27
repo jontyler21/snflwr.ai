@@ -620,6 +620,14 @@ def step_review_and_write(basics, database, email, redis):
     lines.append("SAFETY_PIPELINE_ENABLED=true")
     lines.append("")
 
+    # Monitoring
+    if not is_local:
+        lines.append("# Monitoring, if you start docker-compose.monitoring.yml too.")
+        lines.append("# Grafana: http://localhost:3005 on the server, name admin")
+        lines.append(f"PROMETHEUS_METRICS_TOKEN={secrets.token_hex(32)}")
+        lines.append(f"GRAFANA_PASSWORD={generate_password(20)}")
+        lines.append("")
+
     # Admin bootstrap
     lines.append("# First Admin Account")
     lines.append(f"# Email: {basics['admin_email']}")
