@@ -106,6 +106,11 @@ if ! python -c "import fastapi" 2>/dev/null; then
     pip install -q -r requirements.txt
 fi
 
+# Secrets that this install lacks are made once, before the database is
+if ! python scripts/start_settings.py; then
+    exit 1
+fi
+
 # Get database path from config (let Python handle directory creation)
 DB_PATH=$(python -c "from config import system_config; print(system_config.DB_PATH)" 2>/dev/null || echo "data/snflwr.db")
 
@@ -559,8 +564,9 @@ trap cleanup SIGINT SIGTERM EXIT
 
 # Start snflwr.ai API server in background
 echo -e "${GREEN}Starting snflwr.ai API server...${NC}"
-# Nothing else here deletes data that is past its retention period.
-MAINTENANCE_IN_API=true python -m api.server > logs/api.log 2>&1 &
+# Nothing else here makes backups or deletes data that is past its retention period.
+MAINTENANCE_IN_API=true BACKUP_IN_API=true OWUI_CONTAINER=open-webui \
+    python -m api.server > logs/api.log 2>&1 &
 API_PID=$!
 echo "API server PID: $API_PID"
 

@@ -61,6 +61,10 @@ if ($LASTEXITCODE -ne 0) {
     pip install -q -r requirements.txt
 }
 
+# Secrets that this install lacks are made once, before the database is
+python scripts/start_settings.py
+if ($LASTEXITCODE -ne 0) { exit 1 }
+
 # Get database path from config
 $DB_PATH = python -c "from config import system_config; print(system_config.DB_PATH)" 2>$null
 if (-not $DB_PATH) { $DB_PATH = "data\snflwr.db" }
@@ -343,8 +347,10 @@ if ($existingPids) { Start-Sleep -Seconds 2 }
 
 # Start snflwr.ai API server in background
 Write-Host "Starting snflwr.ai API server..." -ForegroundColor Green
-# Nothing else here deletes data that is past its retention period.
+# Nothing else here makes backups or deletes data that is past its retention period.
 $env:MAINTENANCE_IN_API = "true"
+$env:BACKUP_IN_API = "true"
+$env:OWUI_CONTAINER = "open-webui"
 $apiProcess = Start-Process -FilePath "python" -ArgumentList "-m api.server" `
     -RedirectStandardOutput "logs\api.log" -RedirectStandardError "logs\api-error.log" `
     -PassThru -WindowStyle Hidden

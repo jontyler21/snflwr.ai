@@ -37,6 +37,7 @@ def jobs(monkeypatch):
 
     monkeypatch.setattr(maintenance.once, "claim", claim)
     monkeypatch.setattr(maintenance, "_run_jobs", run)
+    monkeypatch.setattr(maintenance, "_back_up", lambda: calls.append("backup"))
     monkeypatch.setattr(maintenance, "_delete_old_logs", lambda: calls.append("logs"))
     monkeypatch.setattr(system_config, "MAINTENANCE_IN_API", True)
     return clock
@@ -54,6 +55,39 @@ def test_only_the_logs_where_something_else_runs_the_jobs(jobs, monkeypatch):
     monkeypatch.setattr(system_config, "MAINTENANCE_IN_API", False)
     maintenance.tick()
     assert jobs.calls == ["logs"]
+
+
+def test_the_backup_comes_before_the_jobs_that_delete(jobs, monkeypatch):
+    monkeypatch.setattr(system_config, "BACKUP_IN_API", True)
+    maintenance.tick()
+    maintenance.tick()
+    assert jobs.calls == ["logs", "backup", "jobs"]
+
+
+def test_data_that_is_too_old_is_deleted_also_without_a_backup(jobs, monkeypatch):
+    def fail():
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(system_config, "BACKUP_IN_API", True)
+    monkeypatch.setattr(maintenance, "_back_up", fail)
+    maintenance.tick()
+    assert jobs.calls == ["logs", "jobs"]
+
+
+@pytest.mark.parametrize("enabled, runs", [("true", 1), ("false", 0)])
+def test_it_is_the_backup_of_every_other_install(
+    enabled, runs, monkeypatch, tmp_path
+):
+    from scripts import backup_database
+
+    done = []
+    monkeypatch.setenv("BACKUP_ENABLED", enabled)
+    monkeypatch.setenv("BACKUP_PATH", str(tmp_path))
+    monkeypatch.setattr(
+        backup_database.DatabaseBackup, "run_backup", lambda self: done.append(self)
+    )
+    maintenance._back_up()
+    assert len(done) == runs
 
 
 def test_a_crash_is_logged_and_tried_again_the_next_day(jobs, caplog):

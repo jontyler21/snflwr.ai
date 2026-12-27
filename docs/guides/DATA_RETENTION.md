@@ -106,9 +106,9 @@ gets a confirmation. An administrator can do the same in the admin dashboard.
 | School and Kubernetes | every day, by the Celery worker |
 | `start_snflwr.sh`, `start_snflwr.ps1`, `START_SNFLWR.bat` | while snflwr.ai is running: five minutes after the start, and once a day from then on |
 
-The last kind **makes no backup by itself**. Run
-`python scripts/backup_database.py backup` in its Python environment, and keep a copy
-somewhere else. Its `logs/api.log` is emptied at every start, so restart it at least once
+The last kind makes a backup before it deletes anything, on the same disk: see
+[Installs without Docker](DR_RUNBOOK.md#installs-that-start-with-start_snflwr) for how to
+keep one somewhere else. Its `logs/api.log` is emptied at every start, so restart it at least once
 a month. `MAINTENANCE_IN_API` turns these jobs on or off when neither the start script
 nor Docker sets it. Without it, they run when Redis is off.
 

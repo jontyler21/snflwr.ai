@@ -59,6 +59,13 @@ if %ERRORLEVEL% neq 0 (
     pip install -q -r requirements.txt
 )
 
+:: Secrets that this install lacks are made once, before the database is
+python scripts\start_settings.py
+if %ERRORLEVEL% neq 0 (
+    pause
+    exit /b 1
+)
+
 :: Initialize database if needed
 for /f "delims=" %%i in ('python -c "from config import system_config; print(system_config.DB_PATH)" 2^>nul') do set DB_PATH=%%i
 if "%DB_PATH%"=="" set DB_PATH=data\snflwr.db
@@ -255,8 +262,10 @@ for /f "tokens=5" %%p in ('netstat -ano 2^>nul ^| findstr ":39150.*LISTENING"') 
 )
 
 echo Starting snflwr.ai API server...
-:: Nothing else here deletes data that is past its retention period.
+:: Nothing else here makes backups or deletes data that is past its retention period.
 set "MAINTENANCE_IN_API=true"
+set "BACKUP_IN_API=true"
+set "OWUI_CONTAINER=open-webui"
 start "snflwr.ai API" /min cmd /c "python -m api.server > logs\api.log 2>&1"
 
 :: Wait for API to start

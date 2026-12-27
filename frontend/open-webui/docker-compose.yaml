@@ -15,7 +15,7 @@ services:
       # OWU talks to snflwr-api's Ollama proxy — NOT directly to Ollama.
       # Safety pipeline is enforced at the proxy layer.
       - 'OLLAMA_BASE_URL=http://localhost:39150'
-      - 'WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:-snflwr-dev-secret}'
+      - 'WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:?is not set. Run python scripts/start_settings.py, which adds it to .env}'
       - 'PORT=3000'
       # snflwr-api signs in here through this to delete chats, close a login until a parent
       # consents and make logins (core/chat_page_access.py). ENABLE_OAUTH=false hides the

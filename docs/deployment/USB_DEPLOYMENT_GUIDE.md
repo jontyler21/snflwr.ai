@@ -69,17 +69,12 @@ Stored](../guides/CHAT_STORAGE.md).
 
 ## Backups
 
-This kind of install makes no backup by itself. Start one in the snflwr.ai folder, with its
-Python environment active:
+While snflwr.ai is running it makes one backup a day, as
+[other installs without Docker](../guides/DR_RUNBOOK.md#installs-that-start-with-start_snflwr)
+do.
 
-```bash
-python scripts/backup_database.py backup
-```
-
-Without `MASTER_KEY_PASSPHRASE` it saves the database, and then reports an error because it
-can't save the second key: see the [Disaster Recovery Runbook](../guides/DR_RUNBOOK.md#backup).
-
-The backup lands **on the same stick**, in `backups`. Copy it to another place, and keep it for
+The backup lands **on the same stick**, in `backups`, unless `BACKUP_PATH` in `.env` names
+another folder. Copy it to another place, and keep it for
 no longer than you need it: a child's data that you delete stays in old copies.
 
 ## Another computer

@@ -71,7 +71,7 @@ git show v1.5.1:docker/compose/docker-compose.yml | grep open-webui:v
   database's shape in v0.11.3.
 
   ```bash
-  docker compose -f frontend/open-webui/docker-compose.yaml run --rm --no-deps -e ENABLE_DB_MIGRATIONS=false open-webui sh -c "cd /app/backend/open_webui && python -m alembic -c alembic.ini downgrade d4c1a8e37b62"
+  docker compose --env-file .env -f frontend/open-webui/docker-compose.yaml run --rm --no-deps -e ENABLE_DB_MIGRATIONS=false open-webui sh -c "cd /app/backend/open_webui && python -m alembic -c alembic.ini downgrade d4c1a8e37b62"
   ```
 
 Then check out the older release and start it. Afterwards, administrators sign in to the

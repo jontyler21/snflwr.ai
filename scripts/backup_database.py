@@ -11,11 +11,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import zlib
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, FrozenSet, List, Optional, Tuple
+from typing import Dict, FrozenSet, Iterator, List, Optional, Tuple
 
 # A valid rclone remote target looks like `remote:path/segment`, e.g.
 # `b2:snflwr-backups-prod`. We pass it as an argv element (never through a
@@ -93,7 +95,8 @@ class DatabaseBackup:
         # Backup configuration from environment or defaults
         self.backup_enabled = os.getenv("BACKUP_ENABLED", "true").lower() == "true"
         self.backup_path = Path(
-            os.getenv("BACKUP_PATH", system_config.APP_DATA_DIR / "backups")
+            os.getenv("BACKUP_PATH", "").strip()
+            or system_config.APP_DATA_DIR / "backups"
         )
         self.backup_retention_days = int(os.getenv("BACKUP_RETENTION_DAYS", "30"))
         self.compress_backups = os.getenv("COMPRESS_BACKUPS", "true").lower() == "true"
@@ -122,6 +125,10 @@ class DatabaseBackup:
         self.owui_data_path = Path(
             os.getenv("OWUI_DATA_PATH", "").strip() or "/open-webui-data"
         )
+        # Installs started with start_snflwr have that folder in a Docker volume that
+        # is mounted nowhere else. The start scripts name the container instead.
+        self.owui_container = ""
+        self.use_chat_container(os.getenv("OWUI_CONTAINER", "").strip())
 
         # Open WebUI relational data on Postgres (enterprise tier). When OWUI is
         # moved off SQLite onto the dedicated `openwebui` database, that data is
@@ -179,6 +186,29 @@ class DatabaseBackup:
         if self.owui_backup_enabled:
             logger.info(f"  Open WebUI data: {self.owui_data_path}")
         logger.info(f"  Open WebUI Postgres backup: {self.owui_pg_backup_enabled}")
+
+    def use_chat_container(self, name: str) -> None:
+        """Save Open WebUI's data from its container, unless its folder is named."""
+        if name and not os.getenv("OWUI_DATA_PATH", "").strip():
+            self.owui_container = name
+            if not os.getenv("OWUI_BACKUP_ENABLED", "").strip():
+                self.owui_backup_enabled = True
+
+    @contextmanager
+    def chat_page_data(self) -> Iterator[Path]:
+        """Open WebUI's data folder, or a copy of it that is deleted afterwards."""
+        if not self.owui_container:
+            yield self.owui_data_path
+            return
+        from storage.chat_page_container import fetch
+
+        # Next to the backups, because the uploads may not fit in a small /tmp. One that
+        # a killed run left behind goes with the other unfinished files.
+        with tempfile.TemporaryDirectory(
+            dir=self.backup_path, prefix=".snflwr_chat_page_", suffix=".partial"
+        ) as folder:
+            fetch(self.owui_container, Path(folder))
+            yield Path(folder)
 
     def _stamp(self) -> str:
         return self._run_stamp or datetime.now(timezone.utc).strftime(_STAMP_FORMAT)
@@ -442,21 +472,28 @@ class DatabaseBackup:
         files. The search index beside them is left out: Open WebUI rebuilds it from
         the files (Admin Settings > Documents > Reindex).
         """
-        if not self.owui_data_path.is_dir():
+        from storage.app_data_backup import AppDataBackupError
+
+        try:
+            with self.chat_page_data() as folder:
+                return self._save_chat_page(folder)
+        except (AppDataBackupError, OSError) as exc:
+            return {"webui": (False, str(exc)), "uploads": (False, str(exc))}
+
+    def _save_chat_page(self, folder: Path) -> Dict[str, tuple]:
+        if not folder.is_dir():
             return {
                 "webui": (
                     False,
-                    f"{self.owui_data_path} does not exist. Mount Open WebUI's data "
+                    f"{folder} does not exist. Mount Open WebUI's data "
                     "folder there or set OWUI_DATA_PATH to it",
                 )
             }
         results = {}
         # On Postgres a webui.db is only what the move to it left behind.
         if not self.owui_pg_backup_enabled:
-            results["webui"] = self._save_app_data(
-                "webui", self.owui_data_path / "webui.db"
-            )
-        uploads = self.owui_data_path / "uploads"
+            results["webui"] = self._save_app_data("webui", folder / "webui.db")
+        uploads = folder / "uploads"
         if uploads.is_dir():
             results["uploads"] = self._save_app_data("uploads", uploads)
         return {kind: result for kind, result in results.items() if result}
@@ -704,7 +741,10 @@ class DatabaseBackup:
         for partial in self.backup_path.glob(".snflwr_*.partial*"):
             if partial.stat().st_mtime < stale_before:
                 logger.warning(f"Removing unfinished backup: {partial.name}")
-                partial.unlink(missing_ok=True)
+                if partial.is_dir():
+                    shutil.rmtree(partial, ignore_errors=True)
+                else:
+                    partial.unlink(missing_ok=True)
 
         # A restore sets the replaced database aside next to the live one.
         set_aside = system_config.DB_PATH.with_suffix(".db.pre-restore")
@@ -1222,6 +1262,7 @@ def restore_app_data(manager: DatabaseBackup, kind: str, backup_file: Path) -> b
         restore_chat_database,
         restore_folder,
     )
+    from storage.chat_page_container import put_back, refuse_while_running
 
     replaced = manager.backup_path / f"snflwr_replaced_{kind}_{manager._stamp()}"
     archive = replaced.with_name(f"{replaced.name}.tar.gz{_SEALED_SUFFIX}")
@@ -1229,21 +1270,29 @@ def restore_app_data(manager: DatabaseBackup, kind: str, backup_file: Path) -> b
         if kind == "vault":
             target = StudyVault().root_dir
             restore_folder(backup_file, target, archive)
-        elif not manager.owui_data_path.is_dir():
-            raise AppDataBackupError(
-                f"{manager.owui_data_path} does not exist. Mount Open WebUI's data "
-                "folder there or set OWUI_DATA_PATH to it"
-            )
-        elif kind == "uploads":
-            target = manager.owui_data_path / "uploads"
-            restore_folder(backup_file, target, archive)
         else:
-            target = manager.owui_data_path / "webui.db"
-            restore_chat_database(backup_file, target, archive)
+            if manager.owui_container:
+                refuse_while_running(manager.owui_container)
+            with manager.chat_page_data() as folder:
+                if not folder.is_dir():
+                    raise AppDataBackupError(
+                        f"{folder} does not exist. Mount Open WebUI's data "
+                        "folder there or set OWUI_DATA_PATH to it"
+                    )
+                target = folder / ("uploads" if kind == "uploads" else "webui.db")
+                if kind == "uploads":
+                    restore_folder(backup_file, target, archive)
+                else:
+                    restore_chat_database(backup_file, target, archive)
+                if manager.owui_container:
+                    put_back(manager.owui_container, folder, target.name)
     except (AppDataBackupError, OSError) as exc:
         logger.error(f"Restore of {backup_file.name} failed: {exc}")
         return False
-    logger.info(f"[OK] Restored {target}")
+    where = (
+        f" in the container {manager.owui_container}" if manager.owui_container else ""
+    )
+    logger.info(f"[OK] Restored {target.name if where else target}{where}")
     if archive.exists():
         logger.info(f"What was there before is in {archive.name}")
     return True
@@ -1329,12 +1378,21 @@ def main():
         help="Restore or pull everything one run saved, by the time in its file "
         "names, e.g. 20260131_030000",
     )
+    parser.add_argument(
+        "--chat-container",
+        metavar="NAME",
+        default="",
+        help="Save or restore the chat page's data in this Docker container. For "
+        "installs started with start_snflwr it is open-webui",
+    )
 
     args = parser.parse_args()
     if args.file and args.run:
         parser.error("use either --file or --run")
 
     backup_manager = DatabaseBackup()
+    if args.chat_container:
+        backup_manager.use_chat_container(args.chat_container)
 
     if args.action == "backup":
         success = backup_manager.run_backup()

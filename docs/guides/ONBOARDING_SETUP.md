@@ -111,7 +111,7 @@ ollama create snflwr.ai -f loving-morse/models/Snflwr_AI_Kids.modelfile
 Tell Open WebUI the models changed:
 
 ```bash
-docker-compose -f loving-morse/frontend/open-webui/docker-compose.yaml restart
+docker restart open-webui
 ```
 
 ---

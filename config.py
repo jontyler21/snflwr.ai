@@ -439,6 +439,9 @@ class _SystemConfig:
     MAINTENANCE_IN_API: bool = (
         os.getenv("MAINTENANCE_IN_API") or str(not REDIS_ENABLED)
     ).lower() == "true"
+    # Whether the API makes a backup before those jobs. Only the start scripts turn it
+    # on: every other install has a backup container, a Celery worker or a cron job.
+    BACKUP_IN_API: bool = os.getenv("BACKUP_IN_API", "false").lower() == "true"
     REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
     REDIS_PORT: int = int(os.getenv("REDIS_PORT") or "6379")
     REDIS_PASSWORD: str = os.getenv("REDIS_PASSWORD", "")
