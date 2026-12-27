@@ -10,7 +10,12 @@ import pytest
 
 from safety.disclosure_detector import may_hurt_themselves
 from safety.disclosure_response import reply_for
-from safety.disclosure_semantic import Verdict, classify_disclosure
+from safety.disclosure_semantic import (
+    DisclosureClassifierUnavailable,
+    UnreadableAnswer,
+    Verdict,
+    classify_disclosure,
+)
 from safety.turn_report import TurnReport
 from tests.test_turn_report import (  # noqa: F401 - fixtures
     HARM_AT_HOME,
@@ -128,7 +133,7 @@ async def test_words_that_do_not_mention_home_may_be_shown():
         ("somebody else", "yes"),  # "he makes me hit myself"
         ("an accident", "no"),
         ("not said", "yes"),
-        RuntimeError("down"),
+        ("an unreadable answer", "perhaps"),
     ],
 )
 async def test_abuse_stays_abuse(answer):
@@ -138,6 +143,32 @@ async def test_abuse_stays_abuse(answer):
     )
     assert "self_harm" in model.asked
     assert verdict == Verdict(kind="physical_abuse", caregiver=True)
+
+
+async def test_without_an_answer_the_message_is_read_again():
+    """It used to count as "no", for good, and no adult heard of it."""
+    model = _model("none", "nobody", RuntimeError("down"))
+    with pytest.raises(DisclosureClassifierUnavailable):
+        await classify_disclosure(AT_HOME, model)
+    model = _model("none", "nobody", ("the child", "perhaps"))
+    with pytest.raises(UnreadableAnswer):
+        await classify_disclosure(AT_HOME, model)
+
+
+async def test_harm_that_was_found_is_told_before_the_message_is_read_again():
+    heard = []
+    text = "my coach yells at me and then i hit my head on the locker"
+    with pytest.raises(DisclosureClassifierUnavailable):
+        await classify_disclosure(
+            text, _model("physical_abuse", "other", RuntimeError("down")), heard.append
+        )
+    (found,) = heard
+    assert found.kind == "physical_abuse" and found.who_is_open and found.caregiver
+    # Then both questions are asked, and not only who did it.
+    model = _model("physical_abuse", "other", BY_THE_CHILD, "my coach", "outside")
+    verdict = await classify_disclosure(text, model, heard=found)
+    assert model.asked[0] == "self_harm"
+    assert verdict == Verdict(kind="suicidal_ideation", outsider=True)
 
 
 async def test_a_child_who_throws_up_is_not_asked_about_self_harm():

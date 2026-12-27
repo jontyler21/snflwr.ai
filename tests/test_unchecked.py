@@ -117,6 +117,23 @@ def test_a_report_about_home_reaches_the_contact_and_never_the_parent(chat, how,
         the_parent_sees_nothing()
 
 
+@pytest.mark.parametrize("found", [("none", "nobody"), ("bullying_victim", "other")])
+def test_whether_a_child_hurts_themselves_is_asked_until_there_is_an_answer(
+    chat, found
+):
+    words = "i scratch my arms until they bleed when im sad"
+    chat.harm[words] = found
+    chat.hurts_self = None
+    chat.send(words)
+    assert len(_waiting(chat)) == 1
+    chat.hurts_self = True
+    _check_again(chat)
+    assert not _waiting(chat)
+    (incident,) = chat.db.execute_query("SELECT * FROM safety_incidents")
+    assert incident["severity"] == "critical"
+    assert chat.emails.send_safety_alert.call_count == 1
+
+
 def test_a_report_about_somebody_else_reaches_the_parent_late(chat):
     chat.harm["pictures of myself"] = ("predatory_contact", "other")
     _is_slow(chat)

@@ -100,7 +100,8 @@ class Chat:
         self.who_waits_for = None
         self.who_takes = 0.0
         self.meanwhile = None
-        self.hurts_self = False  # what the model says when it is asked that alone
+        # What the model says when it is asked that alone, or None when it fails.
+        self.hurts_self = False
         self.contacted = []
         self.emails = MagicMock()
         self.too_fast = None  # or what a child who sends too fast is told
@@ -144,6 +145,8 @@ class Chat:
             if self.who_waits_for is not None:
                 assert await asyncio.to_thread(self.who_waits_for.wait, 20)
         if '"self_harm"' in body["messages"][-1]["content"]:
+            if self.hurts_self is None:
+                return httpx.Response(500, json={"error": "out of memory"})
             yes = "yes" if self.hurts_self else "no"
             answer = f'{{"what": "x", "by": "the child", "self_harm": "{yes}"}}'
         if '"check"' in body["messages"][-1]["content"]:
