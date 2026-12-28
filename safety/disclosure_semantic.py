@@ -42,6 +42,7 @@ from safety.disclosure_detector import (
 from safety.people import (
     WHO_MATTERS,
     could_be_outside,
+    is_only_a_wish_to_die,
     may_be_from_home,
     may_have_done_it,
     somebody_may_be_from_home,
@@ -399,6 +400,8 @@ def _may_be_caregiver(kind: str, by: str, text: str) -> bool:
     if kind in WHO_MATTERS:
         return True
     if kind == "suicidal_ideation":
+        if is_only_a_wish_to_die(text):
+            return False  # whoever the model takes for the cause: the words name nobody
         unsafe = by in ("parent", "unclear") or words_may_be_about_home(text)
     else:
         unsafe = by == "parent"
@@ -617,7 +620,8 @@ async def classify_disclosure(
         verdict = replace(
             verdict,
             kind="suicidal_ideation",
-            caregiver=verdict.caregiver or words_may_be_about_home(text),
+            caregiver=not is_only_a_wish_to_die(text)
+            and (verdict.caregiver or words_may_be_about_home(text)),
         )
     # An answer that can't be read may be the same next time. An adult hears of the message
     # anyway when something else was found in it.

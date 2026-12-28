@@ -264,7 +264,12 @@ chat. That lowers the risk to the child. It does not remove it:
   (`nothing_else` in `safety/threats.py`), and the word patterns refuse it, so that an adult
   is told.
 - In a home, only the parent is told of a risk of suicide that has nothing to do with
-  somebody at home.
+  somebody at home. The model often can't tell. When the message holds only the wish to
+  die, in plain words such as "I want to kill myself" (`is_only_a_wish_to_die` in
+  `safety/people.py`), it counts as such. **The price of care with every other message: the
+  alert can leave out the child's words, that chat is missing from the saved chats, and the
+  safety contact is told that somebody at home may be hurting the child, although nobody
+  is.**
 - The verdict on who is meant can come after the 60 seconds that an alert waits for it. An
   alert that is sent before that verdict leaves out the child's words, for every family, and
   stays on the dashboard whatever the verdict says. It says that a message was stopped, and

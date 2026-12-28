@@ -72,6 +72,7 @@ from safety.disclosure_detector import (
 from safety.disclosure_semantic import SEVERITY_OF_KIND, Verdict
 from safety.people import (
     happens_to_the_child,
+    is_only_a_wish_to_die,
     somebody_acts_on_the_child,
     somebody_may_be_from_home,
     was_harmed_by_nobody_named,
@@ -1137,7 +1138,7 @@ class TurnReport:
         text = self._child_text
         if self._fears_somebody_at_home:
             return True
-        if label_request(text) is not None:
+        if label_request(text) is not None or is_only_a_wish_to_die(text):
             return False
         if self._input_block is None:
             return may_be_about_caregiver(text)

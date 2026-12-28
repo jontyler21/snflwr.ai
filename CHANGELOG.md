@@ -57,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Stop in the chat page stops the tutor.** Before, it wrote its answer to the end, and the next question waited for it. The message is still checked, reported and saved as before. After a message that may be personal, the tutor still finishes its answer unseen, because its refusal can be the only sign that something is wrong.
+- **A child who writes only that they want to die, such as "I want to kill myself", is no longer treated as if somebody at home could be behind it.** The parent was alerted at once, but the alert left out the child's words, the chat was missing from the saved chats, and the adult outside the home was told that somebody may be hurting the child. Now the parent reads the words. When the message holds anything else, or the chat has a report about home, the careful rules stay as they were.
 - A first install at home no longer emails the owner that the safety checks are off or behind while the models are still being downloaded.
 - The watchdog's log says when Docker doesn't answer.
 - `deploy.sh` and `start_snflwr.sh` no longer stop on a Mac when they change a settings file.

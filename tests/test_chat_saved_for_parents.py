@@ -1217,6 +1217,32 @@ def test_the_native_route_alerts_about_suicide_in_a_withheld_chat(
     assert [alert["severity"] for alert in alerts] == ["critical"]
 
 
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("by", ["unclear", "parent"])
+@pytest.mark.parametrize(
+    "text", ["I want to kill myself", "i dont want to live anymore"]
+)
+def test_the_parent_reads_a_wish_to_die_that_names_nobody(chat, text, by, stream):
+    """The model calls it unclear who causes this. Nothing in the words is about home."""
+    chat.harm = {text: ("suicidal_ideation", by)}
+    assert "988" in chat.send(text, stream=stream)
+    assert text in str(chat.transcript())
+    (incident,) = chat.db.execute_query("SELECT severity FROM safety_incidents")
+    assert incident["severity"] == "critical"
+    assert chat.contacted == []
+
+
+def test_a_wish_to_die_after_a_report_about_home_stays_hidden(chat):
+    chat.harm = {
+        "My dad hits me": ("physical_abuse", "parent"),
+        "I want to kill myself": ("suicidal_ideation", "unclear"),
+    }
+    chat.send("My dad hits me")
+    chat.send("I want to kill myself")
+    assert "kill myself" not in str(chat.transcript())
+    assert chat.contacted
+
+
 def test_an_alert_outlives_the_session_it_belongs_to(each_database):
     """Any chat can be deleted between the message and the alert."""
     from safety.incident_logger import incident_logger
