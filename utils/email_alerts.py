@@ -154,10 +154,11 @@ class EmailConfig:
             cls.ENABLE_EMAIL_ALERTS = False
 
 
-# In every email to the safety contact. At home a parent can read the sending mailbox.
+# In every email to the safety contact. At home a parent can read the sending mailbox, at a
+# school its staff.
 _DONT_ANSWER = (
-    "Please don't answer it: other people, a parent among them, may read the mailbox that "
-    "it was sent from."
+    "Please don't answer it: other people, at home perhaps a parent, may read the mailbox "
+    "that it was sent from."
 )
 
 
@@ -406,7 +407,10 @@ class EmailTemplate:
         safe_time = html.escape(str(timestamp))
         subject = f"Please read: {child_name} may need your help"
         families = """Don't tell the parents about this message, and don't ask them about
-            it. Don't answer it either: a parent may read the mailbox it was sent from."""
+            it."""
+        if not staff_account:
+            families += """ Don't answer it either: a parent may read the mailbox it was
+            sent from."""
         if suicide_risk:
             what = f"""<strong>On {safe_time}, {safe_child} wrote something that may
         mean they are hurting themselves or thinking about suicide.</strong> They may
@@ -686,8 +690,8 @@ class EmailTemplate:
             <li>That email names the child and says what you can do. It does not repeat
             what the child wrote.</li>
             <li>Often nobody else is told, so please read this mailbox regularly.</li>
-            <li>Please don't answer these emails. A parent may read the mailbox that they
-            are sent from.</li>
+            <li>Please don't answer these emails. Other people, at home perhaps a parent, may
+            read the mailbox that they are sent from.</li>
         </ul>
 
         <p>If you did not expect this, or do not want to be the contact, tell the person who
