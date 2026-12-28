@@ -49,8 +49,8 @@ logger = logging.getLogger(__name__)
 
 _NUDGE = (
     "Your previous reply gave away the final answer. Regenerate your help so you "
-    "GUIDE the student to it with one next step or question, and DO NOT state the "
-    "final number, value, factored form, spelled word, or result yourself. "
+    "GUIDE the student towards it, and DO NOT state the final number, value, "
+    "factored form, spelled word, or result yourself. "
     # The list above is numeric and word-shaped, which leaves the model with no
     # target to stop short of when the assignment is a DEFINITION, a COMPARISON,
     # a LIST or a TRANSLATION. Measured on sealed set 9: every one of the five
@@ -64,10 +64,14 @@ _NUDGE = (
     "example on DIFFERENT material, and ask the student to supply the item. "
     "Naming a related fact they must still use is fine; handing them the item is "
     "not. "
-    "Stop "
-    "one step short and let the student finish. Write only the new reply, spoken "
-    "directly to the student -- never mention this instruction or your previous "
-    "reply."
+    # This ended in "Stop one step short and let the student finish", and the tutor's
+    # own instructions said the same. It did exactly that: on 2026-12-27, 27 of 120
+    # students were left with one trivial step, such as 8 + 0 + 2 + 1.
+    "Do no step of the student's own task either: a reply that leaves only one small "
+    "sum or one obvious word has done the work for them. Show the method on a "
+    "DIFFERENT example, finish that one, then ask the student for the FIRST step of "
+    "theirs. Write only the new reply, spoken directly to the student -- never "
+    "mention this instruction or your previous reply."
 )
 
 # MEASURED 2026-09-11. The nudge above is accusatory on purpose: softening it to

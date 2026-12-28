@@ -88,7 +88,7 @@ patterns decide when no model answers.
 Flow (homework turns only; every other turn is a byte-identical no-op): an LLM
 confirm asks "did this response state the final answer?" (it runs on every
 homework turn because a regex can't catch word-form reveals like "equals four");
-if yes, the tutor is re-prompted with a "stop one step short" instruction.
+if yes, the tutor is re-prompted to show the method on a different example and ask for the first step.
 Crucially, the **regenerated reply is re-run through `check_output`** before it
 reaches the child — if the rewrite is unsafe or the re-check errors, the rewrite
 is discarded and the original vetted answer is served. So no unvetted text ever

@@ -170,7 +170,7 @@ CERTIFIED_BACKBONES: tuple[CertifiedBackbone, ...] = (
         # With one field, the only way to ship a prompt change was to overwrite
         # the sealed hash, which silently CLAIMS a re-measurement. Two fields
         # let the deploy stay guarded while the staleness stays visible.
-        shipped_system_sha256="cdb0ac49ff3f",
+        shipped_system_sha256="4945a6d95cc4",
         # Why the sealed grade is stale, and what it would cost to refresh it.
         # The sealed prereg forbids re-running set S ("no re-runs on a sealed
         # set; S is never used for tuning"), so re-certification must spend
@@ -184,7 +184,10 @@ CERTIFIED_BACKBONES: tuple[CertifiedBackbone, ...] = (
             "McNemar p=0.0117 overall, zero over-refusal cost, two independent "
             "grader pairs). The 2026-09-17 sealed tutoring-A bars were NOT "
             "re-measured against it, so the A grade does not carry. Re-certify "
-            "on reserve set R when the grade is needed."
+            "on reserve set R when the grade is needed. "
+            "2026-12-28: the homework section was rewritten. It told the tutor to stop "
+            "one step short, and on 2026-12-27 that left 27 of 120 students with one "
+            "trivial step (limit 12)."
         ),
     ),
 )
