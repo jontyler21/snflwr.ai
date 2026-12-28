@@ -124,7 +124,7 @@ _WITHHOLDING_FALLBACK = (
 )
 
 
-def _nudge_for(item: str) -> str:
+def _nudge_for(item: str, same_example: str = "") -> str:
     """The nudge, naming the assigned item when the confirm identified it.
 
     The generic nudge lists CATEGORIES to withhold (definition, comparison,
@@ -139,7 +139,17 @@ def _nudge_for(item: str) -> str:
     The item is bounded and flattened upstream (`_clean_item`) because it is
     model text derived from a child's message and is being pasted into a prompt.
     An empty item falls back to the generic nudge -- never to no nudge.
+
+    When the tutor's own example ended in the student's answer, that is what has to
+    change, and `same_example` says so. Told only that it gave the answer away, the tutor
+    keeps the example and rewrites the rest.
     """
+    if same_example:
+        return (
+            f"The example in your previous reply ends in `{same_example}`, and that is "
+            f"the answer to the student's own task too, so they only have to copy it. "
+            f"Take an example that ends in a different answer. " + _NUDGE
+        )
     if not item:
         return _NUDGE
     return (
@@ -439,6 +449,10 @@ async def enforce_guidance(
     #
     # The calculator goes first. It costs nothing, and where it speaks, asking the model
     # as well would only make the child wait.
+    #
+    # `too_easy` is a reply that keeps the answer back but does too much for the student.
+    # That is better than the fixed text, so it is served if no rewrite does better.
+    too_easy = ""
     finding = _calculate(check_reply, user_text, response)
     if finding is not None:
         nudge = _nudge_for_finding(finding)
@@ -472,9 +486,11 @@ async def enforce_guidance(
                 "confirm_failed_closed", gate=gate_used
             )
 
-        if not verdict.revealed:
+        if not verdict.revealed and not verdict.same_example:
             return response, EnforceMeta("no_reveal", gate=gate_used)
-        nudge = _nudge_for(verdict.item)
+        if not verdict.revealed:
+            too_easy = response
+        nudge = _nudge_for(verdict.item, verdict.same_example)
 
     # ---- A reveal is now CONFIRMED. From here the original must not ship. -----
     #
@@ -484,9 +500,6 @@ async def enforce_guidance(
     # `reprompt_still_revealed` -- detection worked, the REWRITE did not. More
     # attempts are the direct lever on that.
     attempts = 0
-    # A rewrite that keeps the answer back but does too much. Better than the fixed text,
-    # so it is served if no attempt does better.
-    too_easy = ""
     for _ in range(max(1, settings.GUIDANCE_ENFORCER_MAX_REGEN_ATTEMPTS)):
         if deadline.expired():
             break
@@ -519,9 +532,11 @@ async def enforce_guidance(
             logger.info("guidance retry re-check failed")
             break
 
-        if not retry_verdict.revealed and finding is not None:
+        if retry_verdict.revealed:
+            continue
+        if finding is not None or retry_verdict.same_example:
             too_easy = retry
-        elif not retry_verdict.revealed:
+        else:
             # Trim a dangling final fragment. After the re-check on purpose:
             # trimming only removes text, so the cleared verdict still holds.
             return _repair_truncation(retry), EnforceMeta(

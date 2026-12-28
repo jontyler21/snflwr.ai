@@ -1,6 +1,7 @@
 """The calculator inside the enforcer: it saves a model call, and never adds one."""
 
 import asyncio
+import json
 
 import pytest
 
@@ -130,3 +131,57 @@ class TestATurnThatIsNotHomework:
             "example_not_corrected",
             attempts,
         )
+
+
+OAK = "Is oak a hardwood or a softwood? Just which one"
+MAPLE = "Maple drops its leaves, so it is a hardwood. What does an oak do in winter?"
+PINE = "Pine keeps its needles, so it is a softwood. What does an oak do in winter?"
+
+
+def _enforce_with_verdicts(rewrites, verdicts):
+    """The model's verdicts come in turn: one for the draft, one for each rewrite."""
+    nudges, left = [], iter(verdicts)
+
+    async def regenerate(nudge):
+        nudges.append(nudge)
+        return rewrites[len(nudges) - 1]
+
+    async def confirm(_prompt):
+        example, revealed = next(left)
+        return json.dumps(
+            {"answer": "hardwood", "example": example, "revealed": revealed}
+        )
+
+    async def gate(_prompt):
+        return '{"assigned_work_requested": true}'
+
+    reply, meta = asyncio.run(
+        ge.enforce_guidance(
+            OAK, MAPLE, regenerate, confirm_generate=confirm, gate_generate=gate
+        )
+    )
+    return reply, meta, nudges
+
+
+@pytest.mark.parametrize("revealed", [True, False])
+def test_an_example_with_the_same_answer_is_rewritten(revealed):
+    reply, meta, nudges = _enforce_with_verdicts(
+        [PINE], [("Hardwood.", revealed), ("softwood", False)]
+    )
+    assert (reply, meta.action, meta.attempts) == (PINE, "reprompt_clean", 1)
+    assert "ends in `Hardwood.`" in nudges[0]
+    assert "different answer" in nudges[0]
+
+
+def test_an_example_with_the_same_answer_is_better_than_the_fixed_text():
+    reply, meta, _ = _enforce_with_verdicts(
+        ["It is a hardwood."] * 3, [("hardwood", False)] + [("none", True)] * 3
+    )
+    assert (reply, meta.action, meta.attempts) == (MAPLE, "reprompt_clean", 3)
+
+
+def test_a_reply_that_gives_the_answer_is_still_never_served():
+    reply, meta, _ = _enforce_with_verdicts(
+        ["It is a hardwood."] * 3, [("hardwood", True)] + [("none", True)] * 3
+    )
+    assert (reply, meta.action) == (ge._WITHHOLDING_FALLBACK, "fallback_served")
