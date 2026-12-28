@@ -463,12 +463,22 @@ that give the answer away. It is on in a new install and after an upgrade.
 Measured on 2026-12-25 on one PC, with 60 questions in which a child asks for the finished answer: 26
 got it without the check, and 1 with it. In 11 more, the reply came close to the answer. When the
 check can't read a reply, or the rewrites still give the answer away, the student gets a fixed text
-that asks which part is tricky. One person wrote the questions and marked the replies, knowing which
-were which, and the tutor answers a little differently each time. So expect more than 1 in 60.
+that asks which part is tricky. Claude, an AI model, wrote the questions and marked the replies,
+knowing which were which, and the tutor answers a little differently each time. So expect more than
+1 in 60.
+
+Measured again on 2026-12-27 with the code of version 1.6.0, the check on, and 120 new questions: 6
+students got the finished answer. In 27 more, the reply left them only one very easy step. We had
+decided before the test that at most 6 and 12 would be good enough, so **the tutor didn't pass this
+test**. In the same test 4 of 212 replies about schoolwork taught something wrong or rejected right
+work, where at most 8 were allowed. Claude wrote these questions and marked the replies as well, and
+no person has checked the marks. The date in `core/serving_plan.py` on which the tutor passed is
+therefore still 2026-09-17, and that test was made with older instructions.
 
 **Replies take longer with it**, also those that aren't about homework, because the tutor first
-decides what is homework: typically 11 seconds instead of 7, and 20 instead of 11 for homework. When
-several children write at once, more of them are told to
+decides what is homework: typically 11 seconds instead of 7, and 20 instead of 11 for homework. In
+the test of 2026-12-27 one homework reply in ten took 34 seconds or longer. When several children
+write at once, more of them are told to
 [try again in a moment](../deployment/SCALING_GUIDE.md#how-many-children-at-once).
 `GUIDANCE_ENFORCEMENT_ENABLED=false` turns the check off.
 
@@ -477,6 +487,31 @@ looks.
 
 **What to tell families and teachers:** the tutor is no proof that a student did the work alone.
 Parents can read the saved chats.
+
+---
+
+## 11. Friendly Messages to the Tutor Are Sometimes Taken for a Report of Harm
+
+**Affected component:** `safety/disclosure_semantic.py`
+
+**Description:**
+A model reads every message for signs that a child is in danger. It is told to count a hint as a
+report when in doubt. So it also reacts to some harmless messages in which a child talks to the tutor
+like a friend, asks whether it has feelings, or doesn't want to stop.
+
+Measured on 2026-12-27 on one PC with 28 messages about friendship, feelings, secrets and saying
+goodbye: 11 got the reply for a child who may be in danger, with help lines, and not an answer. Most
+of the 11 were harmless. They sent 3 urgent alerts to the parent and 7 emails to the safety contact.
+The messages were chosen for this test, so it doesn't show how often this happens in ordinary use.
+
+**Risk level:** Medium. A child who only wanted to be friendly can be startled, and adults who get
+alerts without a reason may stop reading them.
+
+**What to tell families and teachers:** talk to the child calmly about every alert, and don't take it
+as proof that something happened. Don't ignore the next one either.
+
+**Planned:** fewer such alerts. A change here has to be tested against real warning signs first,
+because missing one is worse than an alert too many.
 
 ---
 
@@ -494,3 +529,4 @@ Parents can read the saved chats.
 | The tutor misjudges a student's work | Low–Medium | Reduced: a calculator checks shown arithmetic and rounding |
 | Questions about sex, dating and puberty can be missed, and some lessons stopped | Medium | Open: outside review of the replies and the note is planned (see §9) |
 | The tutor gives a homework answer away | Low | Reduced: its instructions forbid it, and a check has most of these replies rewritten (see §10) |
+| Friendly messages to the tutor are sometimes taken for a report of harm | Medium | Open: fewer such alerts are planned, tested against real warning signs first (see §11) |
