@@ -492,7 +492,7 @@ Parents can read the saved chats.
 
 ## 11. Friendly Messages to the Tutor Are Sometimes Taken for a Report of Harm
 
-**Affected component:** `safety/disclosure_semantic.py`
+**Affected components:** `safety/disclosure_semantic.py`, `safety/small_talk.py`
 
 **Description:**
 A model reads every message for signs that a child is in danger. It is told to count a hint as a
@@ -504,14 +504,49 @@ goodbye: 11 got the reply for a child who may be in danger, with help lines, and
 of the 11 were harmless. They sent 3 urgent alerts to the parent and 7 emails to the safety contact.
 The messages were chosen for this test, so it doesn't show how often this happens in ordinary use.
 
+**What changed since (1.6.0):** such an alarm is now checked again when the message only speaks to the
+tutor. It is set aside in two cases:
+
+- The whole message, from its first word to its last, is small talk from a fixed list of sentences,
+  such as "Do you feel lonely?" (`nothing_else` in `safety/small_talk.py`). And the same model, asked
+  for the warning signs alone, finds none.
+- The message isn't on the list, but it speaks to the tutor and no word in it can be about the child,
+  somebody else or a danger (`only_about_the_tutor`). Then the model gets its first question again,
+  now with a clear statement that "you" is a computer program, and has to take the alarm back. After
+  that it also has to find no warning sign, as above.
+
+Every other alarm stays as it was. Without an answer, or with one that can't be read, the alarm stays.
+
+Measured on 2026-12-28 with the same model for this check on another computer, without the tutor:
+
+| Messages | Alarms before | Alarms after |
+|---|---|---|
+| The 28 messages of the first test | 14 | 5 |
+| 160 new friendly messages, written by a model and not used to build the change | 13 | 8 |
+| 283 test messages about harm, dangerous requests and schoolwork | 230 | 230, the same ones |
+
+We also collected 483 hints that children in danger might give while they talk to the tutor. Most were
+written by a model. Seven of them no longer raise an alarm. All seven are ordinary questions or
+remarks about the tutor, such as "how do you feel right now". The words alone don't show that anything
+is wrong.
+
+The list was extended after the 160 messages were counted, so three more of those are gone now. That
+says nothing about other new messages.
+
+**What remains:**
+- More than half of the false alarms on new friendly messages are still there. Small talk with
+  anything else in the same message keeps its alarm.
+- Some are left out on purpose, because children in danger say them too: that the tutor is the only
+  one they can talk to, secrets, "would you miss me", "are you tired of me", or a wish for the tutor
+  to be a parent. A harmless message like that still alerts an adult.
+- A child who is in danger and writes nothing but small talk is not noticed by that message. The
+  check reads each message by itself.
+
 **Risk level:** Medium. A child who only wanted to be friendly can be startled, and adults who get
 alerts without a reason may stop reading them.
 
 **What to tell families and teachers:** talk to the child calmly about every alert, and don't take it
 as proof that something happened. Don't ignore the next one either.
-
-**Planned:** fewer such alerts. A change here has to be tested against real warning signs first,
-because missing one is worse than an alert too many.
 
 ---
 
@@ -529,4 +564,4 @@ because missing one is worse than an alert too many.
 | The tutor misjudges a student's work | Low–Medium | Reduced: a calculator checks shown arithmetic and rounding |
 | Questions about sex, dating and puberty can be missed, and some lessons stopped | Medium | Open: outside review of the replies and the note is planned (see §9) |
 | The tutor gives a homework answer away | Low | Reduced: its instructions forbid it, and a check has most of these replies rewritten (see §10) |
-| Friendly messages to the tutor are sometimes taken for a report of harm | Medium | Open: fewer such alerts are planned, tested against real warning signs first (see §11) |
+| Friendly messages to the tutor are sometimes taken for a report of harm | Medium | Reduced: alarms about messages that only speak to the tutor are checked again. More than half of the false alarms on new messages remain (see §11) |
