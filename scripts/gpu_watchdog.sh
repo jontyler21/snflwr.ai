@@ -119,6 +119,9 @@ check_once() {
     if ! command -v docker >/dev/null 2>&1; then
         log "docker not found — cannot check (run this on the host)."; return 0
     fi
+    if ! docker ps >/dev/null 2>&1; then
+        log "ERROR: docker does not answer $(id -un) — cannot check."; return 1
+    fi
     if ! container_running; then
         log "$CONTAINER is not running — nothing to check."; return 0
     fi

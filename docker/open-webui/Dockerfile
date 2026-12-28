@@ -2,7 +2,8 @@
 #
 # This adds an encrypted database driver and an entrypoint that converts an existing
 # database (snflwr_chat_db.py), and keeps links from writing in the chat
-# (plain_links.py). Open WebUI is not changed otherwise.
+# (plain_links.py) and children from adding files (adults_add_files.py). Open WebUI is
+# not changed otherwise.
 #
 # The version is chosen by OWU_IMAGE_TAG (docker-compose.home.yml), which the
 # guarded upgrader raises. If a new version does not work with the driver, this
@@ -22,6 +23,9 @@ RUN site="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
 
 COPY plain_links.py /tmp/plain_links.py
 RUN python /tmp/plain_links.py && rm /tmp/plain_links.py
+
+COPY adults_add_files.py /tmp/adults_add_files.py
+RUN python /tmp/adults_add_files.py && rm /tmp/adults_add_files.py
 
 ENTRYPOINT ["python", "-m", "snflwr_chat_db", "run"]
 CMD ["bash", "start.sh"]

@@ -4,6 +4,9 @@ The watchdog existed for months while nothing on a docker deploy ever ran it, so
 apt daily-upgrade daemon-reload left the tutor on CPU for ~6 hours unnoticed. These
 tests drive the installer against a fake `crontab` backed by a temp file, and check
 that deploy.sh invokes it -- a watchdog that is never scheduled is the original bug.
+
+Found on 2026-12-28: Arch has no cron, so the watchdog was not scheduled there. The
+systemd timer was tried with a real `systemd --user`; here a fake one notes the calls.
 """
 
 import os
@@ -42,8 +45,37 @@ def fake_crontab(tmp_path):
     return fake, table
 
 
+@pytest.fixture
+def fake_systemd(tmp_path):
+    """What `systemctl` was asked, and where the units go."""
+    calls = tmp_path / "systemctl.txt"
+    fake = tmp_path / "systemctl"
+    fake.write_text(
+        "#!/usr/bin/env bash\n"
+        f'echo "$*" >> "{calls}"\n'
+        '[ -z "${FAILS:-}" ] || [[ "$*" != *"$FAILS"* ]]\n'
+    )
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    units = tmp_path / "units"
+    env = {
+        "SYSTEMCTL_CMD": str(fake),
+        "LOGINCTL_CMD": "true",
+        "SNFLWR_SYSTEMD_DIR": str(units),
+        "GPU_WATCHDOG_INTERVAL": "120",
+    }
+    return env, units, lambda: calls.read_text().splitlines()
+
+
 def run(fake, **env):
-    e = {**os.environ, "CRONTAB_CMD": str(fake), **env}
+    """By default cron runs and systemd doesn't, whatever this computer has."""
+    e = {
+        **os.environ,
+        "CRONTAB_CMD": str(fake),
+        "PGREP_CMD": "true",
+        "SYSTEMCTL_CMD": "no-such-systemctl",
+        "SNFLWR_SYSTEMD_DIR": str(Path(fake).parent / "units"),
+        **env,
+    }
     return subprocess.run(
         ["bash", str(INSTALLER)], capture_output=True, text=True, env=e, timeout=30
     )
@@ -106,6 +138,78 @@ def test_missing_crontab_fails_loudly(tmp_path):
     r = run(tmp_path / "no-such-crontab")
     assert r.returncode != 0
     assert "schedule it manually" in r.stderr
+
+
+def test_a_computer_without_cron_gets_a_systemd_timer(tmp_path, fake_systemd):
+    env, units, calls = fake_systemd
+    r = run(tmp_path / "no-such-crontab", **env)
+    assert r.returncode == 0, r.stderr
+    service = (units / "snflwr-gpu-watchdog.service").read_text()
+    timer = (units / "snflwr-gpu-watchdog.timer").read_text()
+    assert f'"{REPO}/scripts/gpu_watchdog.sh"' in service
+    assert f"StandardOutput=append:{REPO}/logs/gpu_watchdog.log" in service
+    assert "PATH=/usr/local/bin:/usr/bin:/bin" in service
+    # It starts with the computer, runs soon, and again after each check.
+    assert "WantedBy=timers.target" in timer
+    assert "OnActiveSec=120" in timer and "OnUnitInactiveSec=120" in timer
+    assert any(c.endswith("enable snflwr-gpu-watchdog.timer") for c in calls())
+    assert any(c.endswith("restart snflwr-gpu-watchdog.timer") for c in calls())
+
+
+def test_a_crontab_that_nothing_reads_is_not_enough(fake_crontab, fake_systemd):
+    """Arch installs cronie without starting it."""
+    fake, table = fake_crontab
+    table.write_text(EXISTING)
+    assert run(fake).returncode == 0
+    env, units, _calls = fake_systemd
+    assert run(fake, PGREP_CMD="false", **env).returncode == 0
+    assert (units / "snflwr-gpu-watchdog.timer").exists()
+    assert table.read_text().strip() == EXISTING.strip()
+
+
+def test_cron_replaces_the_timer_once_it_runs(fake_crontab, fake_systemd):
+    fake, table = fake_crontab
+    env, units, calls = fake_systemd
+    assert run(fake, PGREP_CMD="false", **env).returncode == 0
+    assert run(fake, **env).returncode == 0
+    assert len(watchdog_lines(table.read_text())) == 1
+    assert list(units.iterdir()) == []
+    assert any("disable --now snflwr-gpu-watchdog.timer" in c for c in calls())
+
+
+def test_off_removes_the_timer(tmp_path, fake_systemd):
+    env, units, _calls = fake_systemd
+    assert run(tmp_path / "no-such-crontab", **env).returncode == 0
+    r = run(tmp_path / "no-such-crontab", SNFLWR_GPU_WATCHDOG="off", **env)
+    assert r.returncode == 0, r.stderr
+    assert list(units.iterdir()) == []
+
+
+def test_a_timer_that_does_not_start_fails_loudly(tmp_path, fake_systemd):
+    env, units, _calls = fake_systemd
+    r = run(tmp_path / "no-such-crontab", FAILS="restart", **env)
+    assert r.returncode != 0
+    assert "schedule it manually" in r.stderr
+    assert list(units.iterdir()) == []
+
+
+def test_a_first_check_that_fails_is_said(tmp_path, fake_systemd):
+    env, units, _calls = fake_systemd
+    r = run(tmp_path / "no-such-crontab", FAILS=" start ", **env)
+    assert r.returncode == 0
+    assert "the first check failed" in r.stderr
+    assert (units / "snflwr-gpu-watchdog.timer").exists()
+
+
+def test_the_timer_goes_on_after_a_logout_or_says_that_it_does_not(
+    tmp_path, fake_systemd
+):
+    if os.getuid() == 0:
+        pytest.skip("root's units don't belong to a login")
+    env, _units, _calls = fake_systemd
+    r = run(tmp_path / "no-such-crontab", **{**env, "LOGINCTL_CMD": "false"})
+    assert r.returncode == 0
+    assert "sudo loginctl enable-linger" in r.stderr
 
 
 def test_deploy_sh_schedules_the_watchdog():

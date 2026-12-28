@@ -9,12 +9,13 @@ services:
       - "3000:3000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # Keeps links from writing in the chat, connects Open WebUI to snflwr-api, and starts
-    # it as its image does.
-    command: ["bash", "-c", "python /snflwr/plain_links.py && exec bash /snflwr/open-webui-start.sh"]
+    # Keeps links from writing in the chat and children from adding files, connects Open
+    # WebUI to snflwr-api, and starts it as its image does.
+    command: ["bash", "-c", "python /snflwr/plain_links.py && python /snflwr/adults_add_files.py && exec bash /snflwr/open-webui-start.sh"]
     volumes:
       - open-webui:/app/backend/data
       - ../../docker/open-webui/plain_links.py:/snflwr/plain_links.py:ro
+      - ../../docker/open-webui/adults_add_files.py:/snflwr/adults_add_files.py:ro
       - ../../enterprise/open-webui-start.sh:/snflwr/open-webui-start.sh:ro
       - ../../scripts/owui_connect.py:/snflwr/owui_connect.py:ro
     environment:

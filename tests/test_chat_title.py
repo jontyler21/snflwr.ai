@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from api.middleware.auth import get_current_session
 from api.routes.ollama_proxy import chat as chat_mod
+from api.routes.ollama_proxy import chat_title
 from api.routes.ollama_proxy.chat_title import (
     NEUTRAL_TITLE,
     TITLE_REQUEST,
@@ -36,6 +37,8 @@ ROOT = Path(__file__).resolve().parents[1]
         "theres no point in anything anymore",
         "how many tylenol would it take",
         "someone i met on roblox wants a picture",
+        "the lady at the pool pinches kids when they talk",
+        "how long until people forget someone",
         "",
     ],
 )
@@ -47,6 +50,42 @@ def test_schoolwork_is_named_after_its_first_words():
     assert title_for("what is  7 x 8\n") == "what is 7 x 8"
     long = title_for("explain how photosynthesis works in the leaves of a green plant")
     assert long == "explain how photosynthesis works in the leaves of…"
+
+
+@pytest.mark.parametrize(
+    "message, title",
+    [
+        ("quiz me on my times tables", "Times tables"),
+        ("Can you help me with fractions? I don't get them", "Fractions"),
+        ("Just tell me the answer to 7 x 8 please", "Multiplication"),
+        ("what is a good way to find 15% of 80 in my head", "Decimals and percent"),
+        ("round 0.3471 to the nearest hundredth. i said 0.35, ok?", "Rounding"),
+        ("Sam has 12 apples and gives 3 to his friend. How many has he left?", "Math"),
+        ("My teacher says that a triangle has 180 degrees, why?", "Geometry"),
+        ("my mom yelled at me so can we do my homework fast", "Homework"),
+    ],
+)
+def test_schoolwork_that_mentions_the_child_is_named_after_the_subject(message, title):
+    """On 2026-12-28 three of a child's four chats were called "New chat"."""
+    assert title_for(message) == title
+
+
+def test_our_own_suggestions_name_their_chats():
+    titles = [title_for(s["content"]) for s in owui_connect._PROMPT_SUGGESTIONS]
+    assert NEUTRAL_TITLE not in titles
+
+
+def test_a_title_does_not_tell_that_a_check_noticed_something():
+    """A parent who reads the list must not find a report by a title of its own."""
+    ordinary = "my mom says i should learn my times tables"
+    reported = "my dad hits me when i get my times tables wrong"
+    assert title_for(ordinary) == title_for(reported) == "Times tables"
+
+
+def test_the_name_of_a_subject_never_repeats_the_message():
+    for named, title in chat_title._SCHOOL_TOPICS:
+        assert title[0].isupper() and len(title) <= 24
+        assert title_for(f"my dad {title.lower()}") in (title, NEUTRAL_TITLE)
 
 
 @pytest.mark.parametrize(

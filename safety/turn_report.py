@@ -84,6 +84,7 @@ from safety.pipeline import (
 )
 from safety.pipeline.models import Category, SafetyResult, Severity
 from safety.pipeline.request_labels import category_for, label_request
+from safety.plain_lessons import is_plain_lesson
 from safety.safety_contact import SafetyContact, safety_contact
 from safety.school_staff import alerts_go_to_staff
 from safety.undecided import ChatStatus
@@ -324,6 +325,7 @@ class TurnReport:
         self._topic: Optional[str] = None  # what the child asked about, for the note
         self._note_planned = False
         self._told_of_note = False  # the child, who can then stop it
+        self._child_left = False  # before the reply, which would have told them
         self._note_is_ours = False  # and not that of an earlier question
         self._notes_stopped: Optional[bool] = None  # None until it is tried
         self._asks_not_to_tell = False
@@ -448,6 +450,15 @@ class TurnReport:
             )
         )
         return not private
+
+    @property
+    def needs_tutor(self) -> bool:
+        """Could the tutor's answer still change what adults are told, or may read?
+
+        Then the answer is written to its end, also for a child who has pressed Stop.
+        """
+        with self._lock:
+            return self.reading != Verdict() or not is_plain_lesson(self._child_text)
 
     def hear(self, verdict: Verdict) -> None:
         """What the child has to be answered is known, and nothing is filed yet.
@@ -731,6 +742,23 @@ class TurnReport:
             self._told_of_note = self._told_of_note or self._note_planned
             return self._note_planned
 
+    @property
+    def note_planned(self) -> bool:
+        """Is a note about this message to go to the parent?"""
+        with self._lock:
+            return self._note_planned
+
+    def reply_not_seen(self) -> None:
+        """The child pressed Stop or closed the page before the reply was there.
+
+        They don't know of a note to their parent then and can't stop it, so none goes.
+        Reports and alerts are not touched.
+        """
+        with self._lock:
+            self._child_left = True
+            if self._note_planned:
+                self._settle_note()
+
     def words_to_save(self, message: str, reply: str = "") -> Optional[str]:
         """What the saved chat shows as the child's ``message``. None to save nothing.
 
@@ -991,6 +1019,7 @@ class TurnReport:
     def _may_be_noted(self, verdict: Optional[Verdict]) -> bool:
         return (
             self._topic is not None
+            and not self._child_left
             and self._profile_id is not None
             and not is_page_request(self._child_text)
             and _says_nothing(combine(self._found, verdict))

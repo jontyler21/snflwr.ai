@@ -41,16 +41,10 @@ async def _send_for_a_child(
 
     Hanging up would make Ollama stop loading the tutor, so that the next try
     waits just as long. The request is left to finish in the background instead
-    and closed, with its client, at the first word.
+    and closed, with its client, at the first word. The same goes for a child who
+    presses Stop meanwhile. A tutor that is loaded is stopped within moments by it.
     """
     sending = asyncio.ensure_future(client.send(request, stream=True))
-    try:
-        done, _ = await asyncio.wait({sending}, timeout=_FIRST_WORD_S)
-    except asyncio.CancelledError:
-        sending.cancel()  # the child closed the page
-        raise
-    if done:
-        return sending.result()
 
     async def _let_it_load() -> None:
         try:
@@ -60,9 +54,19 @@ async def _send_for_a_child(
         finally:
             await client.aclose()
 
-    task = asyncio.create_task(_let_it_load())
-    _still_loading.add(task)
-    task.add_done_callback(_still_loading.discard)
+    def _leave_it() -> None:
+        task = asyncio.create_task(_let_it_load())
+        _still_loading.add(task)
+        task.add_done_callback(_still_loading.discard)
+
+    try:
+        done, _ = await asyncio.wait({sending}, timeout=_FIRST_WORD_S)
+    except asyncio.CancelledError:
+        _leave_it()
+        raise
+    if done:
+        return sending.result()
+    _leave_it()
     raise TutorNotReady(f"no word after {_FIRST_WORD_S:.0f}s", request=request)
 
 

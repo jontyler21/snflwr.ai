@@ -231,7 +231,7 @@ def test_open_webui_connects_itself_to_the_safety_api():
         inside: outside
         for outside, inside in (v.split(":")[:2] for v in service["volumes"])
     }
-    script = service["command"][-1]
+    script = service["command"][-1].split()[-1]
     for path in (script, "/snflwr/owui_connect.py"):
         assert (COMPOSE_FILE.parent / mounted[path]).resolve().is_file()
 
@@ -631,7 +631,7 @@ def test_what_the_build_asks_of_email_is_what_the_api_asks():
     """Otherwise a build passes and the API still stops after its start."""
     asked = re.search(r'needed = "([^"]+)"', (ROOT / "enterprise/build.sh").read_text())
     source = (ROOT / "config.py").read_text()
-    required = source[source.index("SMTP \"on\" is not enough") :]
+    required = source[source.index('SMTP "on" is not enough') :]
     names = re.findall(r'\("([A-Z_]+)", self\.', required.split("missing:", 1)[0])
     assert len(names) == 4
     assert set(names) <= set(asked.group(1).split())

@@ -13,7 +13,7 @@ import asyncio
 import anyio
 import pytest
 
-from api.routes.ollama_proxy.chat import _TutorStream
+from api.routes.ollama_proxy.chat import _Slot, _TutorStream
 from core.inference.admission import Admission, _SharedSlots
 from core.inference.base import EngineOverloaded
 
@@ -249,7 +249,7 @@ class TestTheChildClosesThePage:
         async def receive():
             await asyncio.sleep(1)
 
-        stream = _TutorStream(answer(), slot_cm=turn, media_type="text/plain")
+        stream = _TutorStream(answer(), slot=_Slot(turn), media_type="text/plain")
         with anyio.CancelScope() as page:
             await stream({"type": "http"}, receive, send)
         assert await _can_be_taken_again(one_slot)

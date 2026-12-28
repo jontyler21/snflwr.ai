@@ -742,7 +742,12 @@ def test_kubernetes_ingress_does_not_cache():
 
 def _program_files_config():
     documents = yaml.safe_load_all((K8S / "open-webui-deployment.yaml").read_text())
-    (config,) = [d for d in documents if d["kind"] == "ConfigMap"]
+    (config,) = [
+        d
+        for d in documents
+        if d["metadata"]["name"] == "open-webui-program-files"
+        and d["kind"] == "ConfigMap"
+    ]
     return config["data"]["nginx.conf"]
 
 

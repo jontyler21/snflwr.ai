@@ -79,15 +79,20 @@ async def test_an_ollama_that_dies_meanwhile_is_not_an_unhandled_error(
     await asyncio.wait_for(asyncio.gather(*transport._still_loading), 1)
 
 
-async def test_a_closed_page_hangs_up(ollama, monkeypatch):
+async def test_the_load_goes_on_after_stop(ollama, monkeypatch):
+    """The next question would wait for the whole load again."""
     monkeypatch.setattr(transport, "_FIRST_WORD_S", 60)
     turn = asyncio.create_task(_turn())
     await asyncio.sleep(0.05)
     turn.cancel()
     with pytest.raises(asyncio.CancelledError):
         await turn
-    await asyncio.sleep(0)
-    assert ollama.hung_up
+    assert not ollama.hung_up
+    assert len(transport._still_loading) == 1
+
+    ollama.loaded.set()
+    await asyncio.wait_for(asyncio.gather(*transport._still_loading), 1)
+    assert ollama.answered
     assert not transport._still_loading
 
 

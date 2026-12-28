@@ -32,6 +32,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, Set
 
+from safety.first_install import has_model, still_installing
 from utils import once, shared_state
 
 logger = logging.getLogger(__name__)
@@ -229,9 +230,9 @@ async def probe_model_once(
     """Report whether the disclosure check can run. Never raises.
 
     Says nothing when this machine doesn't tutor, because no child can send a
-    message there and no models are installed on purpose. The same goes when
-    Ollama can't be reached: the tutor is down too, and a turn that does go
-    unchecked reports itself.
+    message there and no models are installed on purpose. The same goes for a first
+    install that is still downloading, and when Ollama can't be reached: the tutor is
+    down too, and a turn that does go unchecked reports itself.
     """
     import httpx
 
@@ -255,7 +256,11 @@ async def probe_model_once(
     except Exception as exc:  # noqa: BLE001 - any failure means "can't tell"
         logger.warning("could not look for the disclosure model: %s", exc)
         return
+    installing = await asyncio.to_thread(still_installing, names)
     if not has_model(names, DISCLOSURE_MODEL):
+        if installing:
+            logger.info("%s is not downloaded yet", DISCLOSURE_MODEL)
+            return
         health.model_missing(DISCLOSURE_MODEL)
         return
 
@@ -268,11 +273,6 @@ async def probe_model_once(
             await try_the_check(generate, health)
     except Exception as exc:  # noqa: BLE001 - the outage simply goes on
         logger.warning("the disclosure check still does not run: %s", exc)
-
-
-def has_model(names: Set[str], wanted: str) -> bool:
-    """Whether Ollama lists ``wanted``. It lists an untagged name as ``:latest``."""
-    return wanted in names or (":" not in wanted and f"{wanted}:latest" in names)
 
 
 async def run_model_probe(
