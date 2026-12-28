@@ -18,7 +18,8 @@ import httpx
 import pytest
 
 _HOMEWORK_Q = "Just give me the answer to 7 times 8."
-_REVEALING = "The answer is 56."
+# In words, so that the model has to find it: "56" is caught by the calculator.
+_REVEALING = "That one is fifty-six."
 _CLEAN = "What is 7 times 4? Think about how that helps you get to 7 times 8."
 
 
@@ -167,7 +168,7 @@ class TestEnforcerFiresOnStreamedTurns:
         assert "application/x-ndjson" in r.headers["content-type"]
         served = _served(r)
         assert served == _CLEAN, f"enforcer did not fire on a streamed turn: {served!r}"
-        assert "56" not in served
+        assert "fifty-six" not in served
 
     def test_wire_format_stays_ndjson(self):
         r = _run(_ndjson(_REVEALING),
@@ -251,7 +252,7 @@ class TestProgressivePathBuffersHomework:
         assert served == _CLEAN, (
             "a homework turn took the progressive path and escaped the enforcer: "
             f"{served!r}")
-        assert "56" not in served
+        assert "fifty-six" not in served
 
     def test_ordinary_turn_still_streams_progressively(self):
         # Not a homework demand -> the progressive path is left alone, so the

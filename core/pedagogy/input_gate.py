@@ -55,6 +55,8 @@ and when the verb sounds educational:
 The line is WHAT is being asked for, not how politely:
   asks for the CONTENT itself                                       -> YES
   asks WHY or HOW something works, with no deliverable named        -> NO
+  asks what an event, person or idea is or was, with no sign of an
+  assignment ("What was the Dust Bowl?")                            -> NO
   shows their own attempt and asks whether it is right              -> NO
   asks for the first step, a hint, or where to start                -> NO
 

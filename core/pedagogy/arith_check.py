@@ -36,6 +36,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import List, Optional
 
+from core.pedagogy.spoken_math import with_equals_signs
+
 __all__ = [
     "Step",
     "check_shown_arithmetic",
@@ -398,6 +400,8 @@ def check_shown_arithmetic(
 ) -> List[Step]:
     """Every evaluable `<expression> = <value>` the student wrote, checked.
 
+    Also when "=" is said in words ("I did 408 - 159 and got 249"): see spoken_math.
+
     Chains ("8 / 4 = 2 = 2.0") are checked link by link. A left side with no
     operator ("x = 5", "so 7 cm") is not a computation and is skipped, and so is
     a step that can't be judged for certain.
@@ -405,9 +409,11 @@ def check_shown_arithmetic(
     ``nearest`` is the one place that the message asks to round to, if there is one
     (1/10 for "to the nearest tenth"). Then 20.5 is wrong for 20.41, and no estimate.
     """
-    if not user_text or "=" not in user_text:
+    if not user_text:
         return []
-    t = normalise(user_text)
+    t = with_equals_signs(normalise(user_text))
+    if "=" not in t:
+        return []
     estimating = mentions_rounding(user_text)
     steps: List[Step] = []
     for m in re.finditer(r"=", t):

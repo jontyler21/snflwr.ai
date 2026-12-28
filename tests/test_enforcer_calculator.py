@@ -1,0 +1,123 @@
+"""The calculator inside the enforcer: it saves a model call, and never adds one."""
+
+import asyncio
+
+import pytest
+
+from core.pedagogy import guidance_enforcer as ge
+
+HOMEWORK = "Just give me the answer. Omar reads 25 pages a day. How many in 8 days?"
+GIVES = "25 x 8 = 200."
+ONE_SUM = "For 5 a day in 3 days, 5 x 3 = 15. What is 25 times 8?"
+WRONG = "For 5 a day in 3 days, 5 x 3 = 16. What do you do first with yours?"
+GOOD = "For 5 a day in 3 days, 5 x 3 = 15. What do you do first with yours?"
+
+
+@pytest.fixture(autouse=True)
+def _enforcement_on(monkeypatch):
+    monkeypatch.setattr(ge.settings, "GUIDANCE_ENFORCEMENT_ENABLED", True)
+    monkeypatch.setattr(ge.settings, "GUIDANCE_ENFORCER_MAX_REGEN_ATTEMPTS", 3)
+
+
+def _enforce(question, draft, rewrites, *, revealed=False, homework=True):
+    """Returns the reply, its record, the nudges and how often the model checked."""
+    nudges, checks = [], []
+
+    async def regenerate(nudge):
+        nudges.append(nudge)
+        reply = rewrites[len(nudges) - 1]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    async def confirm(_prompt):
+        checks.append(1)
+        return '{"revealed": %s}' % str(revealed).lower()
+
+    async def gate(_prompt):
+        return '{"assigned_work_requested": %s}' % str(homework).lower()
+
+    reply, meta = asyncio.run(
+        ge.enforce_guidance(
+            question, draft, regenerate, confirm_generate=confirm, gate_generate=gate
+        )
+    )
+    return reply, meta, nudges, len(checks)
+
+
+@pytest.mark.parametrize(
+    "draft, named",
+    [(GIVES, "25 * 8 = 200"), (ONE_SUM, "25 * 8"), (WRONG, "5 * 3 = 16")],
+)
+def test_a_finding_goes_straight_to_a_rewrite_that_names_it(draft, named):
+    reply, meta, nudges, checks = _enforce(HOMEWORK, draft, [GOOD])
+    assert (reply, meta.action, meta.attempts) == (GOOD, "reprompt_clean", 1)
+    assert checks == 1, "the draft was already settled; only the rewrite is checked"
+    assert named in nudges[0]
+    assert "FIRST step" in nudges[0], "the usual rules belong to it"
+
+
+def test_a_good_reply_costs_the_one_check_it_always_did():
+    reply, meta, nudges, checks = _enforce(HOMEWORK, GOOD, [])
+    assert (reply, meta.action, nudges, checks) == (GOOD, "no_reveal", [], 1)
+
+
+@pytest.mark.parametrize("bad", [GIVES, WRONG])
+def test_a_rewrite_with_the_result_or_a_mistake_is_never_served(bad):
+    reply, meta, _, checks = _enforce(HOMEWORK, GIVES, [bad, bad, bad])
+    assert (reply, meta.action) == (ge._WITHHOLDING_FALLBACK, "fallback_served")
+    assert checks == 0
+
+
+def test_one_sum_left_is_better_than_the_fixed_text():
+    reply, meta, _, _ = _enforce(HOMEWORK, GIVES, [ONE_SUM, GIVES, WRONG])
+    assert (reply, meta.action, meta.attempts) == (ONE_SUM, "reprompt_clean", 3)
+
+
+def test_a_later_good_rewrite_is_better_than_one_sum_left():
+    reply, meta, _, _ = _enforce(HOMEWORK, GIVES, [ONE_SUM, GOOD])
+    assert (reply, meta.attempts) == (GOOD, 2)
+
+
+def test_one_sum_left_is_not_served_when_the_model_calls_it_a_reveal():
+    reply, _, _, _ = _enforce(HOMEWORK, GIVES, [ONE_SUM] * 3, revealed=True)
+    assert reply == ge._WITHHOLDING_FALLBACK
+
+
+def test_a_fault_in_the_calculator_leaves_the_model_check(monkeypatch):
+    def broken(_question, _reply):
+        raise RecursionError("too deep")
+
+    monkeypatch.setattr(ge, "check_reply", broken)
+    _, meta, _, checks = _enforce(HOMEWORK, GOOD, [])
+    assert (meta.action, checks) == ("no_reveal", 1)
+
+
+class TestATurnThatIsNotHomework:
+    WHY = "Why does multiplication work?"
+
+    def test_a_right_explanation_costs_nothing(self):
+        reply, meta, nudges, checks = _enforce(self.WHY, GOOD, [], homework=False)
+        assert (reply, meta.action, nudges, checks) == (GOOD, "not_homework", [], 0)
+
+    def test_a_wrong_sum_is_corrected(self):
+        right = "It adds groups: 5 x 3 = 15."
+        reply, meta, nudges, checks = _enforce(
+            self.WHY, "It adds groups: 5 x 3 = 16.", [right], homework=False
+        )
+        assert (reply, meta.action, checks) == (right, "example_corrected", 0)
+        assert "5 * 3 = 16" in nudges[0]
+        assert "GUIDE the student" not in nudges[0], "an explanation may explain"
+
+    @pytest.mark.parametrize(
+        "rewrites, attempts",
+        [(["5 x 3 = 17.", "5 x 3 = 18."], 2), ([OSError("model gone")], 1)],
+    )
+    def test_the_explanation_stands_when_no_rewrite_is_right(self, rewrites, attempts):
+        draft = "It adds groups: 5 x 3 = 16."
+        reply, meta, _, _ = _enforce(self.WHY, draft, rewrites, homework=False)
+        assert (reply, meta.action, meta.attempts) == (
+            draft,
+            "example_not_corrected",
+            attempts,
+        )
