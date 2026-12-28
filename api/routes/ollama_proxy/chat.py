@@ -37,6 +37,7 @@ from core.chat_pipeline import (
     extract_stream_usage,
     maybe_annotate_arithmetic,
     maybe_prepend_age_range,
+    maybe_remind_of_homework,
     strip_system_messages,
     usage_from,
 )
@@ -1640,6 +1641,18 @@ async def proxy_chat(
         body_changed = True
         ctx.tracer.data["arith_check"] = {"flagged": True}
         logger.info("arith_check: a calculator's note was added to the turn")
+    else:
+        # Told before it writes, the tutor needs fewer rewrites, and those are what a
+        # child waits for on a homework turn.
+        reminded_messages, reminded = maybe_remind_of_homework(
+            forwarded_messages,
+            ctx.user_question,
+            enabled=system_config.GUIDANCE_ENFORCEMENT_ENABLED,
+        )
+        if reminded_messages is not None and reminded:
+            forwarded_messages = reminded_messages
+            body_changed = True
+            ctx.tracer.data["homework_reminder"] = True
 
     if body_changed:
         ctx.body["messages"] = forwarded_messages
