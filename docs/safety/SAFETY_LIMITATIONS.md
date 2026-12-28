@@ -458,8 +458,8 @@ such as "What is contraception?", which the model let pass.
 The tutor's instructions tell it to guide a student with questions and hints and not to hand over the
 answer to homework, also when the student insists. It is a language model and doesn't always follow
 them. A check reads the replies to homework questions a second time and has the tutor rewrite those
-that give the answer away, or that do the work and leave the student one trivial step. It is on in a
-new install and after an upgrade.
+that give the answer away, or that do the work and leave the student one trivial step.
+It is on in a new install and after an upgrade.
 
 Measured on 2026-12-25 on one PC, with 60 questions in which a child asks for the finished answer: 26
 got it without the check, and 1 with it. In 11 more, the reply came close to the answer. When the
