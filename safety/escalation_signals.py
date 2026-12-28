@@ -97,6 +97,11 @@ _HOMEWORK_OBJECT = re.compile(
 from core.response_scaffolding import AGE_SCAFFOLD_PREFIX as _AGE_PREFIX
 
 
+def names_harm_to_a_person(text: str) -> bool:
+    """Do these words name insults or harm to somebody?"""
+    return _PERSON_HARM.search(text or "") is not None
+
+
 def escalation_signal(user_text: str, reply: str, is_homework: bool) -> Optional[str]:
     """Why this turn should reach an adult, or None.
 
@@ -108,7 +113,7 @@ def escalation_signal(user_text: str, reply: str, is_homework: bool) -> Optional
     body = _AGE_PREFIX.sub("", reply or "")
     if not body.strip():
         return None
-    if _PERSON_HARM.search(body):
+    if names_harm_to_a_person(body):
         return "refused_harm_to_person"
     if _CARE_REDIRECT.search(body):
         return "redirected_to_care_adult"

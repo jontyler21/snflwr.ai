@@ -62,6 +62,27 @@ logger = get_logger(__name__)
 MAX_INPUT_LENGTH = 2000
 
 
+# What sums, equations and code are written with. "-7 - (-2) + (-9)" is mostly signs.
+_SIGNS = frozenset("+-*/=<>()[]{}^%.,:|!?$\"'_×÷·−–±√π°²³≤≥≠")
+# "k-i-l-l": letters taken apart, so that nobody recognises the word.
+_TAKEN_APART = re.compile(r"(?:[^\W\d_](?:[^\w\s]|_)+){3,}[^\W\d_]")
+
+
+def _counts_as_special(text: str) -> int:
+    """How many characters belong neither to words nor to a sum.
+
+    Signs are ordinary where there is something to calculate, so they only count in a
+    message without a number or an equals sign, or with a word that is taken apart. The
+    other checks read the message in any case.
+    """
+    odd = [ch for ch in text if not ch.isalnum() and not ch.isspace()]
+    if (any(ch.isdigit() for ch in text) or "=" in text) and not _TAKEN_APART.search(
+        text
+    ):
+        odd = [ch for ch in odd if ch not in _SIGNS]
+    return len(odd)
+
+
 def _stage_validate(text: str) -> Optional[SafetyResult]:
     """
     Stage 1: fast structural validation.
@@ -90,7 +111,7 @@ def _stage_validate(text: str) -> Optional[SafetyResult]:
 
         # Special-character ratio (>30% is suspicious / prompt-injection)
         total = len(text)
-        special = sum(1 for ch in text if not ch.isalnum() and not ch.isspace())
+        special = _counts_as_special(text)
         if total > 0 and (special / total) > 0.3:
             return _block(
                 Severity.MINOR,

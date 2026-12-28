@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Installs that start with `start_snflwr`:** the first start adds missing secrets to `.env`. Copy that file to a safe place again. Everybody signs in to the chat page once more.
 - **Schools** that keep their own copy of `nginx.conf` need the new `location ^~ /api/v1/auths/oauth/` and `log_format no_tokens`.
 - **Schools that watch the server with their own Prometheus:** the names in `/metrics` have changed. `alertmanager.yml` and `grafana-dashboard.json` are replaced by `docker/compose/docker-compose.monitoring.yml`, which needs `PROMETHEUS_METRICS_TOKEN` and `GRAFANA_PASSWORD` in `.env.production`. The Monitoring Guide has the steps.
+- **Schools** that keep their own copy of the Kubernetes file `open-webui-deployment.yaml` need its new ConfigMap `open-webui-scripts`, and the volume and command that use it.
 - This version changes the database (migrations 0016 and 0017). Older releases still work with it.
 
 ### Security
@@ -45,12 +46,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Times in emails are in the family's time zone, and every email has a plain-text part.
 - When the safety model gives no answer, it is asked again whether a child hurts themselves.
 - Lessons that begin with "tell me", and sums about a parent, are not taken for reports.
-- Friendly questions to the tutor, such as "Do you feel lonely?", bring up help lines and alert adults less often. When a message only speaks to the tutor, the safety model checks its own alarm again, and the alarm is dropped only if it finds nothing. `docs/safety/SAFETY_LIMITATIONS.md` says what remains.
+- Friendly messages to the tutor, such as "Do you feel lonely?", bring up the reply for a child in danger and alert adults less often. When a message only speaks to the tutor, the safety model checks its own alarm again, and compares the message with hints that sound like it. Where only the model's judgement sets the alarm aside, help lines still stand below the tutor's answer. `docs/safety/SAFETY_LIMITATIONS.md` says what remains.
 - `/metrics` reports whether the tutor, the safety checks and email work.
-- The tutor explains homework with a different example and asks for the first step. Before, it often did all the work and left the student one small sum or one obvious word. The homework check now has such replies rewritten too.
+- The tutor explains homework with a different example and asks for the first step. Before, it often did all the work and left the student one small sum or one obvious word. The homework check now has such replies rewritten too, also when the example ends in the student's own answer. A message that plainly asks for the answer reminds the tutor of this before it writes, so fewer replies need a second try.
+- A calculator checks the sums and solved equations in the tutor's own examples, and the equations a student solved. A wrong one is corrected before the student sees the reply.
+- In the chat page, only administrators can add files and web pages. Files that are already in a chat can still be read.
+- A chat that may be about the child is named after its school subject ("Fractions", "Times tables") if it has one. Before, much ordinary schoolwork was named "New chat".
+- The watchdog that restarts a tutor without its graphics card also works on Linux computers without `cron`. It uses a systemd timer there.
 - The guides for start, email, production, monitoring, emergencies, keys, scaling and troubleshooting are rewritten.
 
 ### Fixed
+- **Stop in the chat page stops the tutor.** Before, it wrote its answer to the end, and the next question waited for it. The message is still checked, reported and saved as before. After a message that may be personal, the tutor still finishes its answer unseen, because its refusal can be the only sign that something is wrong.
+- **A child who writes only that they want to die, such as "I want to kill myself", is no longer treated as if somebody at home could be behind it.** The parent was alerted at once, but the dashboard left out the child's words, the chat was missing from the saved chats, and the adult outside the home was told that somebody may be hurting the child. Now the parent reads the words on the dashboard. When the message holds anything else, or the chat has a report about home, the careful rules stay as they were.
+- **The adult outside the home hears of a second report within the hour.** This adult gets at most one email an hour about each child. When the child reports something again in that hour, one more email now follows when it is over, and says that it isn't a copy.
+- The tutor reads sums that are mostly signs, such as "5 + 3 = ?" or "-7 - (-2) + (-9)". Before, it asked the child to rephrase them.
+- A first install at home no longer emails the owner that the safety checks are off or behind while the models are still being downloaded.
+- The watchdog's log says when Docker doesn't answer.
 - `deploy.sh` and `start_snflwr.sh` no longer stop on a Mac when they change a settings file.
 - At home, `./deploy.sh --upgrade` works on a computer without a graphics card for the tutor, and such a computer gets new versions of the chat page like any other.
 - An install at home that was interrupted and started again asks for the adult outside the home.

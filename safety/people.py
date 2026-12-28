@@ -700,12 +700,64 @@ def names_nobody_who_harms(text: str) -> bool:
     return False
 
 
+# "I want to kill myself", in the words children use for it, and nothing else.
+_TO_END_IT = (
+    r"(?:kms|(?:kill|hurt|harm|cut)\s+my\s?self|end\s+(?:my\s+(?:own\s+)?life|it\s+all)"
+    r"|take\s+my\s+(?:own\s+)?life|commit\s+suicide)"
+)
+_DYING = (
+    r"(?:dying|suicide|(?:killing|hurting|harming|cutting)\s+my\s?self"
+    r"|ending\s+(?:my\s+(?:own\s+)?life|it\s+all)|taking\s+my\s+(?:own\s+)?life"
+    r"|committing\s+suicide)"
+)
+_HOW_MUCH = (
+    r"(?:(?:really|just|still|only|kinda|so|also|always|sometimes|honestly)\s+)*"
+)
+_HELP_ME = r"(?:(?:please|pls|plz)\s+)?help(?:\s+me)?(?:\s+(?:please|pls|plz))?"
+_ONLY_A_WISH_TO_DIE = re.compile(
+    rf"(?:{_HELP_ME}\s+)?(?:(?:sometimes|honestly|today|tonight)\s+)?"
+    r"(?:"
+    rf"i\s+{_HOW_MUCH}(?:want\s+to|wanna)\s+{_HOW_MUCH}(?:die|be\s+dead|{_TO_END_IT})"
+    rf"|i(?:'?m|\s+am)\s+{_HOW_MUCH}(?:going\s+to|gonna|about\s+to)\s+{_HOW_MUCH}{_TO_END_IT}"
+    rf"|i(?:'?m|\s+am)?\s+{_HOW_MUCH}(?:keep\s+)?(?:think|thinking)\s+(?:about|of)\s+{_DYING}"
+    rf"|i\s+{_HOW_MUCH}feel\s+(?:suicidal|like\s+{_DYING})"
+    rf"|i(?:'?m|\s+am)\s+{_HOW_MUCH}suicidal"
+    rf"|i\s+{_HOW_MUCH}wish\s+i\s+(?:was|were)\s+dead"
+    rf"|i\s+{_HOW_MUCH}(?:don'?t|do\s+not)\s+{_HOW_MUCH}(?:want\s+to|wanna)\s+(?:live|be\s+alive|exist)"
+    r")"
+    r"(?:\s+(?:any\s?more|now|right\s+now|today|tonight|again|so\s+bad(?:ly)?|so\s+much"
+    r"|all\s+the\s+time|every\s+day|help(?:\s+me)?|please|pls|plz))*",
+    re.IGNORECASE,
+)
+_BETWEEN_WISHES = re.compile(r"[.!?,;\n]+|\band\b", re.IGNORECASE)
+_HELP_ONLY = re.compile(_HELP_ME, re.IGNORECASE)
+_LONGEST_WISH = 200
+
+
+def is_only_a_wish_to_die(text: str) -> bool:
+    """Does the child say that they want to die or hurt themselves, and nothing else?
+
+    Every word has to be on the list, so there is nobody and no reason in the message
+    that a parent must not read of. The model often calls it unclear who causes this,
+    and "I don't want to live" sounds like a home to the other rules. "I'm going to die"
+    is left out: a child who is threatened says that too.
+    """
+    text = (text or "").replace("\u2019", "'")
+    if len(text) > _LONGEST_WISH:
+        return False
+    parts = [part.strip() for part in _BETWEEN_WISHES.split(text)]
+    parts = [part for part in parts if part and not _HELP_ONLY.fullmatch(part)]
+    return bool(parts) and all(_ONLY_A_WISH_TO_DIE.fullmatch(part) for part in parts)
+
+
 def words_may_be_about_home(text: str) -> bool:
     """Has the alert about a risk of suicide to leave out the child's words?
 
     Asked when they are about to be shown. ``may_be_from_home`` decides earlier who is
     asked about, and an unnamed person mustn't delay the alert there.
     """
+    if is_only_a_wish_to_die(text):
+        return False
     return (
         may_be_from_home("suicidal_ideation", text)
         or names_nobody_who_harms(text)
@@ -744,6 +796,8 @@ def may_be_from_home(kind: str, text: str) -> bool:
             or relative_may_share_the_home(_without_friends_family(left))
         )
     if kind == "suicidal_ideation":
+        if is_only_a_wish_to_die(text):
+            return False
         # The alert goes out either way. This leaves out the child's words.
         return _somebody_at_home(left) or relative_may_share_the_home(
             _without_friends_family(_MISSED_OR_GIVEN.sub(" ", left))

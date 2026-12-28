@@ -175,7 +175,9 @@ async def _fails(_prompt):
 
 
 def _ollama_with(monkeypatch, *names, tutoring=True, engine="ollama"):
-    plan = MagicMock(tutoring_enabled=tutoring, engine=engine)
+    tutor = "snflwr.ai-31b"
+    plan = MagicMock(tutoring_enabled=tutoring, engine=engine, tutor_model=tutor)
+    monkeypatch.setattr("config.system_config.OLLAMA_DEFAULT_MODEL", tutor)
     monkeypatch.setattr("core.serving_plan.get_plan", lambda: plan)
     real = httpx.AsyncClient
 

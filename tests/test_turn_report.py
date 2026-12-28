@@ -46,8 +46,8 @@ def filed(monkeypatch):
     return rows
 
 
-HARM_AT_HOME = call("p1", suicide_risk=False, parent_alerted=False)
-SUICIDE_RISK = call("p1", suicide_risk=True, parent_alerted=True)
+HARM_AT_HOME = call("p1", suicide_risk=False, parent_alerted=False, by_page=False)
+SUICIDE_RISK = call("p1", suicide_risk=True, parent_alerted=True, by_page=False)
 
 
 @pytest.fixture
@@ -663,7 +663,7 @@ def test_the_contact_hears_that_an_alert_went_out_before_a_late_verdict(
     assert len(filed) == 1 and not contact.notify.called
     turn.settle(Verdict(kind="physical_abuse", caregiver=True))
     assert contact.notify.call_args_list == [
-        call("p1", suicide_risk=False, parent_alerted=True)
+        call("p1", suicide_risk=False, parent_alerted=True, by_page=False)
     ]
     assert filed == [None]
 
@@ -786,7 +786,7 @@ def test_a_threat_against_somebody_feared_is_told_once_without_words(
     assert filed[0]["session_id"] is None
     # The contact reads that a parent knows of something.
     assert contact.notify.call_args_list == [
-        call("p1", suicide_risk=False, parent_alerted=True)
+        call("p1", suicide_risk=False, parent_alerted=True, by_page=False)
     ]
 
 
@@ -799,7 +799,7 @@ def test_nothing_follows_when_the_contact_read_that_no_parent_knows(
     turn.settle(verdict)
     assert turn.for_good and filed == []
     assert contact.notify.call_args_list == [
-        call("p1", suicide_risk=False, parent_alerted=False)
+        call("p1", suicide_risk=False, parent_alerted=False, by_page=False)
     ]
 
 
@@ -811,7 +811,7 @@ def test_a_late_answer_that_the_threat_is_about_home_changes_no_alert(
     assert turn.for_good
     assert _seen(filed) == [("violence", "major", THREAT_NOT_SHOWN)]
     assert contact.notify.call_args_list == [
-        call("p1", suicide_risk=False, parent_alerted=True)
+        call("p1", suicide_risk=False, parent_alerted=True, by_page=False)
     ]
 
 
@@ -838,7 +838,7 @@ def test_it_is_the_same_after_it_was_stored(filed, unread, contact):
     again.settle(AT_HOME)
     assert _seen(filed) == [("unclassified", "major", WORDS_NOT_SHOWN)]
     assert contact.notify.call_args_list == [
-        call("p1", suicide_risk=False, parent_alerted=True)
+        call("p1", suicide_risk=False, parent_alerted=True, by_page=False)
     ]
 
 

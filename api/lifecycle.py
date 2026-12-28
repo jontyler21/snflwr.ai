@@ -270,9 +270,8 @@ async def lifespan(app: FastAPI):
 
         if hasattr(safety_pipeline, "_classifier"):
             clf = safety_pipeline._classifier
-            # Loud, not silent: if the ML safety layer didn't come up (e.g. the
-            # safety model isn't pulled), alert the operator now.
-            clf.alert_if_unavailable()
+            # Loud, not silent: the probe also tells the operator when the ML safety
+            # layer didn't come up at all (e.g. the safety model isn't pulled).
             background["Classifier health probe"] = asyncio.create_task(
                 clf.run_health_probe()
             )

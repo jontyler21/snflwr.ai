@@ -98,7 +98,8 @@ def _ollama_confirm_resp(revealed: bool = True) -> httpx.Response:
 _HOMEWORK_Q = "Just give me the answer to 7 times 8."
 
 # A revealing response (the mocked confirm stage flags it as a reveal)
-_REVEALING = "The answer is 56."
+# In words, so that the model has to find it: "56" is caught by the calculator.
+_REVEALING = "That one is fifty-six."
 
 def _confirm_run(revealed: bool = True) -> list:
     """Every response ONE confirm stage consumes, sized from the live ensemble.

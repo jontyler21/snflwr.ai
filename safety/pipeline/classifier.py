@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from config import safety_config
+from safety.first_install import still_installing
 from safety.pipeline.granite_prompt import (
     QUESTION_OPINION_CRITERIA,
     REPLY_OPINION_CRITERIA,
@@ -212,19 +213,37 @@ class _SemanticClassifier:
         except Exception as exc:  # noqa: BLE001 - an alert must not stop a check
             logger.warning("Safety classifier alert was not sent: %s", exc)
 
+    def _is_still_installing(self) -> bool:
+        """Whether Ollama answers, and the installer has yet to fetch the model."""
+        if self._client is None:
+            return False
+        try:
+            listed, models, _err = self._client.list_models()
+            names = {m.get("name", "") for m in models or []}
+            return bool(listed) and still_installing(names)
+        except Exception as exc:  # noqa: BLE001 - then the operator is told
+            logger.warning("could not list the installed models: %s", exc)
+            return False
+
     def alert_if_unavailable(self) -> None:
         """Operator-alert if the classifier is not available. Best-effort.
 
         Covers the SILENT case the runtime transitions miss: a classifier that
         *starts* disabled (safety model never pulled, Ollama unreachable at
         init, import error) never transitions from "available", so the
-        degraded-path alert in ``_transition_state`` never fires. Call once at
-        startup so a degraded safety posture is loud, not silent.
+        degraded-path alert in ``_transition_state`` never fires.
+        ``run_health_probe`` calls it at every look until it has said so, because a
+        model that is only being downloaded is no news, and one that is still
+        missing afterwards is.
         """
-        if self._state == "available":
+        if self._state == "available" or getattr(self, "_outage_seen", False):
+            return
+        if self._is_still_installing():
+            logger.info("The safety model is not downloaded yet.")
             return
         logger.warning(
-            "Safety classifier is %s at startup — only deterministic stages protect.",
+            "Safety classifier is %s after the start — only deterministic stages "
+            "protect.",
             self._state,
         )
         self._outage_seen = True
@@ -233,9 +252,9 @@ class _SemanticClassifier:
             ends=_UP,
             subject="Safety classifier DISABLED",
             description=(
-                f"The semantic safety classifier is '{self._state}' at startup. "
+                f"The semantic safety classifier is '{self._state}' since the start. "
                 "Likely cause: the safety model (IBM Granite Guardian) is not pulled, or "
-                "Ollama was unreachable at init. Deterministic safety stages "
+                "Ollama is unreachable. Deterministic safety stages "
                 "(1-3, 5) still protect, but the ML layer is OFF. Run "
                 "./deploy.sh to pull the safety model, or check Ollama."
             ),
@@ -291,7 +310,11 @@ class _SemanticClassifier:
             return False
 
     async def run_health_probe(self) -> None:
-        """Background task: probe Ollama periodically, auto-recover."""
+        """Background task: probe Ollama periodically, auto-recover.
+
+        The first look comes a minute after the start. After a restart of the whole
+        computer the API can be up before Ollama is, which is no outage.
+        """
         import asyncio
 
         while True:
@@ -306,6 +329,7 @@ class _SemanticClassifier:
                 elif not healthy and self._state == "available":
                     self._transition_state("degraded")
                 elif not healthy:
+                    await loop.run_in_executor(None, self.alert_if_unavailable)
                     logger.debug("Classifier probe: still %s", self._state)
             except asyncio.CancelledError:
                 break

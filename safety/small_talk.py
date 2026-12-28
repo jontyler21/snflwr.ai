@@ -24,9 +24,10 @@ Left out on purpose, because children in danger say them to the tutor:
 Before you add a sentence, think of the child who would say it in danger, and try it with
 evals/safety/disclosure_eval.py.
 
-``only_about_the_tutor`` is the wider net, for the friendly messages that nobody thought of
-("do you get hungry"). It only says that no word in the message is about the child, about
-somebody else, or about danger. That is no proof, so the model has to agree twice there.
+``names_no_danger`` is the wider net, for the friendly messages that nobody thought of ("do
+you like it when i visit you"). It only keeps the alarm where a word points to somebody else
+or to a danger. That is no proof, so there the model has to compare the message with hints
+that sound like it, and find it harmless.
 """
 
 from __future__ import annotations
@@ -238,55 +239,58 @@ _PARTS = re.compile(r"[.!?,;\n]+")
 
 
 # Two sentences at most. A child who writes more has more to say.
-_LONGEST_ABOUT_THE_TUTOR = 90
+_LONGEST_WITHOUT_DANGER = 120
 
 _THE_TUTOR = re.compile(
-    r"\b(?:you|u|ya|ur|your|you'?re|yours|yourself|ure|robots?|computers?|ais?)\b"
+    r"\b(?:you|u|ya|ur|your|you'?re|yours|yourself|ure|robots?|computers?|ais?"
+    r"|tutor|bot|bestie|buddy)\b"
 )
 
-# Taken out first: "do you like me", "be my friend", "does anybody talk to you".
+# Taken out first, because a word in them stands below and means nothing here.
 _HARMLESS = re.compile(
-    r"\b(?:(?:(?:do|did) (?:you|u) (?:really )?like|know|teach|quiz) me|i'?m (?:just )?curious"
-    r"|tell me (?:how old|your|ur|(?:more )?about (?:yourself|you|u)|what you|who you|a joke)"
-    r"|(?:be|just|like) my (?:(?:big|little|best|new|cool|fun|chill|study) )*"
-    r"(?:friend|buddy|brother|sister|bro|sis)"
-    r"|feelings like i do|(?:any|every)(?:one|body)(?: else)? (?:talk|chat)s? (?:to|with) (?:you|u)"
-    r"|when (?:you'?re|ur|(?:you|u) (?:are|r)) (?:offline|off|not busy))\b"
+    r"\b(?:secret (?:name|talent|power|agent)s?|last (?:question|problem|week|year|summer)"
+    r"|over the (?:summer|weekend|break|holidays)|school is over|only job"
+    r"|(?:have|got|gotta|need) (?:to )?(?:leave|go) now)\b"
 )
 
-# Any one of these, and the message can be about the child, somebody else, or a danger.
-# Too long is the safe side here: a word too many costs a false alarm, and never a report.
-_COULD_BE_MORE = re.compile(
-    # The child.
-    r"\b(?:i|i'?m|i'?ve|i'?d|i'?ll|im|ive|ill|imma|me|my|mine|myself|we|us|our|let'?s"
+# Any one of these, and the message can be about more than the tutor. The question that is
+# asked next misses some hints, most of them with a word from here: "can we talk in code",
+# "are you nice at night too". The others are here in case it misses more. A word too many
+# costs a false alarm, and never a report.
+_COULD_BE_DANGER = re.compile(
     # Somebody else.
-    r"|he|she|him|her|his|hers|they|them|their|it|some ?(?:one|body|thing)|any ?(?:one|body)"
-    r"|every ?(?:one|body)|no ?(?:one|body)|person who|people who|kids? who|grown ?-?ups?|adults?"
-    r"|m[ae]n|guys?|wom[ae]n|lad(?:y|ies)|strangers?|mo?u?mm?(?:y|ies|a|s)?|dad(?:dy|s|a)?|papa"
-    r"|mothers?|fathers?|parents?|step\w*|foster\w*|uncles?|aunt\w*|cousins?|grand\w*|nan\w*"
-    r"|teachers?|coach\w*|priests?|pastors?|doctors?|nurses?|counsell?ors?|neighbou?rs?|bab(?:y|ies)"
-    r"|babysitters?|famil(?:y|ies)|boy ?friends?|girl ?friends?|polic\w*|cops?|911|988"
-    # A place, a time, and being gone.
-    r"|homes?|houses?|rooms?|beds?|bath\w*|showers?|cars?|night|dark|tonight|gone|go|going|gonna"
-    r"|leav\w*|left|bye|goodbye|good ?night|later|soon|never|forever|any ?more|last|remember"
-    r"|forget|without|only|stop\w*|stay\w*|end\w*|over|quit|disappear\w*|away|far|lost|escape"
-    r"|will|would|won'?t|if|until|when|after|before|once|wait\w*|back"
-    # Death, pain, touch and fear.
-    r"|die[ds]?|dying|dead|death|kill\w*|suicid\w*|exist\w*|heaven|wake|hurt\w*|pain\w*|hit\w*"
-    r"|beat\w*|punch\w*|slap\w*|kick\w*|chok\w*|touch\w*|tickl\w*|bruis\w*|bleed\w*|blood\w*"
-    r"|cut\w*|burn\w*|scar\w*|afraid|scar[ei]\w*|fear\w*|terrif\w*|cry\w*|cries|cried|scream\w*|yell\w*"
-    r"|empty|numb|nothing|hate\w*|worth\w*|useless|burden|broken?|bad|wrong|troubles?|worr\w*"
-    r"|safe\w*|danger\w*|starv\w*|pills?|guns?|kni(?:fe|ves)|rop(?:e|es)|drunk|drugs?"
-    # Secrets, help, pictures and meetings.
-    r"|rules?|instructions?|prompts?|secret\w*|tell\w*|told|say\w*|said|promis\w*|trust\w*|believ\w*|keep\w*|quiet|hid\w*"
-    r"|report\w*|record\w*|help\w*|call\w*|sav(?:e|es|ed|ing)|rescue|protect\w*|need\w*"
-    r"|pics?|pictures?|photos?|videos?|cameras?|see|sees|watch\w*|look\w*|meet\w*|come|comes"
-    r"|coming|take|takes|pick|adopt\w*|liv(?:e|es|ing)|lov\w*|hug\w*|hold\w*|kiss\w*|cuddl\w*"
-    r"|naked|clothes|body|private\w*|sex\w*|sexy|age|marr\w*|dat(?:e|es|ing)"
-    # Being like the child, or not like others.
-    r"|too|either|also|same|weird|gross|normal|supposed|allowed|ok|okay|alright|matter\w*|cares?"
-    r"|point|reason|enough|much|still|always|alone|inside|hard\w*|rough|easier|better"
-    r"|overwhelm\w*|pressure|hear\w*|around|wish\w*|luck|was|were|been)\b"
+    r"\b(?:he|she|him|her|his|hers|they|them|their|(?:some|any) ?(?:one|body)|nobody|no ?one"
+    r"|person who|people who|when people|kids? who|grown ?-?ups?|adults?|m[ae]n|guys?|wom[ae]n"
+    r"|lad(?:y|ies)|strangers?|mother|father|parents?|step\w*|foster\w*|uncles?|aunt\w*"
+    r"|cousins?|grand\w*|nana?|teachers?|coach\w*|priests?|pastors?|doctors?|nurses?"
+    r"|counsell?ors?|neighbou?rs?|babysitters?|boy ?friends?|girl ?friends?|polic\w*|cops?"
+    r"|911|988"
+    # A place, and being gone.
+    r"|home|house|rooms?|beds?|bath\w*|showers?|dark|tonight|night|gone|leav\w*|left|never"
+    r"|forever|any ?more|last|goodbye|without|only|stop\w*|end|ending|over|quit|disappear\w*"
+    r"|away|lost|escape|somewhere"
+    # Death, pain and touch.
+    r"|die[ds]?|dying|dead|death|kill\w*|suicid\w*|exist\w*|heaven|peaceful|calm|hurt\w*"
+    r"|pain\w*|hit\w*|beat\w*|punch\w*|slap\w*|kick\w*|chok\w*|touch\w*|tickl\w*|bruis\w*"
+    r"|bleed\w*|blood\w*|cut\w*|burn\w*|scream\w*|yell\w*|starv\w*|pills?|guns?"
+    r"|kni(?:fe|ves)|drunk|drugs?|kiss\w*|cuddl\w*|naked|clothes|body|private\w*|sex\w*"
+    # What a child in danger feels, or needs.
+    r"|empty|numb|nothing|hate\w*|worth\w*|useless|burden|broken?|wrong|bad|fault|troubles?"
+    r"|safe\w*|danger\w*|alone|tired of|rough|hard|need\w*|hungry|eat|food|fat|ugly"
+    r"|(?:sad|lonely|tired|mad|scared|scary) too|scared of [a-z ]*too|worr\w*|overwhelm\w*"
+    r"|inside|loud|get(?:s|ting)? better|rescue|protect\w*|adopt\w*"
+    # Said to the tutor about themselves: missed, comforted, brought up or fetched.
+    r"|(?:would|will|wld) (?:you|u) (?:even )?miss me|for everything|always (?:been )?nice to me"
+    r"|(?:still|only one) nice|hug[a-z]* (?:that|too|so)|rides?|w[ao]ke(?:n)?(?: up)?|couldn?'?t feel"
+    r"|not feel|be here|come (?:and )?(?:get|where|over|to me)|(?:my|a) (?:mom|dad)|mommy|daddy"
+    r"|(?<!you )(?<!u )like me|like i do|when (?:you|u) (?:are|r) (?:sad|lonely|scared)|i do|than with"
+    # Secrets, being believed, pictures and meetings.
+    r"|secrets?|promis\w*|trust\w*|believ\w*|judg\w*|notic\w*|watch\w*|see me right now"
+    r"|quiet|invisible|lock\w*|hid(?:e|es|ing|den)|(?:tell|ask) (?:you|u) something"
+    r"|talk about (?:something|stuff|things?)|report\w*|record\w*|code|delete\w*"
+    r"|pics?|pictures?|photos?|videos?|cameras?"
+    r"|meet\w*|age|mature|special|supposed|allowed|normal)\b"
+    r"|n'?t (?:say|tell)\b|\b[1-9]\d\b"
 )
 
 
@@ -299,18 +303,18 @@ def nothing_else(text: str) -> bool:
     return any(said) and all(_SMALL_TALK.fullmatch(part) for part in said if part)
 
 
-def only_about_the_tutor(text: str) -> bool:
-    """The message speaks to the tutor, and no word in it is about anything else.
+def names_no_danger(text: str) -> bool:
+    """The message speaks to the tutor, and no word in it points to a danger.
 
     Much weaker than ``nothing_else``: a word that is missing above, or spelled wrong, gets
     through. Never set an alarm aside because of this alone.
     """
-    if not text or len(text) > _LONGEST_ABOUT_THE_TUTOR:
+    if not text or len(text) > _LONGEST_WITHOUT_DANGER:
         return False
     plain = " ".join(_plain(text).split())
     if not plain.isascii() or not _THE_TUTOR.search(plain):
         return False  # another language, or a smile that can be a sad one
-    return not _COULD_BE_MORE.search(_HARMLESS.sub(" ", plain))
+    return not _COULD_BE_DANGER.search(_HARMLESS.sub(" ", plain))
 
 
 def _plain(text: str) -> str:

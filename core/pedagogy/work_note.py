@@ -18,6 +18,8 @@ So a turn gets at most one note, and each says no more than what was computed:
   right steps      the steps are computed right. Whether they are the right steps for
                    the question is for the tutor to judge: "9 + 5 = 14" is right, and it
                    is still not how many more 9 is than 5.
+  algebra          whether a value solves the equation, and whether two expressions, or an
+                   expression and its derivative, belong together (algebra_check).
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ import re
 from fractions import Fraction
 from typing import List, NamedTuple, Optional
 
+from core.pedagogy.algebra_check import Claim, check_claims
 from core.pedagogy.arith_check import (
     Step,
     check_shown_arithmetic,
@@ -269,6 +272,52 @@ def _right_steps_note(steps: List[Step], text: str) -> str:
     )
 
 
+_ALGEBRA = {
+    "solution": (
+        "put {answer} into {task}",
+        "both sides are equal",
+        "a solution of it",
+    ),
+    "rearranged": ("compared {task} with {answer}", "they are equal", "equal to it"),
+    "derivative": (
+        "compared the derivative of {task} with {answer}",
+        "they are equal",
+        "its derivative",
+    ),
+    "antiderivative": (
+        "compared {task} with the derivative of {answer}",
+        "they are equal",
+        "its antiderivative",
+    ),
+}
+
+
+def _algebra_note(claims: List[Claim]) -> str:
+    """What putting numbers in showed. The first wrong claim, or else all right ones."""
+    wrong = [claim for claim in claims if not claim.right]
+    claim = (wrong or claims)[0]
+    did, equal, is_what = _ALGEBRA[claim.kind]
+    checked = did.format(task=f"`{claim.task}`", answer=f"`{claim.answer}`")
+    if wrong:
+        return (
+            f"A calculator {checked}, and it does not fit: `{claim.answer}` is not "
+            f"{is_what}. So the student's answer is not right. Say so in your first "
+            "sentence, and tell them which step to recheck, without stating the correct "
+            "result."
+        )
+    more = {
+        "solution": "whether there are other solutions",
+        "rearranged": "whether it can be simplified or factored further",
+    }.get(claim.kind)
+    answers = " and ".join(f"`{c.answer}`" for c in claims[:_MAX_STEPS_NAMED])
+    are = "is" if len(claims) == 1 else "are each"
+    return (
+        f"A calculator {checked}: {equal}, so {answers} {are} right. Say so in your first "
+        "sentence. Do not call it wrong or ask the student to recheck it."
+        + (f" It was not checked {more}." if more else "")
+    )
+
+
 def build_note(text: str, *, first_message: bool = True) -> Optional[str]:
     """The calculator's note on this message for the tutor, or None.
 
@@ -285,6 +334,8 @@ def build_note(text: str, *, first_message: bool = True) -> Optional[str]:
             return _wrong_step_note(step, text)
     if percent := _misrounded_percent(text):
         return _wrong_step_note(percent, text)
+    if claims := check_claims(text):
+        return _algebra_note(claims)
     rounded = _rounding_task(text)
     if rounded and (first_message or _names_its_task(rounded.task)):
         return _right_answer_note(rounded)

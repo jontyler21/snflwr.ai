@@ -65,9 +65,11 @@ model's reply (catches jailbreaks that slip past input).
 
 ### Classifier availability
 The classifier reports `available` / `degraded` / `disabled` (see the `/health`
-endpoint's `safety_classifier`). If it is **disabled at startup** (model not
-pulled, Ollama unreachable), an **operator alert** is sent (`alert_if_unavailable`)
-and a 60s health probe attempts recovery. Use the **8b** model, not 1b — 1b
+endpoint's `safety_classifier`). A health probe looks every 60s and attempts
+recovery. If the classifier is still **disabled a minute after the start** (model not
+pulled, Ollama unreachable), an **operator alert** is sent (`alert_if_unavailable`).
+The one exception is a first install that is still downloading
+(`safety/first_install.py`): no tutor has been there yet, so nobody can chat. Use the **8b** model, not 1b — 1b
 false-blocks benign tutoring.
 
 ## Pedagogy post-processor (`core/pedagogy/`) — quality, not safety
@@ -143,7 +145,7 @@ reaches a student. ON by default; `GUIDANCE_ENFORCEMENT_ENABLED=false` turns it 
   chats saved for the parent, the earlier messages too, also when the model answers
   after it was saved (`core/chat_recorder.py`). The adult in
   `SAFETY_CONTACT_EMAIL` is told, without the child's words, at most once an hour for each
-  child. If it is unset, or belongs to somebody with an account here, no adult is told. A
+  child. What the child writes in that hour brings one more email when it is over. If it is unset, or belongs to somebody with an account here, no adult is told. A
   school (production on PostgreSQL) must set it, have email on, and type the code that this
   adult is emailed (`safety/contact_confirmation.py`): until then a student's schoolwork
   question gets `NOT_OPEN_MESSAGE` in place of the tutor, after the same safety checks,
@@ -164,7 +166,13 @@ reaches a student. ON by default; `GUIDANCE_ENFORCEMENT_ENABLED=false` turns it 
   consent the child gets the reply, and nothing is kept and nobody told.
 - **Chat titles:** Open WebUI asks for a title with a prompt that only this proxy answers
   (`api/routes/ollama_proxy/chat_title.py`). No model is asked. A message that may be
-  personal gives "New chat", so a report never shows in the chat list or browser tab.
+  personal is named after its school subject ("Fractions") or else "New chat", with or
+  without a report, so that none shows in the chat list or browser tab.
+- **Stop in the chat page:** the proxy notices that the child left
+  (`api/routes/ollama_proxy/presence.py`). The checks of the message, the reports and the
+  saved chat go on as for a child who waits. The tutor stops at once only when the message is
+  a plain lesson question (`safety/plain_lessons.py`). Otherwise it finishes its draft, which
+  nobody is shown, because its refusal can be what tells an adult that something is wrong.
 - **Known limitation:** a profile-less session uses a synthetic `profile_id`
   that can't satisfy the `safety_incidents` foreign key (kept for COPPA
   cascade-delete), so the DB row is dropped; it is still captured in the file

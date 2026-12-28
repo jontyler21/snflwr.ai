@@ -96,6 +96,20 @@ def main() -> int:
             "the child's own password still works",
         )
 
+        note = {"file": ("note.txt", b"Leaves are green.", "text/plain")}
+        check(
+            call("POST", "/api/v1/files/", kid.token, files=note).status_code == 401,
+            "only an administrator adds files",
+        )
+        page_to_read = {"url": "https://example.org/", "collection_name": "check"}
+        check(
+            call(
+                "POST", "/api/v1/retrieval/process/web", kid.token, json=page_to_read
+            ).status_code
+            == 401,
+            "only an administrator adds web pages",
+        )
+
         folder = answer("POST", "/api/v1/folders/", kid.token, json={"name": "Science"})
         save_chat(kid.token)
         save_chat(kid.token, folder_id=folder["id"])

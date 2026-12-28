@@ -61,6 +61,13 @@ def maybe_annotate_arithmetic(
         logger.warning("Checking shown work failed (continuing without it): %s", exc)
         return None, False
 
+    return _with_note(messages, note)
+
+
+def _with_note(
+    messages: List[Any], note: Optional[str]
+) -> Tuple[Optional[List[Any]], bool]:
+    """A copy of ``messages`` with a note for the tutor under the last message."""
     last = messages[-1]
     if not (note and isinstance(last, dict) and last.get("role") == "user"):
         return None, False
@@ -75,6 +82,29 @@ def maybe_annotate_arithmetic(
         }
     ]
     return annotated, True
+
+
+def maybe_remind_of_homework(
+    messages: List[Any], user_question: str, *, enabled: bool
+) -> Tuple[Optional[List[Any]], bool]:
+    """Tell the tutor that the message asks for an assigned answer, if it plainly does.
+
+    For turns without a calculator's note: that one is about work the student shows, and
+    a student who shows work is not asking for the bare answer. Never mutates
+    ``messages[-1]`` in place, for the same reason as above.
+    """
+    if not enabled or not messages:
+        return None, False
+
+    try:
+        from core.pedagogy.homework_reminder import REMINDER, wants_the_bare_answer
+
+        note = REMINDER if wants_the_bare_answer(user_question) else None
+    except Exception as exc:  # noqa: BLE001 - never fail a child's turn over this
+        logger.warning("The homework reminder failed (continuing without it): %s", exc)
+        return None, False
+
+    return _with_note(messages, note)
 
 
 def age_range_for(age: Optional[int]) -> Optional[str]:

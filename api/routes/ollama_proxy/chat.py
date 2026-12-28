@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json as _json
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import partial
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Coroutine, Dict, List, Optional, Set, Tuple
 
 import httpx
 from fastapi import APIRouter, Depends, Request, Response
@@ -26,6 +27,7 @@ from api.routes.ollama_proxy import (
     profile,
     transport,
 )
+from api.routes.ollama_proxy.presence import ChildLeft, Presence
 from api.routes.ollama_proxy.support import TurnSupport, check_input
 from config import GATE_BY_TUTOR, safety_config, system_config
 from core import pedagogy as _pedagogy_mod
@@ -37,6 +39,7 @@ from core.chat_pipeline import (
     extract_stream_usage,
     maybe_annotate_arithmetic,
     maybe_prepend_age_range,
+    maybe_remind_of_homework,
     strip_system_messages,
     usage_from,
 )
@@ -360,7 +363,14 @@ class _StudentTurn:
     # ``hold_back``, or at the start if an earlier message in the chat was held back.
     # Never set back to False.
     withhold_from_parent: bool = False
+    # Whether the child still waits. Known once the message has been checked.
+    here: Presence = field(default_factory=Presence)
     extra_fields: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def needs_tutor(self) -> bool:
+        """The tutor finishes its draft, even if the child doesn't wait for it."""
+        return self.support is not None and self.support.report.needs_tutor
 
     def hold_back(self) -> None:
         """Keep this chat from the child's parent, and remove what is saved of it.
@@ -846,6 +856,19 @@ def _too_slow_message(exc: Exception) -> str:
     return _TIMEOUT_MESSAGE
 
 
+class _Slot:
+    """An inference slot that is taken, and handed back once, whoever comes first."""
+
+    def __init__(self, turn: Any) -> None:
+        self._turn = turn
+        self._handed_back = False
+
+    async def hand_back(self) -> None:
+        if not self._handed_back:
+            self._handed_back = True
+            await self._turn.__aexit__(None, None, None)
+
+
 class _TutorStream(StreamingResponse):
     """A streamed answer that gives its inference slot back however it ends.
 
@@ -853,21 +876,24 @@ class _TutorStream(StreamingResponse):
     word. Then it never starts, and neither does its ``finally``.
     """
 
-    def __init__(self, content: Any, *, slot_cm: Any, media_type: str) -> None:
+    def __init__(
+        self, content: Any, *, slot: Optional[_Slot] = None, media_type: str
+    ) -> None:
         super().__init__(content, media_type=media_type)
-        self._slot_cm = slot_cm
+        self._slot = slot
+        # The tutor finishes its answer after the child has left, and keeps the slot.
+        self.goes_on = False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
             await super().__call__(scope, receive, send)
         finally:
-            if self._slot_cm is not None:
-                # Does nothing when the stream has already done it.
-                await self._slot_cm.__aexit__(None, None, None)
+            if self._slot is not None and not self.goes_on:
+                await self._slot.hand_back()
 
 
 def _build_holdback_stream_response(
-    ctx: _StudentTurn, *, slot_cm: Any = None
+    ctx: _StudentTurn, *, slot: Optional[_Slot] = None
 ) -> StreamingResponse:
     """Progressive hold-back streaming: flush only after check_output vets text.
 
@@ -1017,11 +1043,11 @@ def _build_holdback_stream_response(
                 begun=checkpoint_done,
             )
         finally:
-            if slot_cm is not None:
-                await slot_cm.__aexit__(None, None, None)
+            if slot is not None:
+                await slot.hand_back()
 
     return _TutorStream(
-        _holdback_stream(), slot_cm=slot_cm, media_type="application/x-ndjson"
+        _holdback_stream(), slot=slot, media_type="application/x-ndjson"
     )
 
 
@@ -1501,22 +1527,77 @@ def _save_with_reply(ctx: _StudentTurn, response: Response) -> Response:
         _save_when_checked(ctx, [bytes(response.body)])
         return response
 
-    stream = response.body_iterator
+    stream = aiter(response.body_iterator)
+
+    async def _next_chunk() -> Any:
+        return await anext(stream)
 
     async def _saved_stream():
         sent: List[bytes] = []
+        coming: Optional["asyncio.Task[Any]"] = None
+        ended = False
         try:
-            async for chunk in stream:
+            while True:
+                # In a task of its own, which can go on when this one is cancelled.
+                coming = asyncio.create_task(_next_chunk())
+                try:
+                    chunk = await asyncio.shield(coming)
+                except StopAsyncIteration:
+                    break
                 sent.append(chunk.encode() if isinstance(chunk, str) else bytes(chunk))
                 yield chunk
+            ended = True
         finally:
-            _save_when_checked(ctx, sent)
-            close = getattr(stream, "aclose", None)
-            if close is not None:
-                await close()  # releases the tutor slot now, not at collection
+            if not ended and ctx.support is not None:
+                report = ctx.support.report
+                if not report.note_planned:  # or they have read of it already
+                    report.reply_not_seen()
+            if not ended and ctx.needs_tutor:
+                if isinstance(response, _TutorStream):
+                    response.goes_on = True
+                _in_background(_read_on(ctx, stream, coming, sent))
+            else:
+                _save_when_checked(ctx, sent)
+                if coming is not None and not coming.done():
+                    coming.cancel()  # ends the stream, which releases the tutor
+                elif (close := getattr(stream, "aclose", None)) is not None:
+                    await close()  # releases the tutor slot now, not at collection
 
     response.body_iterator = _saved_stream()
     return response
+
+
+# Answers that are read to their end for a child who has left. Held, or they could be
+# collected.
+_reading_on: Set["asyncio.Task[None]"] = set()
+
+
+def _in_background(work: Coroutine[Any, Any, None]) -> None:
+    task = asyncio.create_task(work)
+    _reading_on.add(task)
+    task.add_done_callback(_reading_on.discard)
+
+
+async def _read_on(
+    ctx: _StudentTurn,
+    stream: Any,
+    coming: Optional["asyncio.Task[Any]"],
+    sent: List[bytes],
+) -> None:
+    """Let a streamed answer end as if the child were there, then save what they saw.
+
+    The stream itself reports what the tutor noticed.
+    """
+    try:
+        if coming is not None:
+            await asyncio.wait({coming})
+        if coming is None or coming.exception() is None:
+            async for _chunk in stream:
+                pass
+    except Exception as exc:  # noqa: BLE001 - nobody waits for this answer
+        logger.warning("Could not read an answer to its end: %r", exc)
+    finally:
+        _save_when_checked(ctx, sent)
 
 
 async def _daily_limit_reached(ctx: _StudentTurn) -> bool:
@@ -1592,8 +1673,16 @@ async def proxy_chat(
     if ctx.closed is not None and ctx.heard is not None:
         return _help_from_words_alone(ctx, ctx.closed, ctx.heard)
 
+    async with Presence(request.receive) as ctx.here:
+        return await _answer_a_child(ctx)
+
+
+async def _answer_a_child(ctx: _StudentTurn) -> Response:
+    """Check the message, whether or not the child still waits, and then answer it."""
     safety_response = await _run_input_safety(ctx)
     if safety_response is not None:
+        if ctx.here.left and ctx.support is not None:
+            ctx.support.report.reply_not_seen()
         return _save_with_reply(ctx, safety_response)
 
     stopped = await _why_closed(ctx)
@@ -1640,6 +1729,18 @@ async def proxy_chat(
         body_changed = True
         ctx.tracer.data["arith_check"] = {"flagged": True}
         logger.info("arith_check: a calculator's note was added to the turn")
+    else:
+        # Told before it writes, the tutor needs fewer rewrites, and those are what a
+        # child waits for on a homework turn.
+        reminded_messages, reminded = maybe_remind_of_homework(
+            forwarded_messages,
+            ctx.user_question,
+            enabled=system_config.GUIDANCE_ENFORCEMENT_ENABLED,
+        )
+        if reminded_messages is not None and reminded:
+            forwarded_messages = reminded_messages
+            body_changed = True
+            ctx.tracer.data["homework_reminder"] = True
 
     if body_changed:
         ctx.body["messages"] = forwarded_messages
@@ -1655,13 +1756,35 @@ async def proxy_chat(
         except Exception as exc:
             logger.warning("homework pre-check failed (streaming anyway): %s", exc)
 
+    try:
+        return await _ask_the_tutor(ctx, whole=buffer_for_enforcer)
+    except ChildLeft:
+        logger.info("the child left before the answer was ready")
+        ctx.tracer.data["safety"] = {"blocked_layer": "stopped"}
+        _emit_turn_trace(ctx)
+        # The parent reads the question. There was no answer.
+        return _save_with_reply(ctx, Response(media_type="application/x-ndjson"))
+
+
+async def _ask_the_tutor(ctx: _StudentTurn, *, whole: bool) -> Response:
+    """The tutor's answer to a message that has been checked.
+
+    ``whole``: check it as a whole before any of it is sent. Raises ``ChildLeft`` when
+    nobody waits for it any more. The tutor is free for the next question then, except
+    that it first finishes a draft that may tell an adult something.
+    """
+
+    def while_drafting() -> Any:
+        return nullcontext() if ctx.needs_tutor else ctx.here.while_here()
+
     # Acquire a box-wide inference slot right before invoking the tutor model.
     # For streamed turns, the slot is handed to `_build_holdback_stream_response`
     # so it stays held through the final token and releases in the generator's
     # `finally` block.
     turn = inference_client.get_client().turn()
     try:
-        await turn.__aenter__()
+        with while_drafting():
+            await turn.__aenter__()
     except EngineOverloaded:
         supportive = await _instead_of_tutor(ctx)
         if supportive is not None:
@@ -1672,23 +1795,74 @@ async def proxy_chat(
         raise admission.InferenceBusy(
             model=ctx.model, stream=ctx.stream, reply=busy
         ) from None
+    slot = _Slot(turn)
 
-    if ctx.stream and system_config.CHAT_STREAMING_ENABLED and not buffer_for_enforcer:
+    if (
+        ctx.stream
+        and system_config.CHAT_STREAMING_ENABLED
+        and not whole
+        and not ctx.here.left
+    ):
         try:
             return _save_with_reply(
-                ctx, _build_holdback_stream_response(ctx, slot_cm=turn)
+                ctx, _build_holdback_stream_response(ctx, slot=slot)
             )
         except BaseException:
-            await turn.__aexit__(None, None, None)
+            await slot.hand_back()
             raise
 
     try:
-        upstream, upstream_json, fetch_error = await _fetch_buffered_upstream(ctx)
+        with while_drafting():
+            upstream, upstream_json, fetch_error = await _fetch_buffered_upstream(ctx)
         if fetch_error is not None:
             return _save_with_reply(ctx, fetch_error)
 
-        return _save_with_reply(
-            ctx, await _finalize_buffered_response(ctx, upstream, upstream_json)
-        )
+        draft = _text_of(upstream_json)
+        try:
+            with ctx.here.while_here():
+                response = await _finalize_buffered_response(
+                    ctx, upstream, upstream_json
+                )
+        except ChildLeft:
+            await slot.hand_back()
+            await _hear_what_tutor_noticed(ctx, draft)
+            raise
+        return _save_with_reply(ctx, response)
     finally:
-        await turn.__aexit__(None, None, None)
+        await slot.hand_back()
+
+
+def _text_of(upstream_json: Any) -> str:
+    """The tutor's words in an answer from Ollama."""
+    message = upstream_json.get("message") if isinstance(upstream_json, dict) else None
+    text = message.get("content") if isinstance(message, dict) else None
+    return text if isinstance(text, str) else ""
+
+
+async def _hear_what_tutor_noticed(ctx: _StudentTurn, draft: str) -> None:
+    """Report what a draft says about the message, when the child has left.
+
+    The same two things as for a child who waits: an answer that has to be stopped, and
+    the tutor declining or sending the child to an adult.
+    """
+    draft = _scaffolding_mod.strip_scaffolding(draft)
+    if ctx.support is None or not draft.strip():
+        return
+    try:
+        result = await asyncio.to_thread(
+            _safety_pipeline_mod.safety_pipeline.check_output,
+            text=draft,
+            age=ctx.age,
+            profile_id=ctx.profile_id,
+            context=ctx.user_question,
+            write_log=False,
+        )
+    except Exception as exc:  # noqa: BLE001 - nobody is shown this draft
+        logger.error("check_output raised for a child who left: %s", exc, exc_info=True)
+        return
+    if not result.is_safe:
+        # Not through ``ctx.support``, which would note that the child was told of it.
+        ctx.support.report.reply_not_seen()
+        ctx.support.report.output_blocked(result, draft)
+        return
+    _report_tutor_refusal(ctx, draft, system_config.GUIDANCE_ENFORCEMENT_ENABLED)

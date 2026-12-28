@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from safety.disclosure_health import AVAILABLE, UNAVAILABLE, DisclosureCheckHealth
+from safety.pipeline import classifier
 from safety.pipeline.classifier import _SemanticClassifier
 from utils import once, shared_state
 from utils.cache import RedisCache
@@ -74,7 +75,10 @@ def test_a_second_outage_is_reported_too(shared, email):
     assert len(_subjects(email)) == 4
 
 
-def test_a_start_without_the_model_and_its_recovery_send_one_email_each(shared, email):
+def test_a_start_without_the_model_and_its_recovery_send_one_email_each(
+    shared, email, monkeypatch
+):
+    monkeypatch.setattr(classifier, "still_installing", lambda _installed: False)
     workers = [_worker(models=()) for _ in range(8)]
     assert _subjects(email) == ["Safety classifier DISABLED"]
     for w in workers:

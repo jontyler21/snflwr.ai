@@ -14,7 +14,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from api.routes.ollama_proxy.chat_title import NEUTRAL_TITLE, title_for
+from api.routes.ollama_proxy.chat_title import (
+    _SCHOOL_TOPICS,
+    NEUTRAL_TITLE,
+    title_for,
+)
 from safety.disclosure_semantic import Verdict
 from safety.family_topics import WORDS_LEFT_OUT, note_could_hurt
 from safety.incident_logger import incident_logger
@@ -89,7 +93,11 @@ ORDINARY = [
 @pytest.mark.parametrize("message", PRIVATE)
 def test_the_words_are_known_without_any_model(message):
     assert tells_who(message)
-    assert title_for(message) == NEUTRAL_TITLE
+    # A school subject at most, as for any other message that may be personal.
+    assert title_for(message) in {
+        NEUTRAL_TITLE,
+        *(title for _, title in _SCHOOL_TOPICS),
+    }
 
 
 @pytest.mark.parametrize("message", ORDINARY)

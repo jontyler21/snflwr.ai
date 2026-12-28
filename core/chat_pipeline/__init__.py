@@ -6,6 +6,7 @@ from core.chat_pipeline.turn_prep import (
     extract_stream_usage,
     maybe_annotate_arithmetic,
     maybe_prepend_age_range,
+    maybe_remind_of_homework,
     strip_system_messages,
 )
 
@@ -15,6 +16,7 @@ __all__ = [
     "extract_stream_usage",
     "maybe_annotate_arithmetic",
     "maybe_prepend_age_range",
+    "maybe_remind_of_homework",
     "strip_system_messages",
     "usage_from",
 ]

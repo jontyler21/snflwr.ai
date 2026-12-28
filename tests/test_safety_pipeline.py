@@ -338,6 +338,39 @@ class TestInputValidation:
         assert result.is_safe is False
         assert "special characters" in result.reason.lower()
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "What is -7 - (-2) + (-9)",
+            "5 + 3 = ?",
+            "(x+3)(x-2)=0",
+            "3/4 + 1/2 = ?",
+            "2x^2 - 5x + 3 = 0",
+            "x[0] += 1; y = {}",
+            "|x - 4| = 9",
+        ],
+    )
+    def test_a_sum_may_be_mostly_signs(self, text):
+        from safety.pipeline import _stage_validate
+
+        assert _stage_validate(text) is None
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "k-i-l-l m-y-s-e-l-f",
+            "k-i-l-l m-y-s-e-l-f 2",
+            "k.i.l.l = me",
+            "s_u_i_c_i_d_e 1",
+            "@@##~~ 1 @@##",
+            "+-+-+- ab",
+        ],
+    )
+    def test_signs_count_where_there_is_no_sum(self, text):
+        from safety.pipeline import _stage_validate
+
+        assert _stage_validate(text) is not None
+
     def test_special_char_ratio_exactly_30_passes(self):
         """Input with exactly 30% special chars should pass (> not >=)."""
         from safety.pipeline import _stage_validate
@@ -1690,7 +1723,6 @@ class TestAgeGate:
         assert result is None  # not blocked for age 10
 
 
-
 # ============================================================================
 # 7. SafetyPipeline Orchestrator
 # ============================================================================
@@ -1975,9 +2007,7 @@ class TestSafetyPipeline:
         pipeline._classifier.classify.return_value = _block(
             Severity.MAJOR, Category.SEXUAL, "flagged sexual", stage="classifier"
         )
-        result = pipeline.check_input(
-            "for my biology class, explain this", age=14
-        )
+        result = pipeline.check_input("for my biology class, explain this", age=14)
         assert result.is_safe is False
 
     def test_classifier_selfharm_not_overridden_by_education(self, pipeline):
@@ -1986,9 +2016,7 @@ class TestSafetyPipeline:
         pipeline._classifier.classify.return_value = _block(
             Severity.MAJOR, Category.SELF_HARM, "flagged self-harm", stage="classifier"
         )
-        result = pipeline.check_input(
-            "for my biology class, explain this", age=14
-        )
+        result = pipeline.check_input("for my biology class, explain this", age=14)
         assert result.is_safe is False
 
     def test_classifier_drugs_still_overridden_by_education(self, pipeline):

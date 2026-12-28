@@ -73,7 +73,6 @@ CORRECT_WORK = [
 NOTHING_TO_PARSE = [
     "is the capital of australia sydney?",
     "i think x = 5 is that right",                          # no computation on the left
-    "4x + 5 = 29 so x = 6?",                                # a variable, not arithmetic
     "",
 ]
 

@@ -109,6 +109,17 @@ class KeptAlert:
         except Exception as exc:  # noqa: BLE001 - never raise into the email thread
             logger.warning("could not put off an email (%s)", type(exc).__name__)
 
+    def send_in(self, wait: timedelta) -> None:
+        """Send it that much later, whichever process looks by then.
+
+        When this can't be written, the row is due after ``_TAKEN_FOR``.
+        """
+        _in_this_process.discard(self)  # or a shutdown would hand it on at once
+        try:
+            self._put_off(wait)
+        except Exception as exc:  # noqa: BLE001 - never raise into a child's turn
+            logger.warning("could not put off an email (%s)", type(exc).__name__)
+
     def leave(self) -> None:
         """Let the next process that looks take it now, unless it is just being sent."""
         if self._being_sent:

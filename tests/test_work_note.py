@@ -70,7 +70,7 @@ def test_nothing_else_is_called_right(text):
 @pytest.mark.parametrize(
     "text, step",
     [
-        ("solve 4x + 5 = 29. i did 29 + 5 = 34 so x = 34. right?", "29 + 5 = 34"),
+        ("my number plus 5 is 29. i did 29 + 5 = 34. right?", "29 + 5 = 34"),
         ("force 56 N, mass 8 kg, acceleration? 56 x 8 = 448 m/s2", "56 * 8 = 448"),
         ("How many more is 9 than 5? I did 9 + 5 = 14. right?", "9 + 5 = 14"),
         # No story in this message, but nothing says that this was the task.

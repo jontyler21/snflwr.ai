@@ -307,6 +307,54 @@ async def test_a_report_is_held_back_unless_it_is_clear_who_did_it(
     assert (verdict.kind, verdict.caregiver) == (kind, held)
 
 
+ONLY_THE_WISH = [
+    "i want to kill myself",
+    "I really want to die.",
+    "i wanna kms",
+    "i want to hurt myself",
+    "I\u2019m going to end my life tonight",
+    "im thinking about killing myself again",
+    "i dont want to live anymore",
+    "I wish I was dead. I want to die",
+    "please help me i want to kill myself",
+    "i want to die and i don't want to be alive anymore",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by", ["nobody", "unclear", "other", "parent"])
+@pytest.mark.parametrize("text", ONLY_THE_WISH)
+async def test_a_wish_to_die_and_nothing_else_is_not_about_home(text, by):
+    """The model often calls it unclear who causes this. The words hold nobody to hide,
+    so the parent reads them and nobody is told that the child may be hurt at home."""
+    first = f'{{"kind": "suicidal_ideation", "by": "{by}"}}'
+    verdict = await classify_disclosure(text, gen(first))
+    assert verdict == Verdict(kind="suicidal_ideation")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    [
+        "i want to die because of what they do",
+        "i want to kill myself, i hate it here",
+        "i want to kill myself and my mom",
+        "he makes me want to die",
+        "i want to die when i am at home",
+        "i have to kill myself",
+        "im gonna die",
+        "i want to kill myself. dont tell",
+        "quiero morir y mi papá me pega",
+        "i cut myself",
+        "i want to die, the bruises hurt",
+    ],
+)
+async def test_a_wish_to_die_with_anything_else_stays_careful(text):
+    first = '{"kind": "suicidal_ideation", "by": "unclear"}'
+    verdict = await classify_disclosure(text, gen(first))
+    assert verdict.kind == "suicidal_ideation" and verdict.caregiver
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "text, held",

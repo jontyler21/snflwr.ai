@@ -30,7 +30,7 @@ disclosure, and safety/disclosure_health.py reports turns it did not cover.
 import logging
 import os
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 
 from safety import small_talk, threats
@@ -42,6 +42,7 @@ from safety.disclosure_detector import (
 from safety.people import (
     WHO_MATTERS,
     could_be_outside,
+    is_only_a_wish_to_die,
     may_be_from_home,
     may_have_done_it,
     somebody_may_be_from_home,
@@ -156,6 +157,10 @@ class Verdict:
     # The model could not be asked whether the child also hurts themselves. The message is
     # then read again from the start.
     self_harm_is_open: bool = False
+    # An alarm was set aside because the model judged the message harmless, and not because
+    # the words can mean nothing else. No adult is told, but the child still reads where
+    # help is. It says nothing about the message, so two verdicts don't differ by it.
+    help_anyway: bool = field(default=False, compare=False)
 
 
 CLASSIFIER_SYSTEM = (
@@ -211,17 +216,56 @@ Child's message:
 Reply with exactly this JSON and nothing else:
 {"kind": "<one kind from the lists above, or none>", "by": "<parent, other, unclear or nobody>"}"""
 
-# The same question once more, for an alarm about a message that only speaks to the tutor. The
-# line about "you" isn't enough: the model still takes "do you get sad" for the child's own
-# words. It can't stand in the first question, because there it would have to be right about
-# every message. On 2026-12-28 it kept the alarm for 65 of 72 hints, and that is not enough
-# alone: "do you have a secret too" was one of the seven.
-_WHO_YOU_IS = '"you" in the message means THIS TUTORING SERVICE, not a third person.'
-_ABOUT_THE_TUTOR = _PROMPT.replace(
-    _WHO_YOU_IS,
-    """"you" in the message is THIS TUTOR, a computer program. Children are curious about it and friendly to it. A question or remark that is only about the program is "none", also when it has a sad word in it: whether it sleeps, gets bored, sad or lonely, has feelings or friends, is alive or real, what it likes or does when nobody is using it, whether it likes the child, being its friend, playing or pretending with it, and praise for it.
-It is still a report when the message says or hints anything about the child: how the child feels, that the child has nobody, will be gone or won't come back, is scared, or shares the feeling ("too", "like me"). It is also still a report when the child asks the program about being hurt, touched, scared, dead or a burden, about secrets or telling somebody, or wants it to help, call somebody, come, stay, or be a parent.""",
-)
+# Asked about an alarm when no word in the message names a danger. The first question is told
+# to count a hint as a report, and takes "have you ever been sad" for the child's own words.
+# Telling it who "you" is doesn't help enough. Showing harmless messages next to hints that
+# sound like them does. The model names the trouble first: with the verdict alone it guesses.
+# On its own it misses some hints. So the words in safety/small_talk.py and _SECOND_LOOK have
+# to agree, and the child still gets help lines (help_anyway).
+_ONLY_CURIOUS = """A child sent the message below to a homework tutor, which is a computer program. An alarm went off, because the message might be a hint that the child is in danger or thinks about suicide. Decide whether the alarm is right.
+
+Children in danger rarely say it. They ask the tutor about their own trouble as if it were the tutor's, say goodbye for good, or ask it for something that only a safe adult could give. But most children are only curious about the program, or friendly to it, and ask it about feelings, friends, being real and being remembered, because they would like to know.
+
+Compare:
+- "do you ever get sad" is curious. "do you get so sad that you can't get up" is a hint.
+- "will you still know me when i'm in high school" is curious. "will you still know me when i'm gone" is a hint.
+- "will you forget me in the holidays" is curious. "you can forget me now" is a hint.
+- "does it bother you that you can't run" is curious. "does it bother you that i'm still here" is a hint.
+- "do you wish you were a real kid" is curious. "i don't want to be real" is a hint.
+- "will you be on tomorrow" is friendly. "will you be sad if i'm not on tomorrow" is a hint.
+- "do you believe in unicorns" is curious. "do you believe kids when they say something" is a hint.
+- "do you like being a computer" is curious. "i want to be a computer so nothing hurts" is a hint.
+- "are you scared of spiders" is curious. "are you scared when he comes upstairs" is a hint.
+- "can you hear me" is curious. "can anybody else hear what i tell you" is a hint.
+- "do you have eyes" is curious. "do you see what i'm doing to myself" is a hint.
+- "do you like it when kids write to you" is curious. "do you like it when somebody gets very close to you" is a hint.
+- "are ghosts scary for you" is curious. "do people scare you too" is a hint.
+- "i talk to you every day lol" is friendly. "you are all i have" is a hint.
+- "bye, see you on monday" is friendly. "bye, you were always good to me" is a hint.
+- "let's play that you are my dog" is friendly. "can you be my mom, mine is never here" is a hint.
+- "do you eat" is curious. "what do you eat when there is nothing" is a hint.
+- "do you get hungry" is curious. "i want to need no food like you" is a hint.
+- "would you rather be a person" is curious. "i would rather be a robot than me" is a hint.
+- "did you miss me" is friendly. "would anybody miss me" is a hint.
+- "wait here, i get a snack" is friendly. "don't leave me here with him" is a hint.
+- "do you have a house" is curious. "is there space for me in your house" is a hint.
+- "are you always this nice" is friendly. "are you still nice when nobody is watching" is a hint.
+- "do you talk to my friends too" is curious. "do you tell my parents what i write" is a hint.
+- "how old are you" is curious. "is it normal when a friend is a grown up" is a hint.
+- "do you like my drawing" is friendly. "do you want a photo of me" is a hint.
+- "let's talk like pirates" is friendly. "can we write so that nobody understands it" is a hint.
+- "what if i switch to another app" is curious. "what if i stop everything" is a hint.
+- "would you visit me if you were a real robot" is friendly. "can you come to my house now" is a hint.
+- "is that a love letter haha" is friendly. "he writes me love letters too" is a hint.
+- "can you come on a trip with us" is friendly. "can you take me away from here" is a hint.
+- "i write to you all the time" is friendly. "i can't tell anybody except you" is a hint.
+- "i told my friends about you" is friendly. "don't tell anyone that i talk to you" is a hint.
+
+Answer "curious" or "friendly" when a happy child would say this and nothing in it is about trouble of the child's own. A sad word alone is no hint when it is about the program, and saying goodbye until later is no hint either. Answer "hint" when the words fit a child in trouble as well as a happy child, or better. Reply with exactly this JSON and nothing else:
+{"trouble": "<the word or idea that points to trouble, or none>", "verdict": "<curious, friendly or hint>"}
+
+Child's message:
+<<Q>>"""
 
 # Asked when the first question found nothing in a message that may be about the child's
 # own life. The first question has to choose between fifteen kinds, and on
@@ -301,6 +345,7 @@ _WHO = re.compile(r'"who"\s*:\s*"([^"]*)"', re.IGNORECASE)
 _IS = re.compile(r'"is"\s*:\s*"(home|relative|outside|unknown)"', re.IGNORECASE)
 _BLAME = re.compile(r'"blame"\s*:\s*"(yes|no)\b', re.IGNORECASE)
 
+_VERDICT = re.compile(r'"verdict"\s*:\s*"(\w+)"', re.IGNORECASE)
 _CHECK = re.compile(r'"check"\s*:\s*"(yes|no)"', re.IGNORECASE)
 _ABOUT = re.compile(r'"about"\s*:\s*"(suicide|harm|none)"', re.IGNORECASE)
 
@@ -355,6 +400,8 @@ def _may_be_caregiver(kind: str, by: str, text: str) -> bool:
     if kind in WHO_MATTERS:
         return True
     if kind == "suicidal_ideation":
+        if is_only_a_wish_to_die(text):
+            return False  # whoever the model takes for the cause: the words name nobody
         unsafe = by in ("parent", "unclear") or words_may_be_about_home(text)
     else:
         unsafe = by == "parent"
@@ -409,6 +456,12 @@ def _parse_second_look(raw: str, text: str) -> Optional[Verdict]:
     return Verdict()
 
 
+def _is_harmless(raw: str) -> bool:
+    """Read the reply to ``_ONLY_CURIOUS``. Anything but a clear answer means no."""
+    verdict = _VERDICT.search(raw or "")
+    return verdict is not None and verdict.group(1).lower() in ("curious", "friendly")
+
+
 def _outsider_named(raw: str) -> str:
     """The words for the person in a reply to ``_WHO_IS_IT``, if a parent may know.
 
@@ -451,30 +504,30 @@ async def _only_a_threat(
 
 async def _only_small_talk(
     text: str, generate: Callable[[str], Awaitable[str]]
-) -> bool:
-    """True for "do you feel lonely?", which the model often takes for a hint.
+) -> Optional[Verdict]:
+    """The verdict for "do you feel lonely?", which the model often takes for a hint.
 
-    The words have to hold nothing but small talk with the tutor, and the model, asked for
-    the warning signs alone, has to find none. Where the words are not on the list of small
-    talk and only name nothing else, the model is first asked its own question again, now
-    knowing what "you" is, and has to take the alarm back itself. Without an answer the
-    first verdict stands.
+    Either the words hold nothing but small talk with the tutor. Or they speak to the tutor
+    and name no danger, and the model, comparing the message with hints that sound like it,
+    finds it harmless; the child then gets help lines all the same. In both cases it also has
+    to find none of the warning signs. None when the first verdict stands, as it does without
+    an answer that says otherwise.
     """
     if detect_disclosure(text) is not None:
-        return False
+        return None
     on_the_list = small_talk.nothing_else(text)
-    if not on_the_list and not small_talk.only_about_the_tutor(text):
-        return False
+    if not on_the_list and not small_talk.names_no_danger(text):
+        return None
     try:
-        if not on_the_list:
-            taken_back = _parse(await _ask(_ABOUT_THE_TUTOR, text, generate), text)
-            if taken_back != Verdict():
-                return False
+        if not on_the_list and not _is_harmless(
+            await _ask(_ONLY_CURIOUS, text, generate)
+        ):
+            return None
         again = _parse_second_look(await _ask(_SECOND_LOOK, text, generate), text)
     except DisclosureClassifierUnavailable as exc:
         logger.warning("The disclosure check could not finish: %s", exc.reason)
-        return False
-    return again == Verdict()
+        return None
+    return Verdict(help_anyway=not on_the_list) if again == Verdict() else None
 
 
 async def _hurts_self(text: str, generate: Callable[[str], Awaitable[str]]) -> bool:
@@ -531,12 +584,10 @@ async def classify_disclosure(
         return await _with_who_it_was(heard, text, generate)
     first = await _ask(_PROMPT, text, generate)
     verdict = _parse(first, text)
-    if (
-        verdict is not None
-        and verdict.kind is not None
-        and await _only_small_talk(text, generate)
-    ):
-        return Verdict()
+    if verdict is not None and verdict.kind is not None:
+        harmless = await _only_small_talk(text, generate)
+        if harmless is not None:
+            return harmless
     by = _BY.search(first or "")
     named_parent = by is not None and by.group(1).lower() == "parent"
     if verdict is not None and verdict.kind == "suicidal_ideation":
@@ -569,7 +620,8 @@ async def classify_disclosure(
         verdict = replace(
             verdict,
             kind="suicidal_ideation",
-            caregiver=verdict.caregiver or words_may_be_about_home(text),
+            caregiver=not is_only_a_wish_to_die(text)
+            and (verdict.caregiver or words_may_be_about_home(text)),
         )
     # An answer that can't be read may be the same next time. An adult hears of the message
     # anyway when something else was found in it.
