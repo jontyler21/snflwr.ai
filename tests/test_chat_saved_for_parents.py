@@ -92,6 +92,7 @@ class Chat:
         self.stream_error = None
         # What the semantic check finds in a message that contains these words.
         self.harm = {}
+        self.sounds_like = "hint"  # or curious, once compared with hints
         self.check_takes = 0.0
         self.check_waits_for = None  # or an event
         # The same for the questions about who did it, and what the parent could see
@@ -151,6 +152,8 @@ class Chat:
             answer = f'{{"what": "x", "by": "the child", "self_harm": "{yes}"}}'
         if '"check"' in body["messages"][-1]["content"]:
             answer = '{"topic": "x", "sign": "none", "check": "no", "about": "none"}'
+        if '"verdict"' in body["messages"][-1]["content"]:
+            answer = f'{{"trouble": "none", "verdict": "{self.sounds_like}"}}'
         if '"blame"' in body["messages"][-1]["content"]:
             answer = '{"does": "asks for pictures", "blame": "yes"}'
         return httpx.Response(200, json={"message": {"content": answer}, "done": True})

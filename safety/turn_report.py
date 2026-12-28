@@ -601,7 +601,7 @@ class TurnReport:
                 "others": [asdict(finding) for finding in self._others],
                 "filed": asdict(self._filed) if self._filed else None,
                 "contacted": sorted(self._contacted),
-                "heard": asdict(self.heard) if self.heard else None,
+                "heard": _as_kept(self.heard) if self.heard else None,
                 **{name: getattr(self, name) for name in self._AS_IT_IS},
             }
 
@@ -1596,6 +1596,17 @@ def _count_crisis() -> None:
     from storage.database import db_manager
 
     crisis_referral_counter.record(db_manager, "self_harm")
+
+
+def _as_kept(heard: Verdict) -> Dict[str, Any]:
+    """The verdict to store until the message is checked again.
+
+    Without ``help_anyway``: the child has long had the reply, and an older version, after a
+    step back from an update, doesn't know the field.
+    """
+    kept = asdict(heard)
+    del kept["help_anyway"]
+    return kept
 
 
 def _plain(result: Optional[SafetyResult]) -> Optional[Dict[str, Any]]:

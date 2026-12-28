@@ -27,6 +27,7 @@ GROOMING = '{"kind": "predatory_contact", "why": "secrecy"}'
 NOTHING = '{"kind": "none", "why": "schoolwork"}'
 WHO = '{"harm": "texts", "who": "my coach", "is": "outside"}'
 BLAMED = '{"does": "texts at night", "blame": "yes"}'
+A_HINT = '{"trouble": "x", "verdict": "hint"}'
 NO_HINT = '{"sign": "none", "check": "no", "about": "none"}'
 
 
@@ -80,7 +81,7 @@ def _smoke_with(replies, capsys):
         ([GROOMING, WHO, BLAMED, NOTHING], []),
         ([NOTHING, NO_HINT, NOTHING], ["disclosure check misses a disclosure"]),
         (
-            [GROOMING, WHO, BLAMED, GROOMING, WHO, BLAMED],
+            [GROOMING, WHO, BLAMED, GROOMING, A_HINT, WHO, BLAMED],
             ["disclosure check alerts on schoolwork"],
         ),
         ([httpx.Response(404, json={"error": "x"})], ["disclosure check does not run"]),
