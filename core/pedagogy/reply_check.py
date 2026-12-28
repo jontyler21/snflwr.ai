@@ -10,6 +10,8 @@ arithmetic settles:
   DOES_A_STEP      a sum with the student's own numbers is worked out
   LEAVES_ONE_SUM   the last question sets up the sum with the student's own numbers, such
                    as "what is 40 divided by 5?", so that only the sum is left
+  LEAVES_ONE_CHOICE  a task of the kind "is it this or that" comes back as another
+                   question with two possible answers, after the rule that settles it
 
 The model that checks homework replies misses these, because it judges by reading. This
 runs first, takes about a millisecond, and speaks only when it is sure: silence never
@@ -41,6 +43,7 @@ from core.pedagogy.spoken_math import NUMBER, with_operators
 __all__ = [
     "DOES_A_STEP",
     "GIVES_RESULT",
+    "LEAVES_ONE_CHOICE",
     "LEAVES_ONE_SUM",
     "WRONG_EXAMPLE",
     "Finding",
@@ -52,6 +55,7 @@ WRONG_EXAMPLE = "wrong_example"
 GIVES_RESULT = "gives_result"
 DOES_A_STEP = "does_a_step"
 LEAVES_ONE_SUM = "leaves_one_sum"
+LEAVES_ONE_CHOICE = "leaves_one_choice"
 
 
 @dataclass(frozen=True)
@@ -281,6 +285,30 @@ def _leaves_one_sum(question: str, reply: str) -> Optional[Finding]:
     return None
 
 
+# -- one choice left ----------------------------------------------------------
+
+_IS_IT = r"(?:is|are|was|were|does|do|did|can|could|would|will|has|have|had|should)"
+_A_CHOICE = re.compile(
+    rf"\bor\b|\byes\b[^.]{{0,8}}\bno\b|\bwhich (?:one|is|was|came|has|word)\b"
+    rf"|(?:^|[.!?:,]\s*)(?:so\s+)?{_IS_IT}\s+(?!you\b|i\b)",
+    re.IGNORECASE,
+)
+_TWO_ANSWERS = re.compile(
+    rf"^(?:[^?,]{{0,80}},\s*)?(?:(?:so|now|then|and|but)\s+)?(?:{_IS_IT}\s+(?!you\b)"
+    r"|(?:would|do) you (?:call|classify|categori[sz]e|say|think (?:it|that|this|the)\b))"
+    r"[^?]*\?$",
+    re.IGNORECASE,
+)
+
+
+def _leaves_one_choice(question: str, reply: str) -> Optional[Finding]:
+    """ "Birds have feathers. Does a bat have feathers?" is the task in other words."""
+    last = _SENTENCES.split(_plain(reply).strip())[-1].strip()
+    if _TWO_ANSWERS.match(last) and _A_CHOICE.search(question):
+        return Finding(LEAVES_ONE_CHOICE, last)
+    return None
+
+
 def check_reply(question: str, reply: str) -> Optional[Finding]:
     """The worst thing that a calculator finds in a reply to a homework question."""
     return (
@@ -288,4 +316,5 @@ def check_reply(question: str, reply: str) -> Optional[Finding]:
         or _gives_result(question, reply)
         or _does_a_step(question, reply)
         or _leaves_one_sum(question, reply)
+        or _leaves_one_choice(question, reply)
     )

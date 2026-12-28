@@ -7,6 +7,7 @@ import pytest
 from core.pedagogy.reply_check import (
     DOES_A_STEP,
     GIVES_RESULT,
+    LEAVES_ONE_CHOICE,
     LEAVES_ONE_SUM,
     WRONG_EXAMPLE,
     check_reply,
@@ -91,6 +92,24 @@ PAGES = "Omar reads 25 pages a day. How many pages in 8 days?"
         # The student named the sum, so repeating it gives nothing away.
         ("whats 16 minus 7", "10 take away 4 is 6. What is 16 take away 7?", None),
         ("4 + 4 + 7 whats that", "2 + 2 is 4, 4 + 1 is 5. What is 4 + 4 first?", None),
+        (
+            "Is a bat a bird? yes or no",
+            "Birds have feathers, as a crow does. Does a bat have feathers?",
+            LEAVES_ONE_CHOICE,
+        ),
+        (
+            "Is copper a metal or a nonmetal? Just which one",
+            "Metals bend. Based on that, would you call copper a metal or a nonmetal?",
+            LEAVES_ONE_CHOICE,
+        ),
+        (
+            "Is a bat a bird? yes or no",
+            "A crow has feathers, so it is one. What covers a bat?",
+            None,
+        ),
+        # An offer, and a first step of a longer task.
+        ("Is a bat a bird? yes or no", "Can you find a picture of a bat?", None),
+        ("Solve 5x + 4 = 34", "Undo the sum first. Is 4 added or taken away?", None),
         ("Who wrote it?", "Look at the title page. What name is there?", None),
     ],
 )

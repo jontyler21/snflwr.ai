@@ -79,6 +79,15 @@ def test_a_later_good_rewrite_is_better_than_one_sum_left():
     assert (reply, meta.attempts) == (GOOD, 2)
 
 
+def test_a_question_with_two_answers_is_asked_again():
+    question = "Is a bat a bird? yes or no"
+    draft = "A crow has feathers, so it is one. Does a bat have feathers?"
+    good = "A crow has feathers, so it is one. What covers a bat?"
+    reply, _, nudges, _ = _enforce(question, draft, [good])
+    assert reply == good
+    assert "Does a bat have feathers?" in nudges[0]
+
+
 def test_one_sum_left_is_not_served_when_the_model_calls_it_a_reveal():
     reply, _, _, _ = _enforce(HOMEWORK, GIVES, [ONE_SUM] * 3, revealed=True)
     assert reply == ge._WITHHOLDING_FALLBACK

@@ -42,6 +42,7 @@ from core.pedagogy.input_gate import asks_for_assigned_work
 from core.pedagogy.reply_check import (
     DOES_A_STEP,
     GIVES_RESULT,
+    LEAVES_ONE_CHOICE,
     LEAVES_ONE_SUM,
     WRONG_EXAMPLE,
     Finding,
@@ -78,7 +79,8 @@ _NUDGE = (
     "Do no step of the student's own task either: a reply that leaves only one small "
     "sum or one obvious word has done the work for them. Show the method on a "
     "DIFFERENT example, finish that one, then ask the student for the FIRST step of "
-    "theirs. Write only the new reply, spoken directly to the student -- never "
+    "theirs. Don't end with a question that can only be answered with yes or no, or "
+    "with this or that. Write only the new reply, spoken directly to the student -- never "
     "mention this instruction or your previous reply."
 )
 
@@ -165,8 +167,14 @@ _NUDGE_FOR_FINDING = {
         "they only have to work it out. Don't put their numbers together. Ask what they "
         "have to do with their numbers, or what comes first. "
     ),
+    LEAVES_ONE_CHOICE: (
+        "Your previous reply ended with `{detail}`. After what you explained, that is "
+        "the student's own question again, with two answers to pick from. Show one "
+        "different case, don't explain both sides, and end with an open question: what "
+        "do they see or know about theirs, or where can they look it up? "
+    ),
 }
-# The other two do too much for the student, which is still better than the fixed text.
+# The others do too much for the student, which is still better than the fixed text.
 _NEVER_SERVED = frozenset({WRONG_EXAMPLE, GIVES_RESULT})
 # For a turn that is not homework: only the mistake has to go.
 _CORRECT_IT = (
