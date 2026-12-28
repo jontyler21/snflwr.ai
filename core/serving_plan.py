@@ -170,7 +170,7 @@ CERTIFIED_BACKBONES: tuple[CertifiedBackbone, ...] = (
         # With one field, the only way to ship a prompt change was to overwrite
         # the sealed hash, which silently CLAIMS a re-measurement. Two fields
         # let the deploy stay guarded while the staleness stays visible.
-        shipped_system_sha256="9c747ea82264",
+        shipped_system_sha256="d8bc8f0ec72b",
         # Why the sealed grade is stale, and what it would cost to refresh it.
         # The sealed prereg forbids re-running set S ("no re-runs on a sealed
         # set; S is never used for tuning"), so re-certification must spend

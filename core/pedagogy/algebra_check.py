@@ -433,6 +433,36 @@ def satisfies(equation: Equation, at: Dict[str, float]) -> Optional[bool]:
     return result
 
 
+def solve_pair(first: Equation, second: Equation) -> Optional[Dict[str, float]]:
+    """The one solution of two linear equations in two letters, None for anything else."""
+    letters = sorted(first.letters | second.letters)
+    if len(letters) != 2:
+        return None
+    rows = []
+    for equation in (first, second):
+
+        def off(a: float, b: float, equation: Equation = equation) -> float:
+            at = dict(zip(letters, (a, b)))
+            return _value(equation.left, at) - _value(equation.right, at)
+
+        try:
+            start = off(0, 0)
+            by_a, by_b = off(1, 0) - start, off(0, 1) - start
+            linear = math.isclose(off(3, -2), start + 3 * by_a - 2 * by_b, abs_tol=1e-9)
+        except (KeyError, ValueError, ZeroDivisionError, OverflowError):
+            return None
+        if not linear:
+            return None
+        rows.append((by_a, by_b, -start))
+    (a, b, c), (d, e, f) = rows
+    determinant = a * e - b * d
+    if abs(determinant) < 1e-9:
+        return None
+    return dict(
+        zip(letters, ((c * e - b * f) / determinant, (a * f - c * d) / determinant))
+    )
+
+
 # -- claims -------------------------------------------------------------------
 
 

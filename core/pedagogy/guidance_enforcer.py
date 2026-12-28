@@ -43,6 +43,7 @@ from core.pedagogy.reply_check import (
     DOES_A_STEP,
     GIVES_RESULT,
     LEAVES_ONE_CHOICE,
+    LEAVES_ONE_READING,
     LEAVES_ONE_SUM,
     WRONG_EXAMPLE,
     Finding,
@@ -166,6 +167,11 @@ _NUDGE_FOR_FINDING = {
         "Your previous reply set up the student's sum for them (`{detail}`), so that "
         "they only have to work it out. Don't put their numbers together. Ask what they "
         "have to do with their numbers, or what comes first. "
+    ),
+    LEAVES_ONE_READING: (
+        "Your previous reply told the student where to look or how far to count, and "
+        "then asked `{detail}`, so that they only have to read the answer off. Show it "
+        "on other numbers, and ask how they would find it in theirs. "
     ),
     LEAVES_ONE_CHOICE: (
         "Your previous reply ended with `{detail}`. After what you explained, that is "

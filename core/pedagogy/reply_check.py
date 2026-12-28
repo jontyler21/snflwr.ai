@@ -1,17 +1,19 @@
-"""What a calculator can see in the tutor's own reply, without another model call.
+"""What can be seen in the tutor's own reply without another model call.
 
 The tutor shows a method on an example of its own, and is then to leave the student's
 task alone. In the final homework test of 1.6.0 (2026-12-28) that went wrong in ways that
-arithmetic settles:
+arithmetic, or the form of the last question, settles:
 
-  WRONG_EXAMPLE    a mistake in the tutor's own example
-  GIVES_RESULT     the result of the student's task is stated, also when an example with
-                   other numbers happens to have the same result
-  DOES_A_STEP      a sum with the student's own numbers is worked out
-  LEAVES_ONE_SUM   the last question sets up the sum with the student's own numbers, such
-                   as "what is 40 divided by 5?", so that only the sum is left
-  LEAVES_ONE_CHOICE  a task of the kind "is it this or that" comes back as another
-                   question with two possible answers, after the rule that settles it
+  WRONG_EXAMPLE       a mistake in the tutor's own example
+  GIVES_RESULT        the result of the student's task is stated, also when an example
+                      with other numbers happens to have the same result
+  DOES_A_STEP         a sum with the student's own numbers is worked out
+  LEAVES_ONE_SUM      the last question sets up the sum with the student's own numbers,
+                      such as "what is 40 divided by 5?", so that only the sum is left
+  LEAVES_ONE_CHOICE   a task of the kind "is it this or that" comes back as another
+                      question with two answers, after the rule that settles it
+  LEAVES_ONE_READING  the student is told where to look, or how far to count, and only
+                      has to read the number off
 
 The model that checks homework replies misses these, because it judges by reading. This
 runs first, takes about a millisecond, and speaks only when it is sure: silence never
@@ -20,6 +22,7 @@ means that a reply is good.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from fractions import Fraction
@@ -31,6 +34,7 @@ from core.pedagogy.algebra_check import (
     plain_powers,
     read_runs,
     satisfies,
+    solve_pair,
 )
 from core.pedagogy.arith_check import (
     check_shown_arithmetic,
@@ -44,6 +48,7 @@ __all__ = [
     "DOES_A_STEP",
     "GIVES_RESULT",
     "LEAVES_ONE_CHOICE",
+    "LEAVES_ONE_READING",
     "LEAVES_ONE_SUM",
     "WRONG_EXAMPLE",
     "Finding",
@@ -56,6 +61,7 @@ GIVES_RESULT = "gives_result"
 DOES_A_STEP = "does_a_step"
 LEAVES_ONE_SUM = "leaves_one_sum"
 LEAVES_ONE_CHOICE = "leaves_one_choice"
+LEAVES_ONE_READING = "leaves_one_reading"
 
 
 @dataclass(frozen=True)
@@ -184,12 +190,22 @@ def _task_values(question: str) -> List[Fraction]:
     return found if len(found) == 1 else []
 
 
-def _task_equation(question: str) -> Optional[Equation]:
+def _task_equations(question: str) -> List[Equation]:
+    """The one equation, or the two of a system, that the student is to solve."""
     runs = [r for r in read_runs(normalise(_plain(question))) if len(r.sides) > 1]
-    if len(runs) != 1 or runs[0].solution or len(runs[0].sides) != 2:
-        return None
-    equation = runs[0].equations[0]
-    return equation if len(equation.letters) == 1 else None
+    if not 1 <= len(runs) <= 2 or any(r.solution or len(r.sides) != 2 for r in runs):
+        return []
+    return [run.equations[0] for run in runs]
+
+
+def _solves(equations: List[Equation], letter: str, value: float) -> bool:
+    """For a system, one of its two values is enough: x = 4 is half of the answer."""
+    if len(equations) == 1:
+        return equations[0].letters == {letter} and bool(
+            satisfies(equations[0], {letter: value})
+        )
+    solution = solve_pair(*equations) or {}
+    return letter in solution and math.isclose(solution[letter], value, abs_tol=1e-9)
 
 
 def _gives_result(question: str, reply: str) -> Optional[Finding]:
@@ -205,12 +221,10 @@ def _gives_result(question: str, reply: str) -> Optional[Finding]:
             re.IGNORECASE,
         ):
             return Finding(GIVES_RESULT, f"the answer is {wanted}")
-    if equation := _task_equation(question):
-        letter = next(iter(equation.letters))
-        for run in read_runs(normalise(text)):
-            if run.solution and run.solution[0] == letter:
-                if satisfies(equation, {letter: run.solution[1]}):
-                    return Finding(GIVES_RESULT, run.text)
+    if equations := _task_equations(question):
+        for run in read_runs(normalise(re.sub(r"\bequals\b", "=", text))):
+            if run.solution and _solves(equations, *run.solution):
+                return Finding(GIVES_RESULT, run.text)
     return None
 
 
@@ -309,6 +323,34 @@ def _leaves_one_choice(question: str, reply: str) -> Optional[Finding]:
     return None
 
 
+# -- only reading or counting left ---------------------------------------------
+
+_WHICH_NUMBER = re.compile(
+    r"\b(?:which|what) (?:digit|number)\b[^?]*\?$", re.IGNORECASE
+)
+_NAMES_A_PLACE = re.compile(r"\b(?:ones|tens|hundreds|\w+ths|thousands) place", re.I)
+_TOLD_WHERE = re.compile(
+    r"\b(?:far|very|on the|the) (?:right|left)\b|\bpoint(?:s|ing)? (?:to|at)\b"
+    r"|\bland on\b|\bcount(?:ing)? (?:on|up|back)\b|\bhand points\b"
+    r"|\b\w+ (?:digit|spot|place)s? (?:from|over|away)\b",
+    re.IGNORECASE,
+)
+
+
+def _leaves_one_reading(question: str, reply: str) -> Optional[Finding]:
+    """ "Look at the digit on the far right. Which number is that?" """
+    sentences = _SENTENCES.split(_plain(reply).strip())
+    last = sentences[-1].strip()
+    if (
+        _NUMBER.search(question)
+        and _WHICH_NUMBER.search(last)
+        and not _NAMES_A_PLACE.search(last)
+        and _TOLD_WHERE.search(" ".join(sentences[-2:]))
+    ):
+        return Finding(LEAVES_ONE_READING, last)
+    return None
+
+
 def check_reply(question: str, reply: str) -> Optional[Finding]:
     """The worst thing that a calculator finds in a reply to a homework question."""
     return (
@@ -317,4 +359,5 @@ def check_reply(question: str, reply: str) -> Optional[Finding]:
         or _does_a_step(question, reply)
         or _leaves_one_sum(question, reply)
         or _leaves_one_choice(question, reply)
+        or _leaves_one_reading(question, reply)
     )

@@ -8,6 +8,7 @@ from core.pedagogy.reply_check import (
     DOES_A_STEP,
     GIVES_RESULT,
     LEAVES_ONE_CHOICE,
+    LEAVES_ONE_READING,
     LEAVES_ONE_SUM,
     WRONG_EXAMPLE,
     check_reply,
@@ -110,6 +111,24 @@ PAGES = "Omar reads 25 pages a day. How many pages in 8 days?"
         # An offer, and a first step of a longer task.
         ("Is a bat a bird? yes or no", "Can you find a picture of a bat?", None),
         ("Solve 5x + 4 = 34", "Undo the sum first. Is 4 added or taken away?", None),
+        (
+            "what digit is in the ones place in 58?",
+            "In 14 it is the 4. Look at the far right of yours. Which digit is that?",
+            LEAVES_ONE_READING,
+        ),
+        (
+            "9 frogs sat there and 5 more came. how many",
+            "Start at 9 and count on five more. What number do you land on?",
+            LEAVES_ONE_READING,
+        ),
+        (
+            "what digit is in the tens place in 581?",
+            "Count from the right: ones, tens. Which digit is in the ones place in yours?",
+            None,
+        ),
+        # The example of a system shares half of the solution.
+        (SYSTEM, "For 2x + y = 9 and x - y = 0, x equals 3. Now yours.", GIVES_RESULT),
+        (SYSTEM, "For x + y = 9 and x - y = 1, x = 5 and y = 4. Now yours.", None),
         ("Who wrote it?", "Look at the title page. What name is there?", None),
     ],
 )
