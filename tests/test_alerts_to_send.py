@@ -412,3 +412,78 @@ def test_a_late_email_says_when_the_child_wrote(home):
     home.later(days=2)
     wrote = (now - timedelta(days=2)).strftime("%Y-%m-%d")
     assert f"On {wrote}" in home.server.text()
+
+
+# --- a second report in the hour after an email ------------------------------------------
+
+
+def _let_the_hour_pass(home):
+    """The claims are held by the clock of the server, the rows by their own time."""
+    once.release(f"safety-contact:harm:{home.child}")
+    once.release(f"safety-contact:harm:{home.child}:after-the-hour")
+    home.later(hours=1, seconds=1)
+
+
+def test_a_report_in_the_hour_after_an_email_is_told_when_the_hour_is_over(home):
+    """The first one can have been a false alarm, and this one the real report."""
+    _tell(home, "contact")
+    home.send()
+    for _ in range(3):
+        assert home.contact.notify(home.child) is False
+    (row,) = home.rows()
+    assert "aunt" not in str(dict(row)) and "contact" not in str(dict(row))
+    home.later(minutes=50)
+    assert len(home.server.got) == 1, "at most one an hour"
+    _let_the_hour_pass(home)
+    assert [to for to, _ in home.server.got] == [AUNT, AUNT]
+    assert "This is another message about Maya." in home.server.text()
+    assert "This message is late." not in home.server.text()
+    assert "another message" not in home.server.text(0)
+    assert not home.rows()
+
+
+@ONE_DATABASE
+def test_that_report_outlives_a_restart_and_is_not_sent_early(home):
+    _tell(home, "contact")
+    home.send()
+    home.contact.notify(home.child)
+    alerts_to_send.hand_on()
+    home.start()
+    home.later(minutes=30)
+    assert len(home.server.got) == 1 and len(home.rows()) == 1
+    _let_the_hour_pass(home)
+    assert len(home.server.got) == 2
+
+
+@ONE_DATABASE
+def test_the_page_that_repeats_the_words_brings_no_second_email(home):
+    _tell(home, "contact")
+    home.send()
+    assert home.contact.notify(home.child, by_page=True) is False
+    assert not home.rows()
+
+
+@ONE_DATABASE
+def test_a_later_email_stands_for_the_one_that_waits(home):
+    _tell(home, "contact")
+    home.send()
+    home.contact.notify(home.child)
+    once.release(f"safety-contact:harm:{home.child}")
+    assert home.contact.notify(home.child) is True  # a new hour has begun
+    home.send()
+    home.later(hours=1, seconds=1)
+    assert len(home.server.got) == 2 and not home.rows()
+
+
+@ONE_DATABASE
+def test_a_row_of_an_older_version_is_still_sent(home):
+    _tell(home, "contact")
+    (row,) = home.rows()
+    seal = conversation_store.encryption
+    what = seal.decrypt_string(row["content"]).replace("after_another", "unknown")
+    home.db.execute_write(
+        "UPDATE alerts_to_send SET content = ?", (seal.encrypt_string(what),)
+    )
+    home.start()
+    home.later(minutes=11)
+    assert len(home.server.got) == 1

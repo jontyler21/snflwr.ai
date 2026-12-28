@@ -29,7 +29,7 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from functools import partial
 from typing import Any, Callable, Dict, Iterator, Optional, Set, Tuple
@@ -49,7 +49,9 @@ from utils.try_again import WAITS_S, try_again
 
 logger = get_logger(__name__)
 
-# A child who tells us keeps talking. One message an hour is enough to act on.
+# A child who tells us keeps talking. One message an hour is enough to act on. What is
+# written in that hour is not lost: one more email follows when the hour is over. The first
+# one can have been a false alarm, and the second message the real report.
 REPEAT_AFTER_S = 3600.0
 # Unless nobody else hears of it: "I took the pills" must not wait for an hour.
 REPEAT_ALONE_AFTER_S = 600.0
@@ -143,8 +145,12 @@ class SafetyContact:
         *,
         suicide_risk: bool = False,
         parent_alerted: bool = False,
+        by_page: bool = False,
     ) -> bool:
         """Tell the contact about this child. True when an email was queued.
+
+        In the hour after another one, the email waits until that hour is over. Not when
+        ``by_page`` says that the chat page only sent the child's words again.
 
         A failure is tried again for days, also when the mail server refuses the email
         later, and after a restart (safety/alerts_to_send.py): nobody else hears of the
@@ -155,7 +161,25 @@ class SafetyContact:
         """
         if not profile_id:
             return False
-        return self._tell(_Notice(profile_id, suicide_risk, parent_alerted))
+        notice = _Notice(profile_id, suicide_risk, parent_alerted)
+        outcome = self._outcome(notice)
+        if outcome is _Outcome.TOLD_ALREADY and not by_page:
+            self._tell_after_the_hour(notice)
+        return outcome is _Outcome.QUEUED
+
+    @staticmethod
+    def _tell_after_the_hour(notice: "_Notice") -> None:
+        """Send one email for everything that is written in the hour after another one."""
+        key = f"{notice.key}:after-the-hour"
+        if not once.claim(key, notice.repeat_after):
+            return
+        kept = alerts_to_send.keep(
+            notice.profile_id, replace(notice, after_another=True).state()
+        )
+        if kept is None:
+            once.release(key)  # the next message tries again
+            return
+        kept.send_in(timedelta(seconds=notice.repeat_after))
 
     def notify_of_suicide_risk(
         self, profile_id: Optional[str], *, by_outsider: bool = False
@@ -304,6 +328,7 @@ class SafetyContact:
                 by_outsider=notice.by_outsider,
                 worry=notice.worry,
                 parent_was_told=notice.parent_was_told,
+                after_another=notice.after_another,
                 child_details=_child_details(notice.profile_id),
                 staff_account=alerts_go_to_staff(db_manager, notice.profile_id),
                 told_alone=notice.alone,
@@ -413,6 +438,8 @@ class _Notice:
     by_outsider: bool = field(default=False, compare=False)
     worry: bool = False
     parent_was_told: bool = False
+    # Written in the hour after an email about this child, which is over now.
+    after_another: bool = False
     # Set when nobody else is told: what to do when this one could not be.
     if_not_told: Optional[Callable[[], None]] = field(default=None, compare=False)
     written_at: datetime = field(
@@ -438,7 +465,8 @@ class _Notice:
         return cls(
             profile_id,
             if_not_told=alert_staff,
-            **{name: state[name] for name in _FACTS},
+            # A version before this one kept fewer of them.
+            **{name: state.get(name, False) for name in _FACTS},
         )
 
     @property
@@ -486,6 +514,7 @@ _FACTS = (
     "by_outsider",
     "worry",
     "parent_was_told",
+    "after_another",
 )
 
 

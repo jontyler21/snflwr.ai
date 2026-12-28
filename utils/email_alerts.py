@@ -67,6 +67,20 @@ def _with_delay(body: str, written_at: datetime) -> str:
     )
 
 
+def _with_another(body: str, child_name: str, written_at: datetime) -> str:
+    """``body``, with a line at the top that says that it isn't the first one."""
+    child = html.escape(str(child_name))
+    return body.replace(
+        _PAGE_BEGINS,
+        f"""{_PAGE_BEGINS}
+        <p><strong>This is another message about {child}.</strong> {child} wrote again on
+        {say_when(written_at)}, soon after the message that we told you about before. We
+        send at most one email an hour. It may be about the same thing or about something
+        else, so please don't take it for a copy.</p>""",
+        1,
+    )
+
+
 def _dashboard_url(fragment: str = "") -> str:
     """Resolve the parent dashboard base URL for alert action links."""
     base = (
@@ -945,6 +959,7 @@ class EmailAlertSystem:
         on_success: Optional[Callable[[], None]] = None,
         on_failure: Optional[Callable[[], None]] = None,
         again: bool = False,
+        after_another: bool = False,
     ) -> bool:
         """Tell the outside adult that a report was held back from the parent, or, with
         ``may_be_home=False``, that a student may be at risk of suicide, or, with
@@ -954,7 +969,8 @@ class EmailAlertSystem:
         Returns False when email is off, so the caller knows nobody was told.
         ``written_at`` says when the child wrote, if that was earlier. ``may_be_sent`` is
         asked right before the email goes out. ``on_success`` or ``on_failure`` is called
-        later. ``again`` says that an earlier try failed.
+        later. ``again`` says that an earlier try failed. ``after_another`` says that it had
+        to wait for the hour after another email about this child.
         """
         if not self.config.ENABLE_EMAIL_ALERTS:
             return False
@@ -991,7 +1007,11 @@ class EmailAlertSystem:
             {
                 "to_email": contact_email,
                 "subject": subject,
-                "body": _with_delay(body, written_at),
+                "body": (
+                    _with_another(body, child_name, written_at)
+                    if after_another
+                    else _with_delay(body, written_at)
+                ),
                 "is_html": True,
                 "priority": "high",
                 # At home it is written for one reason only, and the parent reads the log.

@@ -1558,6 +1558,7 @@ class TurnReport:
             # In a crisis the parent is told now, and otherwise only if an alert went
             # out before a late verdict held the report back.
             parent_alerted=crisis or (self._filed is not None and self._filed.alerts),
+            by_page=is_page_request(self._child_text),
         )
 
     def _write(self, finding: _Finding) -> None:

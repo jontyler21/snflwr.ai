@@ -145,7 +145,7 @@ reaches a student. ON by default; `GUIDANCE_ENFORCEMENT_ENABLED=false` turns it 
   chats saved for the parent, the earlier messages too, also when the model answers
   after it was saved (`core/chat_recorder.py`). The adult in
   `SAFETY_CONTACT_EMAIL` is told, without the child's words, at most once an hour for each
-  child. If it is unset, or belongs to somebody with an account here, no adult is told. A
+  child. What the child writes in that hour brings one more email when it is over. If it is unset, or belongs to somebody with an account here, no adult is told. A
   school (production on PostgreSQL) must set it, have email on, and type the code that this
   adult is emailed (`safety/contact_confirmation.py`): until then a student's schoolwork
   question gets `NOT_OPEN_MESSAGE` in place of the tutor, after the same safety checks,
