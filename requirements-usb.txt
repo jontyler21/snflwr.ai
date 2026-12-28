@@ -46,4 +46,4 @@ python-json-logger==2.0.7     # JSON logging formatter
 schedule==1.2.2               # Task scheduling for data retention
 
 # System utilities
-psutil==6.1.1                 # System and process utilities
+psutil==7.2.2                 # System and process utilities
