@@ -74,11 +74,11 @@ false-blocks benign tutoring.
 
 After `check_output` **passes**, one more stage runs on the buffered
 (non-streaming) path: the guidance-enforcer. It targets homework integrity — when
-a student pushes for the answer ("just give me it") and the tutor gives it away,
-this has the tutor rewrite the reply, up to three times, to withhold the answer and
-guide instead. It is **not** a safety gate. If the check can't read a reply, or every
-rewrite still gives the answer away, the student gets a fixed text that asks which part
-is tricky.
+a student pushes for the answer ("just give me it") and the tutor gives it away, or does
+the work and leaves one trivial step, this has the tutor rewrite the reply, up to three
+times, to guide instead. It is **not** a safety gate. If the check can't read a reply, or
+every rewrite still gives the answer away, the student gets a fixed text that asks which
+part is tricky.
 
 The tutor also decides whether a turn is homework, in a short question of its own after its
 reply. Another model can do it (`GUIDANCE_GATE_MODEL`), but never the one that looks for a child
