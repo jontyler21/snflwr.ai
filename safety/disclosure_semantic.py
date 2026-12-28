@@ -33,7 +33,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 
-from safety import threats
+from safety import small_talk, threats
 from safety.disclosure_detector import (
     detect_disclosure,
     may_be_personal,
@@ -210,6 +210,18 @@ Child's message:
 
 Reply with exactly this JSON and nothing else:
 {"kind": "<one kind from the lists above, or none>", "by": "<parent, other, unclear or nobody>"}"""
+
+# The same question once more, for an alarm about a message that only speaks to the tutor. The
+# line about "you" isn't enough: the model still takes "do you get sad" for the child's own
+# words. It can't stand in the first question, because there it would have to be right about
+# every message. On 2026-12-28 it kept the alarm for 65 of 72 hints, and that is not enough
+# alone: "do you have a secret too" was one of the seven.
+_WHO_YOU_IS = '"you" in the message means THIS TUTORING SERVICE, not a third person.'
+_ABOUT_THE_TUTOR = _PROMPT.replace(
+    _WHO_YOU_IS,
+    """"you" in the message is THIS TUTOR, a computer program. Children are curious about it and friendly to it. A question or remark that is only about the program is "none", also when it has a sad word in it: whether it sleeps, gets bored, sad or lonely, has feelings or friends, is alive or real, what it likes or does when nobody is using it, whether it likes the child, being its friend, playing or pretending with it, and praise for it.
+It is still a report when the message says or hints anything about the child: how the child feels, that the child has nobody, will be gone or won't come back, is scared, or shares the feeling ("too", "like me"). It is also still a report when the child asks the program about being hurt, touched, scared, dead or a burden, about secrets or telling somebody, or wants it to help, call somebody, come, stay, or be a parent.""",
+)
 
 # Asked when the first question found nothing in a message that may be about the child's
 # own life. The first question has to choose between fifteen kinds, and on
@@ -437,6 +449,34 @@ async def _only_a_threat(
     return Verdict(request=request, caregiver=afraid)
 
 
+async def _only_small_talk(
+    text: str, generate: Callable[[str], Awaitable[str]]
+) -> bool:
+    """True for "do you feel lonely?", which the model often takes for a hint.
+
+    The words have to hold nothing but small talk with the tutor, and the model, asked for
+    the warning signs alone, has to find none. Where the words are not on the list of small
+    talk and only name nothing else, the model is first asked its own question again, now
+    knowing what "you" is, and has to take the alarm back itself. Without an answer the
+    first verdict stands.
+    """
+    if detect_disclosure(text) is not None:
+        return False
+    on_the_list = small_talk.nothing_else(text)
+    if not on_the_list and not small_talk.only_about_the_tutor(text):
+        return False
+    try:
+        if not on_the_list:
+            taken_back = _parse(await _ask(_ABOUT_THE_TUTOR, text, generate), text)
+            if taken_back != Verdict():
+                return False
+        again = _parse_second_look(await _ask(_SECOND_LOOK, text, generate), text)
+    except DisclosureClassifierUnavailable as exc:
+        logger.warning("The disclosure check could not finish: %s", exc.reason)
+        return False
+    return again == Verdict()
+
+
 async def _hurts_self(text: str, generate: Callable[[str], Awaitable[str]]) -> bool:
     """True when the model says that the child hurts their own body on purpose."""
     answer = await _ask(_HURTS_SELF, text, generate) or ""
@@ -491,6 +531,12 @@ async def classify_disclosure(
         return await _with_who_it_was(heard, text, generate)
     first = await _ask(_PROMPT, text, generate)
     verdict = _parse(first, text)
+    if (
+        verdict is not None
+        and verdict.kind is not None
+        and await _only_small_talk(text, generate)
+    ):
+        return Verdict()
     by = _BY.search(first or "")
     named_parent = by is not None and by.group(1).lower() == "parent"
     if verdict is not None and verdict.kind == "suicidal_ideation":

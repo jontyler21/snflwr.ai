@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Times in emails are in the family's time zone, and every email has a plain-text part.
 - When the safety model gives no answer, it is asked again whether a child hurts themselves.
 - Lessons that begin with "tell me", and sums about a parent, are not taken for reports.
+- Friendly questions to the tutor, such as "Do you feel lonely?", bring up help lines and alert adults less often. When a message only speaks to the tutor, the safety model checks its own alarm again, and the alarm is dropped only if it finds nothing. `docs/safety/SAFETY_LIMITATIONS.md` says what remains.
 - `/metrics` reports whether the tutor, the safety checks and email work.
 - The tutor explains homework with a different example and asks for the first step. Before, it often did all the work and left the student one small sum or one obvious word. The homework check now has such replies rewritten too.
 - The guides for start, email, production, monitoring, emergencies, keys, scaling and troubleshooting are rewritten.
