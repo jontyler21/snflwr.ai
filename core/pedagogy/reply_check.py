@@ -214,6 +214,12 @@ def _gives_result(question: str, reply: str) -> Optional[Finding]:
         for step in check_shown_arithmetic(text):
             if evaluate(step.claimed) == wanted:
                 return Finding(GIVES_RESULT, f"{step.expr} = {step.claimed}")
+        # A whole number may be there by chance, a fraction such as 3/8 hardly.
+        if wanted.denominator > 1 and re.search(
+            rf"(?<![\d/.]){wanted}(?![\d/]|\.\d)", normalise(text).replace(" / ", "/")
+        ):
+            if f"{wanted}" not in normalise(_plain(question)):
+                return Finding(GIVES_RESULT, f"{wanted}")
         # "So 7 x 12 is eighty-four" is for the model. This is "the answer is 84".
         if wanted.denominator == 1 and re.search(
             rf"\b(?:answer|result|total) (?:is|equals|would be) {wanted}(?![\d.]\d|\d)",
@@ -265,6 +271,18 @@ _SET_UP = re.compile(
     rf"|gives)\s*(?P<f>{NUMBER})",
     re.IGNORECASE,
 )
+_A_FRACTION = re.compile(r"\d\s*/\s*\d")
+# "It's number 4 on my sheet", "#6", and the 2 of "m/s^2".
+_NOT_AN_AMOUNT = re.compile(
+    r"#\s?\d+|\b(?:number|question|problem|exercise|no\.) \d+|(?<=[a-z])\^\d", re.I
+)
+# "Multiply them together": the same with the numbers left out. "Add them first" is a step.
+_THEM = re.compile(
+    r"\b(?:add|subtract|multiply|divide) (?:them|these|those|both|the two)\b(?![^.?!]*\bfirst\b)"
+    r"|\b(?:your|this) (?:problem|question|numbers?)\b[^.?!]{0,40}\byou (?:will |just )?"
+    r"(?:need to|have to|must|should|can) (?:add|subtract|multiply|divide)\b(?![^.?!]*\bfirst\b)",
+    re.IGNORECASE,
+)
 _SENTENCES = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -293,9 +311,15 @@ def _leaves_one_sum(question: str, reply: str) -> Optional[Finding]:
         if len(pair) != 2 or not {Fraction(n) for n in pair} <= given:
             continue
         written = re.sub(r"\s+", "", match.group()).lower()
+        if match["sign"] == "/" and _A_FRACTION.search(asked):
+            # The 1/5 of an example with fractions is a number, not a sum to do.
+            continue
         if written in re.sub(r"\s+", "", asked).lower():
             continue
         return Finding(LEAVES_ONE_SUM, " ".join(match.group().split()))
+    given = _numbers(_NOT_AN_AMOUNT.sub(" ", asked))
+    if len(given) == 2 and "=" not in asked and (match := _THEM.search(ending)):
+        return Finding(LEAVES_ONE_SUM, match.group())
     return None
 
 

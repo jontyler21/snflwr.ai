@@ -130,6 +130,35 @@ PAGES = "Omar reads 25 pages a day. How many pages in 8 days?"
         (SYSTEM, "For 2x + y = 9 and x - y = 0, x equals 3. Now yours.", GIVES_RESULT),
         (SYSTEM, "For x + y = 9 and x - y = 1, x = 5 and y = 4. Now yours.", None),
         ("Who wrote it?", "Look at the title page. What name is there?", None),
+        # Another fraction problem that ends in the same fraction.
+        (
+            "What is 5/8 + 1/8",
+            "For 1/2 + 1/4, use 2/4 + 1/4. That is 3/4.",
+            GIVES_RESULT,
+        ),
+        ("What is 5/8 + 1/8", "For 1/5 + 2/5, add the tops: 3/5. Now yours.", None),
+        # "Multiply them" is the whole task when the question has two numbers.
+        (
+            "A cart holds 14 kg and goes at 3 m/s^2. What force, for #4?",
+            "Force is mass times acceleration. What do you get when you multiply them?",
+            LEAVES_ONE_SUM,
+        ),
+        (
+            "A bus drives 135 miles in 3 hours. How fast? It's number 6.",
+            "Speed is distance over time. In your problem, you will need to divide.",
+            LEAVES_ONE_SUM,
+        ),
+        # With three numbers, or before another step, it is one step of several.
+        (
+            "A box is 4 by 6 by 9 cm. Its volume?",
+            "What do the first two make when you multiply them?",
+            None,
+        ),
+        (
+            "A shirt for 40 dollars is 15% off. What does it cost?",
+            "Turn the percent into a decimal and multiply them first.",
+            None,
+        ),
     ],
 )
 def test_what_a_homework_reply_gives_away(question, reply, kind):

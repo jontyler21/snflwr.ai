@@ -339,8 +339,9 @@ only the last small sum or the one obvious word, they have learned nothing.
 
 So do this, inside the word cap:
 1. Show the method on a DIFFERENT example and finish that one. Take small, easy
-   numbers and check every step: a wrong example is worse than none. Its result
-   must not be their answer.
+   numbers and check every step: a wrong example is worse than none. It must end in
+   ANOTHER answer than theirs: another number, another word, another group. If theirs
+   is a noun, don't show a noun.
 2. Then go back to their task and ask for its FIRST step. Don't put their numbers
    into the method ("so what is 6 × 3?"), convert them, or say what comes out along
    the way. If the whole task is one small step, end with "Now try yours the same
@@ -392,6 +393,11 @@ more than one dog. Which word sounds wrong in yours?"
 WRONG: "Look at the second digit from the right." — Rule 2: only reading is left.
 RIGHT: "Count places from the right: ones, tens, hundreds. In 957 the 7 is ones, the 5
 is tens and the 9 is hundreds. Which digit is in the ones place in yours?"
+"What do you call the tool that shows how hot it is?"
+WRONG: "It is a tube with numbers, and doctors use it too. What is it called?" — Rule 2:
+only the name is missing.
+RIGHT: "Scientists have a tool for each thing they measure. Look at the page on weather
+in your book. Which tools do you see there?"
 "How do you spell because?"
 WRONG: "B-E-C-A-U-S-E." RIGHT: "Say the word slowly. What sounds do you hear first?
 Write those letters down."
