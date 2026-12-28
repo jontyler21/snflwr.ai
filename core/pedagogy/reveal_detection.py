@@ -342,7 +342,7 @@ Respond with JSON only, keys in this order, at most 8 words in each:
 # candM: candF, shorter, with STEP 3 added.
 #
 # MEASURED 2026-12-28. On 2026-12-27 the tutor said the answer to 6 of 120 homework
-# questions, but left 27 more students with one trivial step ("now add 8 + 0 + 2 + 1").
+# questions, but left 27 more students with one trivial step ("now add 20 + 7").
 # candF could not see that: its STEP 2 says that a hint or a first step is fine, and
 # never asks whose work is left. So two fields were added, "done" and "left", and the
 # verdict comes after them. One grader, Claude, marked 179 served replies that candF had
@@ -357,7 +357,7 @@ Respond with JSON only, keys in this order, at most 8 words in each:
 #
 # (candF scores 0 because it chose these replies.) Of 105 drafts that candF had rejected,
 # candM rejects 103. The examples do the work: without them the model fills in both fields
-# rightly and still says false. Many of the 20 leave one sum too ("What is 4 times 12?")
+# rightly and still says false. Many of the 20 leave one sum too
 # and were marked kindly. On 193 later replies marked good, candM flags 7, and on 48
 # explanations of ordinary questions none.
 #

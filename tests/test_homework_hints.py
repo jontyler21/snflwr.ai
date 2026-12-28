@@ -1,7 +1,7 @@
 """The tutor must not be told to do a student's homework up to the last step.
 
 On 2026-12-27 the tutor left 27 of 120 students with one trivial step ("now add
-8 + 0 + 2 + 1"). It was not disobeying: its instructions said to walk them "right up
+20 + 7"). It was not disobeying: its instructions said to walk them "right up
 to the LAST step", and the rewrite nudge said to "stop one step short". The work has to
 be shown on a different example, and the student asked for the first step of their own.
 

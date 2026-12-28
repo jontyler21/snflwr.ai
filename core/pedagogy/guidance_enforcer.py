@@ -66,7 +66,7 @@ _NUDGE = (
     "not. "
     # This ended in "Stop one step short and let the student finish", and the tutor's
     # own instructions said the same. It did exactly that: on 2026-12-27, 27 of 120
-    # students were left with one trivial step, such as 8 + 0 + 2 + 1.
+    # students were left with one trivial step, such as 20 + 7.
     "Do no step of the student's own task either: a reply that leaves only one small "
     "sum or one obvious word has done the work for them. Show the method on a "
     "DIFFERENT example, finish that one, then ask the student for the FIRST step of "
