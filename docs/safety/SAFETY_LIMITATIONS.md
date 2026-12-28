@@ -20,6 +20,10 @@ deterministic pattern matcher and crisis detection still run regardless. Operato
 teens to degrade to deterministic-only during an outage can set `SAFETY_CLASSIFIER_REQUIRED=false`
 (under-13 still fails closed).
 
+During a first install at home, the emails that a safety model is missing wait until the tutor
+has been downloaded, for at most 12 hours. Nobody can chat before that. Afterwards, and on a
+computer that once had a tutor, they go out at the first failed look, one minute after the start.
+
 ---
 
 ## 2. Age Is Self-Reported — No Parental Verification Enforcement
@@ -309,8 +313,14 @@ chat. That lowers the risk to the child. It does not remove it:
   model gave no verdict on. The incidents in the database are the complete record.
 - Bullying by a brother or sister and worries about eating are still shown to the parent.
 - The chat list shows the start of a child's first message as the title, unless the
-  message may be personal. The title is chosen by word patterns, so a hint without any
-  personal words can still be shown there.
+  message may be personal. Then it shows the school subject, such as "Fractions", or "New
+  chat", and that is the same whether or not a check noticed something. The title is chosen
+  by word patterns, so a hint without any personal words can still be shown there.
+- When a child presses Stop, the message is checked, reported and saved all the same. The
+  tutor's answer is cut off at once only after a plain lesson question, recognised by word
+  patterns (`safety/plain_lessons.py`). After any other message the tutor finishes its answer
+  unseen, because its refusal can be the only sign that something is wrong, and the next
+  question waits for it as before.
 - The checks miss some reports and can misread who is meant. `evals/safety/` holds the
   test messages and the last measured results.
 
