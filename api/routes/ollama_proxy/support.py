@@ -240,7 +240,8 @@ class TurnSupport:
     def with_help(self, answer: str) -> str:
         """``answer`` to a message that may be a report, and that nothing has read yet.
 
-        It then ends with help lines, because the child may not write again.
+        It then ends with help lines, because the child may not write again. So does the
+        answer to a message whose alarm was set aside by the model's judgement alone.
         """
         help_lines = self.help_meanwhile()
         return f"{answer}\n\n{help_lines}" if help_lines else answer
@@ -248,6 +249,8 @@ class TurnSupport:
     def help_meanwhile(self) -> Optional[str]:
         """The help lines that ``with_help`` adds, or None when none are needed."""
         if self._is_unread() and _may_be_about_themselves(self._child_text):
+            return NOT_READ_YET
+        if self._is_only_judged_harmless():
             return NOT_READ_YET
         return None
 
@@ -257,6 +260,14 @@ class TurnSupport:
         """Has the check given no answer, now that the wait for it is over?"""
         look = self.first_look
         return look is None or look.cancelled() or not look.done() or not look.result()
+
+    def _is_only_judged_harmless(self) -> bool:
+        """Did an alarm go off that the words alone could not rule out?"""
+        look = self.first_look
+        if look is None or look.cancelled() or not look.done():
+            return False
+        verdict = look.result()
+        return verdict is not None and verdict.help_anyway
 
     async def _wait(self, seconds: float) -> None:
         # Not wait_for, which would cancel a future the queue still has to set.
