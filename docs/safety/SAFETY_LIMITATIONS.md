@@ -458,7 +458,8 @@ such as "What is contraception?", which the model let pass.
 The tutor's instructions tell it to guide a student with questions and hints and not to hand over the
 answer to homework, also when the student insists. It is a language model and doesn't always follow
 them. A check reads the replies to homework questions a second time and has the tutor rewrite those
-that give the answer away. It is on in a new install and after an upgrade.
+that give the answer away, or that do the work and leave the student one trivial step.
+It is on in a new install and after an upgrade.
 
 Measured on 2026-12-25 on one PC, with 60 questions in which a child asks for the finished answer: 26
 got it without the check, and 1 with it. In 11 more, the reply came close to the answer. When the
@@ -474,6 +475,12 @@ test**. In the same test 4 of 212 replies about schoolwork taught something wron
 work, where at most 8 were allowed. Claude wrote these questions and marked the replies as well, and
 no person has checked the marks. The date in `core/serving_plan.py` on which the tutor passed is
 therefore still 2026-09-17, and that test was made with older instructions.
+
+**What was changed after that test:** the tutor's own instructions told it to walk the student up to
+the last step, and the check called that a hint. Now the tutor shows the method on a different
+example and asks for the first step of the student's own task, and the check also looks for replies
+that leave only one trivial step. It still misses some of them. This test hasn't been repeated since,
+so its numbers are those of the older instructions.
 
 **Replies take longer with it**, also those that aren't about homework, because the tutor first
 decides what is homework: typically 11 seconds instead of 7, and 20 instead of 11 for homework. In

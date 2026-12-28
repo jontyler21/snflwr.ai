@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When the safety model gives no answer, it is asked again whether a child hurts themselves.
 - Lessons that begin with "tell me", and sums about a parent, are not taken for reports.
 - `/metrics` reports whether the tutor, the safety checks and email work.
+- The tutor explains homework with a different example and asks for the first step. Before, it often did all the work and left the student one small sum or one obvious word. The homework check now has such replies rewritten too.
 - The guides for start, email, production, monitoring, emergencies, keys, scaling and troubleshooting are rewritten.
 
 ### Fixed
