@@ -98,7 +98,7 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: Build the API image
       run: docker build -t snflwr-api:drill -f docker/Dockerfile .
