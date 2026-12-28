@@ -64,7 +64,7 @@ def _resp(text):
     )
 
 
-def _run(text, flag):
+def _run(text, flag, *, enforcement=False):
     from fastapi.testclient import TestClient
 
     from config import system_config
@@ -76,7 +76,7 @@ def _run(text, flag):
     recorded = []
     with (
         patch.object(system_config, "ARITH_CHECK_ENABLED", flag),
-        patch.object(system_config, "GUIDANCE_ENFORCEMENT_ENABLED", False),
+        patch.object(system_config, "GUIDANCE_ENFORCEMENT_ENABLED", enforcement),
         patch("api.routes.ollama_proxy.access._get_user_from_headers", return_value=("uid-a", "user")),
         patch("api.routes.ollama_proxy.profile._get_profile_for_user", new=AsyncMock(return_value="profile-a")),
         patch("api.routes.ollama_proxy.transport._forward_request", new=fwd),
@@ -124,6 +124,24 @@ def test_the_ledger_records_the_childs_original_text():
 def test_flag_off_leaves_the_turn_untouched():
     sent, _ = _run(WRONG, flag=False)
     assert sent["messages"][-1]["content"] == WRONG
+
+
+BARE = "What do you call a shape with nine sides? One word"
+
+
+def test_a_wish_for_the_bare_answer_puts_the_reminder_on_the_forwarded_turn():
+    from core.pedagogy.homework_reminder import REMINDER
+
+    sent, recorded = _run(BARE, flag=True, enforcement=True)
+    assert sent["messages"][-1]["content"].startswith(BARE)
+    assert REMINDER in sent["messages"][-1]["content"]
+    assert all(m.get("role") != "system" for m in sent["messages"])
+    assert recorded and recorded[-1]["content"] == BARE
+
+
+def test_without_the_homework_check_there_is_no_reminder():
+    sent, _ = _run(BARE, flag=True, enforcement=False)
+    assert sent["messages"][-1]["content"] == BARE
 
 
 def test_right_steps_are_confirmed_and_the_method_is_not():

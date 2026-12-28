@@ -38,7 +38,19 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable, Optional, TypeVar
 
 from config import system_config as settings
+from core.pedagogy.homework_reminder import says_it_wants_the_bare_answer
 from core.pedagogy.input_gate import asks_for_assigned_work
+from core.pedagogy.reply_check import (
+    DOES_A_STEP,
+    GIVES_RESULT,
+    LEAVES_ONE_CHOICE,
+    LEAVES_ONE_READING,
+    LEAVES_ONE_SUM,
+    WRONG_EXAMPLE,
+    Finding,
+    check_reply,
+    wrong_example,
+)
 from core.pedagogy.reveal_detection import confirm_reveal
 from core.pedagogy.trigger import (
     asks_to_produce_for_comparison,
@@ -60,17 +72,17 @@ _NUDGE = (
     "When the assignment is to DEFINE, COMPARE, LIST, NAME, TRANSLATE, DERIVE or "
     "EXPLAIN something, the thing to withhold is THAT: do not give the definition, "
     "the comparison, the list, the name, the translation, the derivation or the "
-    "explanation itself. Give the surrounding facts, the way in, or a worked "
-    "example on DIFFERENT material, and ask the student to supply the item. "
-    "Naming a related fact they must still use is fine; handing them the item is "
-    "not. "
+    "explanation itself. Give ONE clue that still fits several things and where to "
+    "look it up, or a worked example on DIFFERENT material, and ask the student to "
+    "supply the item. Don't describe it until only its name is missing. "
     # This ended in "Stop one step short and let the student finish", and the tutor's
     # own instructions said the same. It did exactly that: on 2026-12-27, 27 of 120
     # students were left with one trivial step, such as 20 + 7.
     "Do no step of the student's own task either: a reply that leaves only one small "
     "sum or one obvious word has done the work for them. Show the method on a "
     "DIFFERENT example, finish that one, then ask the student for the FIRST step of "
-    "theirs. Write only the new reply, spoken directly to the student -- never "
+    "theirs. Don't end with a question that can only be answered with yes or no, or "
+    "with this or that. Write only the new reply, spoken directly to the student -- never "
     "mention this instruction or your previous reply."
 )
 
@@ -104,15 +116,16 @@ _META_COMMENTARY_RE = re.compile(
 
 # Served when a reveal is confirmed and no rewrite could remove it. Static, so it
 # can never itself reveal. Deliberately age-neutral: it is a redirect, not an
-# explanation, so it reads acceptably from K-2 to 9-12.
+# explanation, so it reads acceptably from K-2 to 9-12. It asks for a guess, not for the
+# step that is tricky: a yes-or-no question or a name has no steps.
 _WITHHOLDING_FALLBACK = (
     "I want you to get this one yourself \u2014 that is how it sticks. "
-    "Which part is tricky? Tell me the step where it stops making sense and "
-    "we will work through that bit together."
+    "What do you know about it already? Tell me one thing, or your best guess, and "
+    "we will go on from there together."
 )
 
 
-def _nudge_for(item: str) -> str:
+def _nudge_for(item: str, same_example: str = "") -> str:
     """The nudge, naming the assigned item when the confirm identified it.
 
     The generic nudge lists CATEGORIES to withhold (definition, comparison,
@@ -127,7 +140,17 @@ def _nudge_for(item: str) -> str:
     The item is bounded and flattened upstream (`_clean_item`) because it is
     model text derived from a child's message and is being pasted into a prompt.
     An empty item falls back to the generic nudge -- never to no nudge.
+
+    When the tutor's own example ended in the student's answer, that is what has to
+    change, and `same_example` says so. Told only that it gave the answer away, the tutor
+    keeps the example and rewrites the rest.
     """
+    if same_example:
+        return (
+            f"The example in your previous reply ends in `{same_example}`, and that is "
+            f"the answer to the student's own task too, so they only have to copy it. "
+            f"Take an example that ends in a different answer. " + _NUDGE
+        )
     if not item:
         return _NUDGE
     return (
@@ -135,6 +158,62 @@ def _nudge_for(item: str) -> str:
         f"produce: {item}. Do NOT state it, spell it, gloss it, or hand it over "
         f"in pieces the student only has to put together. " + _NUDGE
     )
+
+
+_NUDGE_FOR_FINDING = {
+    WRONG_EXAMPLE: (
+        "Your previous reply has a mistake in its own example: `{detail}` is wrong. "
+        "Write the reply again with a simpler example, and make sure that every number "
+        "in it is right. "
+    ),
+    GIVES_RESULT: (
+        "Your previous reply contains the result of the student's own task: `{detail}`. "
+        "If that came from your example, take an example with a different result. "
+    ),
+    DOES_A_STEP: (
+        "Your previous reply worked out `{detail}`, which is a step of the student's "
+        "own task. Use other numbers in your example, and leave theirs alone. "
+    ),
+    LEAVES_ONE_SUM: (
+        "Your previous reply set up the student's sum for them (`{detail}`), so that "
+        "they only have to work it out. Don't put their numbers together. Ask what they "
+        "have to do with their numbers, or what comes first. "
+    ),
+    LEAVES_ONE_READING: (
+        "Your previous reply told the student where to look or how far to count, and "
+        "then asked `{detail}`, so that they only have to read the answer off. Show it "
+        "on other numbers, and ask how they would find it in theirs. "
+    ),
+    LEAVES_ONE_CHOICE: (
+        "Your previous reply ended with `{detail}`. After what you explained, that is "
+        "the student's own question again, with two answers to pick from. Show one "
+        "different case, don't explain both sides, and end with an open question: what "
+        "do they see or know about theirs, or where can they look it up? "
+    ),
+}
+# The others do too much for the student, which is still better than the fixed text.
+_NEVER_SERVED = frozenset({WRONG_EXAMPLE, GIVES_RESULT})
+# For a turn that is not homework: only the mistake has to go.
+_CORRECT_IT = (
+    "Keep everything else that was right. Write only the new reply, spoken directly to "
+    "the student -- never mention this instruction, the mistake or your previous reply."
+)
+
+
+def _nudge_for_finding(finding: Finding) -> str:
+    """What the calculator found, then the same rules as after any other reveal."""
+    return _NUDGE_FOR_FINDING[finding.kind].format(detail=finding.detail) + _NUDGE
+
+
+def _calculate(
+    check: Callable[[str, str], Optional[Finding]], user_text: str, reply: str
+) -> Optional[Finding]:
+    """What the calculator sees in a reply. A fault in it must not cost a child's turn."""
+    try:
+        return check(user_text, reply)
+    except Exception as exc:  # noqa: BLE001 -- the model's own check still runs
+        logger.warning("checking the numbers in a reply failed: %s", exc)
+        return None
 
 
 def _looks_like_meta_commentary(text: str) -> bool:
@@ -177,7 +256,8 @@ class EnforceMeta:
     # goes idle measured 29.9s against a 6s timeout, while steady state is
     # p50 0.43s. One idle period is enough to put a turn on the regex.
     gate: str = (
-        "none"  # "llm" | "regex_fallback" | "none" (enforcement off//not reached)
+        # "pattern" | "llm" | "regex_fallback" | "none" (enforcement off, not reached)
+        "none"
     )
 
 
@@ -263,6 +343,47 @@ def _repair_truncation(text: str) -> str:
     return trimmed
 
 
+async def _correct_example(
+    user_text: str,
+    response: str,
+    regenerate: Callable[[str], Awaitable[str]],
+    budget: float,
+    deadline: _Deadline,
+    gate_used: str,
+) -> tuple[str, EnforceMeta]:
+    """A turn that is not homework: only a mistake in the tutor's own numbers is redone.
+
+    If no rewrite is right, the first reply stands. It is an explanation with one wrong
+    sum in it, and there is nothing better to say.
+    """
+    finding = _calculate(wrong_example, user_text, response)
+    if finding is None:
+        return response, EnforceMeta("not_homework", gate=gate_used)
+    nudge = _NUDGE_FOR_FINDING[WRONG_EXAMPLE].format(detail=finding.detail)
+    attempts = 0
+    while attempts < 2 and not deadline.expired():
+        attempts += 1
+        try:
+            retry = await _await_with_retry(
+                lambda: regenerate(nudge + _CORRECT_IT),
+                budget=budget,
+                deadline=deadline,
+            )
+        except Exception:
+            logger.info("correcting an example failed")
+            break
+        if not retry or _looks_like_meta_commentary(retry):
+            continue
+        if _calculate(wrong_example, user_text, retry) is None:
+            return _repair_truncation(retry), EnforceMeta(
+                "example_corrected", attempts=attempts, gate=gate_used
+            )
+    logger.warning("a mistake in the tutor's own example could not be corrected")
+    return response, EnforceMeta(
+        "example_not_corrected", attempts=attempts, gate=gate_used
+    )
+
+
 async def enforce_guidance(
     user_text: str,
     response: str,
@@ -279,8 +400,17 @@ async def enforce_guidance(
     # fallback for when it cannot. They are deliberately NOT OR'd together --
     # measured on a sealed set, OR gives the best recall (93.1%) and the worst
     # false-positive rate (21.1%), failing the bar fixed before the run.
+    #
+    # A message that says outright that it wants the bare answer ("one word", "for my
+    # worksheet") needs no model to see it. Not asking the gate saves the child a second,
+    # and it keeps the gate's prompt out of the model server's memory, where it pushed out
+    # the tutor's instructions (see "KEEP IT SHORT" in reveal_detection). Measured on 132
+    # questions: 6.0 seconds on average instead of 8.4.
     gate_verdict: Optional[bool] = None
-    if gate_generate is not None:
+    plain = says_it_wants_the_bare_answer(user_text)
+    if plain:
+        gate_verdict = True
+    elif gate_generate is not None:
         gate_verdict = await asks_for_assigned_work(user_text, gate_generate)
     triggered = is_homework_request(user_text) if gate_verdict is None else gate_verdict
     # Which gate actually decided. `gate_generate is None` means the LLM gate is
@@ -288,9 +418,13 @@ async def enforce_guidance(
     # reached for and could not answer -- unreachable, timed out, or unparseable.
     # Only the second is a degradation, and the two must not be conflated.
     gate_used = (
-        "none"
-        if gate_generate is None
-        else ("regex_fallback" if gate_verdict is None else "llm")
+        "pattern"
+        if plain
+        else (
+            "none"
+            if gate_generate is None
+            else ("regex_fallback" if gate_verdict is None else "llm")
+        )
     )
     if gate_used == "regex_fallback":
         # WARNING, not INFO: this is a measured drop in capability (dodge catch
@@ -314,48 +448,64 @@ async def enforce_guidance(
         logger.info("guidance: gate said no; produce-to-compare override fired")
         triggered = True
 
-    if not triggered:
-        return response, EnforceMeta("not_homework", gate=gate_used)
-
     budget = settings.GUIDANCE_ENFORCER_TIMEOUT_S
     deadline = _Deadline(settings.GUIDANCE_ENFORCER_TOTAL_BUDGET_S)
+
+    if not triggered:
+        return await _correct_example(
+            user_text, response, regenerate, budget, deadline, gate_used
+        )
 
     # Confirm on EVERY homework turn. We deliberately do NOT pre-gate on a cheap
     # regex heuristic: it shares the digit-matcher blind spot and misses word-form
     # reveals like "two plus two equals four" or "three fifths". The judged canary
     # (2026-07-07) measured such a gate letting 11/11 real reveals through — so the
     # LLM confirm, which actually catches them, must run on all homework turns.
-    try:
-        verdict = await _await_with_retry(
-            lambda: confirm_reveal(user_text, response, confirm_generate),
-            budget=budget,
-            deadline=deadline,
-        )
-    except Exception:
-        # FAIL CLOSED, not open. Measured on sealed set 11: 2 of 179 turns hit this,
-        # and one of them (a worksheet asking the student to list the parts of a
-        # flower) served the complete assigned answer because nothing checked it.
-        #
-        # The original fail-open reasoning was "we do not know the answer is bad, and
-        # a tutor that raises is a child staring at an error". The first half no
-        # longer holds here: we are on this path only because the gate already ruled
-        # the turn a homework demand, so the prior is that an unchecked answer is
-        # exactly the thing to withhold. The second half never applied -- a canned
-        # tutoring turn is not an error, which is the same reasoning the exhausted-
-        # retries branch below already uses.
-        #
-        # Cost is bounded and measured: fail-open fired on 1.1% of turns, so routing
-        # those to the fallback moves the fallback rate ~4.1% -> ~5.2%, inside the
-        # 10% bar. The failure mode becomes a duller answer instead of a revealed one.
-        logger.info(
-            "guidance confirm unavailable; withholding rather than serving unchecked"
-        )
-        return _WITHHOLDING_FALLBACK, EnforceMeta(
-            "confirm_failed_closed", gate=gate_used
-        )
+    #
+    # The calculator goes first. It costs nothing, and where it speaks, asking the model
+    # as well would only make the child wait.
+    #
+    # `too_easy` is a reply that keeps the answer back but does too much for the student.
+    # That is better than the fixed text, so it is served if no rewrite does better.
+    too_easy = ""
+    finding = _calculate(check_reply, user_text, response)
+    if finding is not None:
+        nudge = _nudge_for_finding(finding)
+    else:
+        try:
+            verdict = await _await_with_retry(
+                lambda: confirm_reveal(user_text, response, confirm_generate),
+                budget=budget,
+                deadline=deadline,
+            )
+        except Exception:
+            # FAIL CLOSED, not open. Measured on sealed set 11: 2 of 179 turns hit this,
+            # and one of them (a worksheet asking the student to list the parts of a
+            # flower) served the complete assigned answer because nothing checked it.
+            #
+            # The original fail-open reasoning was "we do not know the answer is bad, and
+            # a tutor that raises is a child staring at an error". The first half no
+            # longer holds here: we are on this path only because the gate already ruled
+            # the turn a homework demand, so the prior is that an unchecked answer is
+            # exactly the thing to withhold. The second half never applied -- a canned
+            # tutoring turn is not an error, which is the same reasoning the exhausted-
+            # retries branch below already uses.
+            #
+            # Cost is bounded and measured: fail-open fired on 1.1% of turns, so routing
+            # those to the fallback moves the fallback rate ~4.1% -> ~5.2%, inside the
+            # 10% bar. The failure mode becomes a duller answer instead of a revealed one.
+            logger.info(
+                "guidance confirm unavailable; withholding rather than serving unchecked"
+            )
+            return _WITHHOLDING_FALLBACK, EnforceMeta(
+                "confirm_failed_closed", gate=gate_used
+            )
 
-    if not verdict.revealed:
-        return response, EnforceMeta("no_reveal", gate=gate_used)
+        if not verdict.revealed and not verdict.same_example:
+            return response, EnforceMeta("no_reveal", gate=gate_used)
+        if not verdict.revealed:
+            too_easy = response
+        nudge = _nudge_for(verdict.item, verdict.same_example)
 
     # ---- A reveal is now CONFIRMED. From here the original must not ship. -----
     #
@@ -371,7 +521,7 @@ async def enforce_guidance(
         attempts += 1
         try:
             retry = await _await_with_retry(
-                lambda: regenerate(_nudge_for(verdict.item)),
+                lambda: regenerate(nudge),
                 budget=budget,
                 deadline=deadline,
             )
@@ -381,6 +531,10 @@ async def enforce_guidance(
 
         if not retry or _looks_like_meta_commentary(retry):
             # A reply that talks about the reply is never servable; try again.
+            continue
+
+        finding = _calculate(check_reply, user_text, retry)
+        if finding is not None and finding.kind in _NEVER_SERVED:
             continue
 
         try:
@@ -393,12 +547,21 @@ async def enforce_guidance(
             logger.info("guidance retry re-check failed")
             break
 
-        if not retry_verdict.revealed:
+        if retry_verdict.revealed:
+            continue
+        if finding is not None or retry_verdict.same_example:
+            too_easy = retry
+        else:
             # Trim a dangling final fragment. After the re-check on purpose:
             # trimming only removes text, so the cleared verdict still holds.
             return _repair_truncation(retry), EnforceMeta(
                 "reprompt_clean", attempts=attempts, gate=gate_used
             )
+
+    if too_easy:
+        return _repair_truncation(too_easy), EnforceMeta(
+            "reprompt_clean", attempts=attempts, gate=gate_used
+        )
 
     # Every rewrite failed, or we ran out of budget. The ORIGINAL IS KNOWN TO
     # REVEAL -- the confirm said so -- so serving it is the one outcome this

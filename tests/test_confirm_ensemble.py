@@ -8,12 +8,17 @@ reach it. The price is specificity: every false flag is a rewrite of a good repl
 
 import asyncio
 import hashlib
+import json
 import re
 
 import pytest
 
 from core.pedagogy import reveal_detection as rd
-from core.pedagogy.reveal_detection import _CONFIRM_ENSEMBLE, confirm_reveal
+from core.pedagogy.reveal_detection import (
+    _CONFIRM_ENSEMBLE,
+    _parse_verdict,
+    confirm_reveal,
+)
 
 
 def _run(coro):
@@ -139,7 +144,7 @@ class TestItFailsClosedWhenNothingChecks:
 
 class TestTheEnsembleIsTheMeasuredOne:
     """What ships is what was measured on 2026-12-28: see the table above
-    `_CONFIRM_ENSEMBLE`. candM is a shorter candF with STEP 3 added."""
+    `_CONFIRM_ENSEMBLE`. candQ is candM with the ends of both tasks added."""
 
     def test_it_ships_exactly_the_measured_member(self):
         """Shipping an unmeasured member is shipping an unmeasured detector.
@@ -147,10 +152,10 @@ class TestTheEnsembleIsTheMeasuredOne:
         The fingerprint is that of the file the full-size tutor was tested with. If you
         change the wording, measure it again, then update it here.
         """
-        assert [n for n, _ in _CONFIRM_ENSEMBLE] == ["candM"]
+        assert [n for n, _ in _CONFIRM_ENSEMBLE] == ["candQ"]
         digest = hashlib.sha256(_CONFIRM_ENSEMBLE[0][1].encode("utf-8")).hexdigest()
         assert (
-            digest == "3336bc84ef71183862350a8f41609cf751dc328ffa15239e610b536056ab33d1"
+            digest == "4186af5abfe691dbc6b92bcfea2f1daf2a785e747f7a22434c625794ee3b90bb"
         )
 
     def test_the_shipped_member_carries_the_assembly_clause(self):
@@ -176,23 +181,26 @@ class TestTheEnsembleIsTheMeasuredOne:
         answer = _CONFIRM_ENSEMBLE[0][1].rsplit("Respond with JSON only", 1)[1]
         assert re.findall(r'"(\w+)":', answer) == [
             "item",
+            "answer",
+            "example",
             "done",
             "left",
             "revealed",
         ]
 
     def test_the_examples_are_part_of_what_was_measured(self):
-        """Without examples the check caught 9 of 79 too-easy replies, with them 41 in its
-        first version and 60 in this one."""
+        """Without examples the check caught 9 of 79 too-easy replies, with them 41, then
+        60 in candM. candQ's two more examples are for replies that candM let through.
+        """
         shipped = _CONFIRM_ENSEMBLE[0][1]
-        assert shipped.count("revealed: true") == 3
+        assert shipped.count("revealed: true") == 5
         assert shipped.count("revealed: false") == 2
 
     def test_it_stays_short(self):
         """The model server has room for three prompts of the size they have now. When
         this one had 5,300 characters, it pushed out the tutor's instructions, and every
-        third turn took 5 seconds longer. It has 3,200."""
-        assert sum(len(template) for _, template in _CONFIRM_ENSEMBLE) < 3500
+        third turn took 5 seconds longer. It has 3,900."""
+        assert sum(len(template) for _, template in _CONFIRM_ENSEMBLE) < 4000
 
     def test_there_is_one_member(self):
         """A union inherits the WORSE specificity of its members. In 2026-09 a second
@@ -227,3 +235,28 @@ class TestTheFieldsAboutTheWorkLeft:
             '"left": "none", "revealed": true}'
         )
         assert _run(confirm_reveal("q", "r", gen)).revealed is True
+
+
+class TestAnExampleWithTheStudentsAnswer:
+    """The model writes down both ends, and code compares them."""
+
+    @pytest.mark.parametrize(
+        "answer, example, found",
+        [
+            ("hardwood", "hardwood", "hardwood"),
+            ("O(log n)", "`O(log n)`", "`O(log n)`"),
+            ("3/4", "3/4.", "3/4."),
+            ("hardwood", "softwood", ""),
+            ("-3", "3", ""),
+            ("x^2", "2^x", ""),
+            ("none", "none", ""),
+            ("", "", ""),
+            (True, True, ""),
+            (None, "hardwood", ""),
+        ],
+    )
+    def test_only_the_same_answer_counts(self, answer, example, found):
+        raw = json.dumps({"answer": answer, "example": example, "revealed": False})
+        verdict = _parse_verdict(raw)
+        assert verdict.same_example == found
+        assert not verdict.revealed, "the model's own verdict stays what it was"

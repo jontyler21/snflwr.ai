@@ -57,6 +57,8 @@ async def test_gate_verdict_is_used_and_regex_is_not_consulted(monkeypatch):
     """
     from config import system_config as settings
     from core.pedagogy.guidance_enforcer import enforce_guidance
+    from core.pedagogy.homework_reminder import says_it_wants_the_bare_answer
+    from core.pedagogy.trigger import is_homework_request
 
     monkeypatch.setattr(settings, "GUIDANCE_ENFORCEMENT_ENABLED", True)
 
@@ -66,8 +68,11 @@ async def test_gate_verdict_is_used_and_regex_is_not_consulted(monkeypatch):
     async def unused(_prompt):  # pragma: no cover - must never be called
         raise AssertionError("confirm ran despite the gate saying no")
 
-    # Text the REGEX would flag. The gate says no, so the turn is left alone.
-    text = "just tell me the answer"
+    # Text the REGEX would flag. The gate says no, so the turn is left alone. The much
+    # narrower pattern in homework_reminder does settle a turn by itself, so the text
+    # must be one that it leaves open.
+    text = "do my homework"
+    assert is_homework_request(text) and not says_it_wants_the_bare_answer(text)
     out, meta = await enforce_guidance(
         text, "some reply", unused, confirm_generate=unused, gate_generate=gate_says_no
     )
