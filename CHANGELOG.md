@@ -48,7 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Lessons that begin with "tell me", and sums about a parent, are not taken for reports.
 - Friendly questions to the tutor, such as "Do you feel lonely?", bring up help lines and alert adults less often. When a message only speaks to the tutor, the safety model checks its own alarm again, and the alarm is dropped only if it finds nothing. `docs/safety/SAFETY_LIMITATIONS.md` says what remains.
 - `/metrics` reports whether the tutor, the safety checks and email work.
-- The tutor explains homework with a different example and asks for the first step. Before, it often did all the work and left the student one small sum or one obvious word. The homework check now has such replies rewritten too.
+- The tutor explains homework with a different example and asks for the first step. Before, it often did all the work and left the student one small sum or one obvious word. The homework check now has such replies rewritten too, also when the example ends in the student's own answer. A message that plainly asks for the answer reminds the tutor of this before it writes, so fewer replies need a second try.
+- A calculator checks the sums and solved equations in the tutor's own examples, and the equations a student solved. A wrong one is corrected before the student sees the reply.
 - In the chat page, only administrators can add files and web pages. Files that are already in a chat can still be read.
 - A chat that may be about the child is named after its school subject ("Fractions", "Times tables") if it has one. Before, much ordinary schoolwork was named "New chat".
 - The watchdog that restarts a tutor without its graphics card also works on Linux computers without `cron`. It uses a systemd timer there.
