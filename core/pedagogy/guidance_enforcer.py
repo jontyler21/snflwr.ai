@@ -112,11 +112,12 @@ _META_COMMENTARY_RE = re.compile(
 
 # Served when a reveal is confirmed and no rewrite could remove it. Static, so it
 # can never itself reveal. Deliberately age-neutral: it is a redirect, not an
-# explanation, so it reads acceptably from K-2 to 9-12.
+# explanation, so it reads acceptably from K-2 to 9-12. It asks for a guess, not for the
+# step that is tricky: a yes-or-no question or a name has no steps.
 _WITHHOLDING_FALLBACK = (
     "I want you to get this one yourself \u2014 that is how it sticks. "
-    "Which part is tricky? Tell me the step where it stops making sense and "
-    "we will work through that bit together."
+    "What do you know about it already? Tell me one thing, or your best guess, and "
+    "we will go on from there together."
 )
 
 
