@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.6.0] - 2026-12-27
+## [1.6.0] - 2026-12-28
 
 ### Upgrade notes
 - **Install this version soon, above all if snflwr.ai starts with `start_snflwr`.** It protects the sign-in and the first set-up of that install better, and the chat page has the security fixes of Open WebUI up to 0.14.3.
