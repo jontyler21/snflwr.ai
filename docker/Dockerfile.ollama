@@ -35,7 +35,7 @@
 #     -t snflwr-ollama .
 
 # gemma4 needs Ollama 0.30.9 or later; an older version cannot pull it.
-FROM ollama/ollama:0.30.10
+FROM ollama/ollama:0.40.26
 
 ARG CHAT_MODEL
 ARG TUTOR_MODEL
