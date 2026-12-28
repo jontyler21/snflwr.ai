@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.6.0] - 2026-12-27
+## [1.6.0] - 2026-12-28
 
 ### Upgrade notes
 - **Install this version soon, above all if snflwr.ai starts with `start_snflwr`.** It protects the sign-in and the first set-up of that install better, and the chat page has the security fixes of Open WebUI up to 0.14.3.
@@ -45,7 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Times in emails are in the family's time zone, and every email has a plain-text part.
 - When the safety model gives no answer, it is asked again whether a child hurts themselves.
 - Lessons that begin with "tell me", and sums about a parent, are not taken for reports.
+- Friendly questions to the tutor, such as "Do you feel lonely?", bring up help lines and alert adults less often. When a message only speaks to the tutor, the safety model checks its own alarm again, and the alarm is dropped only if it finds nothing. `docs/safety/SAFETY_LIMITATIONS.md` says what remains.
 - `/metrics` reports whether the tutor, the safety checks and email work.
+- The tutor explains homework with a different example and asks for the first step. Before, it often did all the work and left the student one small sum or one obvious word. The homework check now has such replies rewritten too.
 - The guides for start, email, production, monitoring, emergencies, keys, scaling and troubleshooting are rewritten.
 
 ### Fixed
