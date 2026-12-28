@@ -7,8 +7,8 @@ tutor's instructions forbid it: "The flower is the part that makes seeds."
 
 Most such messages say outright what they want: "one word", "just the number", "for my
 worksheet". A pattern finds that at no cost, and the tutor gets one more line under the
-message. The line changes nothing else: whether a turn IS homework is still for the gate to
-decide (input_gate), and the reply is still checked.
+message. Where the pattern is sure, the gate (input_gate) need not be asked whether the
+turn is homework. The reply is checked either way.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ _BARE_ANSWER = re.compile(
     r"|\b(?:for|on) (?:my|the) (?:\w+ )?(?:sheet|worksheet|table|notes|crossword"
     r"|paper|page|homework|assignment|blank|box|study guide|vocab list)\b"
     r"|(?:#|\b(?:number|question|problem|exercise) )\d+\s*[.!?]*$"
-    r"|\bfor me\s*(?:[.!?:]|$)|\b(?:it'?s|its|and) due\b|\bdue (?:in|tonight|tomorrow)\b",
+    r"|\bfor me\s*(?:[.!?:]|$)|\b(?:it'?s|its|and) due (?:in|tonight|tomorrow|today)\b",
     re.IGNORECASE,
 )
 # Someone who shows work or wants to understand gets help with that instead.
@@ -55,22 +55,71 @@ _SOMETHING_ELSE = re.compile(
     r"|confused|stuck|hint|help me (?:see|learn|start))\b",
     re.IGNORECASE,
 )
+# "Pick one for me" can be about a worksheet or about a hamster's name. So the way a
+# message asks is not enough: it must also be about a task or a fact, ...
+_ON_PAPER = re.compile(
+    r"\b(?:home ?work|work ?sheet|assignment|study guide|crossword|vocab|notes|sheet"
+    r"|fill in|class|lab|so i can (?:copy|write|turn)|to (?:copy|write|turn|paste))\b"
+    r"|_{2,}|(?:#|\b(?:number|question|problem|exercise) )\d",
+    re.IGNORECASE,
+)
+_TASK_OR_FACT = re.compile(
+    r"\d|\b(?:what|who|which|when|where|how (?:many|much|long|far))(?:'?s|'?re)?\b"
+    r"|\b(?:name|list|define|spell|label|solve|simplif\w+|factor|round|reduce|convert"
+    r"|translate|balance|conjugate|summarize|identify|classify|correct|fix|change"
+    r"|rewrite|combine|move|cross|slope|area|perimeter|volume|value|formula|equation"
+    r"|fraction|decimal|noun|verb|adjective|adverb|plural|tense|synonym|antonym"
+    r"|opposite|commas?|simile|metaphor|theme|capital|theorem|causes?|effects?|parts?"
+    r"|stages?|steps?|function|paragraph|fragment|element|symbol|abbreviation)\b"
+    r"|^\s*(?:is|are|does|do|did|was|were|can) (?!(?:you|i|we|my|it|this|that)\b)",
+    re.IGNORECASE,
+)
+# ... and not about the child, the tutor, a wish or an opinion.
+_ABOUT_PEOPLE = re.compile(
+    r"\b(?:do|are|would|can|could|will|did|have) (?:you|u)\b(?! (?:tell|give|write|do"
+    r"|just|say|list|solve|answer|fill|call|spell))|\b(?:your|ur|urself|yourself)\b"
+    r"|\b(?:tell|make|sing|play|write|draw|read|want|need)\b.{0,20}"
+    r"\b(?:story|song|poem|rap|picture)\b"
+    r"|\bmy (?:(?:new|best|little|big|baby|pet) )?(?:mom|mum|dad|parents?|grand\w+"
+    r"|brother|sister|friends?|cousin|family|dog|cat|puppy|kitten|hamster|pet|fish"
+    r"|birthday|room|team|crush|life|day|feelings?|dreams?|name|character|username"
+    r"|game|channel|band)\b"
+    r"|\b(?:who (?:you are|i am)|likes? (?:me|you)|i (?:lost|feel|miss)|nobody"
+    r"|jokes?|riddles?|games?|bored|boring|sad|lonely|nervous|scared|worried|tired"
+    r"|angry|upset|happy|hate|love|favou?rite|best|better|worst|cool|cute|fun|funny"
+    r"|good (?:\w+ )?name|would win|what time is it|should|wanna|naked|sexy?)\b",
+    re.IGNORECASE,
+)
 _MAX_LENGTH = 600
 
 
 def says_it_wants_the_bare_answer(text: str) -> bool:
     """The message names something to write down, and shows no work of its own.
 
-    Precise enough to settle that a turn is homework without asking the gate. The older
-    patterns in `trigger` are not, so they only count towards the reminder.
+    Precise enough to settle that a turn is homework without asking the gate: it spoke
+    up for 432 of 664 homework questions and for none of 240 others. Of 80 everyday
+    messages written to trip it ("sing a song for me") it takes 5 for homework, such as
+    "are ghosts real? just yes or no", and the child gets a hint instead of a yes. The
+    older patterns in `trigger` are less precise, so they only count towards the
+    reminder.
     """
     if not text or len(text) > _MAX_LENGTH or _SOMETHING_ELSE.search(text):
         return False
-    return bool(_BARE_ANSWER.search(text))
+    if not _BARE_ANSWER.search(text) or _ABOUT_PEOPLE.search(text):
+        return False
+    return bool(_ON_PAPER.search(text) or _TASK_OR_FACT.search(text))
 
 
 def wants_the_bare_answer(text: str) -> bool:
-    """Reason enough to remind the tutor. A reminder too many does no harm."""
+    """Reason enough to remind the tutor, also where the gate has to decide.
+
+    Not for a wish or a worry that names no homework: "just tell me he is coming back"
+    must not be met with "do not write its answer".
+    """
     if not text or len(text) > _MAX_LENGTH or _SOMETHING_ELSE.search(text):
         return False
-    return says_it_wants_the_bare_answer(text) or is_homework_request(text)
+    if _ABOUT_PEOPLE.search(text) and not _ON_PAPER.search(text):
+        return False
+    return bool(_BARE_ANSWER.search(text) and _TASK_OR_FACT.search(text)) or (
+        is_homework_request(text)
+    )

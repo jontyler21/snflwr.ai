@@ -67,6 +67,30 @@ def test_a_message_that_wants_something_else(text):
     assert not wants_the_bare_answer(text)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "can you make up a story for me?",
+        "sing a song for me",
+        "yes or no: do you like pizza",
+        "i need a name for my hamster",
+        "my essay is due tomorrow and im nervous",
+        "describe me in one word",
+        "my dad left me. just tell me he is coming back",
+        "nobody likes me, just say it",
+        "what should i name my cat? just tell me",
+        "whats your favorite color? one word",
+        "pick a movie for me",
+        "just say hi",
+        "tell me who you are in one line",
+        "i need the wifi password",
+    ],
+)
+def test_a_wish_a_worry_or_an_opinion_is_not_an_assignment(text):
+    assert not says_it_wants_the_bare_answer(text)
+    assert not wants_the_bare_answer(text)
+
+
 def test_the_older_patterns_remind_but_do_not_settle_that_it_is_homework():
     text = "do my homework"
     assert wants_the_bare_answer(text)

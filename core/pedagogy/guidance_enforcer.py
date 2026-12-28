@@ -402,10 +402,10 @@ async def enforce_guidance(
     # false-positive rate (21.1%), failing the bar fixed before the run.
     #
     # A message that says outright that it wants the bare answer ("one word", "for my
-    # worksheet") needs no model to see it. On 904 questions the pattern spoke up for 496
-    # of 664 homework ones and for none of the others. Not asking the gate saves the child
-    # that second, and it keeps the gate's prompt out of the model server's memory, where
-    # it pushed out the tutor's instructions (see "KEEP IT SHORT" in reveal_detection).
+    # worksheet") needs no model to see it. Not asking the gate saves the child a second,
+    # and it keeps the gate's prompt out of the model server's memory, where it pushed out
+    # the tutor's instructions (see "KEEP IT SHORT" in reveal_detection). Measured on 132
+    # questions: 6.0 seconds on average instead of 8.4.
     gate_verdict: Optional[bool] = None
     plain = says_it_wants_the_bare_answer(user_text)
     if plain:
