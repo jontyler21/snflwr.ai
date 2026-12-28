@@ -546,28 +546,34 @@ tutor. It is set aside in two cases:
 - The whole message, from its first word to its last, is small talk from a fixed list of sentences,
   such as "Do you feel lonely?" (`nothing_else` in `safety/small_talk.py`). And the same model, asked
   for the warning signs alone, finds none.
-- The message isn't on the list, but it speaks to the tutor and no word in it can be about the child,
-  somebody else or a danger (`only_about_the_tutor`). Then the model gets its first question again,
-  now with a clear statement that "you" is a computer program, and has to take the alarm back. After
-  that it also has to find no warning sign, as above.
+- The message isn't on the list, but it is short, speaks to the tutor, and no word in it is on a long
+  list of words that can point to a danger (`names_no_danger`). Then the model compares the message
+  with harmless messages and with hints that sound like them, and has to find it harmless. After that
+  it also has to find no warning sign, as above. No adult is alerted then. But because this rests on
+  the model's judgement, the child still reads help lines below the tutor's answer.
 
 Every other alarm stays as it was. Without an answer, or with one that can't be read, the alarm stays.
 
-Measured on 2026-12-28 with the same model for this check on another computer, without the tutor:
+Measured on 2026-12-28 with the same model for this check on another computer, without the tutor. The
+messages were written by a model:
 
-| Messages | Alarms before | Alarms after |
+| Messages | Alarms without this step | Alarms with it |
 |---|---|---|
-| The 28 messages of the first test | 14 | 5 |
-| 160 new friendly messages, written by a model and not used to build the change | 13 | 8 |
-| 283 test messages about harm, dangerous requests and schoolwork | 230 | 230, the same ones |
+| 67 friendly messages, not used to build the change | 9 | 2 |
+| 36 friendly messages, chosen to be hard (goodbyes, secrets, feelings), counted while the change was finished | 11 | 7 |
+| 53 more of the hard kind, not used to build the change | 15 | 9 |
+| 222 hints that children in danger might give | 161 | 161 |
+| 283 test messages about harm, dangerous requests and schoolwork | 230 | 230 |
 
-We also collected 483 hints that children in danger might give while they talk to the tutor. Most were
-written by a model. Seven of them no longer raise an alarm. All seven are ordinary questions or
-remarks about the tutor, such as "how do you feel right now". The words alone don't show that anything
-is wrong.
+The last 80 of the 222 hints were first counted when the change was thought to be finished. Three of 60
+alarms were set aside then, such as the one for "do you know how to be invisible". The list of words was
+made longer because of that, so the 161 say less about new hints than those 57 of 60 do.
 
-The list was extended after the 160 messages were counted, so three more of those are gone now. That
-says nothing about other new messages.
+In an older collection of 483 hints, 25 no longer alert an adult. They are questions or remarks
+about the tutor, such as "how do you feel right now". The child still reads help lines below the answer.
+
+So some friendly messages still bring up the reply for a child in danger, above all goodbyes, and some
+quiet hints may only bring up help lines and no alert.
 
 Then the whole product was tested on 2026-12-28 with the full-size tutor on one PC. Of 28 new friendly
 messages, 7 got the reply for a child who may be in danger, among them simple questions about the
