@@ -154,6 +154,8 @@ Alerts now go only to a mail server with a valid certificate, as the other email
 New since 1.5.1:
 
 - The chat page looks a little different. A child who has written before sees the last chats on the start page in place of the suggested questions.
+- The microphone and voice calls are gone from the chat page. Children type their questions.
+- What the settings turn off for children in the chat page is turned off again at each start. A school that wants it another way changes the `USER_PERMISSIONS_` line, not the admin settings of the chat page.
 - An alert email that the mail server doesn't take is sent again for up to a week. The email then says that it is late.
 - Administrators no longer have to sign in to the admin page again every four weeks to add children.
 - Installs without Docker make a backup once a day, on the same disk. Copy it somewhere else from time to time.

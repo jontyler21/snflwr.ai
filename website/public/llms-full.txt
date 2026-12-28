@@ -66,7 +66,7 @@ Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
 - **Sandboxed Python Execution (Pyodide WASM)**: Browser-only WebAssembly Python runtime with pinned assets so students can run code safely with zero host filesystem or network execution access.
 - **Excalidraw Whiteboard**: Local visual diagramming and math scratchpad.
 - **Kiwix Offline Reference Library**: Local Wikipedia and educational reference content with no open internet required.
-- **Speaches Offline Voice**: Local speech-to-text and text-to-speech for younger learners and accessibility.
+- **Speaches Offline Read-Aloud**: Local text-to-speech for younger learners and accessibility.
 - **Allowlisted SearXNG Search**: Optional meta-search restricted strictly to parent/admin-approved educational domains.
 - **Caddy Automatic HTTPS & Uptime Kuma Monitoring**: Built-in TLS termination and health monitoring for self-hosted deployments.
 
@@ -126,7 +126,7 @@ A: Those are cloud services: the conversation is sent to the provider's servers,
 A: Not by changing the page. The safety pipeline runs on the backend FastAPI proxy sitting between the web interface and Ollama. Editing browser state or frontend JavaScript cannot skip input screening, neural safety classification, or output screening.
 
 **Q: Does snflwr.ai require an internet connection to work?**
-A: Not for tutoring. Once models and assets are downloaded, these work offline: AI tutoring (Gemma 4), safety classification (IBM Granite Guardian), SilverBullet Study Vault, Pyodide Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, and Speaches local voice. Email alerts to parents and the under-13 consent step need a connection.
+A: Not for tutoring. Once models and assets are downloaded, these work offline: AI tutoring (Gemma 4), safety classification (IBM Granite Guardian), SilverBullet Study Vault, Pyodide Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, and Speaches local read-aloud. Email alerts to parents and the under-13 consent step need a connection.
 
 **Q: Can students safely write and run code with snflwr.ai?**
 A: Yes. Code execution uses a pinned, browser-only Pyodide WebAssembly (WASM) sandbox so student Python code never touches the host operating system, local files, or network.

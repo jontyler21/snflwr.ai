@@ -304,6 +304,43 @@ def test_every_account_address_is_known(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "sender, login, school, theirs",
+    [
+        ("mom@x.org", "mom@x.org", False, True),
+        ("noreply@x.org", "Mom+mail@x.org", False, True),
+        ("alerts@x.org", "alerts@x.org", False, False),
+        ("mom@x.org", "mom@x.org", True, False),
+    ],
+)
+def test_a_parent_who_reads_the_sending_mailbox_is_noticed(
+    monkeypatch, sender, login, school, theirs
+):
+    db = MagicMock()
+    db.execute_query.return_value = [
+        {"username": "mom@x.org", "email": None, "encrypted_email": None}
+    ]
+    monkeypatch.setattr(module, "db_manager", db)
+    monkeypatch.setattr(module, "get_email_crypto", MagicMock())
+    monkeypatch.setattr(system_config, "SMTP_FROM_EMAIL", sender)
+    monkeypatch.setattr(system_config, "SMTP_USERNAME", login)
+    monkeypatch.setattr(type(system_config), "is_school", lambda self: school)
+    assert module.sent_from_an_account() is theirs
+
+
+@pytest.mark.parametrize("theirs, code", [(True, 8), (False, 0)])
+def test_the_check_says_when_a_parent_reads_the_sending_mailbox(
+    mail, monkeypatch, theirs, code
+):
+    from safety.contact_confirmation import contact_confirmation
+    from scripts.check_safety_contact import main
+
+    monkeypatch.setattr(system_config, "SAFETY_CONTACT_EMAIL", "nurse@x.org")
+    monkeypatch.setattr(contact_confirmation, "waiting", lambda: False)
+    monkeypatch.setattr(module, "sent_from_an_account", lambda: theirs)
+    assert main([]) == code
+
+
+@pytest.mark.parametrize(
     "argv, typed, configured, code",
     [
         (["-"], "nurse@x.org\n", "", 0),

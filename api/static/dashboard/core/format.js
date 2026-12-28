@@ -32,3 +32,18 @@ export function minutesPerDay(sessions = []) {
       return { label: `${day.getMonth() + 1}/${day.getDate()}`, minutes };
     });
 }
+
+/** The parts of a tutor's reply, whose **bold** words the chat page shows in bold. */
+export function boldParts(text) {
+  return String(text)
+    .split(/\*\*([^*\n]+)\*\*/)
+    .map((part, i) => ({ text: part, bold: i % 2 === 1 }))
+    .filter((part) => part.text);
+}
+
+const THIS_COMPUTER = ['localhost', '127.0.0.1', '[::1]'];
+
+/** False for an address of the server itself when the page is open on another device. */
+export function opensHere(url, pageHost) {
+  return !THIS_COMPUTER.includes(new URL(url).hostname) || THIS_COMPUTER.includes(pageHost);
+}

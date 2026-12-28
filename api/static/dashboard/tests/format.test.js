@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatDuration, aggregateActivity, minutesPerDay } from '../core/format.js';
+import { formatDuration, aggregateActivity, minutesPerDay, boldParts, opensHere } from '../core/format.js';
 
 test('formatDuration', () => {
   assert.equal(formatDuration(0), '0m');
@@ -48,4 +48,22 @@ test('minutesPerDay sorts across a year and skips what it cannot place', () => {
     { label: '1/2', minutes: 3 },
   ]);
   assert.deepEqual(minutesPerDay([]), []);
+});
+
+test('boldParts splits what the tutor wrote in bold from the rest', () => {
+  assert.deepEqual(boldParts('Add **5** and **3**'), [
+    { text: 'Add ', bold: false },
+    { text: '5', bold: true },
+    { text: ' and ', bold: false },
+    { text: '3', bold: true },
+  ]);
+  assert.deepEqual(boldParts('2 ** 3 = 8'), [{ text: '2 ** 3 = 8', bold: false }]);
+  assert.deepEqual(boldParts('**open\nend**'), [{ text: '**open\nend**', bold: false }]);
+  assert.deepEqual(boldParts(''), []);
+});
+
+test('opensHere: an address of the server itself is no use on a phone', () => {
+  assert.equal(opensHere('http://localhost:8090/', 'localhost'), true);
+  assert.equal(opensHere('http://127.0.0.1:8090/', '192.168.1.50'), false);
+  assert.equal(opensHere('https://notes.example.org/', '192.168.1.50'), true);
 });

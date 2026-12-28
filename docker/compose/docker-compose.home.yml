@@ -396,6 +396,9 @@ services:
       - USER_PERMISSIONS_CHAT_EXPORT=false
       - USER_PERMISSIONS_CHAT_MULTIPLE_MODELS=false
       - USER_PERMISSIONS_CHAT_TEMPORARY=false
+      # Children type. The tutor's answers can still be read aloud.
+      - USER_PERMISSIONS_CHAT_STT=false
+      - USER_PERMISSIONS_CHAT_CALL=false
       - ENABLE_COMMUNITY_SHARING=false
       - ENABLE_EVALUATION_ARENA_MODELS=false
       # --- Open WebUI 0.10.x new-surface lockdown (kids' app) ---
@@ -613,6 +616,7 @@ services:
       - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
       # This sidecar also sends the parents' daily digest and tells ADMIN_EMAIL
       # when a nightly job fails, so it needs the same email settings as the API.
+      - SNFLWR_TIMEZONE=${SNFLWR_TIMEZONE:-}  # times in the daily digest
       - BASE_URL=${BASE_URL:-http://localhost:39150}
       - SMTP_ENABLED=${SMTP_ENABLED:-false}
       - SMTP_HOST=${SMTP_HOST:-}

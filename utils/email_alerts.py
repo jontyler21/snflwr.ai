@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from queue import Queue
 from typing import Callable, ContextManager, Dict, Optional
 
-from config import starts_encrypted
+from config import starts_encrypted, system_config
 from core.local_day import say_when
 from safety.alert_guidance import guidance_for, is_topic_note
 from storage.database import db_manager
@@ -110,7 +110,7 @@ class EmailConfig:
 
     # Sender information
     FROM_EMAIL = "noreply@snflwr.ai"
-    FROM_NAME = "snflwr.ai Safety Team"
+    FROM_NAME = "snflwr.ai Safety Monitor"  # as in config.py
 
     # Email settings
     ENABLE_EMAIL_ALERTS = False  # Must be explicitly enabled
@@ -152,6 +152,13 @@ class EmailConfig:
             cls.ENABLE_EMAIL_ALERTS = enable_smtp.lower() in ("true", "1", "yes")
         else:
             cls.ENABLE_EMAIL_ALERTS = False
+
+
+# In every email to the safety contact. At home a parent can read the sending mailbox.
+_DONT_ANSWER = (
+    "Please don't answer it: other people, a parent among them, may read the mailbox that "
+    "it was sent from."
+)
 
 
 def _html_list(items) -> str:
@@ -399,7 +406,7 @@ class EmailTemplate:
         safe_time = html.escape(str(timestamp))
         subject = f"Please read: {child_name} may need your help"
         families = """Don't tell the parents about this message, and don't ask them about
-            it."""
+            it. Don't answer it either: a parent may read the mailbox it was sent from."""
         if suicide_risk:
             what = f"""<strong>On {safe_time}, {safe_child} wrote something that may
         mean they are hurting themselves or thinking about suicide.</strong> They may
@@ -464,7 +471,7 @@ class EmailTemplate:
 
         <p style="font-size: 12px; color: #666;">
             This is an automated message from snflwr.ai. To protect {safe_child}, it
-            does not repeat what they wrote.
+            does not repeat what they wrote. {_DONT_ANSWER}
         </p>
     </div>
 </body>
@@ -543,7 +550,7 @@ class EmailTemplate:
 
         <p style="font-size: 12px; color: #666;">
             This is an automated message from snflwr.ai. To protect {safe_child}, it
-            does not repeat what they wrote.
+            does not repeat what they wrote. {_DONT_ANSWER}
         </p>
     </div>
 </body>
@@ -589,7 +596,7 @@ class EmailTemplate:
 
         <p style="font-size: 12px; color: #666;">
             This is an automated message from snflwr.ai. To protect {safe_child}, it
-            does not repeat what they wrote.
+            does not repeat what they wrote. {_DONT_ANSWER}
         </p>
     </div>
 </body>
@@ -639,7 +646,7 @@ class EmailTemplate:
 
         <p style="font-size: 12px; color: #666;">
             This is an automated message from snflwr.ai. To protect {safe_child}, it
-            does not repeat what they wrote.
+            does not repeat what they wrote. {_DONT_ANSWER}
         </p>
     </div>
 </body>
@@ -679,6 +686,8 @@ class EmailTemplate:
             <li>That email names the child and says what you can do. It does not repeat
             what the child wrote.</li>
             <li>Often nobody else is told, so please read this mailbox regularly.</li>
+            <li>Please don't answer these emails. A parent may read the mailbox that they
+            are sent from.</li>
         </ul>
 
         <p>If you did not expect this, or do not want to be the contact, tell the person who
@@ -1016,6 +1025,11 @@ class EmailAlertSystem:
                 "priority": "high",
                 # At home it is written for one reason only, and the parent reads the log.
                 "unlogged": True,
+                # The parent may read the mailbox that sends it, too.
+                "delivery": {
+                    "reply_to": contact_email,
+                    "no_failure_notice": not system_config.is_school(),
+                },
                 "may_be_sent": may_be_sent,
                 "on_success": on_success,
                 "on_failure": on_failure,
@@ -1049,6 +1063,7 @@ class EmailAlertSystem:
                 "priority": "normal",
                 # As for a report: no line in the log is about this address.
                 "unlogged": True,
+                "delivery": {"reply_to": contact_email},
                 "on_success": on_success,
                 "on_failure": on_failure,
             }
@@ -1120,6 +1135,7 @@ class EmailAlertSystem:
                     subject=email_data["subject"],
                     body=email_data["body"],
                     is_html=email_data.get("is_html", True),
+                    **email_data.get("delivery", {}),
                 )
 
                 if success:
@@ -1145,7 +1161,14 @@ class EmailAlertSystem:
         return False
 
     def _send_email(
-        self, to_email: str, subject: str, body: str, is_html: bool = True
+        self,
+        to_email: str,
+        subject: str,
+        body: str,
+        is_html: bool = True,
+        *,
+        reply_to: Optional[str] = None,
+        no_failure_notice: bool = False,
     ) -> bool:
         """
         Send individual email via SMTP
@@ -1155,6 +1178,8 @@ class EmailAlertSystem:
             subject: Email subject
             body: Email body
             is_html: Whether body is HTML
+            reply_to: Where an answer goes, if not to the mailbox that sends
+            no_failure_notice: Ask mail servers not to return an email they can't deliver
 
         Returns:
             True if successful. Raises when the mail server refuses it or can't be reached.
@@ -1164,10 +1189,16 @@ class EmailAlertSystem:
             from_email=self.config.FROM_EMAIL,
             to_email=to_email,
             subject=subject,
+            reply_to=reply_to,
             **{"html_body" if is_html else "text_body": body},
         )
         with self._connect() as server:
-            server.sendmail(self.config.FROM_EMAIL, to_email, message.as_string())
+            options = {}
+            if no_failure_notice and server.has_extn("dsn"):
+                options["rcpt_options"] = ["NOTIFY=NEVER"]
+            server.sendmail(
+                self.config.FROM_EMAIL, to_email, message.as_string(), **options
+            )
         return True
 
     def _connect(self) -> ContextManager[smtplib.SMTP]:

@@ -2,8 +2,9 @@
 #
 # Ships the full K-12 self-hosted learning appliance on top of docker-compose.home.yml:
 #   1. Caddy (Apache 2.0)        — Unified auto-HTTPS gateway (Chat, Dashboard, Vault, Whiteboard, Library)
-#   2. Speaches (MIT, CPU-only)  — 100% offline Speech-to-Text (faster-whisper) & Read-Aloud TTS (Kokoro/Piper)
-#                                  wired directly into Open WebUI (zero child voice audio leaves the LAN; COPPA safe)
+#   2. Speaches (MIT, CPU-only)  — offline Read-Aloud TTS (Kokoro/Piper) wired directly into Open WebUI, and
+#                                  Speech-to-Text (faster-whisper) for administrators. Children type
+#                                  (USER_PERMISSIONS_CHAT_STT in docker-compose.home.yml)
 #   3. Excalidraw (MIT)          — Static visual whiteboard / geometry scratchpad (zero tracking, zero backend)
 #   4. Kiwix-Serve (GPLv3)       — Curated offline K-12 reference library (Wikipedia for Schools, PhET, Gutenberg)
 #                                  enabled with `--profile library` after running scripts/download_offline_library.py

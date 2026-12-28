@@ -297,14 +297,18 @@ def smtp(monkeypatch):
 
 
 def test_gmail_setup_sends_a_test_then_saves(env, typed, smtp):
-    typed(["", "pat@gmail.com"], ["abcd efgh ijkl mnop"])
+    typed(["", "alerts.home@gmail.com", "pat@gmail.com"], ["abcd efgh ijkl mnop"])
     assert hs.configure_email(env, force=False) == hs.EXIT_OK
     assert smtp.steps == [
         ("connect", "smtp.gmail.com", 587),
         ("starttls",),
-        ("login", "pat@gmail.com", "abcdefghijklmnop"),
+        ("login", "alerts.home@gmail.com", "abcdefghijklmnop"),
     ]
-    assert smtp.sent[0]["To"] == "pat@gmail.com"
+    (test,) = smtp.sent
+    assert test["To"] == "pat@gmail.com"
+    assert test["From"] == '"snflwr.ai Safety Monitor" <alerts.home@gmail.com>'
+    assert test["Date"] and test["Message-ID"].endswith("@gmail.com>")
+    assert env.get("SMTP_FROM_EMAIL") == "alerts.home@gmail.com"
     assert env.get("SMTP_ENABLED") == "true"
     assert env.get("SMTP_PASSWORD") == "abcdefghijklmnop"
     assert env.get("ADMIN_EMAIL") == "pat@gmail.com"
@@ -313,7 +317,7 @@ def test_gmail_setup_sends_a_test_then_saves(env, typed, smtp):
 
 def test_settings_that_do_not_work_are_never_saved(env, typed, smtp):
     smtp.error = smtplib.SMTPAuthenticationError(535, b"no")
-    typed(["y", "pat@gmail.com", "n"], ["wrong"])
+    typed(["y", "pat@gmail.com", "", "n"], ["wrong"])
     before = env.path.read_text()
     assert hs.configure_email(env, force=False) == hs.EXIT_OK
     assert env.path.read_text() == before
@@ -321,7 +325,7 @@ def test_settings_that_do_not_work_are_never_saved(env, typed, smtp):
 
 def test_outlook_is_refused_and_custom_server_accepted(env, typed, smtp):
     typed(
-        ["pat@outlook.com", "pat@example.org", "mail.example.org", "0", "2525", ""],
+        ["pat@outlook.com", "pat@example.org", "mail.example.org", "0", "2525", "", ""],
         ["it's", "s3cret$x"],
     )
     assert hs.configure_email(env, force=True) == hs.EXIT_OK
@@ -331,7 +335,7 @@ def test_outlook_is_refused_and_custom_server_accepted(env, typed, smtp):
 
 
 def test_a_provider_that_only_offers_port_465_can_be_used(env, typed, smtp):
-    typed(["pat@example.org", "mail.example.org", "465", ""], ["s3cret"])
+    typed(["pat@example.org", "mail.example.org", "465", "", ""], ["s3cret"])
     assert hs.configure_email(env, force=True) == hs.EXIT_OK
     assert smtp.steps == [
         ("connect encrypted", "mail.example.org", 465),
@@ -459,6 +463,7 @@ def test_an_address_whose_check_fails_is_not_saved(env, typed, monkeypatch, caps
         (0, ""),
         (4, "HAS AN ACCOUNT HERE"),
         (6, "HAS NOT CONFIRMED YET"),
+        (8, "A MAILBOX THAT A PARENT READS"),
         (1, "COULD NOT BE CHECKED"),
     ],
 )
@@ -479,6 +484,16 @@ def test_status_says_when_the_named_adult_is_no_good(tmp_path, code, says):
     )  # fmt: skip
     assert result.stderr == ""
     assert (says in result.stdout) if says else result.stdout == ""
+
+
+@pytest.mark.parametrize("own, warned", [("P.at@gmail.com", True), ("mom@x.org", False)])
+def test_a_sender_that_the_parent_reads_is_pointed_out(env, typed, capsys, own, warned):
+    env.update(
+        {"SMTP_ENABLED": "true", "SMTP_FROM_EMAIL": "pat@gmail.com", "ADMIN_EMAIL": own}
+    )
+    typed([""])
+    assert hs.configure_contact(env, force=True) == hs.EXIT_OK
+    assert ("which is your own address" in capsys.readouterr().out) is warned
 
 
 def test_naming_somebody_says_that_a_code_comes(env, typed, capsys):

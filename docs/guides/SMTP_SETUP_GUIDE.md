@@ -28,6 +28,8 @@ docker exec -u snflwr snflwr-api python scripts/validate_env.py --test-smtp
 
 ## Which mail account
 
+**At home, use an account that nobody in the family reads**, such as a new free Gmail address. If a child says that somebody at home hurts them, the adult outside the home gets an email, and the parents don't hear of it. Mail providers keep a copy of what an account sends, and answers go back to it. Your own address is asked for separately.
+
 **You need an app password**, not the password that you sign in with. Most providers show the page for it only after you turn on two-step verification.
 
 | Provider | Server | Port | Notes |

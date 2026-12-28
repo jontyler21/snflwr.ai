@@ -4,7 +4,7 @@ Reports the configuration, compliance guarantees, launch URLs, and offline
 library archive inventory for the bundled Tier 1 self-hosted apps:
   - SilverBullet Study Vault (MIT)
   - Caddy Auto-HTTPS Gateway (Apache 2.0)
-  - Speaches Offline Voice STT/TTS (MIT, CPU-only, COPPA local-only audio)
+  - Speaches offline voice (MIT, CPU-only)
   - Excalidraw Visual Whiteboard (MIT, static zero-telemetry)
   - Kiwix-Serve Offline K-12 Reference Library (GPLv3)
 
@@ -116,12 +116,12 @@ def get_supplemental_apps_status(
         },
         {
             "id": "code_sandbox",
-            "name": "Pyodide Browser WASM Code Sandbox",
+            "name": "Python in the chat",
             "license": "MPL-2.0",
             "tier": "core",
             "enabled": True,
             "url": None,  # Runs directly inside Open WebUI student browser tab
-            "description": "Client-side WebAssembly Python sandbox for math, science plots, and AP CS inside the student's browser.",
+            "description": "Runs small Python programs for math, science and drawings inside the child's browser.",
             "compliance": "Zero server-side execution; server Jupyter locked OFF; no host/LAN access",
             "details": {"engine": "pyodide", "server_side_execution": False},
         },
@@ -138,13 +138,13 @@ def get_supplemental_apps_status(
         },
         {
             "id": "voice",
-            "name": "Speaches Offline Voice (STT + TTS)",
+            "name": "Read aloud (Speaches)",
             "license": "MIT",
             "tier": "tier1",
             "enabled": voice_enabled,
             "url": None,  # Accessed automatically inside Open WebUI chat
-            "description": "CPU-only local Speech-to-Text (faster-whisper) and Read-Aloud TTS (Kokoro/Piper) for K-5 early readers and accessibility.",
-            "compliance": "COPPA local-only audio (zero voiceprints leave LAN; 0 VRAM used)",
+            "description": "Reads the tutor's answers aloud. The sound is made on the computer that runs snflwr.ai.",
+            "compliance": "Children type; speech input is for administrators only (COPPA)",
             "details": {
                 "stt_model": os.getenv(
                     "VOICE_STT_MODEL", system_config.VOICE_STT_MODEL
@@ -161,7 +161,7 @@ def get_supplemental_apps_status(
             "tier": "tier1",
             "enabled": whiteboard_enabled,
             "url": whiteboard_url,
-            "description": "Static hand-drawn math, geometry, and science diagram scratchpad with browser-local autosave.",
+            "description": "A place to draw math and science by hand. Drawings stay in the browser.",
             "compliance": "Zero telemetry, zero backend, isolated from Ollama",
             "details": {},
         },

@@ -342,7 +342,7 @@ class TestSendDailyDigests:
     @patch("tasks.background_tasks.send_email")
     @patch("tasks.background_tasks.get_email_crypto")
     @patch("tasks.background_tasks.db_manager")
-    def test_sends_digest_to_parents_with_incidents(self, mock_db, mock_crypto_fn, mock_send):
+    def test_sends_digest_to_parents_with_incidents(self, mock_db, mock_crypto_fn, mock_send, monkeypatch):
         from tasks.background_tasks import send_daily_safety_digests
 
         crypto = MagicMock()
@@ -353,8 +353,9 @@ class TestSendDailyDigests:
             # First call: parents with unresolved incidents
             [{"encrypted_email": "enc_email", "parent_id": "p1"}],
             # Second call: incidents for parent p1
-            [{"child_name": "Tommy", "incident_type": "prohibited", "timestamp": "2024-01-01"}],
+            [{"child_name": "Tommy", "incident_type": "prohibited", "timestamp": "2024-01-01T18:00:00+00:00"}],
         ]
+        monkeypatch.setattr("config.system_config.HOUSEHOLD_TIMEZONE", "America/Chicago")
 
         result = send_daily_safety_digests()
 
@@ -362,7 +363,10 @@ class TestSendDailyDigests:
         mock_send.delay.assert_called_once()
         # Subject should mention incident count
         subject = mock_send.delay.call_args[0][1]
-        assert "1 incidents" in subject or "1 incident" in subject
+        assert subject == "Daily Safety Digest: 1 minor alert"
+        html = mock_send.delay.call_args[0][2]
+        assert "/dashboard#/safety" in html
+        assert "2024-01-01 12:00 CST" in html  # as on the family's clock
 
     @patch("tasks.background_tasks.get_email_crypto")
     @patch("tasks.background_tasks.db_manager")

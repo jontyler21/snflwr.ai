@@ -35,8 +35,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mail servers on port 465, and `SMTP_USE_SSL` for other ports that are encrypted from the start.
 - Schools: `docker-compose.monitoring.yml` starts Prometheus, Alertmanager and Grafana, with emails to `ADMIN_EMAIL` when a part stops working.
 - License server: tests in CI, and an image.
+- Emails say where their links open, for example only on the family's own network.
+- `./deploy.sh --setup-email` asks for the parent's own address apart from the account that sends the emails, and advises an account that nobody in the family reads. `./deploy.sh` and `--status` say so when a parent's own mailbox sends them.
+- `./deploy.sh --status` says when phones and other devices can't connect.
 
 ### Changed
+- Voice input and voice calls are off in the chat page. The tutor and its safety checks are made for text.
+- The chat page's settings for children (`USER_PERMISSIONS_`) are applied again at each start, so that homes and schools that upgrade get them too. What an administrator turned off there stays off.
+- `./deploy.sh` prints less. The notes for developers are shown with `SNFLWR_DEVELOPER=1`.
+- An answer to an email for the adult outside the home goes to that adult and not to the mailbox that sent it.
 - The chat page looks a little different. The start page shows a child's last chats in place of the suggested questions once there are some.
 - The new features of Open WebUI are off, because they would lead around the safety checks or let students share with others.
 - Administrators no longer have to sign in to the admin page again every four weeks to add children.
@@ -69,6 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restoring a damaged backup no longer loses the newest entries of the database in use.
 - The setup wizard no longer leaves out a child whose age or grade was entered wrong, makes a chat login for every name, and makes none for a child under 13 before a parent's consent.
 - The desktop launcher opens the dashboard at an address that works on Windows and on thin clients. Addresses set on a thin client are kept.
+- A consent link that is opened a second time says that there is nothing left to do, not that something failed. The consent email greets a parent by name or not at all, never by a number.
+- The link in the daily digest opens the Safety page, and its times are in the family's time zone.
+- On phones, the window with a child's consent step opens at its beginning, the chart of minutes has no repeated numbers, words that the tutor made bold are shown bold in transcripts, and the Study Vault page offers no link that only works on the computer that runs snflwr.ai.
+- The billing settings are shown only to administrators of an install that has them.
+- `./deploy.sh` says once to keep a copy of the keys, also when the run that made them was interrupted.
+- The home guide starts with how to get the code.
 
 ### Removed
 - The old Flask dashboard with `PARENT_DASHBOARD_PASSWORD`, and other code that nothing started. The parent dashboard at `/dashboard` stays.

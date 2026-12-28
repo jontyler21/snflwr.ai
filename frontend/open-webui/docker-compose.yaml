@@ -97,6 +97,9 @@ services:
       - 'USER_PERMISSIONS_CHAT_EXPORT=false'
       - 'USER_PERMISSIONS_CHAT_MULTIPLE_MODELS=false'
       - 'USER_PERMISSIONS_CHAT_TEMPORARY=false'
+      # Children type. The tutor's answers can still be read aloud.
+      - 'USER_PERMISSIONS_CHAT_STT=false'
+      - 'USER_PERMISSIONS_CHAT_CALL=false'
       - 'ENABLE_COMMUNITY_SHARING=false'
       - 'ENABLE_EVALUATION_ARENA_MODELS=false'
       # --- Open WebUI 0.10.x new-surface lockdown (kids' app) ---

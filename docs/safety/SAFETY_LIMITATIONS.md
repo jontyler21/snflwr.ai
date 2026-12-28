@@ -167,7 +167,10 @@ chat. That lowers the risk to the child. It does not remove it:
   be the parent's, often with the whole email in it. The code proves that somebody read the
   mailbox that day, not that they still do. Ask the contact now and then.
 - The email to the safety contact goes through the configured mail account. If that is a
-  parent's own mailbox, a copy can show up in its Sent folder.
+  parent's own mailbox, a copy can show up in its Sent folder. The setup asks for an account
+  that nobody in the family reads, and `./deploy.sh --status` says so when emails are sent
+  from the address of somebody who has an account here. Nothing stops a parent who made that
+  account from opening it.
 - The parent is told only when the message clearly names somebody who isn't raising the
   child: a coach, a classmate, a stranger online, or a relative such as an uncle, an aunt,
   a cousin, a brother or a sister. A report about a grandparent is held back, and so is one

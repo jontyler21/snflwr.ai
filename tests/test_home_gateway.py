@@ -109,6 +109,7 @@ def test_backup_sidecar_gets_every_email_setting_the_api_gets():
     api, sidecar = _env("snflwr-api"), _env("backup-cron")
     keys = {k for k in api if k.startswith("SMTP_")} | {"ADMIN_EMAIL", "BASE_URL"}
     assert len(keys) == 9
+    keys.add("SNFLWR_TIMEZONE")  # the digest had its times in UTC
     assert {k: sidecar.get(k) for k in keys} == {k: api[k] for k in keys}
 
 

@@ -495,6 +495,8 @@ def test_compose_gives_the_backup_everything_it_has_to_save(file, service):
     env = dict(item.split("=", 1) for item in backup["environment"])
     assert env["VAULT_PATH"] == "/app/data/vault"
     assert env["OWUI_BACKUP_ENABLED"] == "${OWUI_BACKUP_ENABLED:-true}"
+    # It sends the daily digest too, whose times are the family's.
+    assert env["SNFLWR_TIMEZONE"] == "${SNFLWR_TIMEZONE:-}"
     assert "snflwr-vault-data:/app/data/vault" in backup["volumes"]
     # Read-only for the nightly job, writable only for the restore service.
     assert "open-webui-data:/open-webui-data:ro" in backup["volumes"]

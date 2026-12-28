@@ -58,6 +58,38 @@ def test_the_text_keeps_lists_and_links_and_drops_what_nobody_reads():
 
 
 @pytest.mark.parametrize(
+    "address, says",
+    [
+        ("https://192.168.1.50:3444", "opens only on the network"),
+        ("https://family.local", "opens only on the network"),
+        ("https://homeserver:3444", "opens only on the network"),
+        ("http://localhost:39150", "opens only on the computer"),
+        ("http://[::1]:39150", "opens only on the computer"),
+        ("https://tutor.school.edu", None),
+        ("https://8.8.8.8", None),
+    ],
+)
+def test_an_email_says_where_its_links_open(address, says):
+    page = (
+        '<p>See <a href="https://988lifeline.org/">help</a>.</p>'
+        f'<p><a href="{address}/a?b=1&amp;c=2">Open</a></p><p><a href="{address}">Again</a></p>'
+    )
+    plain, html = (
+        part.get_payload(decode=True).decode()
+        for part in _message(html_body=page).get_payload()
+    )
+    for text in (plain, html):
+        assert text.count("This link opens only") == (1 if says else 0)
+        assert not says or says in text
+    assert not says or html.index("Open</a>") < html.index(says) < html.index("Again")
+
+
+def test_an_answer_can_go_elsewhere_than_to_the_sender():
+    assert _message(text_body="a")["Reply-To"] is None
+    assert _message(text_body="a", reply_to="x@example.org")["Reply-To"] == "x@example.org"
+
+
+@pytest.mark.parametrize(
     "name",
     [
         name

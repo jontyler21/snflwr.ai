@@ -10,6 +10,7 @@ Compliance-critical paths tested:
     - Consent status (parent/admin access only)
 """
 
+import sqlite3
 import hashlib
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -97,7 +98,7 @@ class TestRequestParentalConsent:
 
         mock_db.execute_query.side_effect = [
             [{'parent_id': 'parent123', 'age': 8}],  # profile lookup
-            [{'username': 'ParentName'}],  # parent name lookup
+            [{'name': 'Pat Doe'}],  # parent name lookup
         ]
         mock_db.execute_write.return_value = None
 
@@ -131,7 +132,7 @@ class TestRequestParentalConsent:
             'encrypted_name': field_crypto.encrypt_name("Tommy"),
         }
         for sent in ({}, {"child_name": "Somebody else", "child_age": 12}):
-            mock_db.execute_query.side_effect = [[stored], [{'username': 'Pat'}]]
+            mock_db.execute_query.side_effect = [[stored], [{'name': 'Pat'}]]
             await request_parental_consent(
                 MagicMock(),
                 ConsentRequest(
@@ -214,7 +215,7 @@ class TestRequestParentalConsent:
 
         mock_db.execute_query.side_effect = [
             [{'parent_id': 'parent123', 'age': 8}],
-            [{'username': 'ParentName'}],
+            [{'name': 'Pat Doe'}],
         ]
         mock_db.execute_write.return_value = None
         mock_email.send_parental_consent_request = AsyncMock(return_value=False)
@@ -243,7 +244,7 @@ class TestConsentGoesToTheAccountAddress:
 
         mock_db.execute_query.side_effect = [
             [{'parent_id': 'parent123', 'age': 8}],
-            [{'username': 'ParentName'}],
+            [{'name': 'Pat Doe'}],
         ]
         return await request_parental_consent(
             MagicMock(),
@@ -320,7 +321,7 @@ class TestConsentConfirmation:
 
         future = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
         mock_db.execute_query.side_effect = [
-            [{'user_id': 'parent123', 'expires_at': future, 'is_valid': 1}],
+            [{'user_id': 'parent123', 'expires_at': future, 'is_valid': 1, 'used_at': None}],
             [{
                 'parent_id': 'parent123',
                 'age': 8,
@@ -405,6 +406,7 @@ class TestVerifyParentalConsent:
                 'user_id': 'parent123',
                 'expires_at': future,
                 'is_valid': 1,
+                'used_at': None,
             }],
             [{'parent_id': 'parent123'}],  # Profile ownership check
         ]
@@ -431,7 +433,7 @@ class TestVerifyParentalConsent:
         token = "valid-token-abc"
         future = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
         mock_db.execute_query.side_effect = [
-            [{'user_id': 'parent123', 'expires_at': future, 'is_valid': 1}],  # token
+            [{'user_id': 'parent123', 'expires_at': future, 'is_valid': 1, 'used_at': None}],  # token
             [{'parent_id': 'parent123', 'age': 15}],  # profile is 15 -> reject
         ]
         verification = ConsentVerification(
@@ -471,6 +473,7 @@ class TestVerifyParentalConsent:
             'user_id': 'parent123',
             'expires_at': past,
             'is_valid': 1,
+            'used_at': None,
         }]
 
         verification = ConsentVerification(
@@ -486,26 +489,32 @@ class TestVerifyParentalConsent:
         assert "expired" in exc.value.detail.lower()
 
     @pytest.mark.asyncio
-    async def test_already_used_token_rejected(self, mock_auth_manager, mock_db):
+    @pytest.mark.parametrize(
+        "used_at, status, says",
+        [
+            ("2026-12-28T12:00:00+00:00", 409, "nothing left to do"),
+            (None, 400, "no longer works"),  # ended by a new address or password
+        ],
+    )
+    async def test_a_link_works_once_and_not_after_a_new_address(
+        self, mock_auth_manager, mock_db, used_at, status, says
+    ):
         from api.routes.parental_consent import verify_parental_consent, ConsentVerification
 
-        future = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
         mock_db.execute_query.return_value = [{
             'user_id': 'parent123',
-            'expires_at': future,
-            'is_valid': 0,  # Already used
+            'expires_at': (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
+            'is_valid': 0,
+            'used_at': used_at,
         }]
-
         verification = ConsentVerification(
-            token="used-token",
-            electronic_signature="Jane Doe",
-            accept_terms=True,
+            token="used-token", electronic_signature="Jane Doe", accept_terms=True
         )
-        request = MagicMock()
 
         with pytest.raises(HTTPException) as exc:
-            await verify_parental_consent(verification, "prof1", request)
-        assert exc.value.status_code == 400
+            await verify_parental_consent(verification, "prof1", MagicMock())
+        assert exc.value.status_code == status
+        assert says in exc.value.detail
 
     @pytest.mark.asyncio
     async def test_terms_not_accepted_rejected(self, mock_auth_manager, mock_db):
@@ -516,6 +525,7 @@ class TestVerifyParentalConsent:
             'user_id': 'parent123',
             'expires_at': future,
             'is_valid': 1,
+            'used_at': None,
         }]
 
         verification = ConsentVerification(
@@ -539,6 +549,7 @@ class TestVerifyParentalConsent:
             'user_id': 'parent123',
             'expires_at': future,
             'is_valid': 1,
+            'used_at': None,
         }]
 
         verification = ConsentVerification(
@@ -860,193 +871,38 @@ class TestRequestConsentErrorHandlers:
         assert exc.value.status_code == 500
 
 
-class TestRequestConsentParentNameLookup:
-    """Cover parent name lookup paths (lines 147-156).
-
-    The source does ``from storage.database import db_manager`` at line 140,
-    so we must patch ``storage.database.db_manager`` (not ``mock_db`` which
-    backs ``auth_manager.db``).
-    """
+class TestTheConsentEmailGreetsTheParent:
+    """By the name on the account, and nobody in particular when there is none."""
 
     @pytest.mark.asyncio
-    async def test_parent_name_lookup_db_error(
-        self, parent_session, mock_auth_manager, mock_email, mock_audit, mock_db
+    @pytest.mark.parametrize(
+        "answer, name",
+        [
+            ([{'name': 'Pat Doe'}], "Pat Doe"),
+            ([{'name': None}], ""),
+            ([], ""),
+            (sqlite3.OperationalError("db locked"), ""),
+        ],
+    )
+    async def test_an_account_without_a_name_is_no_fault(
+        self, parent_session, mock_auth_manager, mock_email, mock_audit, mock_db, answer, name
     ):
-        """DB error during parent name lookup is caught, falls back to user_id (lines 153-154)."""
         from api.routes.parental_consent import request_parental_consent, ConsentRequest
 
-        import sqlite3
-
-        mock_db.execute_query.side_effect = [
-            [{'parent_id': 'parent123', 'age': 8}],  # profile lookup (auth_manager.db)
-        ]
-        mock_db.execute_write.return_value = None
-
-        mock_dbm = MagicMock()
-        mock_dbm.execute_query.side_effect = sqlite3.OperationalError("db locked")
-
-        with patch("api.routes.parental_consent.generate_consent_verification_token", return_value=("token123", "hash123")):
-            with patch("storage.database.db_manager", mock_dbm):
-                req_data = ConsentRequest(
-                    profile_id="prof1",
-                    parent_email="parent@test.com",
-                    child_name="Tommy",
-                    child_age=8,
-                )
-                request = MagicMock()
-                request.base_url = "http://localhost/"
-
-                result = await request_parental_consent(request, req_data, parent_session)
-                assert result["status"] == "success"
-
-    @pytest.mark.asyncio
-    async def test_parent_name_lookup_no_rows(
-        self, parent_session, mock_auth_manager, mock_email, mock_audit, mock_db
-    ):
-        """When username lookup returns empty rows, falls back to user_id (line 146)."""
-        from api.routes.parental_consent import request_parental_consent, ConsentRequest
-
-        mock_db.execute_query.side_effect = [
-            [{'parent_id': 'parent123', 'age': 8}],  # profile lookup (auth_manager.db)
-        ]
-        mock_db.execute_write.return_value = None
-
-        # Mock db_manager (the object imported at line 140) to return empty rows
-        mock_dbm = MagicMock()
-        mock_dbm.execute_query.return_value = []
-
-        with patch("api.routes.parental_consent.generate_consent_verification_token", return_value=("token123", "hash123")):
-            with patch("storage.database.db_manager", mock_dbm):
-                req_data = ConsentRequest(
-                    profile_id="prof1",
-                    parent_email="parent@test.com",
-                    child_name="Tommy",
-                    child_age=8,
-                )
-                request = MagicMock()
-                request.base_url = "http://localhost/"
-
-                result = await request_parental_consent(request, req_data, parent_session)
-                assert result["status"] == "success"
-
-    @pytest.mark.asyncio
-    async def test_parent_name_lookup_username_found(
-        self, parent_session, mock_auth_manager, mock_email, mock_audit, mock_db
-    ):
-        """Username found in rows → parent_name set (lines 147-150)."""
-        from api.routes.parental_consent import request_parental_consent, ConsentRequest
-
-        mock_db.execute_query.side_effect = [
-            [{'parent_id': 'parent123', 'age': 8}],  # profile lookup (auth_manager.db)
-        ]
-        mock_db.execute_write.return_value = None
-
-        mock_dbm = MagicMock()
-        mock_dbm.execute_query.return_value = [{"username": "JaneDoe"}]
-
-        with patch("api.routes.parental_consent.generate_consent_verification_token", return_value=("token123", "hash123")):
-            with patch("storage.database.db_manager", mock_dbm):
-                req_data = ConsentRequest(
-                    profile_id="prof1",
-                    parent_email="parent@test.com",
-                    child_name="Tommy",
-                    child_age=8,
-                )
-                request = MagicMock()
-                request.base_url = "http://localhost/"
-
-                result = await request_parental_consent(request, req_data, parent_session)
-                assert result["status"] == "success"
-                # Verify parent_name was set from db lookup
-                call_kwargs = mock_email.send_parental_consent_request.call_args
-                assert call_kwargs[1]["parent_name"] == "JaneDoe" or call_kwargs.kwargs["parent_name"] == "JaneDoe"
-
-    @pytest.mark.asyncio
-    async def test_parent_name_lookup_key_error(
-        self, parent_session, mock_auth_manager, mock_email, mock_audit, mock_db
-    ):
-        """Rows exist but missing 'username' key → KeyError caught (line 151)."""
-        from api.routes.parental_consent import request_parental_consent, ConsentRequest
-
-        mock_db.execute_query.side_effect = [
-            [{'parent_id': 'parent123', 'age': 8}],
-        ]
-        mock_db.execute_write.return_value = None
-
-        mock_dbm = MagicMock()
-        mock_dbm.execute_query.return_value = [{"wrong_column": "value"}]
-
-        with patch("api.routes.parental_consent.generate_consent_verification_token", return_value=("token123", "hash123")):
-            with patch("storage.database.db_manager", mock_dbm):
-                req_data = ConsentRequest(
-                    profile_id="prof1",
-                    parent_email="parent@test.com",
-                    child_name="Tommy",
-                    child_age=8,
-                )
-                request = MagicMock()
-                request.base_url = "http://localhost/"
-
-                result = await request_parental_consent(request, req_data, parent_session)
-                assert result["status"] == "success"
-
-    @pytest.mark.asyncio
-    async def test_parent_name_lookup_username_none(
-        self, parent_session, mock_auth_manager, mock_email, mock_audit, mock_db
-    ):
-        """Username is None → falls back to user_id (line 149 falsy check)."""
-        from api.routes.parental_consent import request_parental_consent, ConsentRequest
-
-        mock_db.execute_query.side_effect = [
-            [{'parent_id': 'parent123', 'age': 8}],
-        ]
-        mock_db.execute_write.return_value = None
-
-        mock_dbm = MagicMock()
-        mock_dbm.execute_query.return_value = [{"username": None}]
-
-        with patch("api.routes.parental_consent.generate_consent_verification_token", return_value=("token123", "hash123")):
-            with patch("storage.database.db_manager", mock_dbm):
-                req_data = ConsentRequest(
-                    profile_id="prof1",
-                    parent_email="parent@test.com",
-                    child_name="Tommy",
-                    child_age=8,
-                )
-                request = MagicMock()
-                request.base_url = "http://localhost/"
-
-                result = await request_parental_consent(request, req_data, parent_session)
-                assert result["status"] == "success"
-
-    @pytest.mark.asyncio
-    async def test_parent_name_lookup_generic_exception(
-        self, parent_session, mock_auth_manager, mock_email, mock_audit, mock_db
-    ):
-        """Generic exception during parent name lookup is caught (lines 155-156)."""
-        from api.routes.parental_consent import request_parental_consent, ConsentRequest
-
-        mock_db.execute_query.side_effect = [
-            [{'parent_id': 'parent123', 'age': 8}],
-        ]
-        mock_db.execute_write.return_value = None
-
-        mock_dbm = MagicMock()
-        mock_dbm.execute_query.side_effect = RuntimeError("something weird")
-
-        with patch("api.routes.parental_consent.generate_consent_verification_token", return_value=("token123", "hash123")):
-            with patch("storage.database.db_manager", mock_dbm):
-                req_data = ConsentRequest(
-                    profile_id="prof1",
-                    parent_email="parent@test.com",
-                    child_name="Tommy",
-                    child_age=8,
-                )
-                request = MagicMock()
-                request.base_url = "http://localhost/"
-
-                result = await request_parental_consent(request, req_data, parent_session)
-                assert result["status"] == "success"
+        mock_db.execute_query.side_effect = [[{'parent_id': 'parent123', 'age': 8}], answer]
+        result = await request_parental_consent(
+            MagicMock(),
+            ConsentRequest(
+                profile_id="prof1",
+                parent_email="parent@test.com",
+                child_name="Tommy",
+                child_age=8,
+            ),
+            parent_session,
+        )
+        assert result["status"] == "success"
+        sent = mock_email.send_parental_consent_request.call_args.kwargs
+        assert sent["parent_name"] == name
 
 
 class TestVerifyConsentErrorHandlers:
@@ -1059,7 +915,7 @@ class TestVerifyConsentErrorHandlers:
 
         future = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
         mock_db.execute_query.side_effect = [
-            [{'user_id': 'parent123', 'expires_at': future, 'is_valid': 1}],
+            [{'user_id': 'parent123', 'expires_at': future, 'is_valid': 1, 'used_at': None}],
             [],  # profile not found
         ]
 
@@ -1081,7 +937,7 @@ class TestVerifyConsentErrorHandlers:
 
         future = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
         mock_db.execute_query.side_effect = [
-            [{'user_id': 'parent123', 'expires_at': future, 'is_valid': 1}],
+            [{'user_id': 'parent123', 'expires_at': future, 'is_valid': 1, 'used_at': None}],
             [{'parent_id': 'different_parent'}],  # different parent owns profile
         ]
 
@@ -1141,7 +997,7 @@ class TestVerifyConsentErrorHandlers:
 
         future = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
         mock_db.execute_query.side_effect = [
-            [{'user_id': 'parent123', 'expires_at': future, 'is_valid': 1}],
+            [{'user_id': 'parent123', 'expires_at': future, 'is_valid': 1, 'used_at': None}],
             [{'parent_id': 'parent123'}],
         ]
 

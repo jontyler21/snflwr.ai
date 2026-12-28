@@ -255,6 +255,11 @@ def test_emailed_action_pages_and_strict_admin_csp():
     assert pref_resp.status_code == 302
     assert pref_resp.headers["location"] == "/dashboard#/settings"
 
+    # The link in digests sent before 1.6.0
+    old_link = client.get("/dashboard/safety", follow_redirects=False)
+    assert old_link.status_code == 302
+    assert old_link.headers["location"] == "/dashboard#/safety"
+
 
 def test_http_exception_handler_forwards_retry_after_and_csrf_protects_end_session():
     from api.server import app

@@ -37,9 +37,14 @@ class MailServer:
         self.works = True
         self.asked = 0
         self.got = []
+        self.options = []
 
-    def sendmail(self, _sender, to_email, text):
+    def has_extn(self, name):
+        return name == "dsn"
+
+    def sendmail(self, _sender, to_email, text, rcpt_options=()):
         self.asked += 1
+        self.options.append((to_email, list(rcpt_options)))
         if not self.works:
             raise ConnectionError("no route to host")
         self.got.append((to_email, email.message_from_string(text)))
@@ -163,6 +168,20 @@ def test_nothing_is_kept_of_an_email_that_was_sent(home, who, address):
     assert [to for to, _ in home.server.got] == [address]
     assert "late" not in home.server.text()
     assert not home.rows()
+
+
+@pytest.mark.parametrize("school", [False, True])
+def test_the_sending_mailbox_gets_no_answer_and_no_failure_notice(
+    home, monkeypatch, school
+):
+    monkeypatch.setattr(type(system_config), "is_school", lambda self: school)
+    _tell(home, "parent")
+    home.send()
+    _tell(home, "contact")
+    home.send()
+    (_, to_mom), (_, to_aunt) = home.server.got
+    assert to_mom["Reply-To"] is None and to_aunt["Reply-To"] == AUNT
+    assert dict(home.server.options) == {MOM: [], AUNT: [] if school else ["NOTIFY=NEVER"]}
 
 
 @pytest.mark.parametrize("who, address", [("parent", MOM), ("contact", AUNT)])

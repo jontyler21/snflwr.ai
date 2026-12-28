@@ -195,26 +195,16 @@ async def request_parental_consent(
         # Send verification email
         consent_url = f"{system_config.BASE_URL}/api/parental-consent/verify?token={token}&profile_id={request_data.profile_id}"
 
-        # Look up parent's display name from the database
-        parent_name = auth_session.user_id  # fallback
+        # Most accounts have no name. The email then greets nobody in particular.
+        parent_name = ""
         try:
-            from storage.database import db_manager
-
-            rows = db_manager.execute_query(
-                "SELECT username FROM accounts WHERE parent_id = ?",
+            rows = auth_manager.db.execute_query(
+                "SELECT name FROM accounts WHERE parent_id = ?",
                 (auth_session.user_id,),
             )
-            if rows:
-                try:
-                    username = rows[0]["username"]
-                    if username:
-                        parent_name = username
-                except (KeyError, IndexError, TypeError):
-                    pass
+            parent_name = (rows[0]["name"] if rows else None) or ""
         except DB_ERRORS as name_err:
             logger.warning(f"Database error looking up parent name: {name_err}")
-        except Exception as name_err:
-            logger.warning(f"Could not look up parent name: {name_err}")
 
         # The email says when the profile goes without consent, so this comes first.
         retention.consent_requested(auth_manager.db, request_data.profile_id)
@@ -297,7 +287,7 @@ async def verify_parental_consent(
 
         token_rows = auth_manager.db.execute_query(
             """
-            SELECT user_id, expires_at, is_valid
+            SELECT user_id, expires_at, is_valid, used_at
             FROM auth_tokens
             WHERE token_hash = ? AND token_type = 'email_verification'
             """,
@@ -313,9 +303,26 @@ async def verify_parental_consent(
         user_id = row["user_id"] if isinstance(row, dict) else row[0]
         expires_at = row["expires_at"] if isinstance(row, dict) else row[1]
         is_valid = row["is_valid"] if isinstance(row, dict) else row[2]
+        used_at = row["used_at"] if isinstance(row, dict) else row[3]
 
+        if not is_valid and used_at is None:
+            # A new address or password ends the links that were sent before it.
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "This link no longer works. Send a new consent email from the "
+                    "Children page of your dashboard."
+                ),
+            )
         if not is_valid:
-            raise HTTPException(status_code=400, detail="Token has already been used")
+            # 409, so that the page can say that there is nothing left to do.
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This link has been used already, so there is nothing left to do here. "
+                    "The Children page of your dashboard shows whether consent is needed."
+                ),
+            )
 
         if datetime.fromisoformat(expires_at) < datetime.now(timezone.utc):
             raise HTTPException(

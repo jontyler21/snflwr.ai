@@ -7,7 +7,7 @@
 
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
-import { formatDuration, minutesPerDay } from '../core/format.js';
+import { boldParts, formatDuration, minutesPerDay } from '../core/format.js';
 import { el, freshPane } from '../core/dom.js';
 import { statCard } from '../components/card.js';
 import { skeleton } from '../components/skeleton.js';
@@ -107,7 +107,16 @@ function showTranscriptModal(session) {
           meta.appendChild(el('span', { class: 'badge badge-severity-major', text: 'Filtered' }));
         }
         item.appendChild(meta);
-        item.appendChild(el('div', { class: 'transcript-msg__body', text: m.content || '' }));
+        const words = m.content || '';
+        item.appendChild(
+          role === 'assistant'
+            ? el(
+                'div',
+                { class: 'transcript-msg__body' },
+                boldParts(words).map((part) => (part.bold ? el('strong', { text: part.text }) : part.text))
+              )
+            : el('div', { class: 'transcript-msg__body', text: words })
+        );
         list.appendChild(item);
       });
       body.appendChild(list);

@@ -5,6 +5,7 @@
 import { apiRequest } from '../core/api.js';
 import { getParentId, getToken } from '../core/session.js';
 import { el, freshPane } from '../core/dom.js';
+import { opensHere } from '../core/format.js';
 import { card } from '../components/card.js';
 import { saveFile } from '../components/saveFile.js';
 import { showToast } from '../components/toast.js';
@@ -30,6 +31,18 @@ function formatDate(iso) {
   }
 }
 
+function countText(count, one, many = one + 's') {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/** A link, or where the page opens when this device can't open it. */
+function launcher(url, text) {
+  if (!opensHere(url, window.location.hostname)) {
+    return el('span', { class: 'settings-value', text: 'Opens only on the computer that runs snflwr.ai' });
+  }
+  return el('a', { class: 'btn btn-secondary btn-sm', href: url, target: '_blank', rel: 'noopener noreferrer', text });
+}
+
 export async function render(container, params = {}) {
   container.textContent = '';
 
@@ -37,7 +50,7 @@ export async function render(container, params = {}) {
     el('div', { class: 'page-header' }, [
       el('h2', { text: 'Study Vault' }),
       el('p', {
-        text: 'Academic-only working memory synced with your self-hosted SilverBullet Markdown vault. Personal, health and emotional details are filtered out.',
+        text: 'Notes about schoolwork that the tutor uses to help your child. Personal, health and emotional details are left out.',
       }),
     ])
   );
@@ -70,29 +83,22 @@ export async function render(container, params = {}) {
   const statusBody = el('div', { class: 'settings-section' });
   const sbUrl = (status && status.silverbullet_url) || 'http://localhost:3001';
   const badgeRow = el('div', { class: 'settings-row' }, [
-    el('span', { class: 'settings-label', text: 'Engine & Compliance' }),
+    el('span', { class: 'settings-label', text: 'Study notes' }),
     el('span', {
       class: 'settings-value',
-      text: `SilverBullet Markdown (MIT) · Academic-Only · ${status?.enabled ? 'Active' : 'Disabled'}`,
+      text: status?.enabled ? 'On' : 'Off',
     }),
   ]);
   const statsRow = el('div', { class: 'settings-row' }, [
-    el('span', { class: 'settings-label', text: 'Stored Study Notes' }),
+    el('span', { class: 'settings-label', text: 'Saved' }),
     el('span', {
       class: 'settings-value',
-      text: `${status?.total_notes ?? 0} notes across ${status?.profiles_with_notes ?? 0} profiles`,
+      text: countText(status?.total_notes ?? 0, 'note') + ' for ' + countText(status?.profiles_with_notes ?? 0, 'child', 'children'),
     }),
   ]);
-  const openBtn = el('a', {
-    class: 'btn btn-secondary',
-    href: sbUrl,
-    target: '_blank',
-    rel: 'noopener noreferrer',
-    text: 'Open SilverBullet Vault ↗',
-  });
   const actionsRow = el('div', { class: 'settings-row' }, [
-    el('span', { class: 'settings-label', text: 'Local Vault App' }),
-    openBtn,
+    el('span', { class: 'settings-label', text: 'Notes editor' }),
+    launcher(sbUrl, 'Open the notes editor ↗'),
   ]);
   statusBody.appendChild(badgeRow);
   statusBody.appendChild(statsRow);
@@ -100,51 +106,29 @@ export async function render(container, params = {}) {
   statusBody.appendChild(
     el('p', {
       class: 'settings-hint',
-      text: 'The vault app opens on the computer that runs snflwr.ai and asks for a name and password. Whoever runs snflwr.ai finds them in its settings file, in the line VAULT_AUTH_USER. The notes on this page work without them.',
+      text: 'The editor asks for a name and a password. Whoever runs snflwr.ai finds them in its settings file, in the line VAULT_AUTH_USER. The notes on this page work without it.',
     })
   );
-  statusBody.appendChild(
-    el('p', {
-      class: 'settings-hint',
-      text: 'Personal, health, emotional, and PII disclosures are automatically rejected on save and filtered on retrieval so working memory stays strictly academic.',
-    })
-  );
-  container.appendChild(card({ title: 'Working Memory Status', body: statusBody }));
+  container.appendChild(card({ title: 'Study Notes', body: statusBody }));
 
-  // --- Bundled Learning & Ops Apps Card (Core Sandbox + Tier 1 + Tier 2) ---
-  const suiteApps = (appsStatus?.apps || []).filter((a) => a.id !== 'vault');
-  if (suiteApps.length) {
-    const suiteBody = el('div', { class: 'settings-section' });
-    for (const app of suiteApps) {
-      const rightEl =
-        app.enabled && app.url
-          ? el('a', {
-              class: 'btn btn-secondary btn-sm',
-              href: app.url,
-              target: '_blank',
-              rel: 'noopener noreferrer',
-              text: 'Open ↗',
-            })
-          : el('span', {
-              class: 'settings-value',
-              text: app.enabled
-                ? 'Active (built into Chat)'
-                : `Optional (${app.tier === 'tier2' ? 'Tier 2' : 'Tier 1'} overlay)`,
-            });
-
+  // --- Other tools that this install has. The gateway is how the page got here.
+  const tools = (appsStatus?.apps || []).filter((a) => a.enabled && !['vault', 'proxy'].includes(a.id));
+  if (tools.length) {
+    const toolsBody = el('div', { class: 'settings-section' });
+    for (const app of tools) {
       const rowWrap = el('div', { class: 'settings-section' }, [
         el('div', { class: 'settings-row' }, [
-          el('strong', { text: `${app.name} (${app.license})` }),
-          rightEl,
+          el('strong', { text: app.name }),
+          app.url ? launcher(app.url, 'Open ↗') : el('span', { class: 'settings-value', text: 'Part of the chat' }),
         ]),
-        el('p', { class: 'settings-hint', text: `${app.description} · ${app.compliance}` }),
+        el('p', { class: 'settings-hint', text: app.description }),
       ]);
       rowWrap.style.borderBottom = '1px solid var(--border-color, #e2e8f0)';
       rowWrap.style.paddingBottom = '0.6rem';
       rowWrap.style.marginBottom = '0.6rem';
-      suiteBody.appendChild(rowWrap);
+      toolsBody.appendChild(rowWrap);
     }
-    container.appendChild(card({ title: 'Bundled Learning & Ops Suite', body: suiteBody }));
+    container.appendChild(card({ title: 'More Learning Tools', body: toolsBody }));
   }
 
   if (!profiles.length) {
@@ -195,7 +179,7 @@ export async function render(container, params = {}) {
         pane.appendChild(
           el('p', {
             class: 'settings-hint',
-            text: 'No study notes yet for this child. Add a note below or create a .md file in SilverBullet.',
+            text: 'No study notes yet for this child. You can add one below.',
           })
         );
         return;
@@ -401,7 +385,7 @@ export async function render(container, params = {}) {
       tagsInput.value = '';
       bodyInput.value = '';
       formStatus.classList.add('is-success');
-      formStatus.textContent = 'Saved to Study Vault and synced for SilverBullet.';
+      formStatus.textContent = 'Saved.';
       showToast('Study note saved', 'success');
       await refreshNotes();
     } catch (err) {

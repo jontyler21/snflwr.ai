@@ -188,9 +188,13 @@ def test_a_silent_disclosure_model_is_told_apart_from_a_missing_one(answer, expe
 def _deploy_says(exit_code, rollback_tag=""):
     """Run the part of deploy.sh that acts on the check, with a fake docker."""
     block = re.search(r"^SMOKE_RC=0\n.*?^fi$", DEPLOY, re.MULTILINE | re.DOTALL)
+    only_errors = re.search(
+        r"^without_log_lines\(\) \{\n.*?^\}$", DEPLOY, re.MULTILINE | re.DOTALL
+    )
     script = "\n".join(
         [
             "set -euo pipefail",
+            only_errors.group(0),
             'info() { echo "$*"; }; warn() { echo "$*"; }; error() { echo "$*"; }',
             f"docker() {{ return {exit_code}; }}",
             "SMOKE_ARGS=()",

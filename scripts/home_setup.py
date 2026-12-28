@@ -38,6 +38,7 @@ import tempfile
 import urllib.error
 import urllib.request
 from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
@@ -493,7 +494,14 @@ def send_test_email(settings: dict[str, str]) -> Optional[str]:
     """Send a real message with these settings. Returns what went wrong."""
     message = EmailMessage()
     message["Subject"] = "snflwr.ai safety alerts are working"
-    message["From"] = settings["SMTP_FROM_EMAIL"]
+    message["From"] = formataddr(
+        ("snflwr.ai Safety Monitor", settings["SMTP_FROM_EMAIL"])
+    )
+    # As in utils/mail_message.py: without these two, mail is often taken for spam.
+    message["Date"] = formatdate(usegmt=True)
+    message["Message-ID"] = make_msgid(
+        domain=settings["SMTP_FROM_EMAIL"].rpartition("@")[2]
+    )
     message["To"] = settings["ADMIN_EMAIL"]
     message.set_content(
         "This is a test from the snflwr.ai computer in your home.\n\n"
@@ -552,6 +560,10 @@ def _ask_email_settings() -> dict[str, str]:
             warn("snflwr.ai cannot store a password containing a single quote.")
         else:
             break
+    own = _ask(
+        f"Your own email address, for this test and for alerts [{address}]",
+        lambda v: email_problem(v) if v else None,
+    )
     return {
         "SMTP_ENABLED": "true",
         "SMTP_HOST": host,
@@ -559,7 +571,7 @@ def _ask_email_settings() -> dict[str, str]:
         "SMTP_USERNAME": username,
         "SMTP_PASSWORD": password,
         "SMTP_FROM_EMAIL": address,
-        "ADMIN_EMAIL": address,
+        "ADMIN_EMAIL": own or address,
     }
 
 
@@ -598,6 +610,17 @@ def configure_email(env: EnvFile, force: bool) -> int:
     print("      Without them, you only find out by opening the parent dashboard,")
     print("      and children under 13 cannot chat at all, because a parent has to")
     print("      confirm their consent by email first.")
+    print()
+    print(
+        "      snflwr.ai sends them through an email account that you give it. Use one that"
+    )
+    print(
+        "      nobody in the family reads, such as a new free Gmail address. Next you are"
+    )
+    print(
+        "      asked for an adult outside the home, and emails to that person are meant"
+    )
+    print("      for them alone. Email providers keep copies of what an account sends.")
     print()
     if not force and not _yes("Set up email alerts now? It takes about 3 minutes"):
         return EXIT_OK
@@ -752,6 +775,15 @@ def configure_contact(
     )
     print("      them. They must not have an account here. Ask them first.")
     print("      The email never repeats what the child wrote.")
+    if same_mailbox(env.get("ADMIN_EMAIL")) == same_mailbox(env.get("SMTP_FROM_EMAIL")):
+        print()
+        print(
+            f"      It is sent from {env.get('SMTP_FROM_EMAIL')}, which is your own address,"
+        )
+        print(
+            "      and your email provider keeps a copy there. It is safer to send from an"
+        )
+        print(f"      account that nobody in the family reads: {COMMAND} --setup-email")
     print()
     skip = "keep the one that is set" if named else "skip"
     address = _ask_twice(f"Their email address (leave empty to {skip})", problem)
