@@ -185,3 +185,32 @@ def test_a_reply_that_gives_the_answer_is_still_never_served():
         ["It is a hardwood."] * 3, [("hardwood", True)] + [("none", True)] * 3
     )
     assert (reply, meta.action) == (ge._WITHHOLDING_FALLBACK, "fallback_served")
+
+
+@pytest.mark.parametrize(
+    "question, asked, used",
+    [("What is a baby goat called? One word", 0, "pattern"), ("9 + 6", 1, "llm")],
+)
+def test_the_gate_is_only_asked_when_the_message_leaves_it_open(question, asked, used):
+    calls = []
+
+    async def gate(_prompt):
+        calls.append(1)
+        return '{"assigned_work_requested": true}'
+
+    async def confirm(_prompt):
+        return '{"revealed": false}'
+
+    async def regenerate(_nudge):
+        raise AssertionError("nothing to rewrite")
+
+    reply, meta = asyncio.run(
+        ge.enforce_guidance(
+            question,
+            "Look at the page on farm animals. Which names do you see there?",
+            regenerate,
+            confirm_generate=confirm,
+            gate_generate=gate,
+        )
+    )
+    assert (len(calls), meta.gate, meta.action) == (asked, used, "no_reveal")

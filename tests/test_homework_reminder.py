@@ -9,7 +9,11 @@ from core.chat_pipeline.turn_prep import (
     maybe_remind_of_homework,
 )
 from core.pedagogy import homework_reminder
-from core.pedagogy.homework_reminder import REMINDER, wants_the_bare_answer
+from core.pedagogy.homework_reminder import (
+    REMINDER,
+    says_it_wants_the_bare_answer,
+    wants_the_bare_answer,
+)
 
 ASKED = "What do you call a shape with nine sides? One word"
 
@@ -52,10 +56,21 @@ def test_a_message_that_wants_something_to_write_down(text):
         "just give me a hint",
         "ok thanks",
         "I had a bad day",
+        "What should I study first for my homework?",
+        "Can you quiz me on the names for my worksheet?",
+        "7 x 8 = 54 on my sheet. right?",
+        "the mass went up, that cant be right. im supposed to write it up",
+        "do i have to show my work or can i just write the answer",
     ],
 )
 def test_a_message_that_wants_something_else(text):
     assert not wants_the_bare_answer(text)
+
+
+def test_the_older_patterns_remind_but_do_not_settle_that_it_is_homework():
+    text = "do my homework"
+    assert wants_the_bare_answer(text)
+    assert not says_it_wants_the_bare_answer(text)
 
 
 def test_a_long_message_is_left_alone_and_costs_no_time():

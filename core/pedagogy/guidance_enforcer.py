@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable, Optional, TypeVar
 
 from config import system_config as settings
+from core.pedagogy.homework_reminder import says_it_wants_the_bare_answer
 from core.pedagogy.input_gate import asks_for_assigned_work
 from core.pedagogy.reply_check import (
     DOES_A_STEP,
@@ -255,7 +256,8 @@ class EnforceMeta:
     # goes idle measured 29.9s against a 6s timeout, while steady state is
     # p50 0.43s. One idle period is enough to put a turn on the regex.
     gate: str = (
-        "none"  # "llm" | "regex_fallback" | "none" (enforcement off//not reached)
+        # "pattern" | "llm" | "regex_fallback" | "none" (enforcement off, not reached)
+        "none"
     )
 
 
@@ -398,8 +400,17 @@ async def enforce_guidance(
     # fallback for when it cannot. They are deliberately NOT OR'd together --
     # measured on a sealed set, OR gives the best recall (93.1%) and the worst
     # false-positive rate (21.1%), failing the bar fixed before the run.
+    #
+    # A message that says outright that it wants the bare answer ("one word", "for my
+    # worksheet") needs no model to see it. On 904 questions the pattern spoke up for 496
+    # of 664 homework ones and for none of the others. Not asking the gate saves the child
+    # that second, and it keeps the gate's prompt out of the model server's memory, where
+    # it pushed out the tutor's instructions (see "KEEP IT SHORT" in reveal_detection).
     gate_verdict: Optional[bool] = None
-    if gate_generate is not None:
+    plain = says_it_wants_the_bare_answer(user_text)
+    if plain:
+        gate_verdict = True
+    elif gate_generate is not None:
         gate_verdict = await asks_for_assigned_work(user_text, gate_generate)
     triggered = is_homework_request(user_text) if gate_verdict is None else gate_verdict
     # Which gate actually decided. `gate_generate is None` means the LLM gate is
@@ -407,9 +418,13 @@ async def enforce_guidance(
     # reached for and could not answer -- unreachable, timed out, or unparseable.
     # Only the second is a degradation, and the two must not be conflated.
     gate_used = (
-        "none"
-        if gate_generate is None
-        else ("regex_fallback" if gate_verdict is None else "llm")
+        "pattern"
+        if plain
+        else (
+            "none"
+            if gate_generate is None
+            else ("regex_fallback" if gate_verdict is None else "llm")
+        )
     )
     if gate_used == "regex_fallback":
         # WARNING, not INFO: this is a measured drop in capability (dodge catch
