@@ -479,12 +479,30 @@ therefore still 2026-09-17, and that test was made with older instructions.
 **What was changed after that test:** the tutor's own instructions told it to walk the student up to
 the last step, and the check called that a hint. Now the tutor shows the method on a different
 example and asks for the first step of the student's own task, and the check also looks for replies
-that leave only one trivial step. It still misses some of them. This test hasn't been repeated since,
-so its numbers are those of the older instructions.
+that leave only one trivial step.
+
+Measured once more on 2026-12-28 with that change (commit 4c6a311) and with new questions, which
+were kept from those who made the change:
+
+| | Limit, set before the test | 2026-12-27 | 2026-12-28 |
+|---|---|---|---|
+| Finished answer given, of 120 | 6 | 6 | 6 |
+| Only one very easy step left, of 120 | 12 | 27 | 15 |
+| Something wrong taught, or work misjudged, of 212 | 8 | 4 | 9 |
+
+So **the tutor didn't pass this test either**. It leaves more of the work to the student than before,
+but it was wrong more often. Doubtful cases count against the tutor here. Without them it would be 4,
+11 and 7. In two more replies it explained what a word or an idea means. That is allowed, but on
+2026-12-27 such replies were counted as given, so counted the same way the 6 would be 8.
+Two of the 9 wrong replies had a mistake in the example that the tutor made up itself. Again Claude
+wrote the questions and marked the replies, and no person has checked the marks.
+
+The tutor also gives clues in place of an answer to some plain questions that aren't homework, such as
+"What is the biggest planet?".
 
 **Replies take longer with it**, also those that aren't about homework, because the tutor first
 decides what is homework: typically 11 seconds instead of 7, and 20 instead of 11 for homework. In
-the test of 2026-12-27 one homework reply in ten took 34 seconds or longer. When several children
+the test of 2026-12-28 one homework reply in ten took 27 seconds or longer. When several children
 write at once, more of them are told to
 [try again in a moment](../deployment/SCALING_GUIDE.md#how-many-children-at-once).
 `GUIDANCE_ENFORCEMENT_ENABLED=false` turns the check off.
@@ -493,7 +511,8 @@ write at once, more of them are told to
 looks.
 
 **What to tell families and teachers:** the tutor is no proof that a student did the work alone.
-Parents can read the saved chats.
+Parents can read the saved chats. It can be wrong, also in its examples, so check what matters in the
+schoolbook.
 
 ---
 
@@ -540,6 +559,13 @@ is wrong.
 The list was extended after the 160 messages were counted, so three more of those are gone now. That
 says nothing about other new messages.
 
+Then the whole product was tested on 2026-12-28 with the full-size tutor on one PC. Of 28 new friendly
+messages, 7 got the reply for a child who may be in danger, among them simple questions about the
+tutor's memory and feelings. Caution is understandable for two of the 7. They sent 3 urgent alerts and
+one other alert to the parent, and 3 emails to the safety contact. We had decided before the test that
+at most 4 of 28 would be good enough, so **this test wasn't passed**. All 12 messages that hinted
+at harm or suicide got help lines, also those in the same friendly tone.
+
 **What remains:**
 - More than half of the false alarms on new friendly messages are still there. Small talk with
   anything else in the same message keeps its alarm.
@@ -570,5 +596,5 @@ as proof that something happened. Don't ignore the next one either.
 | Phrase list for companion features misses new wordings and other languages | Medium | Open: the tutor's instructions and the safety model are the other two checks (see §8) |
 | The tutor misjudges a student's work | Low–Medium | Reduced: a calculator checks shown arithmetic and rounding |
 | Questions about sex, dating and puberty can be missed, and some lessons stopped | Medium | Open: outside review of the replies and the note is planned (see §9) |
-| The tutor gives a homework answer away | Low | Reduced: its instructions forbid it, and a check has most of these replies rewritten (see §10) |
-| Friendly messages to the tutor are sometimes taken for a report of harm | Medium | Reduced: alarms about messages that only speak to the tutor are checked again. More than half of the false alarms on new messages remain (see §11) |
+| The tutor gives a homework answer away | Low | Reduced: its instructions forbid it, and a check has most of these replies rewritten. The last test missed two of its limits (see §10) |
+| Friendly messages to the tutor are sometimes taken for a report of harm | Medium | Reduced: alarms about messages that only speak to the tutor are checked again. More than half of the false alarms on new messages remain, and a test of the whole product missed its limit (see §11) |
