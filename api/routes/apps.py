@@ -144,11 +144,8 @@ def get_supplemental_apps_status(
             "enabled": voice_enabled,
             "url": None,  # Accessed automatically inside Open WebUI chat
             "description": "Reads the tutor's answers aloud. The sound is made on the computer that runs snflwr.ai.",
-            "compliance": "Children type; speech input is for administrators only (COPPA)",
+            "compliance": "It gets the tutor's answers, never a child's voice",
             "details": {
-                "stt_model": os.getenv(
-                    "VOICE_STT_MODEL", system_config.VOICE_STT_MODEL
-                ),
                 "tts_model": os.getenv(
                     "VOICE_TTS_MODEL", system_config.VOICE_TTS_MODEL
                 ),

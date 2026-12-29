@@ -167,10 +167,15 @@ Alerts now go only to a mail server with a valid certificate, as the other email
 
 ## What you will notice
 
-New since 1.5.1:
+New since 1.6.0:
+
+- **A child can speak to the tutor instead of typing**, once a parent or the school allows it. It is off until then. The [guide](VOICE_INPUT.md) says what happens to the recording and what a safety check can miss.
+- An answer with help lines, such as 988, is no longer read aloud by itself.
+
+New since 1.5.1, so only if you come from there or from an older version:
 
 - The chat page looks a little different. A child who has written before sees the last chats on the start page in place of the suggested questions.
-- The microphone and voice calls are gone from the chat page. Children type their questions.
+- Voice calls are gone from the chat page.
 - What the settings turn off for children in the chat page is turned off again at each start. A school that wants it another way changes the `USER_PERMISSIONS_` line, not the admin settings of the chat page.
 - An alert email that the mail server doesn't take is sent again for up to a week. The email then says that it is late.
 - Administrators no longer have to sign in to the admin page again every four weeks to add children.

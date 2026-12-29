@@ -71,6 +71,24 @@ deleted meanwhile, and the 30 days for profiles without consent don't start. The
 begins with what is new, followed by the whole notice. For students with a school's consent,
 an administrator consents for the school on the Students page.
 
+## Speaking to the tutor
+
+A recording of a child's voice is personal information (16 CFR 312.2, definition 8). The rule has an
+exception for sound that is only turned into text and deleted at once (312.5(c)(9)). snflwr.ai does that,
+but the exception is written for services that collect nothing else about the child, so we don't rely on it.
+
+- A parent of a child under 13 consents to it separately, by the same steps as above: an email with the
+  notice and a link, a signature, and a confirmation email (`/api/parental-consent/voice/`). The form for
+  the profile has a box for it, which is empty at first. The tutor can be used without it.
+- The record in `parental_consent_log` has the type `voice_input`.
+- **Turn Off Speaking** withdraws only this. There is no recording to delete.
+- A school can consent for the students whose profiles it consented for. From 13 on, the parent or the
+  school switches it on without a form.
+- Parents who consented before this existed are not asked again: speaking stays off for their children
+  until they allow it.
+
+The text is in `core/voice_input.py`. What it can do and what it needs: [guide](../guides/VOICE_INPUT.md).
+
 ## Withdrawing consent
 
 In the parent dashboard, **Children > Delete All Data** withdraws consent and permanently
@@ -116,6 +134,10 @@ enough depends on the agreement between the operator and the school.
   sign-up or set by an administrator can still be unconfirmed when consent is asked for.
   Should consent require a confirmed address?
 
+- Is the exception for sound that becomes text (312.5(c)(9)) enough by itself here? And is "email plus"
+  right for a recording that is deleted at once?
+- May a school consent to speaking in the parents' place?
+
 ## Code
 
 | Part | Location |
@@ -125,6 +147,7 @@ enough depends on the agreement between the operator and the school.
 | Token, log, deletion | `core/age_verification.py` |
 | The gate | `core/coppa_gate.py` |
 | Version of the notice, asking again | `core/consent_notice.py` |
+| Speaking to the tutor | `core/voice_input.py`, `api/routes/voice_input.py`, `docker/open-webui/voice_input.py` |
 | Chat logins before and after consent | `core/closed_logins.py`, `api/closed_logins_worker.py` |
 | Consent page | `api/static/dashboard/action-pages.js` |
 | Tests | `tests/test_parental_consent_routes.py`, `tests/test_consent_direct_notice.py` |

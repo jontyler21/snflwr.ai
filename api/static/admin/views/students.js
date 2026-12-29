@@ -232,7 +232,7 @@ const SCHOOL_CONSENT_TEXT =
   'for schoolwork only, and it has told the parents what snflwr.ai collects and why.';
 
 /** Asks for the school and for who consents, which the record of the consent has to name. */
-function schoolConsentFields(prefix, hidden) {
+function schoolConsentFields(prefix, hidden, savedWith = 'each student under 13') {
   const school = el('input', {
     type: 'text', id: prefix + '-school-name', maxlength: '200', autocomplete: 'organization',
   });
@@ -251,7 +251,7 @@ function schoolConsentFields(prefix, hidden) {
     ]),
     el('div', {
       class: 'hint',
-      text: 'This is saved with each student under 13, with the date and time and the IP address and browser used.',
+      text: `This is saved with ${savedWith}, with the date and time and the IP address and browser used.`,
     }),
   ]);
   return {
@@ -338,6 +338,93 @@ function consentRenewalNotice(renewal, onRenewed) {
       text: `The chat is closed for ${who} under 13. What parents are told has changed, so the school has to consent again. Nothing was deleted.`,
     }),
     button,
+  ]);
+}
+
+/** Lets the checked students speak to the tutor instead of typing, or takes it back. */
+async function showSpeakingModal(profileIds, onChanged) {
+  if (!profileIds.length) {
+    toast('Check the students in the list first.', 'error');
+    return;
+  }
+  let sentences;
+  try {
+    sentences = (await apiJson('GET', '/api/parental-consent/voice/notice')).what_happens;
+  } catch (err) {
+    toast(err.message || 'Please try again.', 'error');
+    return;
+  }
+  const errBox = el('div');
+  const who = profileIds.length === 1 ? '1 student' : `${profileIds.length} students`;
+  openModal({
+    title: `Speaking to the tutor: ${who}`,
+    buildBody: ({ close }) => {
+      const check = el('input', { type: 'checkbox', id: 'speaking-check' });
+      const signature = schoolConsentFields('speaking', false, 'each student');
+
+      async function save(body, button) {
+        clear(errBox);
+        button.disabled = true;
+        try {
+          const result = await apiJson('POST', '/api/admin/students/speaking', {
+            profile_ids: profileIds, ...body,
+          });
+          close();
+          toast(
+            `Changed for ${result.changed} of ${profileIds.length}.` +
+              (result.skipped ? ' For the others a parent has to decide in the parent dashboard, or consent is missing.' : ''),
+            result.skipped ? 'error' : 'success'
+          );
+          onChanged();
+        } catch (err) {
+          showErr(errBox, err.message || 'That could not be saved.');
+          button.disabled = false;
+        }
+      }
+
+      const offBtn = el('button', { class: 'btn btn-outline', type: 'button', text: `Turn off for ${who}` });
+      offBtn.addEventListener('click', () => save({ allow: false }, offBtn));
+      const onBtn = el('button', { class: 'btn btn-primary', type: 'submit', text: `Allow for ${who}` });
+
+      const form = el('form', { novalidate: true }, [
+        el('div', { class: 'modal-body' }, [
+          errBox,
+          el('p', { text: 'What parents should know:' }),
+          el('ul', { class: 'modal-list' }, sentences.map((text) => el('li', { text }))),
+          el('div', { class: 'form-group checkbox-group' }, [
+            check,
+            el('label', {
+              for: 'speaking-check',
+              text: 'The school consents to this for the parents of these students, for schoolwork only, and has told the parents.',
+            }),
+          ]),
+          signature.box,
+        ]),
+        el('div', { class: 'modal-footer' }, [offBtn, onBtn]),
+      ]);
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        clear(errBox);
+        if (!check.checked) {
+          showErr(errBox, 'Check the box to allow it.');
+          check.focus();
+          return;
+        }
+        if (signature.missing(errBox)) return;
+        save({ allow: true, accept_institutional_coppa: true, ...signature.values() }, onBtn);
+      });
+      return form;
+    },
+  });
+}
+
+function speakingProgramNotice(speaking) {
+  const { state, why } = speaking.program;
+  if (!speaking.allowed.length || state === 'ready') return null;
+  return el('div', { class: 'msg ' + (state === 'failed' ? 'msg-error' : 'msg-info'), role: 'status' }, [
+    state === 'failed'
+      ? `Students can't speak to the tutor yet. The program for it is missing. ${why || ''} docs/guides/VOICE_INPUT.md says what to do.`
+      : 'Students can speak to the tutor as soon as the server has downloaded the program for it (about 650 MB, once).',
   ]);
 }
 
@@ -651,16 +738,19 @@ export async function renderStudents(main) {
   let profiles = [];
   let total = 0;
   let renewal = null;
+  let speaking = null;
 
   async function loadPage() {
     clear(main);
     main.appendChild(loadingEl('Loading student profiles…'));
     try {
-      const [data, consent] = await Promise.all([
+      const [data, consent, speakers] = await Promise.all([
         apiJson('GET', `/api/admin/profiles/all?limit=${PAGE_SIZE}&offset=${offset}`),
         apiJson('GET', '/api/admin/students/consent-renewal'),
+        apiJson('GET', '/api/admin/students/speaking'),
       ]);
       renewal = consent;
+      speaking = speakers;
       profiles = data.profiles || [];
       total = data.total != null ? data.total : profiles.length;
       draw();
@@ -689,6 +779,9 @@ export async function renderStudents(main) {
     const passwordsBtn = el('button', { class: 'btn btn-outline', type: 'button', text: '🔑 New Passwords' });
     passwordsBtn.addEventListener('click', () => showNewPasswordsModal(checkedIds(), loadPage));
 
+    const speakingBtn = el('button', { class: 'btn btn-outline', type: 'button', text: '🎤 Speaking' });
+    speakingBtn.addEventListener('click', () => showSpeakingModal(checkedIds(), loadPage));
+
     const batchDelBtn = el('button', {
       class: 'btn btn-danger',
       id: 'delete-profiles-btn',
@@ -703,10 +796,12 @@ export async function renderStudents(main) {
           el('h2', { text: 'Students' }),
           el('p', { class: 'page-desc', text: `${total} student ${total === 1 ? 'profile' : 'profiles'}` }),
         ]),
-        el('div', { class: 'header-actions' }, [importBtn, passwordsBtn, addBtn, batchDelBtn]),
+        el('div', { class: 'header-actions' }, [importBtn, passwordsBtn, speakingBtn, addBtn, batchDelBtn]),
       ])
     );
     if (renewal.waiting > 0) main.appendChild(consentRenewalNotice(renewal, loadPage));
+    const programNotice = speakingProgramNotice(speaking);
+    if (programNotice) main.appendChild(programNotice);
 
     const searchInput = el('input', {
       type: 'search',
@@ -777,6 +872,13 @@ export async function renderStudents(main) {
               class: 'badge ' + (p.coppa_verified ? 'badge-active' : 'badge-unverified'),
               text: p.coppa_verified ? 'COPPA OK' : 'COPPA Pending',
             })
+          );
+        }
+
+        if (speaking.allowed.includes(p.profile_id)) {
+          complianceBadges.push(
+            document.createTextNode(' '),
+            el('span', { class: 'badge badge-active', text: 'May speak' })
           );
         }
 

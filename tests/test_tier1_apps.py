@@ -43,7 +43,8 @@ def test_tier1_compose_services_and_network_isolation() -> None:
 
     # Open WebUI wired to local offline Speaches voice server
     owui_env = services["open-webui"]["environment"]
-    assert "AUDIO_STT_OPENAI_API_BASE_URL=http://snflwr-voice:8000/v1" in owui_env
+    # It only reads aloud. Speech becomes text in the chat page (voice_input.py).
+    assert not [line for line in owui_env if line.startswith("AUDIO_STT")]
     assert "AUDIO_TTS_OPENAI_API_BASE_URL=http://snflwr-voice:8000/v1" in owui_env
 
     # Speaches runs CPU-only so it never steals tutor/guardian VRAM
@@ -210,7 +211,7 @@ def test_apps_status_endpoint_reports_all_apps_and_proxy_urls(
     assert by_id["library"]["enabled"] is True
     assert by_id["library"]["details"]["installed_archives"] == 1
     assert by_id["voice"]["enabled"] is True
-    assert "COPPA" in by_id["voice"]["compliance"]
+    assert "never a child's voice" in by_id["voice"]["compliance"]
 
 
 def test_nobody_on_the_network_can_make_the_first_account() -> None:

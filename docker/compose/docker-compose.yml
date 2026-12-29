@@ -41,13 +41,14 @@ services:
   open-webui:
     image: ghcr.io/open-webui/open-webui:v0.14.3
     container_name: snflwr-frontend
-    # Keeps children from adding files, and connects itself to snflwr-api on every start;
+    # Keeps children from adding files, turns speech into text here, and connects itself to snflwr-api on every start;
     # see the scripts.
-    command: ["bash", "-c", "python /snflwr/adults_add_files.py && exec bash /snflwr/open-webui-start.sh"]
+    command: ["bash", "-c", "python /snflwr/adults_add_files.py && python /snflwr/voice_input.py && exec bash /snflwr/open-webui-start.sh"]
     volumes:
       - open-webui-data:/app/backend/data
       - ../../enterprise/open-webui-start.sh:/snflwr/open-webui-start.sh:ro
       - ../../docker/open-webui/adults_add_files.py:/snflwr/adults_add_files.py:ro
+      - ../../docker/open-webui/voice_input.py:/snflwr/voice_input.py:ro
       - ../../scripts/owui_connect.py:/snflwr/owui_connect.py:ro
     environment:
       # Relational store moved off the bundled SQLite webui.db onto a dedicated,
@@ -150,7 +151,8 @@ services:
       - USER_PERMISSIONS_CHAT_EXPORT=false
       - USER_PERMISSIONS_CHAT_MULTIPLE_MODELS=false
       - USER_PERMISSIONS_CHAT_TEMPORARY=false
-      # Children type. The tutor's answers can still be read aloud.
+      # Off for everybody. docker/open-webui/voice_input.py turns the microphone on for a child
+      # whose parent or school allowed it. Voice calls stay off.
       - USER_PERMISSIONS_CHAT_STT=false
       - USER_PERMISSIONS_CHAT_CALL=false
       - ENABLE_COMMUNITY_SHARING=false

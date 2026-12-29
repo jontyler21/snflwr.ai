@@ -257,3 +257,81 @@ async def test_a_parent_who_consented_earlier_reads_what_is_new(svc):
 def test_the_news_never_says_what_silence_can_mean():
     """A parent could conclude that a child reported them."""
     assert not [i for i in WHAT_IS_NEW if re.search(r"\bstop|no longer|paus", i)]
+
+
+# -- speaking instead of typing ------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_notice_offers_speaking_as_a_choice_of_its_own(svc):
+    text = _words(await _render(svc[0]))
+    assert "Speaking instead of typing, only if you allow it" in text
+    assert "has a separate box for this" in text
+    assert "is turned into text there, and is deleted at once" in text
+    # The parent has to know what the safety checks lose.
+    assert "a safety check can miss something that Sam said" in text
+
+
+async def _voice_email(service, name, **values):
+    with patch.object(service, "_send_email", return_value=(True, None)) as send:
+        assert await getattr(service, name)(to_email="p@test", **values) is True
+    sent = send.call_args.kwargs
+    return sent["subject"], sent["html_body"]
+
+
+@pytest.mark.asyncio
+async def test_a_parent_is_asked_before_a_child_speaks(svc):
+    subject, html = await _voice_email(
+        svc[0],
+        "send_voice_consent_request",
+        parent_name="Pat",
+        child_name="<b>Sam</b>\r\nBcc: x@test",
+        consent_url="https://snflwr.example/voice?token=t&profile_id=p",
+    )
+    assert "\n" not in subject and "\r" not in subject
+    assert "<b>Sam" not in html
+    assert "https://snflwr.example/voice?token=t&amp;profile_id=p" in html
+    assert 'href="https://snflwr.example/privacy"' in html
+    text = _words(html)
+    for said in (
+        "is under 13",
+        "It is not saved and not sent to anybody else",
+        "It is off unless you allow it",
+        "can use the tutor without it",
+        "the IP address and browser you used",
+    ):
+        assert said in text
+
+
+@pytest.mark.asyncio
+async def test_a_second_email_says_how_to_switch_speaking_off(svc):
+    svc[1].BASE_URL = "https://snflwr.example"
+    subject, html = await _voice_email(
+        svc[0],
+        "send_voice_consent_confirmation",
+        child_name="Sam",
+        signature="<i>Pat</i>",
+        consented_at=datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc),
+    )
+    assert subject == "Sam can now speak to the tutor"
+    assert "<i>Pat" not in html
+    assert "https://snflwr.example/dashboard#/children" in html
+    # As on the button in the dashboard.
+    assert "Turn Off Speaking" in _words(html)
+
+
+@pytest.mark.asyncio
+async def test_a_lost_email_about_speaking_is_reported(svc):
+    service, _ = svc
+    values = {
+        "to_email": "p@test",
+        "parent_name": "Pat",
+        "child_name": "Sam",
+        "consent_url": "https://snflwr.example/voice",
+    }
+    with patch.object(service, "_send_email", return_value=(False, "refused")):
+        assert await service.send_voice_consent_request(**values) is False
+    service.enabled = False
+    with patch.object(service, "_send_email") as send:
+        assert await service.send_voice_consent_request(**values) is False
+    send.assert_not_called()

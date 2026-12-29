@@ -379,6 +379,7 @@ without weakening output checking.
 | **Password hashing** | Argon2id (PBKDF2 fallback) |
 | **Authentication** | Hashed opaque session tokens + CSRF double-submit protection |
 | **Privacy** | AI and storage are local. Email alerts (with the child's name), web search, off-site backup, error reporting and remote inference send data out only if you turn them on |
+| **Speaking to the tutor** | Off until a parent or the school allows it. Speech becomes text on your own computer, and no recording is kept: [details](docs/guides/VOICE_INPUT.md) |
 | **COPPA** | Parental consent flow, data minimization, automated retention cleanup |
 | **FERPA** | Student record protections, parent/guardian access controls |
 | **Export and deletion** | A parent can export or delete a child's data from the dashboard |

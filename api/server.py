@@ -153,6 +153,7 @@ from api.routes import (
     system,
     thin_client,
     vault,
+    voice_input,
     websocket,
 )
 
@@ -173,6 +174,9 @@ app.include_router(metrics.router, prefix="/api", tags=["monitoring"])
 app.include_router(websocket.router, prefix="/api/ws", tags=["websocket"])
 app.include_router(
     parental_consent.router, prefix="/api/parental-consent", tags=["coppa"]
+)
+app.include_router(
+    voice_input.router, prefix="/api/parental-consent/voice", tags=["coppa"]
 )
 app.include_router(dashboard.router, tags=["dashboard"])
 app.include_router(admin_dashboard.router, tags=["admin-dashboard"])

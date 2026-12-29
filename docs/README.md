@@ -38,6 +38,7 @@ Setup and configuration guides.
 - [Keys and Passwords](./guides/SECRETS_MANAGEMENT_GUIDE.md)
 - [Email Setup](./guides/SMTP_SETUP_GUIDE.md)
 - [Backups and Restore](./guides/DR_RUNBOOK.md)
+- [Speaking to the Tutor](./guides/VOICE_INPUT.md)
 - [Upgrading](./guides/UPGRADING.md)
 - [Database Guide](./guides/DATABASE_GUIDE.md)
 - [Troubleshooting Guide](./guides/TROUBLESHOOTING_GUIDE.md)
