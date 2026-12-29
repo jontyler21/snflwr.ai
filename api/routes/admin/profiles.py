@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 import core.profile_manager.field_crypto as field_crypto
 from api.middleware.auth import require_admin
 from config import system_config
-from core import child_deletion, child_login
+from core import child_deletion, child_login, voice_input
 from core.age_verification import AgeVerificationManager
 from core.authentication import AuthSession
 from core.consent_notice import WHAT_IS_NEW
@@ -25,6 +25,7 @@ from ._common import (
     BulkImportRequest,
     CreateProfileRequest,
     SchoolConsentRenewal,
+    SpeakingRequest,
     UpdateProfileAdminRequest,
     _delete_chat_accounts,
     _pkg,
@@ -382,6 +383,69 @@ def renew_school_consent(
 
     _pkg().audit_log("update", "school_consent_renewal", f"renewed={renewed}", session)
     return {"renewed": renewed, "failed": failed}
+
+
+@router.get("/students/speaking")
+def students_who_may_speak(session: AuthSession = Depends(require_admin)):
+    """Who may speak to the tutor, and whether the program for it is ready."""
+    try:
+        db = _pkg().DatabaseManager()
+        return {
+            "allowed": voice_input.everybody_allowed(db),
+            "program": voice_input.model_state(db),
+        }
+    except DB_ERRORS as e:
+        logger.error(f"DB error listing who may speak: {e}")
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable")
+
+
+@router.post("/students/speaking")
+def change_who_may_speak(
+    request: SpeakingRequest,
+    http_request: Request,
+    session: AuthSession = Depends(require_admin),
+):
+    """The school allows speaking for students it consented for, or stops it for anybody.
+
+    ``skipped`` counts students for whom a parent has to decide.
+    """
+    try:
+        db = _pkg().DatabaseManager()
+        chosen = list(dict.fromkeys(request.profile_ids))
+        if not request.allow:
+            changed = sum(voice_input.stop(db, student) for student in chosen)
+            skipped = 0
+        else:
+            students = voice_input.school_decides_for(db, chosen)
+            age_manager = _pkg().AgeVerificationManager(db)
+            for student in students:
+                age_manager.log_parental_consent(
+                    profile_id=student,
+                    parent_id=session.user_id,
+                    consent_method=voice_input.SCHOOL,
+                    ip_address=(
+                        http_request.client.host if http_request.client else None
+                    ),
+                    user_agent=http_request.headers.get("user-agent"),
+                    electronic_signature=(
+                        f"{request.consent_given_by}, for {request.school_name}"
+                    ),
+                    consent_type=voice_input.CONSENT_TYPE,
+                )
+                voice_input.allow(
+                    db, student, by=session.user_id, method=voice_input.SCHOOL
+                )
+            changed, skipped = len(students), len(chosen) - len(students)
+    except DB_ERRORS as e:
+        logger.error(f"DB error changing who may speak: {e}")
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable")
+    _pkg().audit_log(
+        "allow" if request.allow else "withdraw",
+        voice_input.CONSENT_TYPE,
+        f"students={changed}",
+        session,
+    )
+    return {"changed": changed, "skipped": skipped}
 
 
 @router.get("/students")

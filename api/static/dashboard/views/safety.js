@@ -9,6 +9,7 @@ import { skeleton } from '../components/skeleton.js';
 import { dataTable } from '../components/dataTable.js';
 import { emptyState } from '../components/emptyState.js';
 import { showToast } from '../components/toast.js';
+import { loadVoice } from '../components/voiceInput.js';
 
 function formatTime(iso) {
   if (!iso) return '—';
@@ -108,6 +109,15 @@ function renderIncidents(container, profileId, profileName, firstDays) {
   headerActions.appendChild(backBtn);
   header.appendChild(headerActions);
   container.appendChild(header);
+  const voiceHint = el('div', { class: 'hint' });
+  container.appendChild(voiceHint);
+  loadVoice().then((voice) => {
+    if (voice && voice.allowed.includes(profileId)) {
+      voiceHint.textContent =
+        `${profileName} may speak to the tutor instead of typing. Spoken words are sometimes misheard, ` +
+        'so ask before you take a sentence here at its word.';
+    }
+  });
 
   let selectedDays = firstDays;
   let selectedSeverity = 'all';

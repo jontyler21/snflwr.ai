@@ -1,5 +1,6 @@
 // action-pages.js — CSP-safe controller for emailed action pages:
 //   - GET /api/parental-consent/verify  (data-page="coppa-consent")
+//   - GET /api/parental-consent/voice/verify  (data-page="voice-consent")
 //   - GET /verify-email                 (data-page="verify-email")
 //   - GET /reset-password               (data-page="reset-password")
 //
@@ -32,14 +33,40 @@ function renderCard({ title, subtitle, bodyNodes }) {
   root.appendChild(page);
 }
 
-function initCoppaConsent() {
+// What differs between consent to a profile and to speaking (core/voice_input.py).
+const PROFILE_CONSENT = {
+  url: '/api/parental-consent/verify',
+  title: 'Parental Consent',
+  subtitle: 'Complete COPPA verification to activate your child profile',
+  confirm:
+    'I confirm that I am the parent or legal guardian and grant verifiable parental consent under COPPA for my child to use snflwr.ai.',
+  button: 'Confirm Parental Consent',
+  doneTitle: 'Consent Verified',
+  doneSubtitle: 'Your child profile is now active',
+};
+const VOICE_CONSENT = {
+  url: '/api/parental-consent/voice/verify',
+  title: 'Speaking to the Tutor',
+  subtitle: 'May your child speak instead of typing?',
+  confirm:
+    'I confirm that I am the parent or legal guardian and consent to my child speaking to the tutor as described above.',
+  button: 'Allow Speaking',
+  doneTitle: 'Speaking Is On',
+  doneSubtitle: 'You can turn it off at any time',
+};
+
+function voiceNotice(notice) {
+  return el('ul', { class: 'modal-list' }, notice.what_happens.map((text) => el('li', { text })));
+}
+
+async function initConsent(kind) {
   const params = new URLSearchParams(window.location.search);
   const token = params.get('token') || '';
   const profileId = params.get('profile_id') || '';
 
   if (!token || !profileId) {
     renderCard({
-      title: 'Parental Consent',
+      title: kind.title,
       subtitle: 'COPPA verifiable consent',
       bodyNodes: [
         statusBox('error', 'This consent link is missing required verification details. Please request a new consent email from your Parent Dashboard.'),
@@ -51,9 +78,22 @@ function initCoppaConsent() {
     return;
   }
 
+  const notice = await fetch('/api/parental-consent/voice/notice')
+    .then((resp) => (resp.ok ? resp.json() : null))
+    .catch(() => null);
+  if (!notice && kind === VOICE_CONSENT) {
+    renderCard({
+      title: kind.title,
+      subtitle: kind.subtitle,
+      bodyNodes: [statusBox('error', 'This page could not be loaded. Please open the link again in a few minutes.')],
+    });
+    return;
+  }
+
   const msgArea = el('div', { id: 'consent-msg' });
   const form = document.createElement('form');
   form.noValidate = true;
+  if (kind === VOICE_CONSENT) form.appendChild(voiceNotice(notice));
 
   const sigGroup = el('div', { class: 'form-group' });
   sigGroup.appendChild(el('label', { for: 'consent-signature', text: 'Parent / Guardian Full Name (Electronic Signature)' }));
@@ -72,16 +112,32 @@ function initCoppaConsent() {
   checkbox.type = 'checkbox';
   const checkLabel = el('label', {
     for: 'consent-accept',
-    text: 'I confirm that I am the parent or legal guardian and grant verifiable parental consent under COPPA for my child to use snflwr.ai.',
+    text: kind.confirm,
   });
   checkGroup.appendChild(checkbox);
   checkGroup.appendChild(checkLabel);
   form.appendChild(checkGroup);
 
+  // Speaking is a choice of its own, never part of the consent to the profile.
+  const voiceBox = el('input', { id: 'consent-voice', type: 'checkbox' });
+  if (notice && kind === PROFILE_CONSENT) {
+    form.appendChild(el('div', { class: 'form-group checkbox-group' }, [
+      voiceBox,
+      el('label', {
+        for: 'consent-voice',
+        text: 'Optional: my child may also speak to the tutor instead of typing. I can turn this off at any time.',
+      }),
+    ]));
+    form.appendChild(el('details', { class: 'form-group' }, [
+      el('summary', { text: 'What happens when my child speaks?' }),
+      voiceNotice(notice),
+    ]));
+  }
+
   const submitBtn = el('button', {
     class: 'btn btn-primary btn-full',
     type: 'submit',
-    text: 'Confirm Parental Consent',
+    text: kind.button,
   });
   form.appendChild(submitBtn);
 
@@ -106,7 +162,7 @@ function initCoppaConsent() {
 
     try {
       const resp = await fetch(
-        '/api/parental-consent/verify?profile_id=' + encodeURIComponent(profileId),
+        kind.url + '?profile_id=' + encodeURIComponent(profileId),
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -114,6 +170,7 @@ function initCoppaConsent() {
             token,
             accept_terms: true,
             electronic_signature: sig,
+            allow_voice: voiceBox.checked,
           }),
         }
       );
@@ -136,10 +193,10 @@ function initCoppaConsent() {
       }
 
       renderCard({
-        title: 'Consent Verified',
-        subtitle: 'Your child profile is now active',
+        title: kind.doneTitle,
+        subtitle: kind.doneSubtitle,
         bodyNodes: [
-          statusBox('success', data.message || 'Your consent is confirmed and the profile is active. We emailed you a confirmation that explains how to withdraw it. If your child has no chat login yet, make one on the Children page.'),
+          statusBox('success', data.message),
           el('div', { class: 'action-page-links' }, [
             el('a', { class: 'btn btn-primary btn-full', href: '/dashboard#/children', text: 'Return to Parent Dashboard' }),
           ]),
@@ -148,13 +205,13 @@ function initCoppaConsent() {
     } catch (err) {
       msgArea.appendChild(statusBox('error', err.message || 'Could not verify consent.'));
       submitBtn.disabled = false;
-      submitBtn.textContent = 'Confirm Parental Consent';
+      submitBtn.textContent = kind.button;
     }
   });
 
   renderCard({
-    title: 'Parental Consent',
-    subtitle: 'Complete COPPA verification to activate your child profile',
+    title: kind.title,
+    subtitle: kind.subtitle,
     bodyNodes: [msgArea, form],
   });
   sigInput.focus();
@@ -339,7 +396,8 @@ function initResetPassword() {
 
 document.addEventListener('DOMContentLoaded', () => {
   const page = document.body.dataset.page;
-  if (page === 'coppa-consent') initCoppaConsent();
+  if (page === 'coppa-consent') initConsent(PROFILE_CONSENT);
+  else if (page === 'voice-consent') initConsent(VOICE_CONSENT);
   else if (page === 'verify-email') initVerifyEmail();
   else if (page === 'reset-password') initResetPassword();
 });

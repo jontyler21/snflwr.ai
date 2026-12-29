@@ -110,6 +110,18 @@ def main() -> int:
             "only an administrator adds web pages",
         )
 
+        signed_in = answer("POST", "/api/v1/auths/signin", "", json=signin)
+        check(
+            signed_in["permissions"]["chat"]["stt"] is False,
+            "a child has no microphone until somebody allows it",
+        )
+        recording = {"file": ("Recording.webm", b"not a sound", "audio/webm")}
+        heard = call("POST", "/api/v1/audio/transcriptions", kid.token, files=recording)
+        check(
+            heard.status_code == 403 and "switched on" in heard.text,
+            "what such a child records is refused, by snflwr.ai's own lines",
+        )
+
         folder = answer("POST", "/api/v1/folders/", kid.token, json={"name": "Science"})
         save_chat(kid.token)
         save_chat(kid.token, folder_id=folder["id"])

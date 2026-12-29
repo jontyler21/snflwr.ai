@@ -193,9 +193,13 @@ def generate_consent_verification_token(
     return token, token_hash
 
 
-def consent_token_hash(token: str, profile_id: str) -> str:
-    """Profile-bound hash for parental-consent tokens (see finding C2)."""
-    return hashlib.sha256(f"{token}:{profile_id}".encode()).hexdigest()
+def consent_token_hash(token: str, profile_id: str, purpose: str = "") -> str:
+    """Profile-bound hash for parental-consent tokens (see finding C2).
+
+    With a ``purpose``, a link for one thing can't be used to consent to another.
+    """
+    bound = f"{token}:{profile_id}" + (f":{purpose}" if purpose else "")
+    return hashlib.sha256(bound.encode()).hexdigest()
 
 
 def verify_consent_token(
@@ -276,6 +280,7 @@ class AgeVerificationManager:
         electronic_signature: Optional[str] = None,
         verification_token: Optional[str] = None,
         renewal: bool = False,
+        consent_type: Optional[str] = None,
     ) -> str:
         """
         Log parental consent to audit trail
@@ -289,6 +294,7 @@ class AgeVerificationManager:
             electronic_signature: Parent's typed name or signature
             verification_token: Email verification token if applicable
             renewal: True when an earlier consent was for an older notice
+            consent_type: What the consent is for, when it isn't the profile itself
 
         Returns:
             consent_id: ID of consent log entry
@@ -311,7 +317,7 @@ class AgeVerificationManager:
                     consent_id,
                     profile_id,
                     parent_id,
-                    "renewed" if renewal else "initial",
+                    consent_type or ("renewed" if renewal else "initial"),
                     consent_method,
                     consent_date,
                     ip_address,

@@ -19,6 +19,7 @@ black==26.12.0                 # Code formatter
 ruff==0.17.8                 # Fast linter (pyflakes + import sorting + pycodestyle)
 pylint==4.2.1                 # Code linter
 mypy==1.20.2                  # Type checking
+python-multipart==0.0.37      # Reads a recording in tests/test_voice_input.py, as Open WebUI does
 
 # Build & Packaging (Desktop)
 PyInstaller==6.22.3           # Executable creation

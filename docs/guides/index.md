@@ -10,6 +10,7 @@ Setup and configuration guides.
 - [Setup for Developers](SETUP.md)
 - [Using snflwr.ai from Other Devices at Home](HOME_NETWORK_ACCESS.md)
 - [Admin Bootstrap](ADMIN_BOOTSTRAP.md)
+- [Speaking to the Tutor](VOICE_INPUT.md)
 - [Upgrading](UPGRADING.md)
 - [Keys and Passwords](SECRETS_MANAGEMENT_GUIDE.md)
 - [Database Guide](DATABASE_GUIDE.md)

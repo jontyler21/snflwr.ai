@@ -386,17 +386,14 @@ class _SystemConfig:
     )
     PROXY_URL: str = os.getenv("PROXY_URL", "https://localhost:8443")
 
-    # 100% local offline voice STT/TTS (Speaches: faster-whisper + Kokoro/Piper, MIT)
-    # COPPA voiceprint guarantee: child audio never leaves the local machine/LAN.
+    # Reads answers aloud, offline (Speaches with Kokoro/Piper, MIT). It never gets a
+    # child's voice: docker/open-webui/voice_input.py turns speech into text.
     VOICE_ENABLED: bool = os.getenv("VOICE_ENABLED", "false").lower() in (
         "1",
         "true",
         "yes",
     )
     VOICE_URL: str = os.getenv("VOICE_URL", "http://snflwr-voice:8000")
-    VOICE_STT_MODEL: str = os.getenv(
-        "VOICE_STT_MODEL", "Systran/faster-whisper-small.en"
-    )
     VOICE_TTS_MODEL: str = os.getenv(
         "VOICE_TTS_MODEL", "speaches-ai/Kokoro-82M-v1.0-ONNX"
     )

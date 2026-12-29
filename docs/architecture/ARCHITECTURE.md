@@ -521,7 +521,7 @@ docker-compose up -d  # Start all services
 - Redis caching layer
 - Webhook support for parent alerts
 - Mobile app (React Native)
-- Voice interface (Whisper STT)
+- Voice calls with the tutor
 - Multi-language support (i18n)
 - Advanced analytics dashboard
 

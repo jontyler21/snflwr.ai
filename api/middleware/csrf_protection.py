@@ -143,6 +143,8 @@ async def validate_csrf_token(request: Request) -> bool:
         "/api/admin/login",  # Admin login creates token (Open WebUI auth bridge)
         "/api/system/setup",  # First-time setup wizard (no session exists yet)
         "/api/parental-consent/verify",  # Parental consent from email link
+        "/api/parental-consent/voice/verify",  # The same, for speaking
+        "/api/chat-page/voice",  # The chat page, with the internal key and no cookie
         "/api/chat/send",  # Server-to-server from Open WebUI middleware (Bearer token auth)
         # Ollama-compatible proxy paths — Open WebUI calls these server-to-server
         # over the trusted Docker network with Bearer (INTERNAL_API_KEY) auth and
