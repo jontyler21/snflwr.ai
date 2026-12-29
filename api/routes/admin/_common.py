@@ -566,6 +566,37 @@ class SchoolConsentRenewal(BaseModel):
         return line
 
 
+class SpeakingRequest(BaseModel):
+    """The school lets students speak to the tutor, or takes it back."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    profile_ids: List[str] = Field(..., min_length=1, max_length=500)
+    allow: bool
+    # Needed to allow it. The record names the school and who decided for it.
+    accept_institutional_coppa: bool = False
+    school_name: Optional[str] = Field(None, max_length=200)
+    consent_given_by: Optional[str] = Field(None, max_length=200)
+
+    @field_validator("school_name", "consent_given_by")
+    @classmethod
+    def _one_line(cls, value: Optional[str]) -> Optional[str]:
+        return " ".join(value.split()) or None if value else None
+
+    @model_validator(mode="after")
+    def _somebody_decides(self) -> "SpeakingRequest":
+        if self.allow and not (
+            self.accept_institutional_coppa
+            and self.school_name
+            and self.consent_given_by
+        ):
+            raise ValueError(
+                "To allow speaking, give accept_institutional_coppa, school_name and "
+                "consent_given_by (full name and job title)"
+            )
+        return self
+
+
 class NewPasswordsRequest(BaseModel):
     profile_ids: List[str] = Field(..., min_length=1, max_length=500)
 

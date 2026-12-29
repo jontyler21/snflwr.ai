@@ -28,7 +28,7 @@ from api.routes.deletion_follow_up import (
     tell_operator_about_notes,
 )
 from config import system_config
-from core import retention
+from core import retention, voice_input
 from core.age_verification import (
     AgeVerificationError,
     AgeVerificationManager,
@@ -74,6 +74,98 @@ def _account_email(user_id: str) -> str:
     )
 
 
+def _account_name(user_id: str) -> str:
+    """Most accounts have none. An email then greets nobody in particular."""
+    try:
+        rows = auth_manager.db.execute_query(
+            "SELECT name FROM accounts WHERE parent_id = ?", (user_id,)
+        )
+        return (rows[0]["name"] if rows else None) or ""
+    except DB_ERRORS as name_err:
+        logger.warning(f"Database error looking up parent name: {name_err}")
+        return ""
+
+
+def _keep_link(user_id: str, token_hash: str) -> str:
+    """Store an emailed link, for 7 days. Returns when it ends."""
+    now = datetime.now(timezone.utc)
+    expires_at = (now + timedelta(days=7)).isoformat()
+    auth_manager.db.execute_write(
+        """
+        INSERT INTO auth_tokens
+        (token_id, user_id, token_type, token_hash, created_at, expires_at, is_valid)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            secrets.token_urlsafe(16),
+            user_id,
+            "email_verification",
+            token_hash,
+            now.isoformat(),
+            expires_at,
+            True,
+        ),
+    )
+    return expires_at
+
+
+def _account_of_link(token_hash: str) -> str:
+    """The account that an emailed link was sent to, while the link can be used."""
+    token_rows = auth_manager.db.execute_query(
+        """
+        SELECT user_id, expires_at, is_valid, used_at
+        FROM auth_tokens
+        WHERE token_hash = ? AND token_type = 'email_verification'
+        """,
+        (token_hash,),
+    )
+    if not token_rows:
+        raise HTTPException(
+            status_code=400, detail="Invalid or expired verification token"
+        )
+    row = token_rows[0]
+    if not row["is_valid"] and row["used_at"] is None:
+        # A new address or password ends the links that were sent before it.
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "This link no longer works. Send a new consent email from the "
+                "Children page of your dashboard."
+            ),
+        )
+    if not row["is_valid"]:
+        # 409, so that the page can say that there is nothing left to do.
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This link has been used already, so there is nothing left to do here. "
+                "The Children page of your dashboard shows whether consent is needed."
+            ),
+        )
+    if datetime.fromisoformat(row["expires_at"]) < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Verification token has expired")
+    return str(row["user_id"])
+
+
+def _end_link(token_hash: str) -> None:
+    auth_manager.db.execute_write(
+        "UPDATE auth_tokens SET is_valid = FALSE, used_at = ? WHERE token_hash = ?",
+        (datetime.now(timezone.utc).isoformat(), token_hash),
+    )
+
+
+def _require_signature(verification: "ConsentVerification") -> None:
+    if not verification.accept_terms:
+        raise HTTPException(
+            status_code=400, detail="Please check the box to confirm your consent"
+        )
+    if len((verification.electronic_signature or "").strip()) < 2:
+        raise HTTPException(
+            status_code=400,
+            detail="Electronic signature (your full name) is required",
+        )
+
+
 class ConsentRequest(BaseModel):
     """Request to initiate parental consent process"""
 
@@ -90,6 +182,8 @@ class ConsentVerification(BaseModel):
     token: str
     electronic_signature: str  # Parent's full name typed
     accept_terms: bool
+    # The box of its own on the consent page: speaking instead of typing.
+    allow_voice: bool = False
 
 
 class ConsentRevocation(BaseModel):
@@ -167,44 +261,15 @@ async def request_parental_consent(
 
         _require_email_set_up()
 
-        # Generate verification token
         token, token_hash = generate_consent_verification_token(
             parent_id=auth_session.user_id, profile_id=request_data.profile_id
         )
-
-        # Store token in database (expires in 7 days)
-        expires_at = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
-
-        auth_manager.db.execute_write(
-            """
-            INSERT INTO auth_tokens
-            (token_id, user_id, token_type, token_hash, created_at, expires_at, is_valid)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                secrets.token_urlsafe(16),
-                auth_session.user_id,
-                "email_verification",
-                token_hash,
-                datetime.now(timezone.utc).isoformat(),
-                expires_at,
-                True,
-            ),
-        )
+        expires_at = _keep_link(auth_session.user_id, token_hash)
 
         # Send verification email
         consent_url = f"{system_config.BASE_URL}/api/parental-consent/verify?token={token}&profile_id={request_data.profile_id}"
 
-        # Most accounts have no name. The email then greets nobody in particular.
-        parent_name = ""
-        try:
-            rows = auth_manager.db.execute_query(
-                "SELECT name FROM accounts WHERE parent_id = ?",
-                (auth_session.user_id,),
-            )
-            parent_name = (rows[0]["name"] if rows else None) or ""
-        except DB_ERRORS as name_err:
-            logger.warning(f"Database error looking up parent name: {name_err}")
+        parent_name = _account_name(auth_session.user_id)
 
         # The email says when the profile goes without consent, so this comes first.
         retention.consent_requested(auth_manager.db, request_data.profile_id)
@@ -285,66 +350,9 @@ async def verify_parental_consent(
 
         token_hash = consent_token_hash(verification.token, profile_id)
 
-        token_rows = auth_manager.db.execute_query(
-            """
-            SELECT user_id, expires_at, is_valid, used_at
-            FROM auth_tokens
-            WHERE token_hash = ? AND token_type = 'email_verification'
-            """,
-            (token_hash,),
-        )
+        user_id = _account_of_link(token_hash)
 
-        if not token_rows:
-            raise HTTPException(
-                status_code=400, detail="Invalid or expired verification token"
-            )
-
-        row = token_rows[0]
-        user_id = row["user_id"] if isinstance(row, dict) else row[0]
-        expires_at = row["expires_at"] if isinstance(row, dict) else row[1]
-        is_valid = row["is_valid"] if isinstance(row, dict) else row[2]
-        used_at = row["used_at"] if isinstance(row, dict) else row[3]
-
-        if not is_valid and used_at is None:
-            # A new address or password ends the links that were sent before it.
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "This link no longer works. Send a new consent email from the "
-                    "Children page of your dashboard."
-                ),
-            )
-        if not is_valid:
-            # 409, so that the page can say that there is nothing left to do.
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "This link has been used already, so there is nothing left to do here. "
-                    "The Children page of your dashboard shows whether consent is needed."
-                ),
-            )
-
-        if datetime.fromisoformat(expires_at) < datetime.now(timezone.utc):
-            raise HTTPException(
-                status_code=400, detail="Verification token has expired"
-            )
-
-        # Verify terms acceptance
-        if not verification.accept_terms:
-            raise HTTPException(
-                status_code=400,
-                detail="Please check the box to confirm your consent",
-            )
-
-        # Verify electronic signature is not empty
-        if (
-            not verification.electronic_signature
-            or len(verification.electronic_signature.strip()) < 2
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail="Electronic signature (your full name) is required",
-            )
+        _require_signature(verification)
 
         # Verify the profile belongs to the parent associated with this token
         profile_rows = auth_manager.db.execute_query(
@@ -400,6 +408,7 @@ async def verify_parental_consent(
             child_name=field_crypto.decrypt_name(*stored_name) or "your child",
             signature=verification.electronic_signature.strip(),
             consented_at=datetime.now(timezone.utc),
+            voice=verification.allow_voice,
         )
         if not confirmed:
             raise HTTPException(
@@ -435,15 +444,22 @@ async def verify_parental_consent(
                 status_code=503, detail="Service temporarily unavailable"
             )
 
-        # Mark token as used
-        auth_manager.db.execute_write(
-            """
-            UPDATE auth_tokens
-            SET is_valid = FALSE, used_at = ?
-            WHERE token_hash = ?
-            """,
-            (datetime.now(timezone.utc).isoformat(), token_hash),
-        )
+        if verification.allow_voice:
+            age_manager.log_parental_consent(
+                profile_id=profile_id,
+                parent_id=user_id,
+                consent_method=CONSENT_METHOD,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                electronic_signature=verification.electronic_signature,
+                verification_token=token_hash,
+                consent_type=voice_input.CONSENT_TYPE,
+            )
+            voice_input.allow(
+                auth_manager.db, profile_id, by=user_id, method=voice_input.EMAIL_PLUS
+            )
+
+        _end_link(token_hash)
 
         logger.info(
             f"Parental consent verified for profile {sanitize_log_value(profile_id)!r}, consent_id: {sanitize_log_value(consent_id)!r}"

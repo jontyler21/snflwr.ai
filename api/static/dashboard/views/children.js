@@ -9,6 +9,7 @@
 //   GET    /api/profiles/{profileId}/export (components/exportProfile.js)
 //   POST   /api/profiles/{profileId}/chat-login (components/chatLogin.js)
 //   POST   /api/parental-consent/revoke
+//   /api/parental-consent/voice/… (components/voiceInput.js)
 
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
@@ -17,6 +18,7 @@ import { showSafetySetup } from '../components/safetySetup.js';
 import { consentDeadline, deletedText } from '../components/deletionNotice.js';
 import { askedAgainText, showChatLogin, waitsForConsent } from '../components/chatLogin.js';
 import { attachModalA11y } from '../components/modal.js';
+import { loadVoice, programText, voiceButton } from '../components/voiceInput.js';
 import { exportProfile } from '../components/exportProfile.js';
 import { skeleton } from '../components/skeleton.js';
 import { showToast } from '../components/toast.js';
@@ -322,6 +324,7 @@ async function loadProfiles(container) {
   )
     .then((d) => (d && d.deletions) || [])
     .catch(() => []);
+  const voiceLoad = loadVoice();
 
   try {
     const data = await apiRequest(
@@ -334,6 +337,7 @@ async function loadProfiles(container) {
   }
 
   const deletions = await deletionsLoad;
+  const voice = await voiceLoad;
 
   skeletons.remove();
 
@@ -450,6 +454,14 @@ async function loadProfiles(container) {
       actions.appendChild(loginBtn);
     }
 
+    const speaks = !!voice && voice.allowed.includes(p.profile_id);
+    if (voice && p.is_active && (speaks || !waitsForConsent(p))) {
+      actions.appendChild(
+        voiceButton({ profile: p, isOn: speaks, onDone: () => loadProfiles(container) })
+      );
+    }
+    const voiceNote = speaks ? programText(p.name, voice.program) : '';
+
     const editBtn = el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: 'Edit' });
     editBtn.addEventListener('click', () => showEditProfileModal(p, () => loadProfiles(container)));
     actions.appendChild(editBtn);
@@ -541,6 +553,7 @@ async function loadProfiles(container) {
       ...(deadline
         ? [el('div', { class: 'profile-deadline', text: 'Without your consent, this profile is deleted on ' + deadline + '.' })]
         : []),
+      ...(voiceNote ? [el('div', { class: 'hint', text: voiceNote })] : []),
       actions,
     ]);
     cardGrid.appendChild(profileCard);

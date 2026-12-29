@@ -165,7 +165,12 @@ def mailbox(monkeypatch):
         return True
 
     monkeypatch.setattr(email_service, "enabled", True)
-    for name in ("send_parental_consent_request", "send_parental_consent_confirmation"):
+    for name in (
+        "send_parental_consent_request",
+        "send_parental_consent_confirmation",
+        "send_voice_consent_request",
+        "send_voice_consent_confirmation",
+    ):
         monkeypatch.setattr(email_service, name, record)
     return sent
 
@@ -757,9 +762,7 @@ def _setup_is_offered(loop):
     return status["needs_setup"]
 
 
-def test_the_wizard_makes_one_owner_for_the_chat_page_and_here(
-    db, loop, new_chat_page
-):
+def test_the_wizard_makes_one_owner_for_the_chat_page_and_here(db, loop, new_chat_page):
     assert _setup_is_offered(loop)
     made = _set_up(loop)
     assert made.status_code == 200, made.text
@@ -2066,6 +2069,217 @@ def test_a_wrongly_blocked_message_is_reported_and_reviewed(db, admin, parent):
 
 
 # ---------------------------------------------------------------------------
+# Speaking to the tutor
+# ---------------------------------------------------------------------------
+
+VOICE = "/api/parental-consent/voice"
+
+
+def _hears(loop, db, child):
+    """What the chat page is told when this child records something."""
+    from config import INTERNAL_API_KEY
+
+    db.execute_write(
+        "UPDATE child_profiles SET owui_user_id = ? WHERE profile_id = ?",
+        (f"chat-{child}", child),
+    )
+    page = Browser(loop)
+    page.http.headers["Authorization"] = f"Bearer {INTERNAL_API_KEY}"
+    reply = page.request("GET", f"/api/chat-page/voice/chat-{child}")
+    assert reply.status_code == 200, reply.text
+    return reply.json()["allowed"]
+
+
+def _consented(parent, mailbox, age=9, **more):
+    child = _add_child(parent, datetime.now().year - age, name=f"Child of {age}")
+    path, signed = _ask_for_consent(parent, child, mailbox)
+    parent("POST", path, {**signed, **more})
+    return child
+
+
+def _voice_link(parent, child, mailbox):
+    reply = parent("POST", f"{VOICE}/children/{child}/allow")
+    assert reply == {"status": "email_sent"}
+    link = urlparse(mailbox[-1]["consent_url"])
+    query = parse_qs(link.query)
+    return f"{link.path}?profile_id={child}", {
+        "token": query["token"][0],
+        "electronic_signature": "Ana Martin",
+        "accept_terms": True,
+    }
+
+
+def test_a_parent_signs_before_a_young_child_may_speak(db, loop, parent, mailbox):
+    child = _consented(parent, mailbox)
+    assert not _hears(loop, db, child)
+
+    path, signed = _voice_link(parent, child, mailbox)
+    assert not _hears(loop, db, child)  # the email alone changes nothing
+    nobody = Browser(loop)
+    unsigned = {**signed, "accept_terms": False}
+    assert nobody.request("POST", path, unsigned).status_code == 400
+    assert not _hears(loop, db, child)
+
+    assert nobody.request("POST", path, signed).status_code == 200
+    assert _hears(loop, db, child)
+    assert parent("GET", f"{VOICE}/children")["allowed"] == [child]
+    assert nobody.request("POST", path, signed).status_code == 409
+    (record,) = db.execute_query(
+        "SELECT * FROM parental_consent_log WHERE consent_type = 'voice_input'"
+    )
+    assert record["electronic_signature"] == "Ana Martin" and record["is_active"]
+
+    parent("POST", f"{VOICE}/children/{child}/stop")
+    assert not _hears(loop, db, child)
+    assert parent("GET", f"{VOICE}/children")["allowed"] == []
+    states = db.execute_query(
+        "SELECT consent_type, is_active FROM parental_consent_log"
+    )
+    # The consent to the profile isn't touched.
+    assert {r["consent_type"]: bool(r["is_active"]) for r in states} == {
+        "initial": True,
+        "voice_input": False,
+    }
+
+
+def test_a_link_is_good_for_one_kind_of_consent(db, loop, parent, mailbox):
+    waiting = _add_child(parent, datetime.now().year - 8, name="Leo")
+    profile_path, for_profile = _ask_for_consent(parent, waiting, mailbox)
+    child = _consented(parent, mailbox)
+    voice_path, for_voice = _voice_link(parent, child, mailbox)
+
+    nobody = Browser(loop)
+    for path, body in (
+        (f"{VOICE}/verify?profile_id={waiting}", for_profile),
+        (f"/api/parental-consent/verify?profile_id={child}", for_voice),
+        (f"{VOICE}/verify?profile_id={waiting}", for_voice),
+    ):
+        assert nobody.request("POST", path, body).status_code in (400, 404), path
+    assert _count(db, "voice_permissions") == 0
+    assert coppa_consent_block_reason(waiting)
+
+
+def test_speaking_can_be_allowed_with_the_profile_but_is_never_assumed(
+    db, loop, parent, mailbox
+):
+    silent = _consented(parent, mailbox)
+    assert not _hears(loop, db, silent)
+    speaks = _consented(parent, mailbox, age=8, allow_voice=True)
+    assert _hears(loop, db, speaks)
+    assert mailbox[-1]["voice"] is True
+
+
+def test_speaking_waits_for_the_consent_to_the_profile(db, loop, parent, mailbox):
+    child = _add_child(parent, datetime.now().year - 9)
+    parent("POST", f"{VOICE}/children/{child}/allow", expect=409)
+    assert mailbox == []
+    # Even with a row, for example after the notice to parents has changed.
+    db.execute_write(
+        "INSERT INTO voice_permissions VALUES (?, ?, ?, 'email_plus')",
+        (child, parent.id, "2026-12-29"),
+    )
+    assert not _hears(loop, db, child)
+
+
+def test_without_a_confirmation_email_nothing_changes(
+    db, loop, parent, mailbox, monkeypatch
+):
+    child = _consented(parent, mailbox)
+    path, signed = _voice_link(parent, child, mailbox)
+
+    async def lost(**message):
+        return False
+
+    with monkeypatch.context() as patched:
+        patched.setattr(email_service, "send_voice_consent_confirmation", lost)
+        assert Browser(loop).request("POST", path, signed).status_code == 503
+    assert not _hears(loop, db, child)
+    # and the same link still works
+    assert Browser(loop).request("POST", path, signed).status_code == 200
+
+
+def test_from_13_on_it_is_a_switch(db, loop, parent, mailbox):
+    child = _add_child(parent, datetime.now().year - 15)
+    assert not _hears(loop, db, child)
+    assert parent("POST", f"{VOICE}/children/{child}/allow") == {"status": "allowed"}
+    assert _hears(loop, db, child) and mailbox == []
+
+    # A click isn't a consent when the age turns out to have been wrong.
+    db.execute_write(
+        "UPDATE child_profiles SET age = 11, coppa_verified = TRUE, "
+        "parental_consent_given = TRUE WHERE profile_id = ?",
+        (child,),
+    )
+    assert not _hears(loop, db, child)
+
+
+def test_a_closed_profile_does_not_speak(db, loop, parent):
+    child = _add_child(parent, datetime.now().year - 15)
+    parent("POST", f"{VOICE}/children/{child}/allow")
+    db.execute_write(
+        "UPDATE child_profiles SET is_active = FALSE WHERE profile_id = ?", (child,)
+    )
+    assert not _hears(loop, db, child)
+
+
+def test_a_school_allows_speaking_only_for_its_own_students(
+    db, loop, admin, parent, mailbox
+):
+    _imported(admin, 9, 14)
+    young, older = _profile_of(db, 9), _profile_of(db, 14)
+    at_home = _consented(parent, mailbox, age=10)
+    everybody = {"profile_ids": [young, older, at_home, young]}
+
+    for body in (
+        everybody,
+        {**everybody, "allow": True},
+        {**everybody, "allow": True, **SCHOOL_CONSENTS, "school_name": " "},
+    ):
+        admin("POST", "/api/admin/students/speaking", body, expect=422)
+    assert _count(db, "voice_permissions") == 0
+
+    allow = {**everybody, "allow": True, **SCHOOL_CONSENTS}
+    assert admin("POST", "/api/admin/students/speaking", allow) == {
+        "changed": 2,
+        "skipped": 1,
+    }
+    listed = admin("GET", "/api/admin/students/speaking")
+    assert set(listed["allowed"]) == {young, older}
+    assert [_hears(loop, db, c) for c in (young, older, at_home)] == [True, True, False]
+    signatures = db.execute_query(
+        "SELECT electronic_signature FROM parental_consent_log "
+        "WHERE consent_type = 'voice_input'"
+    )
+    assert [r["electronic_signature"] for r in signatures] == [
+        "Pat Doe, principal, for Lincoln School"
+    ] * 2
+
+    stop = {**everybody, "allow": False}
+    assert admin("POST", "/api/admin/students/speaking", stop)["changed"] == 2
+    assert not _hears(loop, db, young)
+
+
+def test_the_chat_page_says_how_its_program_is_doing(db, loop, parent):
+    from config import INTERNAL_API_KEY
+
+    page = Browser(loop)
+    said = lambda state: page.request("POST", "/api/chat-page/voice", {"model": state})
+    assert said("ready").status_code == 401
+    page.http.headers["Authorization"] = f"Bearer {INTERNAL_API_KEY}"
+    program = lambda: parent("GET", f"{VOICE}/children")["program"]
+
+    assert program() == {"state": "missing", "why": None}
+    assert said("missing").json() == {"wanted": False}
+    child = _add_child(parent, datetime.now().year - 15)
+    parent("POST", f"{VOICE}/children/{child}/allow")
+    assert said("failed: The disk is full.").json() == {"wanted": True}
+    assert program() == {"state": "failed", "why": "The disk is full."}
+    assert said("ready").json() == {"wanted": True}
+    assert program() == {"state": "ready", "why": None}
+    assert said("singing").status_code == 422
+
+
+# ---------------------------------------------------------------------------
 # Nobody reaches another family's child
 # ---------------------------------------------------------------------------
 
@@ -2112,6 +2326,8 @@ FAMILY_ROUTES = {
     ),
     "POST /api/parental-consent/revoke": ({"profile_id": "{child}"},),
     "GET /api/parental-consent/status/{profile_id}": _NO_BODY,
+    "POST /api/parental-consent/voice/children/{profile_id}/allow": _NO_BODY,
+    "POST /api/parental-consent/voice/children/{profile_id}/stop": _NO_BODY,
     "GET /api/vault/{profile_id}/notes": _NO_BODY,
     "POST /api/vault/{profile_id}/notes": (
         {"title": "Cells", "content": "Cells are the basic unit of life."},
@@ -2128,6 +2344,7 @@ FAMILY_ROUTES = {
 OTHER_ROUTES = {
     "GET /api/auth/validate/{session_id}": "a sign-in token, not a child's session",
     "POST /api/parental-consent/verify": "the emailed token belongs to one child",
+    "POST /api/parental-consent/voice/verify": "the emailed token belongs to one child",
     "GET /api/internal/profile-for-user/{user_id}": "only the server's own key",
 }
 
@@ -2193,7 +2410,7 @@ def _everything_saved(db, tmp_path):
     """All rows and study notes, without the log of who asked for what."""
     tables = ("child_profiles", "sessions", "conversations", "messages")
     tables += ("safety_incidents", "parent_alerts", "safety_false_positives")
-    tables += ("parental_consent_log", "auth_tokens")
+    tables += ("parental_consent_log", "auth_tokens", "voice_permissions")
     rows = {
         table: sorted(str(dict(r)) for r in db.execute_query(f"SELECT * FROM {table}"))
         for table in tables

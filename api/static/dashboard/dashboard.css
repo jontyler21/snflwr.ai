@@ -580,6 +580,9 @@ a:hover {
   margin-bottom: var(--space-3);
 }
 
+.modal-list { margin: 0 0 var(--space-3, 12px) 20px; }
+.modal-list li { margin-bottom: 6px; }
+
 .profile-deadline {
   font-size: var(--text-sm);
   color: var(--color-attention);

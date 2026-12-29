@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+- This version changes the database (migration 0018). Older releases still work with it.
+- **Schools** that keep their own copy of `nginx.conf` need `microphone=(self)` in its `Permissions-Policy`, or no student can speak.
+- **Schools** that keep their own copy of the Kubernetes file `open-webui-deployment.yaml` need the new script in its ConfigMap `open-webui-scripts`, the new command and the higher limits. On Kubernetes the speech program is copied by hand: `docs/guides/VOICE_INPUT.md`.
+
+### Added
+- **Children can speak to the tutor instead of typing.** It is off until a parent or the school allows it. For a child under 13, a parent signs a form that comes by email. The recording is turned into text on the computer that runs snflwr.ai and is not kept. The child can correct the text before sending it, and every safety check reads it like a typed message. English only. The first time, that computer downloads a program of about 650 MB. A word that was misheard can hide something from a safety check: `docs/safety/SAFETY_LIMITATIONS.md` has the numbers.
+
+### Changed
+- Answers are read aloud only by a voice of the device or of the family's own voice server, which keeps no copy. An answer with help lines, such as 988, is never read aloud by itself.
+
 ## [1.6.0] - 2026-12-28
 
 ### Upgrade notes

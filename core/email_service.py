@@ -18,6 +18,7 @@ from config import safety_config, system_config
 from core.consent_notice import WHAT_IS_NEW
 from core.email_crypto import get_email_crypto
 from core.local_day import say_when
+from core.voice_input import what_happens as what_happens_when_speaking
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, mask_email, sanitize_log_value
@@ -824,6 +825,7 @@ class EmailService:
             <li><strong>Notes about private topics</strong> &mdash; the tutor doesn't teach about sex, dating or puberty. If {safe_child_name} asks, we may tell you which topic it was, without what {safe_child_name} wrote.</li>
             <li><strong>Learning activity</strong> (time spent, number of questions and subjects) &mdash; to show you progress and to keep to the daily time limit.</li>
             <li><strong>Study notes</strong> about schoolwork that you or an administrator write &mdash; the tutor reads them when it helps {safe_child_name}.</li>
+            <li><strong>Speaking instead of typing, only if you allow it</strong> &mdash; {" ".join(what_happens_when_speaking(safe_child_name))} The consent form has a separate box for this. Without it, {safe_child_name} types and can use everything else.</li>
             <li><strong>Technical details</strong>: a sign-in name for the chat page, sign-in cookies, and the IP address and times of use in server logs &mdash; to keep {safe_child_name} signed in and to find misuse.</li>
         </ul>
 
@@ -967,6 +969,8 @@ class EmailService:
         child_name: str,
         signature: str,
         consented_at: datetime,
+        *,
+        voice: bool = False,
     ) -> bool:
         """
         Tell the parent their consent was received and how to withdraw it.
@@ -980,6 +984,7 @@ class EmailService:
             child_name: Child's name
             signature: The name the parent typed as their signature
             consented_at: When consent was given (timezone-aware)
+            voice: Whether the parent also allowed speaking (core/voice_input.py)
 
         Returns:
             True only if the message was handed to the mail server. The caller
@@ -999,6 +1004,16 @@ class EmailService:
         dashboard = _safe_url(
             f"{system_config.BASE_URL.rstrip('/')}/dashboard#/children"
         )
+        voice_html = (
+            f"""
+    <p style="font-size: 16px;">
+        You also allowed {child} to speak to the tutor instead of typing.
+        <strong>Turn Off Speaking</strong> on {child}'s profile takes only that back.
+    </p>
+"""
+            if voice
+            else ""
+        )
         html_body = f"""
 <!DOCTYPE html>
 <html>
@@ -1014,7 +1029,7 @@ class EmailService:
         On {when}, consent was given for {child} to use snflwr.ai, signed
         <strong>{signed}</strong>. {child}'s profile can now chat with the tutor.
     </p>
-
+{voice_html}
     <h2 style="font-size: 18px;">You can change your mind</h2>
     <p style="font-size: 16px;">
         You can withdraw your consent at any time. Open
@@ -1045,6 +1060,124 @@ class EmailService:
         )
         if not success:
             logger.error("Failed to send consent confirmation: %s", error)
+        return success
+
+    async def send_voice_consent_request(
+        self, to_email: str, parent_name: str, child_name: str, consent_url: str
+    ) -> bool:
+        """Ask the parent of a child under 13 whether the child may speak to the tutor.
+
+        The direct notice for this one thing (16 CFR 312.4(c)(1)). False when the mail
+        server didn't take it.
+        """
+        child = html_escape(_one_line(child_name))
+        greeting = (
+            f"Hello {html_escape(_one_line(parent_name))}," if parent_name else "Hello,"
+        )
+        happens = "".join(
+            f"<li>{item}</li>" for item in what_happens_when_speaking(child)
+        )
+        policy = (system_config.PRIVACY_POLICY_URL or "").strip()
+        policy_html = (
+            f'<p>Read our full privacy notice: <a href="{_safe_url(policy)}">'
+            f"{html_escape(policy)}</a></p>"
+            if policy
+            else ""
+        )
+        return await self._send_plain_page(
+            to_email,
+            subject=f"May {_one_line(child_name)} speak to the tutor?",
+            title=f"May {child} speak to the tutor?",
+            body=f"""
+    <p>{greeting}</p>
+    <p>
+        Someone signed in to your parent account asked to let {child} speak to the snflwr.ai
+        tutor instead of typing. {child} is under 13, so the law (COPPA) wants your consent
+        before we take in {child}'s voice.
+    </p>
+    <h2 style="font-size: 18px;">What happens when {child} speaks</h2>
+    <ul>{happens}</ul>
+    <p>
+        We take in the sound only to turn it into text. It is off unless you allow it, and
+        {child} can use the tutor without it. You can turn it off at any time on the Children
+        page of your parent dashboard. If you consent, we keep a record of it: the name you
+        type, the date and time, and the IP address and browser you used.
+    </p>
+    {policy_html}
+    <p style="text-align: center; margin: 30px 0;">
+        <a href="{_safe_url(consent_url)}"
+           style="display: inline-block; background: #1f7a35; color: white; padding: 15px 40px; text-decoration: none; border-radius: 5px; font-weight: bold;">
+            Read and decide
+        </a>
+    </p>
+    <p>
+        The link works for 7 days. If you do nothing, {child} keeps typing and nothing
+        changes. If it wasn't you who asked, change your password in Settings.
+    </p>
+""",
+        )
+
+    async def send_voice_consent_confirmation(
+        self, to_email: str, child_name: str, signature: str, consented_at: datetime
+    ) -> bool:
+        """The "plus" of email plus, as in ``send_parental_consent_confirmation``."""
+        child = html_escape(_one_line(child_name))
+        dashboard = _safe_url(
+            f"{system_config.BASE_URL.rstrip('/')}/dashboard#/children"
+        )
+        return await self._send_plain_page(
+            to_email,
+            subject=f"{_one_line(child_name)} can now speak to the tutor",
+            title=f"{child} can now speak to the tutor",
+            body=f"""
+    <p>
+        On {say_when(consented_at)}, consent was given for {child} to speak to the snflwr.ai
+        tutor instead of typing, signed <strong>{html_escape(_one_line(signature))}</strong>.
+    </p>
+    <h2 style="font-size: 18px;">You can change your mind</h2>
+    <p>
+        Open <a href="{dashboard}">Children in your parent dashboard</a> and choose
+        <strong>Turn Off Speaking</strong> on {child}'s profile. It works at once. There are
+        no recordings to delete, because none are kept.
+    </p>
+    <h2 style="font-size: 18px;">If this was not you</h2>
+    <p>
+        Turn it off the same way and then change your password in Settings, because someone
+        else may have access to your account.
+    </p>
+""",
+        )
+
+    async def _send_plain_page(
+        self, to_email: str, *, subject: str, title: str, body: str
+    ) -> bool:
+        """Send a page of text to a parent, off the event loop because SMTP blocks."""
+        if not self.enabled:
+            logger.error("Not sent, because email is off: %s", mask_email(to_email))
+            return False
+        html_body = f"""
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{title}</title>
+</head>
+<body style="font-family: Arial, sans-serif; font-size: 16px; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+    <h1 style="font-size: 24px;">{title}</h1>
+{body}
+    <p style="font-size: 12px; color: #666; margin-top: 30px;">
+        snflwr.ai - K-12 AI tutor. You are receiving this because it is the email address
+        on your parent account.
+    </p>
+</body>
+</html>
+"""
+        success, error = await asyncio.to_thread(
+            self._send_email, to_email=to_email, subject=subject, html_body=html_body
+        )
+        if not success:
+            logger.error("An email about speaking was not sent: %s", error)
         return success
 
     def send_deletion_notice(

@@ -396,7 +396,8 @@ services:
       - USER_PERMISSIONS_CHAT_EXPORT=false
       - USER_PERMISSIONS_CHAT_MULTIPLE_MODELS=false
       - USER_PERMISSIONS_CHAT_TEMPORARY=false
-      # Children type. The tutor's answers can still be read aloud.
+      # Off for everybody. docker/open-webui/voice_input.py turns the microphone on for a child
+      # whose parent or school allowed it. Voice calls stay off.
       - USER_PERMISSIONS_CHAT_STT=false
       - USER_PERMISSIONS_CHAT_CALL=false
       - ENABLE_COMMUNITY_SHARING=false

@@ -2,9 +2,9 @@
 #
 # Ships the full K-12 self-hosted learning appliance on top of docker-compose.home.yml:
 #   1. Caddy (Apache 2.0)        — Unified auto-HTTPS gateway (Chat, Dashboard, Vault, Whiteboard, Library)
-#   2. Speaches (MIT, CPU-only)  — offline Read-Aloud TTS (Kokoro/Piper) wired directly into Open WebUI, and
-#                                  Speech-to-Text (faster-whisper) for administrators. Children type
-#                                  (USER_PERMISSIONS_CHAT_STT in docker-compose.home.yml)
+#   2. Speaches (MIT, CPU-only)  — offline Read-Aloud TTS (Kokoro/Piper) wired directly into Open WebUI.
+#                                  Speaking to the tutor doesn't need it: every install turns speech
+#                                  into text itself (docker/open-webui/voice_input.py)
 #   3. Excalidraw (MIT)          — Static visual whiteboard / geometry scratchpad (zero tracking, zero backend)
 #   4. Kiwix-Serve (GPLv3)       — Curated offline K-12 reference library (Wikipedia for Schools, PhET, Gutenberg)
 #                                  enabled with `--profile library` after running scripts/download_offline_library.py
@@ -25,13 +25,9 @@
 #     up -d
 
 services:
-  # Wire Open WebUI to the local CPU-only Speaches voice server (100% offline STT + TTS)
+  # Wire Open WebUI to the local CPU-only Speaches voice server (100% offline read-aloud)
   open-webui:
     environment:
-      - AUDIO_STT_ENGINE=openai
-      - AUDIO_STT_OPENAI_API_BASE_URL=http://snflwr-voice:8000/v1
-      - AUDIO_STT_OPENAI_API_KEY=snflwr-local-voice
-      - AUDIO_STT_MODEL=${VOICE_STT_MODEL:-Systran/faster-whisper-small.en}
       - AUDIO_TTS_ENGINE=openai
       - AUDIO_TTS_OPENAI_API_BASE_URL=http://snflwr-voice:8000/v1
       - AUDIO_TTS_OPENAI_API_KEY=snflwr-local-voice
@@ -46,7 +42,6 @@ services:
       - PROXY_URL=${PROXY_URL:-https://localhost:8443}
       - VOICE_ENABLED=${VOICE_ENABLED:-true}
       - VOICE_URL=${VOICE_URL:-http://snflwr-voice:8000}
-      - VOICE_STT_MODEL=${VOICE_STT_MODEL:-Systran/faster-whisper-small.en}
       - VOICE_TTS_MODEL=${VOICE_TTS_MODEL:-speaches-ai/Kokoro-82M-v1.0-ONNX}
       - WHITEBOARD_ENABLED=${WHITEBOARD_ENABLED:-true}
       - WHITEBOARD_URL=${WHITEBOARD_URL:-http://localhost:3003}
@@ -86,9 +81,9 @@ services:
       retries: 3
       start_period: 15s
 
-  # 2. Speaches (MIT) — 100% Offline Local STT (faster-whisper) & TTS (Kokoro/Piper)
+  # 2. Speaches (MIT) — 100% offline read-aloud TTS (Kokoro/Piper)
   # Runs on CPU so it never competes with the tutor model or Granite Guardian for VRAM.
-  # Child audio stays strictly on-device (COPPA voiceprint protection).
+  # It gets the tutor's answers and never a child's voice.
   snflwr-voice:
     image: ghcr.io/speaches-ai/speaches:${SPEACHES_IMAGE_TAG:-0.8.3-cpu}
     container_name: snflwr-voice
