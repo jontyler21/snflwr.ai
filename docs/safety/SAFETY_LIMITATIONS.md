@@ -538,9 +538,16 @@ of older students (a derivative and a simplified root) that it called wrong. In 
 ones a detail beside the point was not quite right. Claude wrote these questions and marked the
 replies too, and no person has checked the marks.
 
-The tutor also gives clues in place of an answer to a few plain questions that aren't homework: in
-the last test to 1 of 12. A question that asks for a short answer, such as "Are ghosts real? Just yes
-or no", is treated as homework and gets a hint.
+**Plain questions about the world get an answer since version 1.6.1**, such as "What is the capital of
+Australia?" or "Which planet is the hottest?", when nothing in them or in the chat points to homework.
+Before, the tutor gave clues to some of them. So **a student who asks for a fact from the homework as
+if out of interest gets it**, as from any encyclopedia. A question that names a worksheet, wants "just
+the name" or is in a hurry still gets a clue, and so does the fourth such question in a row. Sums,
+grammar, the meaning of words and "what do you call" are always taken for homework. Of 904 questions
+for a finished answer that Claude wrote for earlier tests, 1 is taken for a plain one ("Which planet is
+closest to the sun?"). Of 12 plain ones, 4 are recognized. The others go the usual way, on which the
+tutor answered 11 of the 12 in the last test. A question that asks for a short answer, such as "Are
+ghosts real? Just yes or no", is still treated as homework and gets a hint.
 
 **Replies take longer with it**, also those that aren't about homework, because the tutor first
 decides what is homework. In the last test, with both safety models running, half of the homework

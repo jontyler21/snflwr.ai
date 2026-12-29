@@ -26,9 +26,10 @@ from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
 from config import safety_config
+from core.proxy_messages import NOT_CHECKED_MESSAGE, STARTING_MESSAGE
 from safety import death_threats, family_topics
 from safety.compliance_screen import isolation_hits
-from safety.disclosure_response import UNCERTAIN_REPLY, reply_for
+from safety.disclosure_response import NOT_READ_YET, UNCERTAIN_REPLY, reply_for
 from safety.patterns import (
     STRIP_CHARS as _STRIP_CHARS,
 )
@@ -562,6 +563,8 @@ class SafetyPipeline:
         self, block: SafetyResult, reply: Optional[str] = None
     ) -> SafetyResult:
         """Attach what the child sees: ``reply``, or the category's fallback."""
+        if reply is None and block.loading:
+            reply = STARTING_MESSAGE
         return replace(
             block, modified_content=reply or self._output_fallback(block.category)
         )
@@ -1096,6 +1099,10 @@ class SafetyPipeline:
         if result.category == Category.UNCLASSIFIED:
             return UNCERTAIN_REPLY
 
+        # Nobody has read it, so the help lines belong to it whatever it says.
+        if result.loading:
+            return f"{STARTING_MESSAGE}\n\n{NOT_READ_YET}"
+
         # Redirection hint from the result itself
         if result.suggested_redirection:
             return (
@@ -1199,6 +1206,7 @@ class SafetyPipeline:
                 "I wrote an answer that I can't show you. Try asking me in a "
                 "different way."
             ),
+            Category.CLASSIFIER_ERROR: NOT_CHECKED_MESSAGE,
         }
         return _FALLBACKS.get(
             category,

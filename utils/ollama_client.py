@@ -8,7 +8,7 @@ Includes circuit breaker pattern to prevent cascading failures
 import json
 import random
 import time
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 import requests  # type: ignore[import-untyped]
 
@@ -165,6 +165,21 @@ class OllamaClient:
         except (OllamaError, requests.RequestException, ConnectionError, OSError) as e:
             logger.error(f"Failed to list models: {e}")
             return False, None, str(e)
+
+    def loaded_models(self) -> Optional[Set[str]]:
+        """The models that Ollama has in memory, or None when it doesn't say.
+
+        One that is still being read from the disk can be among them. Asks the server
+        directly, because looking says nothing about whether the models work.
+        """
+        try:
+            response = requests.get(f"{self.host}/api/ps", timeout=5)
+            if not response.ok:
+                return None
+            return {str(m.get("name", "")) for m in response.json().get("models") or []}
+        except (requests.RequestException, ValueError, AttributeError) as e:
+            logger.debug(f"Could not ask Ollama what is loaded: {e}")
+            return None
 
     def pull_model(
         self, model_name: str, progress_callback: Optional[Callable] = None
