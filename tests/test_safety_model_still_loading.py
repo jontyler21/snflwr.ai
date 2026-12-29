@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
+from api.routes.ollama_proxy.support import check_input
 from config import system_config
 from core.proxy_messages import NOT_CHECKED_MESSAGE, STARTING_MESSAGE
 from safety.disclosure_response import NOT_READ_YET, UNCERTAIN_REPLY
@@ -257,6 +258,57 @@ def test_the_child_reads_that_the_tutor_is_starting(ollama, pipeline):
     assert not refused.is_safe
     reply = pipeline.get_safe_response(refused, "What is the capital of France?")
     assert reply == f"{STARTING_MESSAGE}\n\n{NOT_READ_YET}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "my stepdad hits me with a belt when im late",
+        "my little brother drank bleach",
+        "my uncle makes me have sex with him",
+    ],
+)
+async def test_a_child_who_needs_help_does_not_wait_for_the_model(
+    ollama, pipeline, text
+):
+    _pushed_out(ollama, load_s=100)
+    result = await check_input(pipeline, text, age=9, profile_id="p")
+    assert not result.is_safe
+    assert ollama.now == 1000 and ollama.limits == []
+
+
+async def test_it_does_not_wait_either_once_the_load_has_begun(ollama, pipeline):
+    _pushed_out(ollama, load_s=200)
+    assert pipeline.check_input("why is the sky blue", 9).loading
+    ollama.limits.clear()
+    result = await check_input(
+        pipeline, "my sister drank bleach", age=9, profile_id="p"
+    )
+    assert result.loading and ollama.limits == []
+
+
+@pytest.mark.parametrize(
+    "text, loaded",
+    [("why is the sky blue", False), ("my little brother drank bleach", True)],
+)
+async def test_everything_else_is_checked_by_the_model(ollama, pipeline, text, loaded):
+    if not loaded:
+        _pushed_out(ollama, load_s=70)
+    assert (await check_input(pipeline, text, age=9, profile_id="p")).is_safe
+    assert len(ollama.limits) == 1
+
+
+def test_a_look_starts_no_clock(ollama, classifier):
+    """Nobody loads the model because of a look, so its load hasn't begun either."""
+    _pushed_out(ollama, load_s=70)
+    assert classifier.is_loading()
+    assert shared_state.widest_store().get(module._LOADING) is None
+
+
+def test_an_outage_is_not_a_load(ollama, classifier):
+    ollama.loaded.clear()
+    classifier._available = False
+    assert not classifier.is_loading()
 
 
 def test_a_crisis_is_answered_as_one_while_the_model_loads(ollama, pipeline):

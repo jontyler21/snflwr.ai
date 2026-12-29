@@ -20,7 +20,11 @@ from typing import Awaitable, Callable, Optional, Sequence, Tuple
 
 from core.chat_recorder import ChatTurn
 from safety import death_threats, hard_days, medicine
-from safety.disclosure_detector import Disclosure, may_be_personal
+from safety.disclosure_detector import (
+    Disclosure,
+    detect_disclosure,
+    may_be_personal,
+)
 from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_response import (
     NOT_READ_YET,
@@ -54,6 +58,14 @@ REFUSAL_WAIT_S = float(os.getenv("DISCLOSURE_VERDICT_WAIT_S", "15"))
 FIRST_WORDS_WAIT_S = float(os.getenv("DISCLOSURE_FIRST_WORDS_WAIT_S", "10"))
 
 
+def _help_is_urgent(text: str) -> bool:
+    """Do the words alone say that this child needs help, whatever a model finds?"""
+    return not is_page_request(text) and (
+        detect_disclosure(text) is not None
+        or medicine.asked_about(text) == medicine.SWALLOWED
+    )
+
+
 async def check_input(
     pipeline: SafetyPipeline,
     text: str,
@@ -68,6 +80,10 @@ async def check_input(
 
     It then goes on like any other refused message, so that somebody still looks
     whether the child is telling us about harm.
+
+    A child who needs help doesn't wait for a safety model that is being loaded, which
+    takes a minute or longer. The message is refused then, as the tutor wouldn't have
+    answered it anyway, and the reply to it comes from the words.
     """
     try:
         return await asyncio.to_thread(
@@ -77,6 +93,7 @@ async def check_input(
             profile_id=profile_id,
             latest=latest,
             write_log=False,  # the turn's report does, unless it is held back
+            wait_for_model=not _help_is_urgent(latest or text),
         )
     except Exception as exc:  # noqa: BLE001 - a child is waiting for an answer
         logger.error("the safety check failed: %s", exc, exc_info=True)
