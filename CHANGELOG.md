@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Restoring a home backup on a new computer lost the profiles, reports and settings**, although the restore said that it was successful. The backups themselves are good. To move to a new computer, restore them with this version, also when an older one made them.
 - `./deploy.sh` stopped at its database check after such a restore.
+- **Study notes written by hand.** Deleting "My Notes" in the dashboard could delete the file `my-notes.md` instead, and saving it could write over that file.
+- Study notes in subfolders are now used by the tutor, shown in the dashboard and included in a parent's export.
+- One study note that is not saved as UTF-8 text no longer stops the tutor from using the child's other notes.
 - When the tutor can't be loaded or stops in the middle of an answer, the child is told that, with the help lines. The answer used to be empty.
 - The Quick Start says how to get snflwr.ai, the backup guide says how often a home is backed up, and the website no longer says that Python code in the browser has no access to the network.
 
