@@ -169,13 +169,15 @@ def maybe_say_what_came_before(
         return None, False
     try:
         from core.topic_gate import is_obvious_schoolwork
-        from safety import disclosure_response, hard_days, medicine
+        from safety import dangers, disclosure_response, hard_days, medicine
 
         note = None
         if is_obvious_schoolwork(user_question):
             return None, False
         for reply in reversed(earlier_replies[-_TURNS_BACK:]):
-            if (
+            if dangers.given_in(reply):
+                note = dangers.NOTE
+            elif (
                 disclosure_response.is_supportive(reply)
                 or hard_days.given_in([reply], hard_days.PARENTS)
                 or hard_days.given_in([reply], hard_days.COMPANY)

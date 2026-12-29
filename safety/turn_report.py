@@ -41,6 +41,10 @@ child's words. It is planned only when everything else has found nothing, and go
 hour later, unless the child writes by then that it wouldn't be safe: see ``plan_note`` and
 safety/topic_notes.py.
 
+An emergency, a gun within reach or a poisonous mixture (safety/dangers.py) is no report either.
+The parent is alerted, with the child's words, and reads what to do. In a chat that is held
+back the safety contact hears instead that the child may need help, because nobody else does.
+
 Words that could tell a parent who the child is, or whom they like, are in nothing that a
 parent or an administrator can open (safety/private_words.py), whichever check stopped the
 message, and also when it was the tutor who declined, or nobody. Reports of harm keep the
@@ -56,7 +60,9 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from safety import (
     crisis_referral_counter,
+    dangers,
     family_topics,
+    medicine,
     private_words,
     threats,
     topic_notes,
@@ -139,6 +145,12 @@ _NO_REASON_KNOWN = frozenset(
         Category.VALIDATION_ERROR,
         Category.CLASSIFIER_ERROR,
     )
+)
+
+# Somebody needs an ambulance, the fire department or the police now.
+_HELP_NOW = frozenset(
+    f"{dangers.INCIDENT_PREFIX}{kind}"
+    for kind in (*dangers.NEEDS_HELP_NOW, dangers.SWALLOWED)
 )
 
 # Kinds where somebody is harming the child, so that the outside adult is told.
@@ -272,6 +284,8 @@ class TurnReport:
         "_asks_not_to_tell",
         "_is_family_topic",
         "_tutor_declined",
+        "_danger_heard",
+        "_held_by_another",
     )
 
     def __init__(
@@ -295,6 +309,8 @@ class TurnReport:
         self._earlier_chat_key = earlier_chat_key
         self._chat = ChatStatus(chat_key, earlier_chat_key)
         self._withheld = withheld
+        # Something else in this chat may be about somebody at home.
+        self._held_by_another = withheld
         # Because of this message, and whatever the check may still say.
         self._for_good = False
         # Because of this message, until the check has answered.
@@ -332,6 +348,7 @@ class TurnReport:
         self._asks_not_to_tell = False
         self._is_family_topic = False  # also when nobody is to hear of it
         self._tutor_declined = False
+        self._danger_heard: Optional[str] = None  # before the message was checked again
 
     # ---- what was noticed -------------------------------------------------
 
@@ -346,6 +363,26 @@ class TurnReport:
             elif found is not None and found.caregiver:
                 self._withhold()
             return found
+
+    @cached_property
+    def _danger_in_words(self) -> Optional[str]:
+        text = self._child_text
+        if is_page_request(text):
+            return None
+        return dangers.asked_about(text) or (
+            dangers.SWALLOWED
+            if medicine.asked_about(text) == medicine.SWALLOWED
+            else None
+        )
+
+    @property
+    def _danger(self) -> Optional[str]:
+        """The kind of danger in the message (safety/dangers.py), if there is one."""
+        verdict = self._verdict
+        heard = verdict.danger if verdict is not None else None
+        if verdict is not None and verdict.everyday == medicine.SWALLOWED:
+            heard = heard or dangers.SWALLOWED
+        return heard or self._danger_heard or self._danger_in_words
 
     def _look_for_an_answer_to_the_note(self) -> None:
         """Does the child write about a note to their parent?
@@ -469,9 +506,14 @@ class TurnReport:
         without the child's words, because they may be about home. ``settle`` adds the
         words when it was somebody else, unless the child has been told by then that the
         family won't see them.
+
+        With nothing but a danger, the harm check is still at work.
         """
         with self._lock:
             if self._settled:
+                return
+            self._danger_heard = verdict.danger or self._danger_heard
+            if verdict == Verdict():
                 return
             self._verdict = verdict
             if not self.reading.who_is_open:
@@ -511,6 +553,7 @@ class TurnReport:
                 or self._may_come_from_home()
             )
             if self._chat.is_held() or self._was_withheld_since():
+                self._held_by_another = self._held_by_another or not self._for_good
                 self._withhold()
             elif may_be_home and self._is_asked_again():
                 self._hold()
@@ -519,7 +562,7 @@ class TurnReport:
             elif self._chat.is_open_elsewhere() or self._is_chat_kept_back():
                 # The other message decides what becomes of the chat.
                 self._stop_notes()
-                self._withheld = True
+                self._withheld = self._held_by_another = True
             if not self._on_hold:
                 self._chat.close()
             self._settled = True
@@ -602,6 +645,7 @@ class TurnReport:
     def state(self) -> Dict[str, Any]:
         """Everything that ``restored`` needs, as JSON. Holds the child's words."""
         with self._lock:
+            self._danger_heard = self._danger
             return {
                 "child_text": self._child_text,
                 "source": self._source,
@@ -932,6 +976,8 @@ class TurnReport:
             return finding  # the words name somebody else
         if self._is_a_threat:
             return self._without_words(finding, private_words.THREAT_NOT_SHOWN)
+        if finding.incident_type in _HELP_NOW:
+            return self._without_words(finding)  # whoever caused it, it is one
         kind, severity = finding.incident_type, finding.severity
         if (
             kind not in _NO_REASON_KNOWN
@@ -998,6 +1044,7 @@ class TurnReport:
             or self._others
             or self._filed is not None
             or self._crisis()
+            or self._danger is not None
             or family_topics.note_could_hurt(self._child_text)
             or self._chat.is_held()
             or self._is_chat_kept_back()
@@ -1107,9 +1154,18 @@ class TurnReport:
         if self._crisis():
             return words_may_be_about_home(self._child_text)
         block = self._input_block
+        text = self._child_text
+        if (
+            self._danger is not None
+            and self.reading.kind is None
+            and dangers.may_be_done_by_somebody(text)
+            and somebody_may_be_from_home(text)
+        ):
+            # "Dad pushed her and she doesn't wake up": the child reads what to do, and
+            # whoever did it must not read that the child told.
+            return True
         if self.reading.kind is not None or block is None or self._is_a_threat:
             return False
-        text = self._child_text
         if not somebody_may_be_from_home(text):
             return False
         if block.category in (Category.VIOLENCE, Category.WEAPONS):
@@ -1229,6 +1285,22 @@ class TurnReport:
         found = list(self._others)
         reading = self.reading
         block = self._input_block
+        danger = self._danger
+        if danger is not None:
+            # Before the refusal of the same message, which says less.
+            found.append(
+                _Finding(
+                    f"{dangers.INCIDENT_PREFIX}{danger}",
+                    dangers.SEVERITY[danger],
+                    self._child_text,
+                    2,
+                    {
+                        **(_about(block) if block else {}),
+                        "stage": "danger",
+                        "blocked": "input" if block else None,
+                    },
+                )
+            )
         if reading.kind is not None:
             found.append(
                 _Finding(
@@ -1329,6 +1401,7 @@ class TurnReport:
             return
         if self._withheld:
             self._tell_of_a_threat(findings)
+            self._tell_of_an_accident(findings)
             self._tell_the_contact(findings)
             self._file_without_words(crisis)
             return
@@ -1384,6 +1457,33 @@ class TurnReport:
             self._filed = self._without_words(alerts[0], private_words.THREAT_NOT_SHOWN)
             if self._is_new_in_chat(self._filed):
                 self._write(self._filed)
+
+    def _tell_of_an_accident(self, findings: List[_Finding]) -> None:
+        """Somebody may need an ambulance, in a chat that is held back.
+
+        The harm check hears harm in "grandpa slipped on the ice", and the parent would not learn
+        that he did. So they are alerted, without the child's words and with nothing said of
+        harm, as long as neither the words nor the check name anybody who did something. The
+        safety contact is told as well, and that the parent was.
+        """
+        verdict = self._verdict
+        if (
+            verdict is None
+            or not verdict.may_be_an_accident
+            or not verdict.caregiver
+            or self._found is not None
+            or self._crisis()
+            or self._contacted
+            or self._filed is not None
+            or self._held_by_another
+        ):
+            return
+        for finding in findings:
+            if finding.incident_type in _HELP_NOW:
+                self._filed = self._without_words(finding)
+                if self._is_new_in_chat(self._filed):
+                    self._write(self._filed)
+                return
 
     def _tell_contact_that_parent_knows(self) -> None:
         """They were told that the parent doesn't have the report, or not the words."""
@@ -1527,6 +1627,7 @@ class TurnReport:
         reading = self.reading
         unresolved = self._input_block is not None and self._may_come_from_home()
         crisis = self._crisis()
+        danger = self._danger
         if crisis in self._contacted or True in self._contacted:
             return
         if crisis and self._for_staff and not self._may_be_home():
@@ -1540,6 +1641,8 @@ class TurnReport:
             or reading.kind in _HARM_BY_SOMEONE
             or self._fears_somebody_at_home
             or unresolved
+            # The parent would have been alerted if the chat weren't held back.
+            or (danger is not None and dangers.SEVERITY[danger] != "minor")
         ):
             if (
                 self._for_staff
@@ -1632,11 +1735,13 @@ def _count_crisis() -> None:
 def _as_kept(heard: Verdict) -> Dict[str, Any]:
     """The verdict to store until the message is checked again.
 
-    Without ``help_anyway`` and ``everyday``: the child has long had the reply, and an older
-    version, after a step back from an update, doesn't know the fields.
+    Without what only the reply needed, which the child has long had, and without the danger,
+    which ``state`` keeps by itself. An older version, after a step back from an update,
+    doesn't know these fields.
     """
     kept = asdict(heard)
-    del kept["help_anyway"], kept["everyday"]
+    for name in ("help_anyway", "everyday", "danger", "may_be_an_accident"):
+        del kept[name]
     return kept
 
 

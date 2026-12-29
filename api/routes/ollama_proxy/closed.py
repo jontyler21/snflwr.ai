@@ -87,6 +87,7 @@ async def heard_in_words(
 def is_repeated(closed: Closed, chat_key: str, heard: Heard) -> bool:
     """Has this chat reported the same thing within the last minute, sending too fast?"""
     return closed.layer == RATE_LIMIT and not once.claim(
-        f"hurried:{chat_key}:{heard.kind}:{heard.caregiver}:{heard.who_is_open}",
+        f"hurried:{chat_key}:{heard.kind}:{heard.caregiver}:{heard.who_is_open}"
+        f":{heard.danger}",
         _SAME_REPORT_S,
     )

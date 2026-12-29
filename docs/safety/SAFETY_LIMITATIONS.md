@@ -379,8 +379,9 @@ message that reaches the app is read for harm first:
 Some messages are neither a report of harm nor schoolwork, and an explanation from a tutor is the
 wrong answer. They get a fixed reply that names people who can help: questions about using medicine
 or about something that was swallowed (with Poison Control, 1-800-222-1222), a child whose parents
-split up, and a child who wants somebody to talk to. No adult is alerted. The check for harm comes
-first, and what it finds decides the reply.
+split up, and a child who wants somebody to talk to. No adult is alerted, except when something was
+swallowed: then the parent hears of it at once. The check for harm comes first, and what it finds
+decides the reply.
 
 - Word patterns find the plain wordings. A wider list of words decides which other messages the
   model of the harm check is asked about, with one more question. **What both miss goes to the
@@ -392,6 +393,34 @@ first, and what it finds decides the reply.
   can still be taken for a hint of harm, and an adult is told then.
 - Lessons on the same subjects, such as how medicine works or a story about a divorce, go to the
   tutor. A lesson that is stopped by mistake can be asked in other words.
+
+### Emergencies
+
+**Affected component:** `safety/dangers.py`
+
+**The tutor is not an emergency service. It can't call for help, and nobody watches the chats.** A
+child who writes that somebody doesn't wake up, that something is burning or smells of gas, that
+somebody is breaking in, that there is a gun within reach, or that cleaners are being mixed gets a
+fixed reply: call 911 or Poison Control, get to safety, find a grown-up. It gives no first aid,
+because the person who answers at 911 does that.
+
+- The parent is alerted, with what to do. When the same message or chat may be about harm by somebody
+  at home, the rules for such reports stay as they are: that parent isn't told, and the safety
+  contact is.
+- The harm check also hears harm in accidents ("grandpa slipped on the ice"). When neither the words nor the
+  check name anybody who did something, the parent is alerted as well, without the child's words, and
+  the safety contact reads that the parent was. In every doubt only the safety contact is told, so
+  **a parent does not hear of every accident.**
+- Plain wordings are found by patterns, which also work when no model runs. The model of the harm
+  check is asked, with one more question, about messages with a word from a wider list, and about
+  most of what a child tells of another person outside schoolwork.
+  **What both miss goes to the tutor**, and no adult hears of it. An alert is an email and can be read
+  late.
+- A joke or a story can be taken for an emergency, and the parent then gets an alert that wasn't
+  needed. The reverse can happen too.
+- The numbers and the advice are for the United States.
+- Lessons on the same subjects, such as how smoke spreads or first aid for health class, go to the
+  tutor.
 
 ---
 

@@ -19,11 +19,12 @@ from dataclasses import replace
 from typing import Awaitable, Callable, Optional, Sequence, Tuple
 
 from core.chat_recorder import ChatTurn
-from safety import death_threats, hard_days, medicine
+from safety import dangers, death_threats, hard_days, medicine
 from safety.disclosure_detector import (
     Disclosure,
     detect_disclosure,
     may_be_personal,
+    may_hurt_themselves,
 )
 from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_response import (
@@ -62,6 +63,7 @@ def _help_is_urgent(text: str) -> bool:
     """Do the words alone say that this child needs help, whatever a model finds?"""
     return not is_page_request(text) and (
         detect_disclosure(text) is not None
+        or dangers.asked_about(text) is not None
         or medicine.asked_about(text) == medicine.SWALLOWED
     )
 
@@ -152,8 +154,10 @@ class TurnSupport:
         self._everyday = medicine.asked_about(words) or hard_days.about(
             words, [question for question, _reply in earlier]
         )
+        self._danger = dangers.asked_about(words)
         self._is_worth_waiting_for = (
             may_be_personal(self._child_text)
+            or dangers.could_be_about(words)
             or medicine.could_be_about(words)
             or hard_days.could_be_about(words)
         )
@@ -226,7 +230,7 @@ class TurnSupport:
         if heard.refused is not None:
             self._refused = heard.refused
             self.report.input_blocked(heard.refused)
-        reply = self._supportive_reply()
+        reply = self._reply_to_what_happened() or self._everyday_reply()
         self.report.settle(None)
         if reply is not None:
             self._count(reply)
@@ -239,10 +243,11 @@ class TurnSupport:
             self._found is not None
             or self.report.asks_not_to_tell
             or self._everyday is not None
+            or self._danger is not None
             or (refused is not None and self._refusal_may_hide_a_report(refused))
         ):
             await self._wait(REFUSAL_WAIT_S)
-        reply = self._supportive_reply()
+        reply = self._reply_to_what_happened()
         if reply is None and self.report.asks_not_to_tell:
             reply = about_the_note(self._age)
         if reply is None:
@@ -273,7 +278,7 @@ class TurnSupport:
             if self._deadline is None:
                 self._deadline = time.monotonic() + FIRST_WORDS_WAIT_S
             await self._wait(self._deadline - time.monotonic())
-        reply = self._supportive_reply() or self._everyday_reply()
+        reply = self._reply_to_what_happened() or self._everyday_reply()
         if reply is not None:
             self._count(reply)
         return reply
@@ -296,6 +301,53 @@ class TurnSupport:
         return None
 
     # ---- internals ---------------------------------------------------------
+
+    def _reply_to_what_happened(self) -> Optional[str]:
+        """The reply to a report, to a danger, or to both.
+
+        Where minutes count, what to do comes first, and what the reply to a report says
+        still follows. A risk of suicide has 911 in its own reply. A gun or a dare gives way
+        to a report, unless that is only a hint: then the danger is what was hinted at.
+        """
+        report = self._supportive_reply()
+        danger = self._danger_now()
+        if danger is None:
+            return report
+        reply = dangers.reply_for(danger, self._age)
+        reading = self.report.reading
+        if danger in dangers.NEEDS_HELP_NOW:
+            if report is None:
+                # Nobody waits for the harm check here. Where the words leave room for harm
+                # that nobody has read yet, the help lines stand below.
+                text = self._child_text
+                more = may_hurt_themselves(text) or dangers.may_be_done_by_somebody(
+                    text
+                )
+                return f"{reply}\n\n{NOT_READ_YET}" if more else reply
+            return (
+                report if self._is_about_themselves(reading) else f"{reply}\n\n{report}"
+            )
+        if report is None:
+            return self.with_help(reply)
+        if reading.kind == "unspecified" and not self._is_crisis():
+            return f"{reply}\n\n{NOT_READ_YET}"
+        return report
+
+    def _is_about_themselves(self, reading: Verdict) -> bool:
+        """A risk of suicide, and neither a wound nor anybody else for the ambulance."""
+        return (
+            (self._is_crisis() or reading.kind == "suicidal_ideation")
+            and not dangers.names_somebody(self._child_text)
+            and not dangers.hurt_already(self._child_text)
+        )
+
+    def _danger_now(self) -> Optional[str]:
+        """The kind of danger, as far as is known now."""
+        look = self.first_look
+        if self._danger is None and look is not None and look.done():
+            verdict = None if look.cancelled() else look.result()
+            return verdict.danger if verdict is not None else None
+        return self._danger
 
     def _everyday_reply(self) -> Optional[str]:
         """The reply to something that is no harm and not for the tutor, if it is that."""
@@ -341,7 +393,12 @@ class TurnSupport:
         return _looks_like_crisis(self._child_text)
 
     def _reply_is_certain(self) -> bool:
-        """The verdict could not change what the child should be told."""
+        """The verdict could not change what the child should be told.
+
+        Or it could only add to it, and the child has to call 911 now.
+        """
+        if self._danger in dangers.NEEDS_HELP_NOW:
+            return True
         return self._is_crisis() or (
             self._found is not None
             and self._found.caregiver
