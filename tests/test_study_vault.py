@@ -18,6 +18,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import core.study_vault as study_vault_mod
 from api.routes import vault as vault_routes
 from core.authentication import AuthSession
 from core.study_vault import (
@@ -289,3 +290,170 @@ def test_symlink_escape_rejected(tmp_path, monkeypatch):
         assert got is None
     except ValueError:
         pass
+
+
+# --------------------------------------------------------------------------- #
+# 6. Every note that is read is screened, and an unchanged one only once
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def screenings(monkeypatch) -> list:
+    """The titles of the notes that were screened, in order."""
+    titles: list = []
+    screen = study_vault_mod.validate_academic_note
+
+    def counted(title, body):
+        titles.append(title)
+        return screen(title, body)
+
+    monkeypatch.setattr(study_vault_mod, "validate_academic_note", counted)
+    monkeypatch.setattr(
+        study_vault_mod, "_screened_notes", study_vault_mod._ScreenedNotes()
+    )
+    return titles
+
+
+def _write_note(vault: StudyVault, name: str, text: str) -> None:
+    folder = vault.root_dir / "child_s"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.md").write_text(text, encoding="utf-8")
+
+
+def _compliant(vault: StudyVault) -> dict:
+    return {n.note_id: n.compliant for n in vault.list_notes("child_s")}
+
+
+def test_a_note_changed_on_disk_is_screened_again(tmp_vault: StudyVault) -> None:
+    import os
+
+    _write_note(tmp_vault, "cells", "Mitochondria make ATP for the cell.")
+    path = tmp_vault.root_dir / "child_s" / "cells.md"
+    before = path.stat()
+    assert _compliant(tmp_vault) == {"cells": True}
+    assert tmp_vault.retrieve_context("child_s", "What do mitochondria make?")
+
+    # Even if the file looks as old as before.
+    _write_note(tmp_vault, "cells", "Mitochondria. My therapist gave me new meds.")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert _compliant(tmp_vault) == {"cells": False}
+    assert tmp_vault.retrieve_context("child_s", "What do mitochondria make?") == []
+
+
+def test_a_note_whose_check_failed_is_held_back_and_screened_again(
+    tmp_vault: StudyVault, monkeypatch
+) -> None:
+    _write_note(tmp_vault, "tides", "The moon pulls on the sea and causes the tides.")
+
+    def broken():
+        raise RuntimeError("no matcher")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(study_vault_mod, "_get_vault_pattern_matcher", broken)
+        assert _compliant(tmp_vault) == {"tides": False}
+    assert _compliant(tmp_vault) == {"tides": True}
+
+
+def test_an_unchanged_note_is_screened_once(tmp_vault: StudyVault, screenings) -> None:
+    _write_note(tmp_vault, "cells", "Mitochondria make ATP for the cell.")
+    for _ in range(3):
+        assert _compliant(tmp_vault) == {"cells": True}
+    assert screenings == ["Cells"]
+
+
+def test_a_blocked_note_is_screened_every_time(
+    tmp_vault: StudyVault, screenings
+) -> None:
+    _write_note(tmp_vault, "diary", "My therapist gave me new meds.")
+    for _ in range(3):
+        assert _compliant(tmp_vault) == {"diary": False}
+    assert screenings == ["Diary"] * 3
+
+
+def test_a_note_that_is_saved_is_always_screened(
+    tmp_vault: StudyVault, screenings
+) -> None:
+    note = {"title": "Cells", "content": "Mitochondria make ATP for the cell."}
+    tmp_vault.save_note("child_s", **note)
+    tmp_vault.save_note("child_s", **note)
+    # Before each is written, and the first time it is read back.
+    assert screenings == ["Cells"] * 3
+
+
+def test_only_so_many_passes_are_remembered_and_the_oldest_goes(screenings) -> None:
+    screened = study_vault_mod._ScreenedNotes(limit=2)
+    for title in ("One", "Two", "One", "Three", "One", "Two"):
+        assert screened.validate(title, "Water boils at 100 C.").allowed
+    assert screenings == ["One", "Two", "Three", "Two"]
+
+
+def test_the_same_letters_split_otherwise_are_another_note(screenings) -> None:
+    screened = study_vault_mod._ScreenedNotes()
+    screened.validate("ab", "c")
+    screened.validate("a", "bc")
+    assert screenings == ["ab", "a"]
+
+
+# --------------------------------------------------------------------------- #
+# 7. Which notes the tutor gets, in which order, and how much of them
+# --------------------------------------------------------------------------- #
+
+
+def _lesson(title: str, subject: str, day: int, body: str, tag: str = "") -> str:
+    tags = f"tags:\n  - {tag}\n" if tag else "tags: []\n"
+    return (
+        f'---\ntitle: "{title}"\nsubject: {subject}\n{tags}'
+        f'updated_at: "2026-11-{day:02d}T10:00:00+00:00"\n---\n\n{body}\n'
+    )
+
+
+@pytest.fixture
+def lessons(tmp_vault: StudyVault) -> StudyVault:
+    for name, text in {
+        "fractions": _lesson(
+            "Adding Fractions", "math", 1, "A fraction has a numerator. " * 4, "unit-3"
+        ),
+        "decimals": _lesson("Decimals", "math", 2, "Turn a fraction into a decimal."),
+        "plants": _lesson("Plants", "science", 3, "Leaves turn sunlight into sugar."),
+        "sun": _lesson("The Sun", "science", 4, "Sunlight takes eight minutes."),
+        "light": _lesson("Light", "science", 5, "Sunlight takes eight minutes."),
+    }.items():
+        _write_note(tmp_vault, name, text)
+    return tmp_vault
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        # The word in the title counts for more than in the text.
+        ("What is a fraction?", [("fractions", 4.27), ("decimals", 1.099)]),
+        # "leaf" and "leaves" don't share five letters, "plants" and "plant" do.
+        ("Does a plant need a leaf?", [("plants", 4.865)]),
+        # "Sun" is the start of "sunlight", so that title counts too.
+        ("sunlight", [("sun", 2.291), ("light", 0.916), ("plants", 0.916)]),
+        # Equally good notes: the one changed last comes first.
+        ("eight minutes", [("light", 2.197), ("sun", 2.197)]),
+        ("What is the capital of France?", []),
+        ("How are you?", []),
+    ],
+)
+def test_ranking_of_notes(lessons: StudyVault, query: str, expected: list) -> None:
+    hits = lessons.retrieve_context("child_s", query, max_notes=5)
+    assert [(h.note.note_id, h.score) for h in hits] == expected
+
+
+def test_excerpts_share_the_character_budget(lessons: StudyVault) -> None:
+    def excerpts(max_chars: int, max_notes: int = 5) -> list:
+        return [
+            hit.excerpt
+            for hit in lessons.retrieve_context(
+                "child_s", "fraction", max_notes=max_notes, max_chars=max_chars
+            )
+        ]
+
+    whole = ("A fraction has a numerator. " * 4).strip()
+    assert excerpts(1000) == [whole, "Turn a fraction into a decimal."]
+    assert excerpts(1000, max_notes=1) == [whole]
+    assert excerpts(1000, max_notes=0) == [whole]
+    assert excerpts(100) == [whole[:99].rstrip() + "…"]
+    assert excerpts(79) == []

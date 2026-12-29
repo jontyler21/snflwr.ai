@@ -27,11 +27,13 @@ Compliance & Safety Guarantees
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import re
 import shutil
-from collections import Counter
+import threading
+from collections import Counter, OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -391,6 +393,39 @@ def _get_vault_pattern_matcher():
     return _VAULT_MATCHER
 
 
+class _ScreenedNotes:
+    """Screens notes that are read, and an unchanged one only the first time.
+
+    Every chat turn reads the child's whole vault, and screening a page of text takes
+    tens of milliseconds. The answer depends on nothing but the text, so a changed note
+    is screened again. Only passes are remembered: a note that was blocked, or whose
+    check failed, is screened every time. Keeps hashes, never what a child wrote.
+    """
+
+    def __init__(self, limit: int = 10_000) -> None:
+        self._limit = limit
+        self._passed: OrderedDict[bytes, None] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def validate(self, title: str, body: str) -> VaultValidationResult:
+        # The length keeps "ab" + "c" apart from "a" + "bc".
+        key = hashlib.sha256(f"{len(title)}:{title}{body}".encode("utf-8")).digest()
+        with self._lock:
+            if key in self._passed:
+                self._passed.move_to_end(key)
+                return VaultValidationResult(True)
+        validation = validate_academic_note(title, body)
+        if validation.allowed:
+            with self._lock:
+                self._passed[key] = None
+                if len(self._passed) > self._limit:
+                    self._passed.popitem(last=False)
+        return validation
+
+
+_screened_notes = _ScreenedNotes()
+
+
 def _tokenize(text: str) -> List[str]:
     return [
         tok for tok in _TOKEN_RE.findall((text or "").lower()) if tok not in _STOPWORDS
@@ -473,7 +508,7 @@ class StudyVault:
             meta.get("updated_at")
             or datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
         )
-        validation = validate_academic_note(title, body)
+        validation = _screened_notes.validate(title, body)
         return VaultNote(
             note_id=stem,
             profile_id=profile_id,
@@ -1007,7 +1042,6 @@ def export_flashcards_apkg(
     Produces a valid ZIP containing `collection.anki2` (SQLite) and `media` (`{}`),
     importable directly into Anki Desktop, AnkiDroid, and AnkiMobile.
     """
-    import hashlib
     import io
     import json
     import sqlite3
