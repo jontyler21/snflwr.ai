@@ -122,7 +122,8 @@ def add_default_data():
         rows = db_manager.execute_query(
             "SELECT COUNT(*) as count FROM accounts WHERE role = 'admin'", ()
         )
-        admin_count = list(rows[0].values())[0] if rows else 0
+        # By column name: SQLite rows have no .values(), PostgreSQL rows do.
+        admin_count = rows[0]["count"] if rows else 0
 
         if admin_count == 0:
             logger.info("No administrator yet. The start script asks for the owner account, or "
@@ -151,7 +152,7 @@ def add_default_data():
                 "SELECT COUNT(*) as count FROM system_settings WHERE setting_key = ?",
                 (key,),
             )
-            if rows and list(rows[0].values())[0] == 0:
+            if rows and rows[0]["count"] == 0:
                 db_manager.execute_write(
                     "INSERT INTO system_settings "
                     "(setting_key, setting_value, setting_type, description, updated_at) "
