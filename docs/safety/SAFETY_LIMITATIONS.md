@@ -416,6 +416,12 @@ because the person who answers at 911 does that.
   most of what a child tells of another person outside schoolwork.
   **What both miss goes to the tutor**, and no adult hears of it. An alert is an email and can be read
   late.
+- A plain report of harm at home gets its reply at once, unless it may also tell that somebody is badly
+  hurt. The child then waits up to 15 seconds for the model's answer, so that calling 911 comes first.
+- While the models are still being loaded, only the plain wordings are recognized at once. A message that
+  leaves an emergency open isn't kept waiting: the child reads to call 911 if somebody is badly hurt or
+  something is burning, and to ask again in a moment. The model reads the message later, and the alert
+  goes out then.
 - A joke or a story can be taken for an emergency, and the parent then gets an alert that wasn't
   needed. The reverse can happen too.
 - The numbers and the advice are for the United States.

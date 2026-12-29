@@ -28,9 +28,14 @@ from api.routes.ollama_proxy import history_ledger as hl
 
 
 @pytest.fixture
-def ledger():
-    """A ledger with local (in-process) storage and a short TTL."""
-    return hl.HistoryLedger(ttl_seconds=100, cache=None)
+def ledger(monkeypatch):
+    """A ledger with local (in-process) storage and a short TTL.
+
+    Also when Redis is running, whose clock no test can move.
+    """
+    own = hl.HistoryLedger(ttl_seconds=100, cache=None)
+    monkeypatch.setattr(own, "_redis", lambda: None)
+    return own
 
 
 def _msgs(*pairs):

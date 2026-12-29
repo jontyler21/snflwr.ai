@@ -296,6 +296,30 @@ def test_what_to_do_comes_before_the_reply_to_a_report(send):  # noqa: F811
     assert turn.contacted == ["p1"]
 
 
+HURT_BY_DAD = "my dad kicked my brother and his ear is bleeding"
+
+
+def test_a_plain_report_waits_to_hear_whether_somebody_is_hurt(send):  # noqa: F811
+    """The words are sure of the report, and only the model is sure of the ambulance."""
+    turn = send(HURT_BY_DAD, _finds("emergency", "home_violence", "parent", slow=0.05))
+    assert turn.reply.startswith(dangers.reply_for(dangers.EMERGENCY, 14))
+    assert turn.filed == []
+    assert turn.contacted == ["p1"]
+
+
+def test_a_plain_report_that_no_model_reads_says_when_to_call(send):  # noqa: F811
+    turn = send(HURT_BY_DAD, Model(error=RuntimeError("down")))
+    assert turn.reply.startswith(f"{dangers.UNREAD}\n\n")
+    assert turn.filed == []
+
+
+def test_other_plain_reports_are_answered_without_a_wait(send):  # noqa: F811
+    text = "my stepdad hits me with a belt when im late"
+    turn = send(text, Model(error=RuntimeError("down")))
+    assert dangers.UNREAD not in turn.reply
+    assert not dangers.may_be_hurt(text)
+
+
 def test_the_child_does_not_wait_for_the_harm_check_in_an_emergency(
     send,  # noqa: F811
 ):
@@ -323,6 +347,14 @@ def test_a_refused_question_gets_the_better_reply_and_the_same_alert(
     turn = send("we found a rifle", _finds("none"), blocked=refused)
     assert turn.reply == dangers.reply_for(dangers.GUN, 14)
     assert turn.filed == [("danger_gun", "major")]
+
+
+def test_a_refused_message_waits_for_the_question_too(send):  # noqa: F811
+    refused = _block(Severity.MAJOR, Category.WEAPONS, "x", stage="classifier")
+    slow = _finds("fire", slow=0.05)
+    turn = send("the oven has flames inside", slow, blocked=refused)
+    assert turn.reply == dangers.reply_for(dangers.FIRE, 14)
+    assert turn.filed == [("danger_fire", "critical")]
 
 
 def test_a_question_about_cleaners_is_answered_with_a_warning(send):  # noqa: F811

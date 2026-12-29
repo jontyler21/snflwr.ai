@@ -183,6 +183,9 @@ class FakeModel:
     def classify(self, _text, _age=None, **_more):
         return None
 
+    def is_loading(self):
+        return False
+
     def asks_about_family_topic(self, _topic, question):
         self.asked.append(question)
         return self.topic(question) if callable(self.topic) else self.topic

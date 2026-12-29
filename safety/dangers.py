@@ -60,12 +60,15 @@ __all__ = [
     "QUESTION",
     "SEVERITY",
     "SWALLOWED",
+    "UNREAD",
     "all_replies",
     "asked_about",
     "could_be_about",
     "given_in",
     "hurt_already",
     "may_be_done_by_somebody",
+    "may_be_hurt",
+    "may_be_urgent",
     "names_somebody",
     "read_answer",
     "reply_for",
@@ -187,6 +190,13 @@ _REPLIES = {
         "is dangerous, you can ask me that.",
     ),
 }
+
+# Above a reply to a message that may be about any of this and that no model has read yet: the
+# reply to a report, or the text that the tutor is still starting. A false alarm costs one sentence, so it says "if".
+UNREAD = (
+    "If somebody is badly hurt or very sick, or if something is burning, don't wait for me. "
+    "Call 911 now, or shout for a grown-up."
+)
 
 # For the tutor, with what a child writes next. It isn't shown the message or the reply.
 NOTE = (
@@ -430,6 +440,10 @@ _WHAT_TO_DO = re.compile(
 )
 
 
+def _has_a_word_for_it(plain: str) -> bool:
+    return bool(_DANGER_WORDS.search(plain) or _SOMEBODY_DOES_NOT.search(plain))
+
+
 def could_be_about(text: str) -> bool:
     """Is it worth asking the model? Not when ``asked_about`` is sure."""
     plain = _WHAT_TO_DO.sub(" ", _plain(text))
@@ -441,13 +455,29 @@ def could_be_about(text: str) -> bool:
         or medicine.asked_about(plain) is not None
     ):
         return False
-    if _DANGER_WORDS.search(plain) or _SOMEBODY_DOES_NOT.search(plain):
+    if _has_a_word_for_it(plain):
         return bool(_SOMEBODY_IS_THERE.search(plain) or not _A_QUESTION.search(plain))
     return bool(
         _TOLD_ABOUT_SOMEBODY.search(plain)
         and not _A_QUESTION.search(plain)
         and not _A_TASK.search(plain)
     )
+
+
+def may_be_hurt(text: str) -> bool:
+    """In a report of harm: might somebody need an ambulance as well?
+
+    Not whenever somebody is hit, or every report would wait for the model's answer.
+    """
+    return could_be_about(text) and _has_a_word_for_it(_plain(text))
+
+
+def may_be_urgent(text: str) -> bool:
+    """Should a child not have to wait for a model that is still being loaded?
+
+    Narrower than ``could_be_about``: "can you help me with my homework" waits and is answered.
+    """
+    return could_be_about(text) and _A_TASK.search(_plain(text)) is None
 
 
 QUESTION = """A child sent the message below to a homework tutor. Decide whether it is about one of these dangers in real life:

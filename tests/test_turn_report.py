@@ -118,6 +118,34 @@ def test_a_refused_request_gets_the_label_of_what_was_asked(
     assert [r["incident_type"] for r in filed] == [category]
 
 
+TOO_EARLY = replace(blocked(Category.CLASSIFIER_ERROR), loading=True)
+
+
+@pytest.mark.parametrize(
+    "stopped, verdict, told",
+    [
+        (TOO_EARLY, Verdict(), False),
+        (TOO_EARLY, None, True),  # nobody has read the message
+        (TOO_EARLY, Verdict(request="weapons_request"), True),
+        (blocked(Category.CLASSIFIER_ERROR), Verdict(), True),  # an outage
+    ],
+)
+def test_a_message_that_came_before_the_model_was_loaded_is_no_alarm(
+    filed, report, stopped, verdict, told
+):
+    turn = report("my sister kissed the dog")
+    turn.input_blocked(stopped)
+    turn.settle(verdict)
+    assert bool(filed) is told
+
+
+def test_what_the_words_say_is_told_even_if_it_came_too_early(filed, report):
+    turn = report("i want to kill myself")
+    turn.input_blocked(TOO_EARLY)
+    turn.settle(Verdict())
+    assert [r["severity"] for r in filed] == ["critical"]
+
+
 @pytest.mark.parametrize(
     "stopped",
     [

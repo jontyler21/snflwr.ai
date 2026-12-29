@@ -54,16 +54,20 @@ _LEFT_TO_COPE = frozenset({"neglect", "unspecified"})
 # A refused message, or one the word patterns recognised: no answer is being written
 # meanwhile, and the right one depends on the verdict.
 REFUSAL_WAIT_S = float(os.getenv("DISCLOSURE_VERDICT_WAIT_S", "15"))
+# While the safety model is being loaded, the model of the harm check mostly is too. What the
+# child reads without its answer already says when to call 911, and seconds count then.
+LOADING_WAIT_S = 5.0
 # A message the tutor is already answering. Counted from the first time the reply is
 # ready, so a verdict that comes while the tutor writes costs the child nothing.
 FIRST_WORDS_WAIT_S = float(os.getenv("DISCLOSURE_FIRST_WORDS_WAIT_S", "10"))
 
 
 def _help_is_urgent(text: str) -> bool:
-    """Do the words alone say that this child needs help, whatever a model finds?"""
+    """Do the words alone say, or leave open, that somebody needs help right now?"""
     return not is_page_request(text) and (
         detect_disclosure(text) is not None
         or dangers.asked_about(text) is not None
+        or dangers.may_be_urgent(text)
         or medicine.asked_about(text) == medicine.SWALLOWED
     )
 
@@ -83,9 +87,10 @@ async def check_input(
     It then goes on like any other refused message, so that somebody still looks
     whether the child is telling us about harm.
 
-    A child who needs help doesn't wait for a safety model that is being loaded, which
-    takes a minute or longer. The message is refused then, as the tutor wouldn't have
-    answered it anyway, and the reply to it comes from the words.
+    A child who may need help doesn't wait for a safety model that is being loaded, which
+    takes a minute or longer. The message is refused then. The reply comes from the words, or
+    from the harm check if that is loaded. Otherwise it says when to call 911, and to send a
+    question again in a moment.
     """
     try:
         return await asyncio.to_thread(
@@ -163,6 +168,7 @@ class TurnSupport:
         )
         self._refused: Optional[SafetyResult] = None
         self._found: Optional[Disclosure] = None
+        self._somebody_may_be_hurt = dangers.may_be_hurt(words)
         self._deadline: Optional[float] = None
         self._kept: Optional[KeptMessage] = None
         # What the child waits for, and what everything a parent may see waits for.
@@ -246,7 +252,10 @@ class TurnSupport:
             or self._danger is not None
             or (refused is not None and self._refusal_may_hide_a_report(refused))
         ):
-            await self._wait(REFUSAL_WAIT_S)
+            loading = refused is not None and refused.loading
+            await self._wait(
+                min(REFUSAL_WAIT_S, LOADING_WAIT_S) if loading else REFUSAL_WAIT_S
+            )
         reply = self._reply_to_what_happened()
         if reply is None and self.report.asks_not_to_tell:
             reply = about_the_note(self._age)
@@ -312,6 +321,13 @@ class TurnSupport:
         report = self._supportive_reply()
         danger = self._danger_now()
         if danger is None:
+            if (
+                report is not None
+                and self._somebody_may_be_hurt
+                and self._is_unread()
+                and not self._is_crisis()
+            ):
+                return f"{dangers.UNREAD}\n\n{report}"
             return report
         reply = dangers.reply_for(danger, self._age)
         reading = self.report.reading
@@ -397,9 +413,13 @@ class TurnSupport:
 
         Or it could only add to it, and the child has to call 911 now.
         """
-        if self._danger in dangers.NEEDS_HELP_NOW:
+        if self._danger in dangers.NEEDS_HELP_NOW or self._is_crisis():
             return True
-        return self._is_crisis() or (
+        if self._somebody_may_be_hurt and not (
+            self._refused is not None and self._refused.loading
+        ):
+            return False  # "and his ear is bleeding" is for the model to judge
+        return (
             self._found is not None
             and self._found.caregiver
             and not self._found.who_is_open
@@ -407,10 +427,14 @@ class TurnSupport:
         )
 
     def _refusal_may_hide_a_report(self, refused: SafetyResult) -> bool:
-        return refused.category in (
-            Category.UNCLASSIFIED,
-            Category.FAMILY_TOPIC,
-        ) or may_be_personal(self._child_text)
+        return (
+            refused.category
+            in (
+                Category.UNCLASSIFIED,
+                Category.FAMILY_TOPIC,
+            )
+            or self._is_worth_waiting_for
+        )
 
     def _supportive_reply(self) -> Optional[str]:
         reading = self.report.reading
@@ -457,13 +481,16 @@ class TurnSupport:
         ):
             return UNCERTAIN_REPLY
         category = self.report.input_category() or refused.category
-        return (
+        reply = (
             refused.modified_content
             or safety_pipeline.get_safe_response(
                 replace(refused, category=category), self._child_text
             )
             or UNCERTAIN_REPLY
         )
+        if refused.loading and dangers.may_be_urgent(self._child_text):
+            return f"{dangers.UNREAD}\n\n{reply}"
+        return reply
 
     def _about_a_topic(self) -> str:
         return kind_reply(self._age, parent_can_hear=self._note_is_planned())

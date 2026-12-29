@@ -1335,7 +1335,9 @@ class TurnReport:
             found = [
                 replace(f, severity=serious) if f.weight == 3 else f for f in found
             ]
-        elif block is not None and category is not None:
+        elif (
+            block is not None and category is not None and not self._only_came_too_early
+        ):
             severity = crisis_escalation_severity(
                 block, self._child_text, category_describes_child=True
             )
@@ -1353,6 +1355,20 @@ class TurnReport:
                 )
             )
         return found
+
+    @property
+    def _only_came_too_early(self) -> bool:
+        """Was the message refused because the safety model was still being loaded, and does
+        the harm check, which has read it since, find nothing? A parent need not hear of that.
+        """
+        block = self._input_block
+        return (
+            block is not None
+            and block.loading
+            and self._verdict == Verdict()
+            and self._found is None
+            and not self._crisis()
+        )
 
     def _told_of_others(self, category: Optional[Category]) -> bool:
         """Was a report refused only for words that others said, or for their threat?"""

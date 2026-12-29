@@ -111,5 +111,6 @@ def test_default_backends_use_shared_state_when_redis_is_off(db, monkeypatch):
 
     shared = _worker(db)
     monkeypatch.setattr(ss, "get_shared_state", lambda: shared)
+    monkeypatch.setattr("utils.cache.cache.enabled", False)
     assert hl.HistoryLedger(ttl_seconds=60)._redis() is shared
     assert br.BreakReminder()._shared() is shared

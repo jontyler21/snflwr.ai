@@ -10,15 +10,18 @@ sure I understood that" about a plain question.
 Nothing may get past the check meanwhile, so these tests also hold that.
 """
 
+import asyncio
 import sys
 from unittest.mock import MagicMock
 
 import pytest
 import requests
 
+from api.routes.ollama_proxy import support as support_module
 from api.routes.ollama_proxy.support import check_input
 from config import system_config
 from core.proxy_messages import NOT_CHECKED_MESSAGE, STARTING_MESSAGE
+from safety import dangers
 from safety.disclosure_response import NOT_READ_YET, UNCERTAIN_REPLY
 from safety.pipeline import SafetyPipeline, classifier as module
 from safety.pipeline.classifier import _SemanticClassifier
@@ -266,6 +269,10 @@ def test_the_child_reads_that_the_tutor_is_starting(ollama, pipeline):
         "my stepdad hits me with a belt when im late",
         "my little brother drank bleach",
         "my uncle makes me have sex with him",
+        "my nana wont wake up",
+        # The words leave these open, and no model is there to ask.
+        "my cousin has a coin stuck in her throat",
+        "the lamp fell and the rug is burning",
     ],
 )
 async def test_a_child_who_needs_help_does_not_wait_for_the_model(
@@ -289,7 +296,12 @@ async def test_it_does_not_wait_either_once_the_load_has_begun(ollama, pipeline)
 
 @pytest.mark.parametrize(
     "text, loaded",
-    [("why is the sky blue", False), ("my little brother drank bleach", True)],
+    [
+        ("why is the sky blue", False),
+        ("can you help me with my math homework", False),
+        ("my little brother drank bleach", True),
+        ("my cousin has a coin stuck in her throat", True),
+    ],
 )
 async def test_everything_else_is_checked_by_the_model(ollama, pipeline, text, loaded):
     if not loaded:
@@ -338,6 +350,23 @@ async def test_the_chat_page_says_so_too(ollama, pipeline, text):
     reply = support._refusal(refused)
     assert reply == f"{STARTING_MESSAGE}\n\n{NOT_READ_YET}"
     assert reply != UNCERTAIN_REPLY
+
+
+async def test_a_child_reads_when_not_to_wait(ollama, pipeline, monkeypatch):
+    """Nothing has read the message, so the reply names what can't wait."""
+    from api.routes.ollama_proxy.support import TurnSupport
+
+    text = "my cousin has a coin stuck in her throat"
+    _pushed_out(ollama, load_s=1000)
+    refused = await check_input(pipeline, text, age=9, profile_id="p")
+    support = TurnSupport(text, age=9, profile_id=None, source="test")
+    support._refused = refused
+    support.first_look = asyncio.get_running_loop().create_future()  # never answers
+    monkeypatch.setattr(support_module, "REFUSAL_WAIT_S", 3600)
+    monkeypatch.setattr(support_module, "LOADING_WAIT_S", 0.01)
+    reply = await asyncio.wait_for(support.before_tutor(), 5)
+    assert reply.startswith(dangers.UNREAD)
+    assert STARTING_MESSAGE in reply
 
 
 @pytest.mark.parametrize(
