@@ -423,6 +423,17 @@ def test_the_email_is_true_about_what_the_parent_knows(facts, says, never):
     assert "911" in text and "1-800-422-4453" in text
 
 
+@pytest.mark.parametrize("school", [False, True])
+def test_only_a_home_is_told_that_a_parent_reads_the_sending_mailbox(school):
+    """At a school its staff run that mailbox."""
+    _, body = EmailTemplate.safety_contact(
+        "Maya", "2026-12-24 10:00", staff_account=school
+    )
+    said = " ".join(body.split())
+    assert "Please don't answer it" in said
+    assert ("a parent may read the mailbox it was sent from" in said) is not school
+
+
 @pytest.mark.parametrize(
     "facts, says",
     [
