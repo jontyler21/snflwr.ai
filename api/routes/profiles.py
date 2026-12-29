@@ -9,7 +9,7 @@ Child profile CRUD operations
 
 import re
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -58,9 +58,6 @@ from utils.logger import get_logger, sanitize_log_value
 from utils.rate_limiter import rate_limiter
 
 logger = get_logger(__name__)
-
-if TYPE_CHECKING:
-    from core.study_vault import StudyVault, VaultNote
 
 router = APIRouter()
 
@@ -603,52 +600,6 @@ def get_profile_statistics(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-def _study_notes_for_export(
-    study_vault: "StudyVault", profile_id: str
-) -> Tuple[List[Dict[str, Any]], int]:
-    """Every study note of a child, newest first, and how many could not be read.
-
-    list_notes reads only the top of a child's folder. SilverBullet also makes
-    subfolders, such as "Math/Fractions.md", and those notes are the child's data
-    too. A note in one is known by its path inside the child's folder.
-    """
-
-    def entry(note: "VaultNote", note_id: str) -> Dict[str, Any]:
-        return {
-            "note_id": note_id,
-            "title": note.title,
-            "subject": note.subject,
-            "tags": list(note.tags),
-            "updated_at": note.updated_at,
-            "content": note.content,
-        }
-
-    # list_notes has each note in full. Do not read them again by note_id:
-    # get_note rewrites a name such as "My Notes" and then finds no file.
-    notes = [entry(note, note.note_id) for note in study_vault.list_notes(profile_id)]
-    unread = 0
-    folder = (study_vault.root_dir / study_vault.folder_of(profile_id)).resolve()
-    # files() walks the whole folder and leaves out links.
-    for path, _ in study_vault.files(profile_id):
-        inside = path.relative_to(folder)
-        hidden = any(part.startswith((".", "_")) for part in inside.parts)
-        if len(inside.parts) < 2 or path.suffix != ".md" or hidden:
-            continue
-        try:
-            # The vault's own reader, so that a note reads the same in any folder.
-            note = study_vault._read_note_file(  # pylint: disable=protected-access
-                profile_id, path
-            )
-        except (OSError, UnicodeDecodeError):
-            note = None
-        if note is None:
-            unread += 1
-            continue
-        notes.append(entry(note, inside.with_suffix("").as_posix()))
-    notes.sort(key=lambda note: note["updated_at"], reverse=True)
-    return notes, unread
-
-
 @router.get("/{profile_id}/export")
 def export_profile_data(
     profile_id: str, session: AuthSession = Depends(VerifyProfileAccess)
@@ -718,15 +669,24 @@ def export_profile_data(
         }
 
         # Include Study Vault notes (COPPA/FERPA Right to Data Portability)
-        vault_notes_data: List[Dict[str, Any]] = []
+        vault_notes_data = []
         vault_notes_read = True
-        vault_notes_unread = 0
         try:
             from core.study_vault import study_vault
 
-            vault_notes_data, vault_notes_unread = _study_notes_for_export(
-                study_vault, profile_id
-            )
+            # list_notes has each note in full. Do not read them again by note_id:
+            # get_note rewrites a name such as "My Notes" and then finds no file.
+            for note in study_vault.list_notes(profile_id):
+                vault_notes_data.append(
+                    {
+                        "note_id": note.note_id,
+                        "title": note.title,
+                        "subject": note.subject,
+                        "tags": list(note.tags),
+                        "updated_at": note.updated_at,
+                        "content": note.content,
+                    }
+                )
         except Exception as vault_err:
             # The rest of the data is still given, and the file says what is missing.
             vault_notes_read = False
@@ -773,15 +733,6 @@ def export_profile_data(
             )
             export_data["export_metadata"]["data_types_included"].remove(
                 "study_vault_notes"
-            )
-        elif vault_notes_unread:
-            logger.error(
-                f"{vault_notes_unread} Study Vault note(s) could not be read for the export of {sanitize_log_value(profile_id)!r}"
-            )
-            export_data["study_vault_notes_error"] = (
-                f"snflwr.ai could not read {vault_notes_unread} of the study notes, "
-                "so this file does not have them. Make the export again once the "
-                "notes can be read."
             )
 
         # Audit log
