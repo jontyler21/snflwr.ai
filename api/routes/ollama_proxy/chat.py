@@ -40,6 +40,7 @@ from core.chat_pipeline import (
     maybe_annotate_arithmetic,
     maybe_prepend_age_range,
     maybe_remind_of_homework,
+    maybe_say_words_only,
     strip_system_messages,
     usage_from,
 )
@@ -51,6 +52,7 @@ from core.pedagogy import CLASSIFIER_SYSTEM as _CLASSIFIER_SYSTEM
 from core.pedagogy import classifier_options
 from core.pedagogy import sycophancy_check as _sycophancy_check_mod
 from core.pedagogy import trigger as _pedagogy_trigger_mod
+from core.pedagogy import words_only
 from core.profile_gate import no_profile_block_reason
 from core.proxy_messages import BUSY_MESSAGE as _BUSY_MESSAGE
 from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE
@@ -965,7 +967,9 @@ def _build_holdback_stream_response(
                     continue
                 visible_partial = _scaffolding_mod.strip_scaffolding(partial_text)
                 ready = _sycophancy_check_mod.finished_len(visible_partial)
-                head = _sycophancy_check_mod.cut_phrases(visible_partial[:ready])
+                head = words_only.without_requests(
+                    _sycophancy_check_mod.cut_phrases(visible_partial[:ready])
+                )
                 if not head.strip():
                     continue  # nothing worth sending yet; keep collecting
                 supportive = await _instead_of_tutor(ctx)
@@ -1018,6 +1022,7 @@ def _build_holdback_stream_response(
                 if checkpoint_done
                 else screened
             )
+            rest = words_only.without_requests(rest, before=delivered)
             if rest:
                 yield blocks._ollama_content_chunk_bytes(ctx.model, rest)
                 delivered += rest
@@ -1370,12 +1375,13 @@ async def _finalize_buffered_response(
         if await _run_pedagogy_and_sycophancy(ctx, upstream_json, assistant_text):
             content_modified = True
 
-    # Strip leading age-range scaffolding tag on final delivered text.
+    # Strip leading age-range scaffolding tag on final delivered text, and any request
+    # for a photo or a file.
     if isinstance(upstream_json, dict) and isinstance(
         upstream_json.get("message"), dict
     ):
         before = upstream_json["message"].get("content") or ""
-        after = _scaffolding_mod.strip_scaffolding(before)
+        after = words_only.without_requests(_scaffolding_mod.strip_scaffolding(before))
         if after != before:
             upstream_json["message"]["content"] = after
             content_modified = True
@@ -1459,20 +1465,28 @@ async def _finalize_buffered_response(
     )
 
 
+def _came_with_a_picture(message: Any) -> bool:
+    if not isinstance(message, dict):
+        return False
+    content = message.get("content")
+    return bool(message.get("images")) or any(
+        isinstance(part, dict) and part.get("type") != "text"
+        for part in (content if isinstance(content, list) else [])
+    )
+
+
 def _saved_question_text(message: Any) -> str:
     """The child's latest message as their parent will read it."""
     if not isinstance(message, dict):
         return ""
     text = blocks._message_text(message)
-    content = message.get("content")
-    pictures = message.get("images") or [
-        part
-        for part in (content if isinstance(content, list) else [])
-        if isinstance(part, dict) and part.get("type") != "text"
-    ]
     # The picture itself is not kept: it is more of a child's data than a parent
     # needs to follow the conversation.
-    return f"{text}\n[Picture attached]".lstrip() if pictures else text
+    return (
+        f"{text}\n[Picture attached]".lstrip()
+        if _came_with_a_picture(message)
+        else text
+    )
 
 
 def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
@@ -1763,6 +1777,15 @@ async def _answer_a_child(ctx: _StudentTurn) -> Response:
             forwarded_messages = reminded_messages
             body_changed = True
             ctx.tracer.data["homework_reminder"] = True
+
+    noted_messages, noted = maybe_say_words_only(
+        forwarded_messages,
+        ctx.user_question,
+        more_than_words=_came_with_a_picture(ctx.as_written),
+    )
+    if noted_messages is not None and noted:
+        forwarded_messages = noted_messages
+        body_changed = True
 
     if body_changed:
         ctx.body["messages"] = forwarded_messages

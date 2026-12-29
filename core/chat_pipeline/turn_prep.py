@@ -107,6 +107,26 @@ def maybe_remind_of_homework(
     return _with_note(messages, note)
 
 
+def maybe_say_words_only(
+    messages: List[Any], user_question: str, *, more_than_words: bool = False
+) -> Tuple[Optional[List[Any]], bool]:
+    """Tell the tutor that students can't send pictures, when the message is about one.
+
+    ``more_than_words``: something other than text came with the message and was left
+    out. Never mutates ``messages[-1]`` in place, for the same reason as above.
+    """
+    if not messages:
+        return None, False
+    try:
+        from core.pedagogy.words_only import NOTE, speaks_of_a_picture
+
+        note = NOTE if more_than_words or speaks_of_a_picture(user_question) else None
+    except Exception as exc:  # noqa: BLE001 - never fail a child's turn over this
+        logger.warning("Looking for a picture failed (continuing): %s", exc)
+        return None, False
+    return _with_note(messages, note)
+
+
 def age_range_for(age: Optional[int]) -> Optional[str]:
     """Map an integer student age to the band label in Snflwr_AI_Kids.modelfile."""
     if not isinstance(age, int) or age <= 0:

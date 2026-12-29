@@ -1878,6 +1878,21 @@ class TestHoldbackStreaming:
         text = "".join(x["message"]["content"] for x in lines)
         assert text == "Photosynthesis is how plants make food.\n\nPlease try again."
 
+    def test_a_request_for_a_photo_does_not_reach_the_child(self):
+        import json as _j
+
+        from core.pedagogy.words_only import INSTEAD
+
+        resp, _ = self._run(
+            _safe_result(),
+            self._chunks(
+                "Please upload a photo of it. ", "If you share a photo, I can help."
+            ),
+        )
+        lines = [_j.loads(x) for x in resp.content.splitlines() if x.strip()]
+        text = "".join(x["message"]["content"] for x in lines)
+        assert text.strip() == INSTEAD
+
     def test_a_message_has_missing_models_loaded(self):
         """The chat can have been open for longer than the tutor stays loaded."""
         with patch("api.routes.ollama_proxy.warm_up.chat_opened") as opened:

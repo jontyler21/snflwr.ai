@@ -7,6 +7,7 @@ from core.chat_pipeline.turn_prep import (
     maybe_annotate_arithmetic,
     maybe_prepend_age_range,
     maybe_remind_of_homework,
+    maybe_say_words_only,
     strip_system_messages,
 )
 
@@ -17,6 +18,7 @@ __all__ = [
     "maybe_annotate_arithmetic",
     "maybe_prepend_age_range",
     "maybe_remind_of_homework",
+    "maybe_say_words_only",
     "strip_system_messages",
     "usage_from",
 ]
