@@ -54,6 +54,20 @@ def _message_text(msg: dict) -> str:
     return ""
 
 
+def _words_only(messages: list) -> tuple[list, bool]:
+    """Leave the role and the words of each of a student's messages.
+
+    The tutor is asked in words only: the chat page offers students neither pictures
+    nor tools. Returns ``(messages, changed)``.
+    """
+    plain = [
+        {"role": m.get("role"), "content": _message_text(m)}
+        for m in messages
+        if isinstance(m, dict)
+    ]
+    return (messages, False) if plain == messages else (plain, True)
+
+
 def _all_user_messages_text(messages: list) -> str:
     """Concatenate the text of EVERY user-role message.
 

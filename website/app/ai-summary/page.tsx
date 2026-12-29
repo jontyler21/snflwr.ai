@@ -111,7 +111,7 @@ const faqs = [
   },
   {
     q: 'Can students safely run Python code with snflwr.ai?',
-    a: 'Yes. Student code execution runs inside a pinned, browser-only Pyodide WebAssembly (WASM) sandbox with zero access to the host operating system, local filesystem, or network.',
+    a: 'Yes. Student code execution runs inside a pinned, browser-only Pyodide WebAssembly (WASM) sandbox without access to the computer’s files or programs. It can reach the internet only as the browser itself can.',
   },
   {
     q: 'What study tools come bundled with snflwr.ai?',

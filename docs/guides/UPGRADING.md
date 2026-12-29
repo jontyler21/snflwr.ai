@@ -1,17 +1,33 @@
 ---
-title: Upgrading to 1.6.0
+title: Upgrading to 1.6.1
 ---
 
-# Upgrading to 1.6.0
+# Upgrading to 1.6.1
 
 Read this before you start. `cat api/__init__.py` shows which version you have:
 
-- **1.5.1 or 1.5.0:** read [From 1.5.1 or 1.5.0](#from-151-or-150), [What you will notice](#what-you-will-notice) and [Going back](#going-back).
-- **1.4.0:** read [From 1.4.0](#from-140) and everything after it. You don't need to install 1.5.0 or 1.5.1 first.
+- **1.6.0:** read only [From 1.6.0](#from-160).
+- **1.5.1 or 1.5.0:** read [For everybody](#for-everybody), [From 1.5.1 or 1.5.0](#from-151-or-150), [What you will notice](#what-you-will-notice) and [Going back](#going-back).
+- **1.4.0:** read [From 1.4.0](#from-140) and everything after it. You don't need to install a version in between.
 
 From an older version, go one version at a time, with the guide of each: [1.4.0](https://github.com/jontyler21/snflwr.ai/blob/v1.4.0/docs/guides/UPGRADING.md), [1.3.0](https://github.com/jontyler21/snflwr.ai/blob/v1.3.0/docs/guides/UPGRADING.md), [1.2.0](https://github.com/jontyler21/snflwr.ai/blob/v1.2.0/docs/guides/UPGRADING.md).
 
+## From 1.6.0
+
+There is nothing to prepare. The database, the settings and the chat page stay as they are, and nobody has to consent again. Make a backup as before every upgrade: step 1 for [homes](#home) or [schools](#school), with another folder name, or the four steps for installs [without Docker](#without-docker).
+
+- **Home:** `git fetch --tags`, `git checkout v1.6.1`, then `./deploy.sh`.
+- **School:** `git fetch --tags`, `git checkout -m v1.6.1`, `enterprise/build.sh`, and the start command from step 4 for [schools](#school).
+- **Kubernetes:** build and push the new image and run `scripts/k8s_deploy.sh`. No file with settings has changed.
+- **Without Docker** (`start_snflwr`): stop snflwr.ai, `git fetch --tags`, `git checkout v1.6.1`, and start it as before.
+
+If you restored a backup on a new computer with 1.6.0 and profiles are missing, restore the same backup again with 1.6.1: [Backups and Restore](DR_RUNBOOK.md#restore--home). It replaces everything on that computer, also what was written there since.
+
+To go back, use the same commands with `v1.6.0`. The section [Going back](#going-back) is only for older versions.
+
 ## For everybody
+
+This is for everybody who comes from 1.5.1 or older.
 
 - **The chat page moves to a new version of Open WebUI (0.14.3), which changes how chats are stored.** That happens by itself, and all chats stay. Make the backup first.
 - **You need about 8 GB of free disk space** for the new chat page. `df -h` shows how much there is.
@@ -21,12 +37,12 @@ From an older version, go one version at a time, with the guide of each: [1.4.0]
 
 Nobody has to consent again, and no chat is deleted. Make a backup first: step 1 for [homes](#home) or [schools](#school), with another folder name, or the four steps for installs [without Docker](#without-docker).
 
-- **Home:** `git fetch --tags`, `git checkout v1.6.0`, then `./deploy.sh`. It downloads the new chat page, keeps a copy of the chats, tests the new page, and goes back to the old one by itself if something is wrong. The chat page is away for a few minutes.
-- **School:** `git fetch --tags`, `git checkout -m v1.6.0`, `git diff enterprise/nginx/nginx.conf`, `enterprise/build.sh`, and the start command from step 4 for [schools](#school). `nginx.conf` has two new parts, `location ^~ /api/v1/auths/oauth/` and `log_format no_tokens`, and the third command should show only your own changes. For emails when a part of the server stops working, see the [Monitoring Guide](../deployment/MONITORING_GUIDE.md#monitoring-stack-for-schools).
+- **Home:** `git fetch --tags`, `git checkout v1.6.1`, then `./deploy.sh`. It downloads the new chat page, keeps a copy of the chats, tests the new page, and goes back to the old one by itself if something is wrong. The chat page is away for a few minutes.
+- **School:** `git fetch --tags`, `git checkout -m v1.6.1`, `git diff enterprise/nginx/nginx.conf`, `enterprise/build.sh`, and the start command from step 4 for [schools](#school). `nginx.conf` has two new parts, `location ^~ /api/v1/auths/oauth/` and `log_format no_tokens`, and the third command should show only your own changes. For emails when a part of the server stops working, see the [Monitoring Guide](../deployment/MONITORING_GUIDE.md#monitoring-stack-for-schools).
 - **Kubernetes:** build and push the new image and run `scripts/k8s_deploy.sh`. `configmap.yaml` and `ingress.yaml` haven't changed since 1.5.0.
-- **Without Docker** (`start_snflwr`): `git fetch --tags`, `git checkout v1.6.0`, and start snflwr.ai as before. The first start adds missing secrets to `.env`. **Copy that file to a safe place again**, because it holds the key that opens your data. Everybody signs in to the chat page once more, with the same name and password.
+- **Without Docker** (`start_snflwr`): `git fetch --tags`, `git checkout v1.6.1`, and start snflwr.ai as before. The first start adds missing secrets to `.env`. **Copy that file to a safe place again**, because it holds the key that opens your data. Everybody signs in to the chat page once more, with the same name and password.
 
-**Did you run the installer (`install.py`) a second time with an older version, and snflwr.ai can't open its data since then?** The older installer wrote a new `.env` without the keys. The old ones may still be in `.env.backup`, in the same folder. Copy that file to a safe place before you do anything else. From 1.6.0 on, the installer keeps the keys.
+**Did you run the installer (`install.py`) a second time with an older version, and snflwr.ai can't open its data since then?** The older installer wrote a new `.env` without the keys. The old ones may still be in `.env.backup`, in the same folder. Copy that file to a safe place before you do anything else. From 1.6.1 on, the installer keeps the keys.
 
 ## From 1.4.0
 
@@ -63,7 +79,7 @@ Nobody has to consent again, and no chat is deleted. Make a backup first: step 1
 
    ```bash
    git fetch --tags
-   git checkout v1.6.0
+   git checkout v1.6.1
    ./deploy.sh
    ```
 
@@ -92,7 +108,7 @@ The old version keeps running while the new one is built and downloaded, so stud
 
    ```bash
    git fetch --tags
-   git checkout -m v1.6.0
+   git checkout -m v1.6.1
    git diff enterprise/nginx/nginx.conf
    enterprise/build.sh
    ```
@@ -136,7 +152,7 @@ Anyone who has the new folder can read the names and chats in it.
 
 Look at `PRIVACY_POLICY_URL` in `.env`, as in step 2 for schools.
 
-Then get the new version with `git fetch --tags` and `git checkout v1.6.0`, start snflwr.ai as before, and [consent again](#consent-again).
+Then get the new version with `git fetch --tags` and `git checkout v1.6.1`, start snflwr.ai as before, and [consent again](#consent-again).
 
 ## Consent again
 
@@ -171,7 +187,7 @@ New since 1.4.0, so only if you come from there:
 
 ## Going back
 
-**Change the chat database back first, from the new version, before you check out the older one.** Otherwise the older chat page doesn't start. If that happens, no chat is lost: check out `v1.6.0` again and begin here. All chats stay, also those written since the upgrade. The rest of the database needs nothing.
+**Change the chat database back first, from the new version, before you check out the older one.** Otherwise the older chat page doesn't start. If that happens, no chat is lost: check out `v1.6.1` again and begin here. All chats stay, also those written since the upgrade. The rest of the database needs nothing.
 
 Put the version that you had in place of `v1.5.1`:
 

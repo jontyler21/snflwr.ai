@@ -16,8 +16,8 @@ the real code path means preflight and startup agree by construction.
 Usage (from deploy.sh, or by hand):
 
     docker run --rm --env-file .env.home \
-      -v compose_snflwr-home-data:/realdata:ro \
-      snflwr-api:latest python scripts/preflight_db_key.py --db /realdata/snflwr.db
+      -v compose_snflwr-home-data:/realdata:ro --entrypoint python \
+      snflwr-api:latest scripts/preflight_db_key.py --db /realdata/snflwr.db
 
 Exit codes: 0 the config opens this database; 1 it does not; 2 bad invocation.
 No key material is ever printed, on any path.

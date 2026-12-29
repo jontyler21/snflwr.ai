@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-29
+
+### Upgrade notes
+- **Install this version, above all before you move snflwr.ai to a new computer.** From 1.6.0 there is nothing to prepare: no change to the database, the settings or the chat page, and nobody has to consent again. From 1.5.1 or older, follow `docs/guides/UPGRADING.md`. You don't need to install 1.6.0 first.
+- If you restored a home backup on a new computer with 1.6.0 or older and profiles are missing, restore the same backup again with this version. It replaces everything on that computer, also what was written there since.
+
+### Fixed
+- **Restoring a home backup on a new computer lost the profiles, reports and settings**, although the restore said that it was successful. The backups themselves are good. To move to a new computer, restore them with this version, also when an older one made them.
+- `./deploy.sh` stopped at its database check after such a restore.
+- When the tutor can't be loaded or stops in the middle of an answer, the child is told that, with help lines when the message may be about their own life. The answer used to be empty.
+- The Quick Start says how to get snflwr.ai, the backup guide says how often a home is backed up, and the website no longer says that Python code in the browser has no access to the network.
+
 ## [1.6.0] - 2026-12-28
 
 ### Upgrade notes

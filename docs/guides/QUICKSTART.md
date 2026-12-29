@@ -17,8 +17,19 @@ Before a family uses snflwr.ai, read [Current Status](../CURRENT_STATUS.md). It 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/), or Docker Engine with Compose on Linux. Start it first
 - An email account that only snflwr.ai uses and that may send emails by program, such as a new free Gmail address with an app password. Without email nobody is alerted when a child may be at risk, and children under 13 can't chat. See [Email](SMTP_SETUP_GUIDE.md)
 - An adult outside the family who agreed to hear about it if a child says that somebody at home hurts them
+- [Git](https://git-scm.com/downloads)
 
 ## 1. Install
+
+Open a terminal (on Windows, PowerShell) and get snflwr.ai. The number is that of the newest version on the [releases page](https://github.com/jontyler21/snflwr.ai/releases/latest):
+
+```bash
+git clone https://github.com/jontyler21/snflwr.ai.git
+cd snflwr.ai
+git checkout v1.6.1
+```
+
+Then start the installer:
 
 ```bash
 ./setup.sh          # Linux and Mac

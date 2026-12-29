@@ -11,7 +11,7 @@ These are operator commitments per deployment tier. The DR test (`tests/test_dr_
 | Tier | Database | RPO (max data loss) | RTO (max downtime) | Backup cadence |
 |---|---|---|---|---|
 | **One computer, without Docker** | SQLite + SQLCipher, on the computer or on a [USB stick](../deployment/USB_DEPLOYMENT_GUIDE.md) | 1 day | 1 hour | Once a day by itself while snflwr.ai runs, onto the same disk. The parent copies it somewhere else |
-| **Home Server** | SQLite + SQLCipher in docker volume | 1 hour | 30 minutes | Systemd timer or cron every hour |
+| **Home Server** | SQLite + SQLCipher in docker volume | 1 day | 30 minutes, and on a new computer the time to download the models | Once a day at 03:00 by itself, onto the same disk. The parent copies it somewhere else |
 | **Enterprise (default)** | PostgreSQL (single) | 15 minutes | 2 hours | `pg_dump` via cron. No WAL/PITR; RPO bounded by the dump cadence. |
 | **Enterprise (HA, CloudNativePG)** | PostgreSQL (3-node) | seconds (RPO) | seconds (RTO) | Streaming replication + automatic failover (standby promoted, `-rw` repoints). Continuous WAL archiving to object storage → point-in-time recovery within the retention window. See `enterprise/k8s/postgres-cnpg.yaml`. |
 | **Enterprise** | Redis | n/a (cache) | seconds | HA via Sentinel (`redis-sentinel.yaml`): 3 Sentinels auto-promote a replica if the master fails; clients reconnect automatically. Single-replica default has no failover. |

@@ -345,6 +345,8 @@ class _StudentTurn:
     user_question: str
     text: str
     tracer: TurnTracer
+    # The last message as it was sent, for what the parent reads.
+    as_written: Any = None
     # Why the tutor won't answer, when that was known before the message was read, and what
     # the word patterns heard in it if no model will read it.
     closed: Optional[closed.Closed] = None
@@ -489,6 +491,15 @@ async def _prepare_student_turn(
         body["messages"] = messages
         dirty = True
 
+    # The tutor is asked in words only. The saved chat still says that a picture was there.
+    as_written = messages[-1] if messages else None
+    messages, more_than_words = blocks._words_only(messages)
+    if more_than_words:
+        body["messages"] = messages
+        dirty = True
+    if body.pop("tools", None) is not None:
+        dirty = True
+
     # Rate limit, circuit breaker, license, hardware. The turn ends here only when nobody
     # but the word patterns can read the message, and they hear nothing.
     shut = closed.why_closed(user_id)
@@ -591,6 +602,7 @@ async def _prepare_student_turn(
         user_question=blocks._extract_last_user_message(messages),
         text=blocks._all_user_messages_text(messages),
         tracer=tracer,
+        as_written=as_written,
         closed=shut,
         heard=heard,
         chat_key=chat_key(
@@ -1469,7 +1481,8 @@ def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
             ctx.support.turn_over()
         return
     blocked_at = (ctx.tracer.data.get("safety") or {}).get("blocked_layer")
-    written = _saved_question_text(ctx.messages[-1] if ctx.messages else None)
+    last = ctx.messages[-1] if ctx.messages else None
+    written = _saved_question_text(ctx.as_written or last)
     reply = blocks._extract_text_from_ndjson_chunks(chunks)
     turn = ChatTurn(
         profile_id=ctx.profile_id,

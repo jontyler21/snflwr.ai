@@ -2047,7 +2047,7 @@ class TestThinkingStrip:
         # Deliberately split mid-line so the line buffer is exercised.
         chunks = [raw[:12], raw[12 : len(obj1) + 5], raw[len(obj1) + 5 :]]
 
-        mock_resp = AsyncMock()
+        mock_resp = AsyncMock(status_code=200)
 
         async def aiter_bytes():
             for c in chunks:
