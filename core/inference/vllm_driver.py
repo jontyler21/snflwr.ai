@@ -118,6 +118,10 @@ class VLLMDriver:
                     if chunk.done:
                         # Collapse vLLM's usage frame and [DONE] into ONE final
                         # chunk, so the shape matches Ollama's last NDJSON line.
+                        # The frame with finish_reason can still carry text: the
+                        # letters held back while a stop word was possible.
+                        if chunk.text:
+                            yield ChatChunk(text=chunk.text, done=False)
                         continue
                     yield chunk
         except httpx.TimeoutException as exc:
