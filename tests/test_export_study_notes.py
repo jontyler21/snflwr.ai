@@ -1,4 +1,4 @@
-"""A parent's export of a child's data holds every study note.
+"""A parent's export of a child's data holds every study note, or says that it does not.
 
 The notes are plain files that a parent can also write in SilverBullet, so their
 names can have capitals and spaces, unlike the names the dashboard gives them.
@@ -84,3 +84,16 @@ def test_two_names_that_differ_only_in_spelling_are_both_exported(vault):
         "My Notes": "The first note is about volcanoes.",
         "my-notes": "The second note is about rivers.",
     }
+
+
+def test_an_export_without_the_notes_says_that_it_has_none_of_them(vault):
+    _write(vault, "cells.md", "Mitochondria make energy.")
+
+    with patch.object(vault, "list_notes", side_effect=PermissionError("denied")):
+        export = _export(vault)
+
+    assert export["study_vault_notes"] == []
+    assert "could not read the study notes" in export["study_vault_notes_error"]
+    assert "study_vault_notes" not in export["export_metadata"]["data_types_included"]
+    # The rest of the child's data is still in the file.
+    assert export["profile"]["name"] == "Sam"

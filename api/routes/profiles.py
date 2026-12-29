@@ -670,6 +670,7 @@ def export_profile_data(
 
         # Include Study Vault notes (COPPA/FERPA Right to Data Portability)
         vault_notes_data = []
+        vault_notes_read = True
         try:
             from core.study_vault import study_vault
 
@@ -687,7 +688,10 @@ def export_profile_data(
                     }
                 )
         except Exception as vault_err:
-            logger.warning(
+            # The rest of the data is still given, and the file says what is missing.
+            vault_notes_read = False
+            vault_notes_data = []
+            logger.error(
                 f"Could not include Study Vault notes in export for {sanitize_log_value(profile_id)!r}: {vault_err}"
             )
 
@@ -721,6 +725,15 @@ def export_profile_data(
                 ],
             },
         }
+        if not vault_notes_read:
+            # An empty list alone would say that the child has no notes.
+            export_data["study_vault_notes_error"] = (
+                "snflwr.ai could not read the study notes, so this file has none of "
+                "them. Make the export again once the notes can be read."
+            )
+            export_data["export_metadata"]["data_types_included"].remove(
+                "study_vault_notes"
+            )
 
         # Audit log
         audit_log("export", "profile_data", profile_id, session)
