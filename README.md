@@ -218,14 +218,18 @@ All AI inference runs locally via [Ollama](https://ollama.com). The safety pipel
 
 ## Quick Start
 
-**Prerequisites:** Linux or Windows &middot; an NVIDIA graphics card with 24 GB of memory &middot; 24 GB RAM &middot; 60 GB free disk &middot; Docker
+**Prerequisites:** Linux or Windows &middot; an NVIDIA graphics card with 24 GB of memory &middot; 24 GB RAM &middot; 60 GB free disk &middot; Docker &middot; Git
 
 On a smaller machine, or a Mac, the tutor stays off: only one model has passed the
 tutoring tests, and it needs that card. See [AI Models](#ai-models).
 
 ```bash
+# Get the newest version from the releases page, https://github.com/jontyler21/snflwr.ai/releases/latest
+git clone https://github.com/jontyler21/snflwr.ai.git
+cd snflwr.ai
+git checkout v1.6.0
+
 # Linux / macOS
-chmod +x setup.sh start_snflwr.sh
 ./setup.sh
 
 # Windows

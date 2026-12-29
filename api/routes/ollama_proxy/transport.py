@@ -316,6 +316,30 @@ def _refuse_a_failed_remote_turn(resp: httpx.Response) -> None:
     raise httpx.ConnectError(f"tutor server answered {resp.status_code}")
 
 
+def _refuse_an_error(resp: httpx.Response) -> None:
+    """Raise when a turn was answered with an error, by Ollama or a tutor server.
+
+    Ollama does that when it can't load the tutor or doesn't have it.
+    """
+    if resp.status_code < 400:
+        return
+    logger.warning("transport: the tutor's turn failed (%s)", resp.status_code)
+    raise httpx.ConnectError(f"the tutor answered {resp.status_code}")
+
+
+def _refuse_an_error_line(line: bytes) -> None:
+    """Raise when the answer broke off. Ollama says so in a line of its own."""
+    if b'"error"' not in line:
+        return
+    try:
+        said = _json.loads(line)
+    except ValueError:
+        return
+    if isinstance(said, dict) and said.get("error") and "message" not in said:
+        logger.warning("transport: the tutor stopped in the middle of an answer")
+        raise httpx.ConnectError("the tutor's answer broke off")
+
+
 def _about_the_remote_tutor(path: str) -> Optional[httpx.Response]:
     """What Ollama would say about the tutor, had it been installed here.
 
@@ -530,14 +554,16 @@ async def _stream_chunks_from_ollama(body: bytes, headers: dict):
     ollama_circuit.record_success()
     buffer = b""
     try:
-        _refuse_a_failed_remote_turn(resp)
+        _refuse_an_error(resp)
         async for chunk in resp.aiter_bytes():
             buffer += chunk
             while b"\n" in buffer:
                 line, buffer = buffer.split(b"\n", 1)
+                _refuse_an_error_line(line)
                 yield _strip_thinking_from_ndjson_line(line) + b"\n"
         # Flush any trailing line that arrived without a closing newline.
         if buffer.strip():
+            _refuse_an_error_line(buffer)
             yield _strip_thinking_from_ndjson_line(buffer)
     finally:
         await resp.aclose()

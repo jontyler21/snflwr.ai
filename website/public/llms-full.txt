@@ -63,7 +63,7 @@ snflwr.ai runs locally via Ollama with automatic hardware detection and US-origi
 Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
 
 - **SilverBullet Study Vault**: Open-source Markdown working memory scoped per child profile for study notes, concept summaries, and revision guides, with one-click **Anki (`.apkg` / `.tsv`)** flashcard exports and included in parent data export and deletion.
-- **Sandboxed Python Execution (Pyodide WASM)**: Browser-only WebAssembly Python runtime with pinned assets so students can run code safely with zero host filesystem or network execution access.
+- **Sandboxed Python Execution (Pyodide WASM)**: Browser-only WebAssembly Python runtime with pinned assets so students can run code without access to the computer's files or programs. It can reach the internet only as the browser itself can.
 - **Excalidraw Whiteboard**: Local visual diagramming and math scratchpad.
 - **Kiwix Offline Reference Library**: Local Wikipedia and educational reference content with no open internet required.
 - **Speaches Offline Read-Aloud**: Local text-to-speech for younger learners and accessibility.
@@ -129,7 +129,7 @@ A: Not by changing the page. The safety pipeline runs on the backend FastAPI pro
 A: Not for tutoring. Once models and assets are downloaded, these work offline: AI tutoring (Gemma 4), safety classification (IBM Granite Guardian), SilverBullet Study Vault, Pyodide Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, and Speaches local read-aloud. Email alerts to parents and the under-13 consent step need a connection.
 
 **Q: Can students safely write and run code with snflwr.ai?**
-A: Yes. Code execution uses a pinned, browser-only Pyodide WebAssembly (WASM) sandbox so student Python code never touches the host operating system, local files, or network.
+A: Yes. Code execution uses a pinned, browser-only Pyodide WebAssembly (WASM) sandbox, so student Python code never touches the computer's files or programs. It can reach the internet only as the browser itself can.
 
 **Q: How does snflwr.ai handle COPPA and FERPA data deletion requests?**
 A: Parents and administrators can export or permanently hard-delete a child profile or a parent account in one action. An administrator's own account, which at home belongs to the parent who installed snflwr.ai, cannot be deleted in the app. Hard-delete cascades across encrypted database records, Open WebUI user data, and the child's SilverBullet Study Vault directory.
