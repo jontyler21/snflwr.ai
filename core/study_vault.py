@@ -535,6 +535,23 @@ class StudyVault:
             raise ValueError("Path traversal rejected")
         return path
 
+    def _find_note(self, profile_id: str, note_id: str) -> Optional[Path]:
+        """The file of the listed note with this id, or None, and never another file.
+
+        A note written by hand keeps its own name, such as "My Notes.md", so an id
+        is matched as it is. Rewriting it into the tidy form would name a different
+        file, which could then be opened, changed or deleted in its place.
+        """
+        pdir = self._profile_dir(profile_id, create=False)
+        name = note_id or ""
+        if not name or name.startswith((".", "_")) or "/" in name or "\\" in name:
+            return None
+        exact = os.path.join(str(pdir), f"{name}.md")
+        # os.path answers False, not an error, for a name the disk cannot hold.
+        if not os.path.isfile(exact) or os.path.islink(exact):
+            return None
+        return Path(exact)
+
     def _read_note_file(self, profile_id: str, path: Path) -> Optional[VaultNote]:
         try:
             data = path.read_bytes()
@@ -602,10 +619,8 @@ class StudyVault:
         return notes
 
     def get_note(self, profile_id: str, note_id: str) -> Optional[VaultNote]:
-        path = self._note_path(profile_id, note_id, create=False)
-        if not path.exists() or path.is_symlink():
-            return None
-        return self._read_note_file(profile_id, path)
+        path = self._find_note(profile_id, note_id)
+        return None if path is None else self._read_note_file(profile_id, path)
 
     def save_note(
         self,
@@ -623,8 +638,17 @@ class StudyVault:
             return None, validation
 
         pdir = self._profile_dir(profile_id, create=True)
-        slug = _slugify(note_id or title, fallback="study-note")
-        path = self._note_path(profile_id, slug, create=True)
+        path = self._find_note(profile_id, note_id) if note_id else None
+        if path is None:
+            slug = _slugify(note_id or title, fallback="study-note")
+            path = self._note_path(profile_id, slug, create=True)
+            # An id that names no note must not write over a note of another name.
+            if note_id and note_id != slug and path.exists():
+                return None, VaultValidationResult(
+                    False,
+                    "That note is no longer there, so nothing was changed.",
+                    "note_not_found",
+                )
 
         if not path.exists():
             existing = list(pdir.glob("*.md"))
@@ -648,8 +672,8 @@ class StudyVault:
         return saved, validation
 
     def delete_note(self, profile_id: str, note_id: str) -> bool:
-        path = self._note_path(profile_id, note_id, create=False)
-        if not path.exists():
+        path = self._find_note(profile_id, note_id)
+        if path is None:
             return False
         path.unlink()
         return True

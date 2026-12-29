@@ -42,7 +42,8 @@ class VaultNoteRequest(BaseModel):
     content: str = Field(..., min_length=1, max_length=MAX_NOTE_BODY_CHARS)
     subject: str = Field(default="general", max_length=40)
     tags: List[str] = Field(default_factory=list, max_length=12)
-    note_id: Optional[str] = Field(default=None, max_length=64)
+    # The name of the note's file, which a parent may have written by hand.
+    note_id: Optional[str] = Field(default=None, max_length=1024)
 
 
 def vault_status_for(session: AuthSession) -> Dict[str, Any]:
