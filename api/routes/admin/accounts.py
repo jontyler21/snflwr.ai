@@ -120,10 +120,13 @@ async def list_accounts(
         email_crypto = _pkg().get_email_crypto()
 
         accounts = db.execute_query(
+            "SELECT page.*, (SELECT COUNT(*) FROM child_profiles "
+            "WHERE child_profiles.parent_id = page.parent_id) AS child_count FROM ("
             "SELECT parent_id, name, role, created_at, last_login, is_active, "
             "encrypted_email, email_verified, failed_login_attempts "
             f"FROM accounts WHERE {_IS_PARENT} "
-            "ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            "ORDER BY created_at DESC LIMIT ? OFFSET ?) AS page "
+            "ORDER BY created_at DESC",
             (limit, offset),
         )
 
@@ -139,11 +142,6 @@ async def list_accounts(
                     f"Failed to decrypt email for account {acct.get('parent_id', '?')}: {type(e).__name__}"
                 )
 
-            children = db.execute_query(
-                "SELECT COUNT(*) as c FROM child_profiles WHERE parent_id = ?",
-                (acct["parent_id"],),
-            )
-
             result.append(
                 {
                     "parent_id": acct["parent_id"],
@@ -153,7 +151,7 @@ async def list_accounts(
                     "last_login": acct.get("last_login"),
                     "is_active": bool(acct.get("is_active", 0)),
                     "email_verified": bool(acct.get("email_verified", 0)),
-                    "child_count": children[0]["c"] if children else 0,
+                    "child_count": acct["child_count"],
                     "is_admin": acct.get("role") == "admin",
                 }
             )

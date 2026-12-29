@@ -27,15 +27,17 @@ Compliance & Safety Guarantees
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import re
 import shutil
-from collections import Counter
+import threading
+from collections import Counter, OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Collection, Dict, List, Optional, Tuple
+from typing import Any, Collection, Dict, List, Optional, Set, Tuple
 
 from config import system_config
 from utils.logger import get_logger
@@ -391,10 +393,89 @@ def _get_vault_pattern_matcher():
     return _VAULT_MATCHER
 
 
+class _ScreenedNotes:
+    """Screens notes that are read, and an unchanged one only the first time.
+
+    Every chat turn reads the child's whole vault, and screening a page of text takes
+    tens of milliseconds. The answer depends on nothing but the text, so a changed note
+    is screened again. Only passes are remembered: a note that was blocked, or whose
+    check failed, is screened every time. Keeps hashes, never what a child wrote.
+    """
+
+    def __init__(self, limit: int = 10_000) -> None:
+        self._limit = limit
+        self._passed: OrderedDict[bytes, None] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def validate(self, title: str, body: str) -> VaultValidationResult:
+        # The length keeps "ab" + "c" apart from "a" + "bc".
+        key = hashlib.sha256(f"{len(title)}:{title}{body}".encode("utf-8")).digest()
+        with self._lock:
+            if key in self._passed:
+                self._passed.move_to_end(key)
+                return VaultValidationResult(True)
+        validation = validate_academic_note(title, body)
+        if validation.allowed:
+            with self._lock:
+                self._passed[key] = None
+                if len(self._passed) > self._limit:
+                    self._passed.popitem(last=False)
+        return validation
+
+
+_screened_notes = _ScreenedNotes()
+
+
 def _tokenize(text: str) -> List[str]:
     return [
         tok for tok in _TOKEN_RE.findall((text or "").lower()) if tok not in _STOPWORDS
     ]
+
+
+def _same_stem(word: str, other: str) -> bool:
+    """Do two words begin alike, as "fraction" and "fractions" do?"""
+    return other.startswith(word[:5]) or word.startswith(other[:5])
+
+
+def _score(
+    query: Set[str],
+    note: VaultNote,
+    doc_tokens: List[str],
+    df: Counter[str],
+    num_docs: int,
+) -> float:
+    """How well a note answers the query. ``df`` counts the notes that have each word."""
+    tf = Counter(doc_tokens)
+    title_tokens = set(_tokenize(f"{note.title} {note.subject} {' '.join(note.tags)}"))
+    score = 0.0
+    for word in query:
+        has_stem = len(word) >= 4
+        matches = tf.get(word, 0)
+        if matches == 0 and has_stem:
+            matches = sum(n for other, n in tf.items() if _same_stem(word, other))
+        if matches == 0:
+            continue
+        idf = math.log(1.0 + (num_docs + 1.0) / (df.get(word, 0) + 1.0))
+        score += (1.0 + math.log(matches)) * idf
+        if word in title_tokens or (
+            has_stem and any(_same_stem(word, other) for other in title_tokens)
+        ):
+            score += 1.5 * idf
+    return score
+
+
+def _rank(
+    query: Set[str], notes: List[VaultNote], doc_tokens_list: List[List[str]]
+) -> List[Tuple[float, VaultNote]]:
+    """The notes that match the query, the best first, and the newest of equals."""
+    df = Counter(tok for doc_tokens in doc_tokens_list for tok in set(doc_tokens))
+    scored = [
+        (_score(query, note, doc_tokens, df, len(notes)), note)
+        for note, doc_tokens in zip(notes, doc_tokens_list)
+    ]
+    matching = [pair for pair in scored if pair[0] > 0.0]
+    matching.sort(key=lambda pair: (pair[0], pair[1].updated_at), reverse=True)
+    return matching
 
 
 class StudyVault:
@@ -473,7 +554,7 @@ class StudyVault:
             meta.get("updated_at")
             or datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
         )
-        validation = validate_academic_note(title, body)
+        validation = _screened_notes.validate(title, body)
         return VaultNote(
             note_id=stem,
             profile_id=profile_id,
@@ -663,51 +744,16 @@ class StudyVault:
             q_tokens = _tokenize(query)
             if not q_tokens:
                 return []
-            q_set = set(q_tokens)
 
             # Lightweight BM25-style TF-IDF scoring over title, subject, tags, body
             doc_tokens_list = [
                 _tokenize(f"{n.title} {n.subject} {' '.join(n.tags)} {n.content}")
                 for n in notes
             ]
-            num_docs = len(notes)
-            df: Counter[str] = Counter()
-            for toks in doc_tokens_list:
-                for tok in set(toks):
-                    df[tok] += 1
-
-            scored: List[Tuple[float, VaultNote]] = []
-            for note, doc_toks in zip(notes, doc_tokens_list):
-                if not doc_toks:
-                    continue
-                tf = Counter(doc_toks)
-                title_toks = set(
-                    _tokenize(f"{note.title} {note.subject} {' '.join(note.tags)}")
-                )
-                score = 0.0
-                for qt in q_set:
-                    # Exact or prefix stem match (e.g. "fraction" <-> "fractions")
-                    matched_tf = tf.get(qt, 0)
-                    if matched_tf == 0 and len(qt) >= 4:
-                        for dt, cnt in tf.items():
-                            if dt.startswith(qt[:5]) or qt.startswith(dt[:5]):
-                                matched_tf += cnt
-                    if matched_tf > 0:
-                        idf = math.log(1.0 + (num_docs + 1.0) / (df.get(qt, 0) + 1.0))
-                        score += (1.0 + math.log(matched_tf)) * idf
-                        if qt in title_toks or any(
-                            len(qt) >= 4
-                            and (t.startswith(qt[:5]) or qt.startswith(t[:5]))
-                            for t in title_toks
-                        ):
-                            score += 1.5 * idf
-                if score > 0.0:
-                    scored.append((score, note))
-
+            scored = _rank(set(q_tokens), notes, doc_tokens_list)
             if not scored:
                 return []
 
-            scored.sort(key=lambda pair: (pair[0], pair[1].updated_at), reverse=True)
             k = (
                 max_notes
                 if max_notes is not None
@@ -893,20 +939,21 @@ def extract_flashcards_from_note(note: VaultNote) -> List[StudyFlashcard]:
     cards: List[StudyFlashcard] = []
     body = note.content.strip()
 
+    def card(front: str, back: str) -> StudyFlashcard:
+        return StudyFlashcard(
+            front=front,
+            back=back,
+            tags=base_tags,
+            note_id=note.note_id,
+            subject=note.subject,
+        )
+
     # 1. Explicit Q: / A: blocks
     for m in _QA_PAIR_RE.finditer(body):
         q = re.sub(r"\s+", " ", m.group(1)).strip()
         a = re.sub(r"\s+", " ", m.group(2)).strip()
         if q and a:
-            cards.append(
-                StudyFlashcard(
-                    front=q,
-                    back=a,
-                    tags=base_tags,
-                    note_id=note.note_id,
-                    subject=note.subject,
-                )
-            )
+            cards.append(card(q, a))
     if cards:
         return cards
 
@@ -917,15 +964,7 @@ def extract_flashcards_from_note(note: VaultNote) -> List[StudyFlashcard]:
             front = m.group("front").strip(" -*")
             back = m.group("back").strip()
             if front and back:
-                cards.append(
-                    StudyFlashcard(
-                        front=front,
-                        back=back,
-                        tags=base_tags,
-                        note_id=note.note_id,
-                        subject=note.subject,
-                    )
-                )
+                cards.append(card(front, back))
     if cards:
         return cards
 
@@ -947,29 +986,13 @@ def extract_flashcards_from_note(note: VaultNote) -> List[StudyFlashcard]:
     for head, lines in sections:
         answer = " ".join(lines).strip()
         if head and answer:
-            cards.append(
-                StudyFlashcard(
-                    front=f"{note.title}: {head}",
-                    back=answer,
-                    tags=base_tags,
-                    note_id=note.note_id,
-                    subject=note.subject,
-                )
-            )
+            cards.append(card(f"{note.title}: {head}", answer))
     if cards:
         return cards
 
     # 4. Fallback single summary card for the note
     compact = re.sub(r"\s+", " ", body).strip()
-    return [
-        StudyFlashcard(
-            front=f"{note.title} ({note.subject})",
-            back=compact,
-            tags=base_tags,
-            note_id=note.note_id,
-            subject=note.subject,
-        )
-    ]
+    return [card(f"{note.title} ({note.subject})", compact)]
 
 
 def collect_profile_flashcards(
@@ -1007,7 +1030,6 @@ def export_flashcards_apkg(
     Produces a valid ZIP containing `collection.anki2` (SQLite) and `media` (`{}`),
     importable directly into Anki Desktop, AnkiDroid, and AnkiMobile.
     """
-    import hashlib
     import io
     import json
     import sqlite3

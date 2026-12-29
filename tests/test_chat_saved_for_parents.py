@@ -1305,3 +1305,47 @@ def test_an_alert_outlives_the_session_it_belongs_to(each_database):
     (row,) = chat.db.execute_query("SELECT profile_id FROM safety_incidents")
     assert row["profile_id"] == chat.child
     assert len(chat.db.execute_query("SELECT * FROM parent_alerts")) == 1
+
+
+# ---------------------------------------------------------------------------
+# The child's study notes
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def notes_read(chat, tmp_path, monkeypatch):
+    """The child has a note on photosynthesis. Lists where the notes were read."""
+    from core.study_vault import StudyVault, study_vault
+
+    monkeypatch.setattr(study_vault, "_explicit_root", tmp_path / "vault")
+    monkeypatch.setenv("VAULT_ENABLED", "true")
+    saved, _ = study_vault.save_note(
+        chat.child, title="Photosynthesis", content="It happens in the chloroplast."
+    )
+    assert saved is not None
+    places = []
+    list_notes = StudyVault.list_notes
+
+    def watched(vault, profile_id):
+        try:
+            asyncio.get_running_loop()
+            places.append("event loop")
+        except RuntimeError:
+            places.append("thread")
+        return list_notes(vault, profile_id)
+
+    monkeypatch.setattr(StudyVault, "list_notes", watched)
+    return places
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_the_tutor_gets_the_childs_notes(chat, notes_read, native):
+    question = "What is photosynthesis?"
+    if native:
+        _, tutor = _send_native(chat, question)
+        asked = tutor.call_args.kwargs["messages"][-1]["content"]
+    else:
+        asked = chat.sent_to_the_tutor({"role": "user", "content": question})
+    assert "Photosynthesis (general): It happens in the chloroplast." in asked
+    # Nobody else's answer waits while a big vault is read.
+    assert notes_read == ["thread"]
