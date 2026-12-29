@@ -98,7 +98,13 @@ Three models serve one tutoring turn, and only the tutor fits on a 24 GB card:
 With the safety classifier on the card, each message unloaded the tutor and
 loaded it again: a child waited 30 to 50 seconds, against 1.6 for the tutor
 alone. `SAFETY_MODEL_NUM_GPU=-1` lets Ollama place it on a card with room for
-both (30 GB or more). `OLLAMA_MAX_LOADED_MODELS` has to be at least 3.
+both (30 GB or more). `DISCLOSURE_MODEL_NUM_GPU` does the same for the
+disclosure check. `OLLAMA_MAX_LOADED_MODELS` has to be at least 3.
+
+With vLLM, only the tutor's requests go there. It holds no other model, so
+Ollama keeps running beside it for both safety models. A check that runs on the
+tutor's own weights brings its own instructions. The chat page can't list a tutor
+that runs on vLLM yet, so this setup is for measurements only.
 
 On a processor, a safety check spends nearly all its time reading its prompt.
 The criteria therefore come first and stay the same, so that the model reads

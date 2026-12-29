@@ -184,7 +184,7 @@ def _loaders() -> Dict[str, Loader]:
     classifier = getattr(safety_pipeline, "_classifier", None)
     if classifier is not None and classifier.available and classifier.model:
         loaders[_full_name(classifier.model)] = _load_safety_model
-    if plan.engine == "ollama":
+    if plan.engine != "remote":
         loaders.setdefault(
             _full_name(disclosure_semantic.DISCLOSURE_MODEL),
             lambda: _load_disclosure_model(tutor),

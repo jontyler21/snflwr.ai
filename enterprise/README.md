@@ -120,6 +120,9 @@ It also pulls the nginx, Open WebUI, PostgreSQL, Redis and study vault images.
 | Setting | Default | What it does |
 |---|---|---|
 | `SAFETY_MODEL_NUM_GPU` | `0` | Layers of the safety classifier to put on the GPU |
+| `DISCLOSURE_MODEL_NUM_GPU` | `0` | The same for the disclosure model. `999` puts all of it there |
+| `DISCLOSURE_WORKERS` | `1` | Messages that each API process checks for a disclosure at once |
+| `OLLAMA_NUM_PARALLEL` | `1` | Questions that each Ollama model answers at once |
 | `OLLAMA_MAX_LOADED_MODELS` | `3` | Models that Ollama keeps loaded at once |
 | `OLLAMA_KEEP_ALIVE` | `30m` | How long an unused model stays loaded |
 | `LLAMA_ARG_MMPROJ_OFFLOAD` | `false` | Puts the tutor's image reader on the GPU. On a 24 GB card this runs out of memory |
