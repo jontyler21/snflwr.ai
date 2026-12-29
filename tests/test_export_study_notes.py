@@ -22,10 +22,11 @@ def vault(tmp_path, monkeypatch):
     return StudyVault(root_dir=tmp_path / "vault")
 
 
-def _write(vault, filename, text):
-    folder = vault.root_dir / PROFILE_ID
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / filename).write_text(text, encoding="utf-8")
+def _write(vault, filename, text, encoding="utf-8"):
+    path = vault.root_dir / PROFILE_ID / filename
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode(encoding))
+    return path
 
 
 def _export(vault):
@@ -97,3 +98,46 @@ def test_an_export_without_the_notes_says_that_it_has_none_of_them(vault):
     assert "study_vault_notes" not in export["export_metadata"]["data_types_included"]
     # The rest of the child's data is still in the file.
     assert export["profile"]["name"] == "Sam"
+
+
+def test_notes_in_subfolders_are_exported(vault):
+    _write(vault, "cells.md", "Mitochondria make energy.")
+    _write(vault, "Math/Fractions.md", "A fraction is a part of a whole.")
+    _write(vault, "Science/Space stuff/Mars.md", "Mars is a rocky planet.")
+
+    export = _export(vault)
+
+    assert _contents(export) == {
+        "cells": "Mitochondria make energy.",
+        "Math/Fractions": "A fraction is a part of a whole.",
+        "Science/Space stuff/Mars": "Mars is a rocky planet.",
+    }
+    assert export["total_vault_notes"] == 3
+    assert "study_vault_notes_error" not in export
+
+
+def test_hidden_folders_and_links_in_the_vault_are_not_exported(vault, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.md").write_text("Not the child's.", encoding="utf-8")
+    _write(vault, ".trash/old.md", "Deleted long ago.")
+    _write(vault, "_plug/settings.md", "Editor settings.")
+    _write(vault, "Math/_draft.md", "A draft.")
+    _write(vault, "Math/picture.png", "not a note")
+    (vault.root_dir / PROFILE_ID / "linked").symlink_to(outside)
+    (vault.root_dir / PROFILE_ID / "Math" / "linked.md").symlink_to(
+        outside / "secret.md"
+    )
+
+    assert _export(vault)["study_vault_notes"] == []
+
+
+def test_an_unreadable_note_in_a_subfolder_keeps_the_other_notes(vault):
+    _write(vault, "cells.md", "Mitochondria make energy.")
+    _write(vault, "French/cafe.md", "Le caf\u00e9 est chaud.", "latin-1")
+
+    export = _export(vault)
+
+    assert _contents(export) == {"cells": "Mitochondria make energy."}
+    assert "could not read 1 of the study notes" in export["study_vault_notes_error"]
+    assert "study_vault_notes" in export["export_metadata"]["data_types_included"]
