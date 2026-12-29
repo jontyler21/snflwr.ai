@@ -667,6 +667,21 @@ def _report_output_block(
     return reply
 
 
+def _instead_of_answer(ctx: _StudentTurn, out_result: Any) -> str:
+    """What the child reads in place of an answer that the output check stopped."""
+    reply = (
+        out_result.modified_content
+        or _safety_pipeline_mod.safety_pipeline.get_safe_response(
+            out_result, ctx.user_question
+        )
+        or "I'm not able to share that. Let's try something else!"
+    )
+    if out_result.category == Category.CLASSIFIER_ERROR:
+        # The model that looks for reports of harm is then often not back either.
+        return _with_help(ctx, reply)
+    return reply
+
+
 def _report_tutor_refusal(
     ctx: _StudentTurn, served: str, answered_homework: bool
 ) -> None:
@@ -926,16 +941,9 @@ def _build_holdback_stream_response(
                 write_log=False,
             )
 
-    def _fallback_for(out_result) -> str:
-        return (
-            out_result.modified_content
-            or safety_pipeline.get_safe_response(out_result, user_question)
-            or "I'm not able to share that. Let's try something else!"
-        )
-
     def _whole_reply(text: str, *, begun: bool = False) -> bytes:
         """Ends the stream with a fixed text. What has ``begun`` has its notice."""
-        told = text if begun else _with_notice(ctx, text)
+        told = f"\n\n{text}" if begun else _with_notice(ctx, text)
         _emit_turn_trace(ctx)
         return blocks._ollama_block_stream_bytes(ctx.model, told)
 
@@ -967,7 +975,7 @@ def _build_holdback_stream_response(
                 res = await _vet(visible_partial)
                 if not res.is_safe:
                     told = _report_output_block(ctx, res, visible_partial)
-                    yield _whole_reply(told or _fallback_for(res))
+                    yield _whole_reply(told or _instead_of_answer(ctx, res))
                     return
                 collected = blocks._strip_age_scaffolding_from_ndjson_chunks(collected)
                 notice = _leading_notice(ctx)
@@ -991,7 +999,8 @@ def _build_holdback_stream_response(
             if not res.is_safe:
                 told = _report_output_block(ctx, res, full)
                 yield _whole_reply(
-                    supportive or told or _fallback_for(res), begun=checkpoint_done
+                    supportive or told or _instead_of_answer(ctx, res),
+                    begun=checkpoint_done,
                 )
                 return
 
@@ -1356,13 +1365,7 @@ async def _finalize_buffered_response(
 
         if not out_result.is_safe:
             told = _report_output_block(ctx, out_result, assistant_text)
-            block_msg = (
-                told
-                or out_result.modified_content
-                or safety_pipeline.get_safe_response(out_result, user_question)
-                or "I'm not able to share that. Let's try something else!"
-            )
-            return _fixed_reply(ctx, block_msg)
+            return _fixed_reply(ctx, told or _instead_of_answer(ctx, out_result))
 
         if await _run_pedagogy_and_sycophancy(ctx, upstream_json, assistant_text):
             content_modified = True
@@ -1682,6 +1685,12 @@ async def proxy_chat(
     if gate_response is not None or ctx is None:
         assert gate_response is not None
         return gate_response
+
+    # A chat can stay open for longer than the tutor stays loaded. Then the models are
+    # needed again now: the tutor first, because loading it pushes out the others.
+    from api.routes.ollama_proxy import warm_up  # noqa: PLC0415 - it imports this file
+
+    warm_up.chat_opened()
 
     if ctx.closed is not None and ctx.heard is not None:
         return _help_from_words_alone(ctx, ctx.closed, ctx.heard)

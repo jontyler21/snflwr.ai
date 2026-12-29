@@ -326,6 +326,7 @@ class TurnSupport:
             return self._about_a_topic()
         if (
             self._is_unread()
+            and not refused.loading  # that reply has its own help lines
             and _may_be_about_themselves(self._child_text)
             and label_request(self._child_text) is None
             and "988" not in (refused.modified_content or "")

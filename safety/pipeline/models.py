@@ -77,6 +77,9 @@ class SafetyResult:
     # True when a word stopped an answer and no model could be asked what it meant.
     # Nobody has judged that answer, so it is no reason to alarm a parent.
     unjudged: bool = False
+    # With CLASSIFIER_ERROR: the safety model was still being loaded, so the same message
+    # can be answered in a moment.
+    loading: bool = False
     # With FAMILY_TOPIC: what the child asked about ("sex", "dating" or "puberty"). None
     # when nobody is told, because the child may need help or only the tutor brought it up.
     topic: Optional[str] = None
@@ -94,6 +97,7 @@ def _block(
     possible_false_positive: bool = False,
     deferrable: bool = False,
     lesson_word: bool = False,
+    loading: bool = False,
 ) -> SafetyResult:
     """Convenience constructor for a BLOCK result."""
     return SafetyResult(
@@ -108,6 +112,7 @@ def _block(
         possible_false_positive=possible_false_positive,
         deferrable=deferrable,
         lesson_word=lesson_word,
+        loading=loading,
     )
 
 

@@ -53,6 +53,13 @@ STARTING_MESSAGE = (
     "question again in a moment."
 )
 
+# The tutor has answered, but the safety model that has to read the answer has not. Says
+# nothing about the question, because nothing is known to be wrong with it.
+NOT_CHECKED_MESSAGE = (
+    "I couldn't check my answer just now, so I can't show it to you. Please send your "
+    "question again in a moment."
+)
+
 # These two are sent before a model reads the message, so what the word patterns didn't
 # hear goes unheard (safety/words_alone.py).
 SLOW_DOWN_MESSAGE = (

@@ -9,8 +9,9 @@ for the first answer thinks the tutor is broken.
 
 * the API starts,
 * Ollama comes back, whether it was seen to be gone or only lost its models,
-* somebody opens the chat page (``chat_opened``), because the tutor gives the
-  graphics card back after ``OLLAMA_KEEP_ALIVE`` without a message,
+* somebody opens the chat page or writes there (``chat_opened``), because the tutor
+  gives the graphics card back after ``OLLAMA_KEEP_ALIVE`` without a message, and a
+  chat can stay open for longer than that,
 * the tutor is loaded and a safety model is not.
 
 The last one is common. Ollama 0.30.9 loads a model next to others only if it
@@ -106,7 +107,7 @@ Loader = Callable[[], Awaitable[None]]
 
 
 def chat_opened() -> None:
-    """Somebody opened the chat page: have the models ready when they write."""
+    """Somebody opened the chat page or wrote there: have the models ready."""
     if _opened is not None:
         _opened.set()
 
