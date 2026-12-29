@@ -25,6 +25,7 @@ from core import chat_page_copy, child_age, child_deletion, retention
 from core.chat_recorder import EXPORT_NOTE
 from core.email_service import email_service
 from core.email_crypto import get_email_crypto
+from core.local_day import say_when
 from core.study_vault import study_vault
 from safety.alert_guidance import TOPIC_NOTE_PREFIX, title_for
 from config import safety_config, system_config
@@ -207,7 +208,7 @@ def send_safety_alert(
                 </div>
 
                 <p style="margin-top: 20px;">
-                    <a href="{system_config.BASE_URL}/dashboard/safety"
+                    <a href="{system_config.BASE_URL}/dashboard#/safety"
                        style="background: #0984e3; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">
                         View in Dashboard
                     </a>
@@ -266,6 +267,14 @@ def send_batch_emails(self, emails: List[Dict[str, str]]) -> Dict[str, int]:
     return {'success': success_count, 'failed': failure_count}
 
 
+def _family_time(stored: Any) -> str:
+    """A stored UTC time as the family reads it off their clock."""
+    moment = stored if isinstance(stored, datetime) else datetime.fromisoformat(str(stored))
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return say_when(moment)
+
+
 def _send_parent_digest(parent: Any, since: str, queue: bool) -> bool:
     """
     Email one parent their children's unresolved minor incidents since ``since``.
@@ -308,7 +317,7 @@ def _send_parent_digest(parent: Any, since: str, queue: bool) -> bool:
         ) or "Your child"
         safe_child = html_escape(child_name)
         safe_type = html_escape(title_for(str(incident['incident_type'])))
-        safe_time = html_escape(str(incident['timestamp']))
+        safe_time = html_escape(_family_time(incident['timestamp']))
         incidents_html += f"""
         <div style="background: #f8f9fa; padding: 10px; margin: 10px 0; border-left: 3px solid #fdcb6e;">
             <strong>{safe_child}</strong> - {safe_type}<br>
@@ -316,14 +325,15 @@ def _send_parent_digest(parent: Any, since: str, queue: bool) -> bool:
         </div>
         """
 
-    subject = f"Daily Safety Digest - {len(incidents)} incidents"
+    count = f"{len(incidents)} minor alert{'' if len(incidents) == 1 else 's'}"
+    subject = f"Daily Safety Digest: {count}"
     html_content = f"""
     <html>
     <body style="font-family: Arial, sans-serif;">
         <h2>Daily Safety Digest</h2>
-        <p>You have {len(incidents)} minor safety incident(s) from the last 24 hours:</p>
+        <p>{count} from the last 24 hours that nobody has marked as reviewed:</p>
         {incidents_html}
-        <p><a href="{system_config.BASE_URL}/dashboard/safety">Review all incidents</a></p>
+        <p><a href="{system_config.BASE_URL}/dashboard#/safety">Review them on the dashboard</a></p>
     </body>
     </html>
     """

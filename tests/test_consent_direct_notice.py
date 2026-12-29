@@ -206,7 +206,7 @@ async def test_confirmation_says_what_was_agreed_and_how_to_withdraw(svc):
     html = " ".join(sent["html_body"].split())
     assert sent["to_email"] == "p@test"
     assert "Sam" in html and "Pat Doe" in html
-    assert "December 23, 2026" in html
+    assert re.search(r"2026-12-2\d \d\d:\d\d [A-Z+-]", html)  # as on the family's clock
     assert "withdraw your consent at any time" in html
     assert "Delete All Data" in html  # the button's own label
     assert "Backup copies are deleted after another 30 days" in html

@@ -93,7 +93,7 @@ per child with parent-controlled export
 Browser-only Pyodide WASM Python
 sandbox (no host access), Excalidraw
 whiteboard, Kiwix offline library,
-Speaches voice, allowlisted SearXNG.
+Speaches read-aloud, allowlisted SearXNG.
 
 </td>
 <td align="center">

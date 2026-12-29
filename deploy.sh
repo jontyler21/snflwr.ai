@@ -98,6 +98,7 @@ contact_check() {
         0) return 1 ;;  # nothing to say
         4) contact_account_warning ;;
         6) contact_unconfirmed_warning ;;
+        8) contact_mailbox_warning ;;
         *) contact_unchecked_warning ;;
     esac
 }
@@ -113,10 +114,23 @@ contact_unconfirmed_warning() {
     echo "  they would hear about harm at home. Ask them for the code, and then run:"
     echo "    $(_bold './deploy.sh --confirm-safety-contact')"
 }
+contact_mailbox_warning() {
+    echo "  $(_bold "$(_yellow 'ALERTS ARE SENT FROM A MAILBOX THAT A PARENT READS')")"
+    echo "  Emails to the adult outside the home are meant for them alone, and email"
+    echo "  providers keep copies of what an account sends. Use an account that nobody"
+    echo "  in the family reads, such as a new free Gmail address:"
+    echo "    $(_bold './deploy.sh --setup-email')"
+}
 contact_account_warning() {
     echo "  $(_bold "$(_yellow 'THE ADULT YOU NAMED HAS AN ACCOUNT HERE')")"
     echo "  Nobody who can sign in here is told about harm at home, so no adult is told."
     echo "  Name someone else:  $(_bold './deploy.sh --setup-safety-contact')"
+}
+
+# Leaves out the program's own log lines, unless they are errors. They tell a parent
+# nothing and hide what does. The result is that of the command before the pipe.
+without_log_lines() {
+    grep --line-buffered -vE '^\[[^]]*\] (DEBUG|INFO|WARNING):' || true
 }
 
 # --- Port availability check -------------------------------------------------
@@ -272,6 +286,12 @@ fi
 # --- Status action -----------------------------------------------------------
 if [[ "$ACTION" == "status" ]]; then
     docker compose -f "$COMPOSE_BASE" ${ENV_FILE:+--env-file "$ENV_FILE"} ps
+    # It starts last, so a start that was interrupted leaves it out.
+    if [[ -z "$(docker ps -q --filter name=^snflwr-gateway$ 2>/dev/null)" ]]; then
+        echo ""
+        echo "  $(_bold "$(_yellow 'PHONES AND OTHER DEVICES CANNOT CONNECT')")"
+        echo "  The part that lets them in is not running. Start it:  $(_bold './deploy.sh')"
+    fi
     if ! grep -Eiq '^SMTP_ENABLED=["'"'"']?true' "$ENV_FILE" 2>/dev/null; then
         echo ""
         email_warning
@@ -827,7 +847,8 @@ if docker volume inspect "$DATA_VOLUME" >/dev/null 2>&1; then
         -e PREFLIGHT_ENV_LABEL="$ENV_FILE" \
         -v "$DATA_VOLUME":/realdata:ro \
         snflwr-api:latest \
-        python scripts/preflight_db_key.py --db /realdata/snflwr.db
+        python scripts/preflight_db_key.py --db /realdata/snflwr.db 2>&1 \
+        | without_log_lines
     then
         info "Database credentials verified."
     else
@@ -1237,9 +1258,11 @@ if [[ -z "$CERT_MODEL" ]]; then
     # the absent models only if the running API agrees and refuses to tutor.
     SMOKE_ARGS+=(--tutoring-off)
 fi
+# Notes for whoever develops snflwr.ai: how the tutor was graded, and how to time it.
+[[ "${SNFLWR_DEVELOPER:-}" == "1" ]] || SMOKE_ARGS+=(--no-notes)
 SMOKE_RC=0
 docker exec snflwr-api python scripts/postdeploy_smoke.py \
-    ${SMOKE_ARGS[@]+"${SMOKE_ARGS[@]}"} || SMOKE_RC=$?
+    ${SMOKE_ARGS[@]+"${SMOKE_ARGS[@]}"} 2>&1 | without_log_lines || SMOKE_RC=$?
 if [[ $SMOKE_RC -eq 0 ]]; then
     info "Shipped behaviour verified."
 elif [[ $SMOKE_RC -eq 3 ]]; then
@@ -1419,11 +1442,14 @@ elif [[ -z "${SAFETY_CONTACT_EMAIL:-}" ]]; then
 elif contact_check; then
     echo ""
 fi
-if [[ "$KEYS_ADDED" == "true" ]]; then
+# Remembered in the file, because the run that made the keys may have been interrupted.
+if [[ "$KEYS_ADDED" == "true" ]] || ! grep -q '^KEYS_COPY_REMINDER_SHOWN=' "$ENV_FILE"; then
     echo "  $(_bold "$(_yellow 'KEEP A COPY OF YOUR KEYS')")"
     echo "  Copy $(basename "$ENV_FILE") to somewhere other than this computer, such as a"
     echo "  USB stick you keep safe. Without it, nobody can open your backups."
     echo ""
+    grep -q '^KEYS_COPY_REMINDER_SHOWN=' "$ENV_FILE" \
+        || printf '\n# ./deploy.sh has said once to keep a copy of this file.\nKEYS_COPY_REMINDER_SHOWN=true\n' >> "$ENV_FILE"
 fi
 echo "  Useful commands:"
 echo "    ./deploy.sh --status    # service health"

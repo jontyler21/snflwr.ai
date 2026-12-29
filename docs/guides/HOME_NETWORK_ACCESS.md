@@ -3,7 +3,40 @@
 
 # Using snflwr.ai from other devices at home
 
-For homes that installed snflwr.ai with `./deploy.sh`.
+For homes that install snflwr.ai with `./deploy.sh`, so that phones, tablets and other
+computers can use it. Before a family uses it, read [Current Status](../CURRENT_STATUS.md).
+
+## Install
+
+You need:
+
+- a computer that stays on while snflwr.ai is used, with Linux, or with Windows and
+  [WSL](https://learn.microsoft.com/windows/wsl/install), and an NVIDIA graphics card with
+  24 GB of memory. The [Hardware Guide](HARDWARE_OPTIMIZATION_GUIDE.md) says what works on
+  other computers
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/), or Docker Engine with
+  Compose on Linux. Start it first
+- an email account that only snflwr.ai uses, with an
+  [app password](SMTP_SETUP_GUIDE.md#which-mail-account)
+- an adult outside the family who agreed to hear about it if a child says that somebody at
+  home hurts them
+- [Git](https://git-scm.com/downloads)
+
+Open a terminal and get snflwr.ai. The number is that of the newest version on the
+[releases page](https://github.com/jontyler21/snflwr.ai/releases/latest):
+
+```bash
+git clone https://github.com/jontyler21/snflwr.ai.git
+cd snflwr.ai
+git checkout v1.6.0
+./deploy.sh
+```
+
+It asks for the email account, the adult outside the family and the owner account, and
+downloads about 35 GB the first time. When it says "snflwr.ai is running!", ask the adult
+for the code from their email, and type it with `./deploy.sh --confirm-safety-contact`.
+
+If you stop it before that, run it again. It goes on from there.
 
 ## Addresses
 
@@ -77,11 +110,18 @@ SNFLWR_TIMEZONE=America/New_York
 
 Without email, nobody is told when a child writes something that needs attention,
 and children under 13 cannot chat, because a parent confirms consent by email.
-To set it up:
+To set it up, or to change it:
 
 ```bash
 ./deploy.sh --setup-email
 ```
+
+Use an account that nobody in the family reads. Emails to the adult outside the home are
+meant for them alone, and email providers keep copies of what an account sends. Alerts to
+you go to the address of your own account in snflwr.ai.
+
+Links in the emails open only on your home network, and only on a device that has been set
+up. An alert says what to do without the link, so you can act on it anywhere.
 
 It has presets for Gmail, iCloud and Yahoo and also takes any other mail server.
 It sends you a test email and saves the settings only if that works. The mail

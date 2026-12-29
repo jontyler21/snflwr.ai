@@ -1853,7 +1853,7 @@ def test_parental_consent_from_request_to_withdrawal(db, parent, mailbox):
     path, form = _ask_for_consent(parent, child, mailbox)
     parent("POST", path, form)
     assert coppa_consent_block_reason(child) is None
-    parent("POST", path, form, expect=400)  # the link works once
+    parent("POST", path, form, expect=409)  # the link works once
 
     status = parent("GET", f"/api/parental-consent/status/{child}")
     assert status["consent_status"]["consent_given"] is True

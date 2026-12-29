@@ -14,7 +14,8 @@ code that was emailed to that address, which proves that the adult gets the emai
 
 Exit codes: 0 usable (or confirmed), 4 somebody with an account here reads that mailbox,
 5 no usable address, 6 SAFETY_CONTACT_EMAIL is usable but not confirmed yet, 7 not the
-code that was sent, and anything else means that it could not be checked.
+code that was sent, 8 usable and confirmed, but emails are sent from the mailbox of
+somebody with an account here, and anything else means that it could not be checked.
 """
 
 from __future__ import annotations
@@ -29,11 +30,16 @@ HAS_ACCOUNT = 4
 NO_ADDRESS = 5
 NOT_CONFIRMED = 6
 WRONG_CODE = 7
+SENDER_HAS_ACCOUNT = 8
 
 
 def main(argv: list[str]) -> int:
     from safety.contact_confirmation import contact_confirmation
-    from safety.safety_contact import SafetyContact, belongs_to_an_account
+    from safety.safety_contact import (
+        SafetyContact,
+        belongs_to_an_account,
+        sent_from_an_account,
+    )
 
     if argv == ["--confirm"]:
         if SafetyContact.address() is None:
@@ -49,9 +55,11 @@ def main(argv: list[str]) -> int:
     if belongs_to_an_account(address):
         return HAS_ACCOUNT
     # An address that is only being typed can't have been confirmed.
-    if argv != ["-"] and contact_confirmation.waiting():
+    if argv == ["-"]:
+        return USABLE
+    if contact_confirmation.waiting():
         return NOT_CONFIRMED
-    return USABLE
+    return SENDER_HAS_ACCOUNT if sent_from_an_account() else USABLE
 
 
 if __name__ == "__main__":

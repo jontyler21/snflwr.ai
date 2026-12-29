@@ -70,6 +70,10 @@ def _account_addresses() -> Iterator[str]:
         system_config.SMTP_USERNAME or "",
         system_config.SMTP_FROM_EMAIL or "",
     )
+    yield from _addresses_of_accounts()
+
+
+def _addresses_of_accounts() -> Iterator[str]:
     crypto = get_email_crypto()
     for row in db_manager.execute_query(
         "SELECT username, email, encrypted_email FROM accounts"
@@ -87,6 +91,22 @@ def belongs_to_an_account(address: str) -> bool:
     """
     wanted = same_mailbox(address)
     return any(same_mailbox(known) == wanted for known in _account_addresses() if known)
+
+
+def sent_from_an_account() -> bool:
+    """True when somebody who has an account here reads the mailbox that sends emails.
+
+    They could find the email to the safety contact there. Never at a school, whose
+    mailbox is run by its staff.
+    """
+    if system_config.is_school():
+        return False
+    senders = {
+        same_mailbox(address)
+        for address in (system_config.SMTP_FROM_EMAIL, system_config.SMTP_USERNAME)
+        if address and "@" in address
+    }
+    return any(same_mailbox(known) in senders for known in _addresses_of_accounts())
 
 
 class SafetyContact:

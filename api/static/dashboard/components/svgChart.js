@@ -9,6 +9,14 @@
  * The <table> duplicate gives screen readers and no-JS users full access.
  */
 
+/** Whole numbers for the axis, from 0 up, at most five and each only once. */
+export function axisTicks(maxVal) {
+  const step = Math.max(1, Math.ceil(maxVal / 4));
+  const ticks = [];
+  for (let value = 0; value <= maxVal; value += step) ticks.push(value);
+  return ticks;
+}
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 // ---------------------------------------------------------------------------
@@ -120,9 +128,8 @@ function buildSvg(labels, series, title) {
   svg.appendChild(titleEl);
 
   // Background axis lines (horizontal grid)
-  const gridCount = 4;
-  for (let g = 0; g <= gridCount; g++) {
-    const y = PAD_TOP + (chartH / gridCount) * g;
+  for (const tickVal of axisTicks(maxVal)) {
+    const y = PAD_TOP + chartH * (1 - tickVal / maxVal);
     const gridLine = svgEl('line', {
       x1: PAD_LEFT,
       y1: y,
@@ -130,13 +137,12 @@ function buildSvg(labels, series, title) {
       y2: y,
       stroke: '#E5E7EB',
       'stroke-width': '1',
-      'stroke-dasharray': g === gridCount ? 'none' : '4 2',
+      'stroke-dasharray': tickVal === 0 ? 'none' : '4 2',
     });
     svg.appendChild(gridLine);
 
     // Y-axis tick value
-    if (g < gridCount) {
-      const tickVal = Math.round(maxVal - (maxVal / gridCount) * g);
+    if (tickVal > 0) {
       const tickLabel = svgEl('text', {
         x: PAD_LEFT - 6,
         y: y + 4,

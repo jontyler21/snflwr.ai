@@ -133,6 +133,12 @@ async def serve_reset_password_page():
     return render_action_page("reset-password", "Reset Password")
 
 
+@router.get("/dashboard/safety")
+async def redirect_safety():
+    """Digests sent before 1.6.0 link here."""
+    return RedirectResponse(url="/dashboard#/safety", status_code=302)
+
+
 @router.get("/preferences/email")
 async def redirect_email_preferences():
     """Redirect email preferences links from emails to the dashboard settings view."""

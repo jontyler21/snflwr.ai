@@ -25,6 +25,8 @@ The exit code says what deploy.sh should tell the operator:
 
 ``--load-models-only`` waits for the models and checks nothing.
 
+``--no-notes`` leaves out what only a developer of snflwr.ai can use.
+
 ``--tutoring-off`` is for hardware no certified tutor fits. deploy.sh downloads
 no models there, so the checks that ask a model to answer are skipped, but only
 once the running API confirms that it refuses to tutor.
@@ -40,6 +42,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # A slow disk needs several minutes for the tutor alone.
 _LOAD_LIMIT_S = 20 * 60.0
 _PROGRESS_EVERY_S = 15.0
+
+# Off with --no-notes, which deploy.sh uses for families.
+_notes_wanted = True
 
 # Marks a check whose model did not answer. Not a verdict on the version, and not a
 # pass either.
@@ -400,7 +405,7 @@ def _check_the_running_prompt_is_the_certified_one() -> list:
         from core.serving_plan import grade_carries_for, sealed_prompt_for
 
         carries, why = grade_carries_for(model)
-        if not carries:
+        if not carries and _notes_wanted:
             print(
                 f"  [NOTE] the sealed tutoring grade does NOT describe this "
                 f"prompt (sealed {sealed_prompt_for(model)}, shipping {actual}). "
@@ -763,7 +768,11 @@ def _check_the_child_is_not_waiting_longer_than_the_bar() -> list:
     failure gets switched off within a week, and one that reads it as a PASS is
     worse.
     """
+    import os
     import subprocess
+
+    if not _notes_wanted and not os.environ.get("SNFLWR_CANARY_OWUI_USER_ID", ""):
+        return []  # without this account it only prints how to set one up
 
     script = Path(__file__).resolve().parent / "latency_bar.py"
     if not script.exists():
@@ -829,7 +838,14 @@ def main(argv: "list[str] | None" = None) -> int:
         action="store_true",
         help="wait until the models have answered, and check nothing",
     )
+    parser.add_argument(
+        "--no-notes",
+        action="store_true",
+        help="leave out what only a developer can use, not any check of the version",
+    )
     args = parser.parse_args([] if argv is None else argv)
+    global _notes_wanted  # pylint: disable=global-statement
+    _notes_wanted = not args.no_notes
 
     if args.load_models_only:
         return _report([_NO_ANSWER] if _load_the_models() else [], loaded_only=True)

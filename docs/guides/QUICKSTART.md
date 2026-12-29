@@ -15,7 +15,7 @@ Before a family uses snflwr.ai, read [Current Status](../CURRENT_STATUS.md). It 
 - Linux, or Windows 10 or 11
 - An NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk. On a smaller computer, or on a Mac, everything but the tutor works. See the [Hardware Guide](HARDWARE_OPTIMIZATION_GUIDE.md)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/), or Docker Engine with Compose on Linux. Start it first
-- An email address that may send emails by program, such as a Gmail address with an app password. Without email nobody is alerted when a child may be at risk, and children under 13 can't chat. See [Email](SMTP_SETUP_GUIDE.md)
+- An email account that only snflwr.ai uses and that may send emails by program, such as a new free Gmail address with an app password. Without email nobody is alerted when a child may be at risk, and children under 13 can't chat. See [Email](SMTP_SETUP_GUIDE.md)
 - An adult outside the family who agreed to hear about it if a child says that somebody at home hurts them
 
 ## 1. Install

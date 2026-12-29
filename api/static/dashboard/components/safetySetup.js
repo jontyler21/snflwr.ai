@@ -47,14 +47,18 @@ export function emailNote(email, emailReady) {
   return maskEmail(email);
 }
 
-/** What the parent of an under-13 child has to do next. */
 /** Where to open the link of the email. Many parents read their email on a phone. */
 export function linkNote(account) {
-  return account && account.links_open_only_here
-    ? ' The link opens only on the computer that runs snflwr.ai, so read the email there.'
-    : '';
+  if (account && account.links_open_only_here) {
+    return ' The link opens only on the computer that runs snflwr.ai, so read the email there.';
+  }
+  if (account && account.links_open_only_at_home) {
+    return ' The link opens only at home, on a device that has been set up for snflwr.ai, such as this one.';
+  }
+  return '';
 }
 
+/** What the parent of an under-13 child has to do next. */
 export function consentNote({ childName, email, emailReady, account }) {
   if (!emailReady) {
     return (
@@ -331,7 +335,7 @@ export function showSafetySetup({ profile, onDone }) {
         consentNoteEl.textContent = consentNote({ childName, email: activeEmail, emailReady, account: acct });
         if (!emailReady) {
           sendBtn.remove(); // it could only fail
-          doneBtn.focus();
+          doneBtn.focus({ preventScroll: true });
         }
       }
     })
@@ -356,5 +360,6 @@ export function showSafetySetup({ profile, onDone }) {
 
   requestAnimationFrame(() => modal.classList.add('is-in'));
   const primaryFocus = modal.querySelector('.sfx-consent-btn') || doneBtn;
-  primaryFocus.focus();
+  // On a phone the button is below the screen. The dialog has to open at its heading.
+  primaryFocus.focus({ preventScroll: true });
 }

@@ -17,6 +17,7 @@ them.
 own files in `docker/compose/`, and Kubernetes has them in `enterprise/k8s/`.
 
 What children may do there is set by the `USER_PERMISSIONS_` and `ENABLE_` lines in these
-files. Which models they see is decided by snflwr-api.
+files. What a file turns off is turned off again at each start, also when somebody switched
+it on in the admin settings of the chat page. Which models they see is decided by snflwr-api.
 
 Open WebUI's license: [open-webui/LICENSE](open-webui/LICENSE).

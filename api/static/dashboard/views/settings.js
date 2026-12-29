@@ -290,42 +290,45 @@ export async function render(container) {
   container.appendChild(card({ title: 'Password', body: passBody }));
 
   // --- Billing card ---
-  const billingBody = el('div', { class: 'settings-section' });
-  billingBody.appendChild(
-    el('p', { text: 'Manage your subscription, payment methods, and billing history.' })
-  );
-  const billingMsg = el('p', { class: 'settings-hint', 'aria-live': 'polite', text: '' });
-  const billingBtn = el('button', {
-    class: 'btn btn-outline',
-    type: 'button',
-    text: 'Manage Billing →',
-  });
-  billingBtn.addEventListener('click', () => {
-    billingBtn.disabled = true;
-    billingMsg.textContent = '';
-    apiRequest('GET', '/api/billing/portal-url')
-      .then((data) => {
-        const url = data && data.url;
-        if (url) {
-          window.open(url, '_blank', 'noopener,noreferrer');
-        } else {
-          billingMsg.textContent = 'Billing portal is not configured on this server.';
-        }
-      })
-      .catch((err) => {
-        if (err && err.status === 403) {
-          billingMsg.textContent = 'Subscription and billing are managed by your site administrator.';
-        } else {
-          billingMsg.textContent = 'Could not open the billing portal. Please try again later.';
-        }
-      })
-      .finally(() => {
-        billingBtn.disabled = false;
-      });
-  });
-  billingBody.appendChild(billingBtn);
-  billingBody.appendChild(billingMsg);
-  container.appendChild(card({ title: 'Billing', body: billingBody }));
+  // Only where there is something to manage: most homes have no subscription.
+  if (account && account.can_manage_billing) {
+    const billingBody = el('div', { class: 'settings-section' });
+    billingBody.appendChild(
+      el('p', { text: 'Manage your subscription, payment methods, and billing history.' })
+    );
+    const billingMsg = el('p', { class: 'settings-hint', 'aria-live': 'polite', text: '' });
+    const billingBtn = el('button', {
+      class: 'btn btn-outline',
+      type: 'button',
+      text: 'Manage Billing →',
+    });
+    billingBtn.addEventListener('click', () => {
+      billingBtn.disabled = true;
+      billingMsg.textContent = '';
+      apiRequest('GET', '/api/billing/portal-url')
+        .then((data) => {
+          const url = data && data.url;
+          if (url) {
+            window.open(url, '_blank', 'noopener,noreferrer');
+          } else {
+            billingMsg.textContent = 'Billing portal is not configured on this server.';
+          }
+        })
+        .catch((err) => {
+          if (err && err.status === 403) {
+            billingMsg.textContent = 'Subscription and billing are managed by your site administrator.';
+          } else {
+            billingMsg.textContent = 'Could not open the billing portal. Please try again later.';
+          }
+        })
+        .finally(() => {
+          billingBtn.disabled = false;
+        });
+    });
+    billingBody.appendChild(billingBtn);
+    billingBody.appendChild(billingMsg);
+    container.appendChild(card({ title: 'Billing', body: billingBody }));
+  }
 
   // --- Safety & disclosures card ---
   container.appendChild(

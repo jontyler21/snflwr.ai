@@ -118,6 +118,19 @@ function initCoppaConsent() {
         }
       );
       const data = await resp.json().catch(() => ({}));
+      if (resp.status === 409) {
+        renderCard({
+          title: 'Already Done',
+          subtitle: 'This link works only once',
+          bodyNodes: [
+            statusBox('info', data.detail || 'This link has been used already.'),
+            el('div', { class: 'action-page-links' }, [
+              el('a', { class: 'btn btn-primary btn-full', href: '/dashboard#/children', text: 'Go to Parent Dashboard' }),
+            ]),
+          ],
+        });
+        return;
+      }
       if (!resp.ok) {
         throw new Error(data.detail || data.message || 'Verification failed.');
       }

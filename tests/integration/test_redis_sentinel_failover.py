@@ -17,6 +17,8 @@ pytestmark = pytest.mark.integration
 COMPOSE = [
     "docker",
     "compose",
+    "-p",  # else it shares the project, and its networks, with an installed snflwr.ai
+    "snflwr-sentinel-test",
     "-f",
     "docker/compose/docker-compose.sentinel-ci.yml",
 ]

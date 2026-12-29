@@ -363,6 +363,10 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             "email_ready": bool(email_service.enabled),
             "setup_command": system_config.SETUP_COMMAND,
             "links_open_only_here": system_config.links_open_only_here(),
+            "links_open_only_at_home": system_config.links_open_only_at_home(),
+            # /api/billing answers administrators only.
+            "can_manage_billing": info.get("role") == "admin"
+            and bool(system_config.LS_CUSTOMER_PORTAL_URL),
             # Why the mail server can't be used at the moment, else None. Never
             # depends on an alert (utils/email_health.py).
             "email_problem": email_health.problem() if email_service.enabled else None,

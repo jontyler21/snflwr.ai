@@ -3,6 +3,7 @@ import secrets
 import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from ipaddress import ip_address
 from pathlib import Path
 from typing import List, Optional, Tuple
 from urllib.parse import urlsplit
@@ -53,6 +54,28 @@ INSECURE_JWT_DEFAULTS = {
 
 # Every value the shipped templates tell the operator to replace contains this.
 _PLACEHOLDER_MARKER = "change-this"
+
+
+def links_open_on(url: str) -> str:
+    """Who can open ``url``: "this computer", "this network", or "anywhere".
+
+    An address inside a home is no use to a parent who reads their email elsewhere.
+    """
+    host = (urlsplit(url).hostname or "").rstrip(".")
+    if not host:
+        return "anywhere"
+    try:
+        address = ip_address(host)
+    except ValueError:
+        if host == "localhost" or host.endswith(".localhost"):
+            return "this computer"
+        inside = "." not in host or host.endswith(
+            (".local", ".lan", ".home", ".home.arpa", ".internal")
+        )
+        return "this network" if inside else "anywhere"
+    if address.is_loopback:
+        return "this computer"
+    return "this network" if address.is_private else "anywhere"
 
 
 def starts_encrypted(port: int, setting: Optional[str]) -> bool:
@@ -505,7 +528,11 @@ class _SystemConfig:
 
         So it is on a home install that no other device reaches by an address of its own.
         """
-        return urlsplit(self.BASE_URL).hostname in ("localhost", "127.0.0.1", "::1")
+        return links_open_on(self.BASE_URL) == "this computer"
+
+    def links_open_only_at_home(self) -> bool:
+        """Whether a link in an email works on the network of this computer only."""
+        return links_open_on(self.BASE_URL) == "this network"
 
     # Public URL of the parent-facing privacy notice. COPPA §312.4(c)(1)(v)
     # requires the consent email to link it; the email omits the link (and logs

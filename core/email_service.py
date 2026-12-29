@@ -289,7 +289,7 @@ class EmailTemplate:
             <a href="{verification_url}" class="action">Verify Email Address</a>
 
             <div class="info-box">
-                <strong>[TIMER] Important:</strong> This verification link expires in <strong>24 hours</strong> for security purposes.
+                <strong>Important:</strong> This verification link expires in <strong>24 hours</strong> for security purposes.
             </div>
 
             <p><strong>Why verify?</strong></p>
@@ -386,7 +386,7 @@ class EmailTemplate:
 <body>
     <div class="container">
         <div class="header">
-            <h1>[LOCKED] Password Reset Request</h1>
+            <h1>Password Reset Request</h1>
         </div>
 
         <div class="content">
@@ -397,11 +397,11 @@ class EmailTemplate:
             <a href="{reset_url}" class="action">Reset Password</a>
 
             <div class="warning-box">
-                <strong>[TIMER] Time Sensitive:</strong> This reset link expires in <strong>1 hour</strong> for security purposes.
+                <strong>Time Sensitive:</strong> This reset link expires in <strong>1 hour</strong> for security purposes.
             </div>
 
             <div class="security-box">
-                <strong>[LOCKED] Security Notice:</strong>
+                <strong>Good to know:</strong>
                 <ul style="margin: 5px 0;">
                     <li>Your current password will remain active until you complete the reset</li>
                     <li>After reset, you'll be logged out of all devices</li>
@@ -678,7 +678,7 @@ class EmailService:
 
         Args:
             to_email: Parent's email address
-            parent_name: Parent's name
+            parent_name: Parent's name, or empty when it isn't known
             child_name: Child's name
             child_age: Child's age
             consent_url: URL to consent verification page
@@ -706,7 +706,7 @@ class EmailService:
             def _clean(v: str) -> str:
                 return html_escape((v or "").replace("\r", " ").replace("\n", " "))
 
-            safe_parent_name = _clean(parent_name)
+            greeting = f"Hello {_clean(parent_name)}," if parent_name else "Hello,"
             safe_child_name = _clean(child_name)
             safe_child_age = html_escape(str(child_age))
             if consented_before:
@@ -801,7 +801,7 @@ class EmailService:
 
     <div style="background: #f8f9fa; padding: 30px; border-radius: 0 0 10px 10px;">
         <p style="font-size: 16px; margin-bottom: 20px;">
-            Hello {safe_parent_name},
+            {greeting}
         </p>
 
         <p style="font-size: 16px; margin-bottom: 20px;">
@@ -995,7 +995,7 @@ class EmailService:
 
         child = html_escape(_one_line(child_name))
         signed = html_escape(_one_line(signature))
-        when = consented_at.strftime("%B %d, %Y at %H:%M %Z")
+        when = say_when(consented_at)
         dashboard = _safe_url(
             f"{system_config.BASE_URL.rstrip('/')}/dashboard#/children"
         )

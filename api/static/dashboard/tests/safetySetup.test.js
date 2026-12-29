@@ -37,5 +37,6 @@ test('emailNote does not promise alerts when email is not set up', () => {
 test('a parent who reads email on a phone learns where the link opens', () => {
   const values = { childName: 'Tommy', email: 'parent@example.com', emailReady: true };
   assert.match(consentNote({ ...values, account: { links_open_only_here: true } }), /only on the computer that runs snflwr\.ai/);
-  assert.doesNotMatch(consentNote({ ...values, account: { links_open_only_here: false } }), /only on the computer/);
+  assert.match(consentNote({ ...values, account: { links_open_only_at_home: true } }), /only at home/);
+  assert.doesNotMatch(consentNote({ ...values, account: { links_open_only_here: false } }), /opens only/);
 });
