@@ -137,7 +137,7 @@ While a model is loading, a child who writes waits at most a minute for the tuto
 first word. Then the reply says that the tutor is still waking up, and the load goes
 on, so the next try is quick.
 
-A safety check waits for its model too: 45 seconds when it is loaded, 90 seconds while
+A safety check waits for its model too: 45 seconds when it is loaded, 2 minutes while
 it is being loaded. After that the message or the answer is held back, and the child
 reads that the tutor is waking up. Only a loaded model that doesn't answer, one that
 Ollama can't load, or a load of more than 5 minutes counts as an outage, which the

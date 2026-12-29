@@ -58,7 +58,13 @@ _WARM_UP_TIMEOUT_S = 300
 # memory (api/routes/ollama_proxy/warm_up.py), and the next check has to wait until it is
 # read from the disk again, at worst while the other models are too.
 _CHECK_TIMEOUT_S = 45
-_LOADING_TIMEOUT_S = 90
+_LOADING_TIMEOUT_S = 120
+
+# When the tutor is gone too, a message has it loaded (warm_up.chat_opened). Ollama loads
+# one model after the other. If the safety model came first, the tutor would push it out
+# again, and it would have to be loaded twice. So the check lets the tutor's load begin.
+_TUTOR_BEGINS_WITHIN_S = 3
+_LOOK_AGAIN_S = 0.1
 
 # Since when the model is being loaded, for all processes together: Ollama also lists a
 # model that it is still reading, so only the first to miss it can tell. A load that
@@ -88,6 +94,11 @@ def guard_options(num_predict: int) -> dict:
     if num_gpu >= 0:
         options["num_gpu"] = num_gpu
     return options
+
+
+def _as_listed(model: str) -> str:
+    """The name Ollama lists: an untagged model is listed as ``:latest``."""
+    return model if ":" in model else f"{model}:latest"
 
 
 def _ran_out(started: float, limit_s: float) -> bool:
@@ -504,6 +515,7 @@ class _SemanticClassifier:
 
         from utils.ollama_client import OllamaClient
 
+        self._let_the_tutor_go_first()
         patient = OllamaClient(
             timeout=_LOADING_TIMEOUT_S, max_retries=1, use_circuit_breaker=False
         )
@@ -546,14 +558,28 @@ class _SemanticClassifier:
             if not isinstance(loaded, set):
                 return None  # nobody can say, so the usual limit applies
             store = shared_state.widest_store()
-            name = self._model or ""
-            if (name if ":" in name else f"{name}:latest") not in loaded:
+            if _as_listed(self._model or "") not in loaded:
                 store.set_if_absent(_LOADING, time.time(), _LOADING_KEPT_S)
             since = store.get(_LOADING)
             return None if since is None else float(since)
         except Exception as exc:  # noqa: BLE001 - then the usual limit applies
             logger.warning("Could not see whether the safety model is loaded: %s", exc)
             return None
+
+    def _let_the_tutor_go_first(self) -> None:
+        """Wait a moment until Ollama has begun to load the tutor, if it is gone too."""
+        from config import system_config
+
+        tutor = system_config.OLLAMA_DEFAULT_MODEL
+        if not tutor:
+            return
+        give_up = time.monotonic() + _TUTOR_BEGINS_WITHIN_S
+        while time.monotonic() < give_up:
+            loaded = self._client.loaded_models()
+            # Once the safety model is being loaded there is nothing to wait for.
+            if loaded is None or loaded & {_as_listed(tutor), _as_listed(self._model)}:
+                return
+            time.sleep(_LOOK_AGAIN_S)
 
     @staticmethod
     def _still_loading(since: Optional[float]) -> bool:

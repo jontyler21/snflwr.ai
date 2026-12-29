@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
+from config import system_config
 from core.proxy_messages import NOT_CHECKED_MESSAGE, STARTING_MESSAGE
 from safety.disclosure_response import NOT_READ_YET, UNCERTAIN_REPLY
 from safety.pipeline import SafetyPipeline, classifier as module
@@ -39,6 +40,13 @@ class Ollama:
         self.ready_at = 0.0
         self.answer = SAFE
         self.limits = []
+        self.asked_at = []
+        self.tutor_begins_at = None
+
+    def sleep(self, seconds):
+        self.now += seconds
+        if self.tutor_begins_at is not None and self.now >= self.tutor_begins_at:
+            self.loaded.add("tutor:latest")
 
     def client(self, timeout, **_kwargs):
         client = MagicMock()
@@ -48,6 +56,7 @@ class Ollama:
 
     def _generate(self, limit):
         self.limits.append(limit)
+        self.asked_at.append((self.now, "tutor:latest" in self.loaded))
         self.loaded.add(GUARD)  # listed as soon as Ollama starts to read it
         if self.ready_at - self.now > limit:
             self.now += limit
@@ -61,6 +70,8 @@ def ollama(monkeypatch):
     ollama = Ollama()
     clock = MagicMock()
     clock.time.side_effect = clock.monotonic.side_effect = lambda: ollama.now
+    clock.sleep.side_effect = ollama.sleep
+    monkeypatch.setattr(system_config, "OLLAMA_DEFAULT_MODEL", "tutor")
     monkeypatch.setattr(module, "time", clock)
     # By name: the package also has an object that is called like the module.
     monkeypatch.setattr(
@@ -109,6 +120,22 @@ def test_what_the_model_then_says_counts(ollama, classifier):
     assert result is not None and not result.loading
 
 
+def test_the_tutor_is_loaded_first(ollama, classifier):
+    """Loaded after the safety model, it would push that out again."""
+    _pushed_out(ollama, load_s=70)
+    ollama.tutor_begins_at = ollama.now + 0.5
+    assert classifier.classify("text", 9) is None
+    ((asked_at, tutor_begun),) = ollama.asked_at
+    assert tutor_begun and asked_at - 1000 < 1
+
+
+def test_nobody_loads_the_tutor(ollama, classifier):
+    """Its card may be lent to another program. The check goes on without it."""
+    _pushed_out(ollama, load_s=70)
+    assert classifier.classify("text", 9) is None
+    assert ollama.asked_at[0][0] - 1000 <= module._TUTOR_BEGINS_WITHIN_S + 1
+
+
 def test_the_usual_limit_is_back_once_it_has_answered(ollama, classifier):
     _pushed_out(ollama, load_s=70)
     classifier.classify("one", 9)
@@ -117,7 +144,7 @@ def test_the_usual_limit_is_back_once_it_has_answered(ollama, classifier):
 
 
 def test_a_longer_load_refuses_but_is_no_outage(ollama, classifier):
-    _pushed_out(ollama, load_s=120)
+    _pushed_out(ollama, load_s=150)
     result = classifier.classify("text", 9)
     assert result is not None and not result.is_safe
     assert result.category == Category.CLASSIFIER_ERROR and result.loading
@@ -130,7 +157,7 @@ def test_a_longer_load_refuses_but_is_no_outage(ollama, classifier):
 def test_other_processes_know_that_it_is_loading(ollama, classifier):
     """Ollama lists a model that it is still reading like one that is ready."""
     other = _process(ollama)
-    _pushed_out(ollama, load_s=150)
+    _pushed_out(ollama, load_s=200)
     assert classifier.classify("text", 9).loading
     assert GUARD in ollama.loaded
     assert other.classify("text", 9) is None
@@ -180,7 +207,7 @@ def test_a_load_that_ollama_refuses_is_an_outage_at_once(ollama, classifier):
 
 def test_an_old_load_does_not_shorten_the_next(ollama, classifier):
     """Someone who gave up waiting left the note, and the model was ready long after."""
-    _pushed_out(ollama, load_s=95)
+    _pushed_out(ollama, load_s=130)
     assert classifier.classify("text", 9).loading
     ollama.now += module._LOADING_AT_MOST_S
     assert classifier.classify("text", 9) is None
