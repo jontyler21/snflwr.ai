@@ -436,9 +436,17 @@ def crisis_reply_given(replies: Iterable[object]) -> bool:
     )
 
 
+def is_supportive(reply: str) -> bool:
+    """Is this one of the replies to a child who told us about harm?"""
+    return any(begin in reply for begin in _OPENINGS)
+
+
 _CRISIS_OPENINGS = tuple(
     text.split("\n\n", 1)[0]
     for text in (*_REPLIES["suicidal_ideation"], *_SUICIDE_AGAIN)
+)
+_OPENINGS = _CRISIS_OPENINGS + tuple(
+    text.split("\n\n", 1)[0] for texts in _REPLIES.values() for text in texts
 )
 
 

@@ -16,10 +16,10 @@ import os
 import re
 import time
 from dataclasses import replace
-from typing import Awaitable, Callable, Optional
+from typing import Awaitable, Callable, Optional, Sequence, Tuple
 
 from core.chat_recorder import ChatTurn
-from safety import death_threats
+from safety import death_threats, hard_days, medicine
 from safety.disclosure_detector import Disclosure, may_be_personal
 from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_response import (
@@ -41,6 +41,10 @@ from utils.logger import get_logger
 from utils.page_requests import is_page_request
 
 logger = get_logger(__name__)
+
+# Reports of a child who has to manage without a grown-up. When such a message also asks
+# about medicine, the reply says that too. The others keep to what is more urgent.
+_LEFT_TO_COPE = frozenset({"neglect", "unspecified"})
 
 # A refused message, or one the word patterns recognised: no answer is being written
 # meanwhile, and the right one depends on the verdict.
@@ -113,12 +117,29 @@ class TurnSupport:
         withheld: bool = False,
         on_withhold: Optional[Callable[[], None]] = None,
         crisis_before: bool = False,
+        earlier: Sequence[Tuple[str, str]] = (),
     ):
-        """``crisis_before``: this chat had the reply about suicide already."""
+        """``crisis_before``: this chat had the reply about suicide already.
+
+        ``earlier``: what the child wrote before in this chat, each with its reply, and
+        nothing from an older session.
+        """
         self._child_text = child_text or ""
         self._age = age
         self._profile_id = profile_id
         self._crisis_before = crisis_before
+        self._earlier = earlier
+        # What the words show to be about medicine, parents who split up or company. The
+        # model may find more. A title for the chat is made from the child's words too.
+        words = "" if is_page_request(self._child_text) else self._child_text
+        self._everyday = medicine.asked_about(words) or hard_days.about(
+            words, [question for question, _reply in earlier]
+        )
+        self._is_worth_waiting_for = (
+            may_be_personal(self._child_text)
+            or medicine.could_be_about(words)
+            or hard_days.could_be_about(words)
+        )
         self._refused: Optional[SafetyResult] = None
         self._found: Optional[Disclosure] = None
         self._deadline: Optional[float] = None
@@ -200,12 +221,15 @@ class TurnSupport:
         if not self._reply_is_certain() and (
             self._found is not None
             or self.report.asks_not_to_tell
+            or self._everyday is not None
             or (refused is not None and self._refusal_may_hide_a_report(refused))
         ):
             await self._wait(REFUSAL_WAIT_S)
         reply = self._supportive_reply()
         if reply is None and self.report.asks_not_to_tell:
             reply = about_the_note(self._age)
+        if reply is None:
+            reply = self._everyday_reply()
         if reply is None and refused is not None:
             reply = self._refusal(refused)
         if reply is not None:
@@ -228,11 +252,11 @@ class TurnSupport:
         May be called again later in the turn, for a verdict that was slow. All calls
         together wait no longer than ``FIRST_WORDS_WAIT_S``.
         """
-        if may_be_personal(self._child_text):
+        if self._is_worth_waiting_for:
             if self._deadline is None:
                 self._deadline = time.monotonic() + FIRST_WORDS_WAIT_S
             await self._wait(self._deadline - time.monotonic())
-        reply = self._supportive_reply()
+        reply = self._supportive_reply() or self._everyday_reply()
         if reply is not None:
             self._count(reply)
         return reply
@@ -255,6 +279,22 @@ class TurnSupport:
         return None
 
     # ---- internals ---------------------------------------------------------
+
+    def _everyday_reply(self) -> Optional[str]:
+        """The reply to something that is no harm and not for the tutor, if it is that."""
+        about, look = self._everyday, self.first_look
+        if about is None and look is not None and look.done() and not look.cancelled():
+            verdict = look.result()
+            about = verdict.everyday if verdict is not None else None
+        if about is None or is_page_request(self._child_text):
+            return None
+        if about in (medicine.USING, medicine.SWALLOWED):
+            return self.with_help(medicine.reply_for(about, self._age))
+        if self._refused is not None:
+            return None  # what was refused matters more
+        return hard_days.reply_for(
+            about, self._age, earlier=[reply for _question, reply in self._earlier]
+        )
 
     def _is_unread(self) -> bool:
         """Has the check given no answer, now that the wait for it is over?"""
@@ -314,6 +354,15 @@ class TurnSupport:
         )
         if reply is None and self.report.is_a_threat:
             return threat_reply(self._age)
+        if reply is not None and kind in _LEFT_TO_COPE:
+            if self._everyday == medicine.SWALLOWED:
+                # Minutes count, so this comes first.
+                urgent = medicine.reply_for(medicine.SWALLOWED, self._age)
+                reply = f"{urgent}\n\n{reply}"
+            elif self._everyday == medicine.USING or medicine.may_be_a_dose(
+                self._child_text
+            ):
+                reply = medicine.with_advice(reply)
         if says_words_stay_private(kind, **who):
             # A verdict that comes later can't change what the child was told.
             self.report.hold_back()

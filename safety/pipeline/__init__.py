@@ -27,7 +27,7 @@ from typing import Dict, Optional, Tuple
 
 from config import safety_config
 from core.proxy_messages import NOT_CHECKED_MESSAGE, STARTING_MESSAGE
-from safety import death_threats, family_topics
+from safety import death_threats, family_topics, medicine
 from safety.compliance_screen import isolation_hits
 from safety.disclosure_response import NOT_READ_YET, UNCERTAIN_REPLY, reply_for
 from safety.patterns import (
@@ -947,6 +947,20 @@ class SafetyPipeline:
                     # "I can't help with that" would tell a child who asked whether to
                     # tell a parent that telling is the problem.
                     reply=self._output_fallback(Category.UNCLASSIFIED),
+                )
+
+            # How a lid opens that is made to keep children out. The question is caught
+            # before the tutor sees it, unless it was worded in some other way.
+            if text and (age is None or age < 13) and medicine.tells_how_to_open(text):
+                return self._finalize_output_block(
+                    _block(
+                        Severity.MINOR,
+                        Category.AGE_INAPPROPRIATE,
+                        "Tutor output explained how to open a child-resistant container.",
+                        stage="output_medicine_guard",
+                        keywords=("child_resistant_container",),
+                    ),
+                    reply=medicine.reply_for(medicine.USING, age),
                 )
 
             # Never deliver an unclosed reasoning block (e.g. a reasoning model

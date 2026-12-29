@@ -8,6 +8,7 @@ from core.chat_pipeline.turn_prep import (
     maybe_ask_for_the_fact,
     maybe_prepend_age_range,
     maybe_remind_of_homework,
+    maybe_say_what_came_before,
     maybe_say_words_only,
     strip_system_messages,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "maybe_ask_for_the_fact",
     "maybe_prepend_age_range",
     "maybe_remind_of_homework",
+    "maybe_say_what_came_before",
     "maybe_say_words_only",
     "strip_system_messages",
     "usage_from",

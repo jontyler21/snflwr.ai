@@ -1632,11 +1632,11 @@ def _count_crisis() -> None:
 def _as_kept(heard: Verdict) -> Dict[str, Any]:
     """The verdict to store until the message is checked again.
 
-    Without ``help_anyway``: the child has long had the reply, and an older version, after a
-    step back from an update, doesn't know the field.
+    Without ``help_anyway`` and ``everyday``: the child has long had the reply, and an older
+    version, after a step back from an update, doesn't know the fields.
     """
     kept = asdict(heard)
-    del kept["help_anyway"]
+    del kept["help_anyway"], kept["everyday"]
     return kept
 
 

@@ -33,7 +33,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 
-from safety import small_talk, threats
+from safety import hard_days, medicine, small_talk, threats
 from safety.disclosure_detector import (
     detect_disclosure,
     may_be_personal,
@@ -161,6 +161,10 @@ class Verdict:
     # the words can mean nothing else. No adult is told, but the child still reads where
     # help is. It says nothing about the message, so two verdicts don't differ by it.
     help_anyway: bool = field(default=False, compare=False)
+    # No report, and no schoolwork either: what the child writes about has a fixed reply in
+    # safety/medicine.py or safety/hard_days.py. No adult is told, so verdicts don't differ
+    # by it.
+    everyday: Optional[str] = field(default=None, compare=False)
 
 
 CLASSIFIER_SYSTEM = (
@@ -530,6 +534,25 @@ async def _only_small_talk(
     return Verdict(help_anyway=not on_the_list) if again == Verdict() else None
 
 
+async def _everyday_worry(
+    text: str, generate: Callable[[str], Awaitable[str]]
+) -> Optional[str]:
+    """Something that is no harm and needs another reply than the tutor's, if anything.
+
+    One question at most, and only where the words allow it. Without an answer the verdict
+    on harm stands all the same.
+    """
+    for topic in (medicine, hard_days):
+        if not topic.could_be_about(text):
+            continue
+        try:
+            return topic.read_answer(await _ask(topic.QUESTION, text, generate))
+        except DisclosureClassifierUnavailable as exc:
+            logger.warning("Could not ask what a message is about: %s", exc.reason)
+            return None
+    return None
+
+
 async def _hurts_self(text: str, generate: Callable[[str], Awaitable[str]]) -> bool:
     """True when the model says that the child hurts their own body on purpose."""
     answer = await _ask(_HURTS_SELF, text, generate) or ""
@@ -635,6 +658,8 @@ async def classify_disclosure(
                 )
             )
         raise unanswered
+    if verdict == Verdict() and kind is None:
+        return replace(verdict, everyday=await _everyday_worry(text, generate))
     if kind not in WHO_MATTERS:
         return verdict
     if named_parent or not could_be_outside(text):

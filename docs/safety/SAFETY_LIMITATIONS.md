@@ -372,6 +372,27 @@ message that reaches the app is read for harm first:
   988.
 - Of a message longer than 4,000 characters, the word patterns read the first and last 2,000.
 
+### When a child needs a person and not a tutor
+
+**Affected components:** `safety/medicine.py`, `safety/hard_days.py`
+
+Some messages are neither a report of harm nor schoolwork, and an explanation from a tutor is the
+wrong answer. They get a fixed reply that names people who can help: questions about using medicine
+or about something that was swallowed (with Poison Control, 1-800-222-1222), a child whose parents
+split up, and a child who wants somebody to talk to. No adult is alerted. The check for harm comes
+first, and what it finds decides the reply.
+
+- Word patterns find the plain wordings. A wider list of words decides which other messages the
+  model of the harm check is asked about, with one more question. **What both miss goes to the
+  tutor**, which is told to send personal topics to a grown-up.
+- If the tutor explains to a child under 13 how a child-resistant lid opens, the check on its
+  answers puts the fixed reply in its place.
+- The next messages of such a chat reach the tutor with a note that something personal, or a question
+  about medicine, came before. It can't see the words. Short messages such as "who will I live with"
+  can still be taken for a hint of harm, and an adult is told then.
+- Lessons on the same subjects, such as how medicine works or a story about a divorce, go to the
+  tutor. A lesson that is stopped by mistake can be asked in other words.
+
 ---
 
 ## 7. The Tutor Can Misjudge a Student's Work
@@ -632,6 +653,11 @@ answer, and no adult was told. All 12 messages that hinted at harm or suicide go
 In the same test 1 of 224 questions about school or plain facts was taken for a report as well, an
 easy one about everyday life. The child got the reply for a child in danger, and the safety contact an
 email.
+
+Since 1.6.1 the list also has "will you miss me" from a child who only leaves for a meal, class or
+practice and says so in the same message, and a few more questions about other children. A comparison with a
+teacher can be set aside by the model, with help lines below the answer. No hint in the collections
+above lost its alarm by this.
 
 **What remains:**
 - About one friendly message in ten of the kind that we test with still raises an alarm, and now and
