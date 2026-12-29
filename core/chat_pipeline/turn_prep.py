@@ -107,6 +107,31 @@ def maybe_remind_of_homework(
     return _with_note(messages, note)
 
 
+def maybe_ask_for_the_fact(
+    messages: List[Any], user_question: str
+) -> Tuple[Optional[List[Any]], bool]:
+    """Tell the tutor to answer, when the message is a plain question about the world.
+
+    The second value also says that the homework check can leave the answer alone. Never
+    mutates ``messages[-1]`` in place, for the same reason as above.
+    """
+    if not messages:
+        return None, False
+    try:
+        from core.pedagogy.plain_fact import NOTE, is_plain_fact_question
+
+        earlier = [
+            str(m.get("content", ""))
+            for m in messages[:-1]
+            if isinstance(m, dict) and m.get("role") == "user"
+        ]
+        note = NOTE if is_plain_fact_question(user_question, earlier) else None
+    except Exception as exc:  # noqa: BLE001 - never fail a child's turn over this
+        logger.warning("Looking for a plain question failed (continuing): %s", exc)
+        return None, False
+    return _with_note(messages, note)
+
+
 def maybe_say_words_only(
     messages: List[Any], user_question: str, *, more_than_words: bool = False
 ) -> Tuple[Optional[List[Any]], bool]:

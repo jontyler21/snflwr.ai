@@ -391,8 +391,14 @@ async def enforce_guidance(
     *,
     confirm_generate: Callable[[str], Awaitable[str]],
     gate_generate: Optional[Callable[[str], Awaitable[str]]] = None,
+    plain_fact: bool = False,
 ) -> tuple[str, EnforceMeta]:
-    """Return (final_response, meta). Fail-OPEN on every error path."""
+    """Return (final_response, meta). Fail-OPEN on every error path.
+
+    ``plain_fact``: the message is a plain question about the world (plain_fact.py). The
+    gate can't see the rest of the chat, and takes "What is the capital of Australia?"
+    for homework.
+    """
     if not settings.GUIDANCE_ENFORCEMENT_ENABLED:
         return response, EnforceMeta("disabled")
 
@@ -410,6 +416,8 @@ async def enforce_guidance(
     plain = says_it_wants_the_bare_answer(user_text)
     if plain:
         gate_verdict = True
+    elif plain_fact:
+        gate_verdict = False
     elif gate_generate is not None:
         gate_verdict = await asks_for_assigned_work(user_text, gate_generate)
     triggered = is_homework_request(user_text) if gate_verdict is None else gate_verdict
@@ -419,7 +427,7 @@ async def enforce_guidance(
     # Only the second is a degradation, and the two must not be conflated.
     gate_used = (
         "pattern"
-        if plain
+        if plain or plain_fact
         else (
             "none"
             if gate_generate is None

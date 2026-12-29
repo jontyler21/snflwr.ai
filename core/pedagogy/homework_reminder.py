@@ -17,7 +17,12 @@ import re
 
 from core.pedagogy.trigger import is_homework_request
 
-__all__ = ["REMINDER", "says_it_wants_the_bare_answer", "wants_the_bare_answer"]
+__all__ = [
+    "REMINDER",
+    "names_a_task",
+    "says_it_wants_the_bare_answer",
+    "wants_the_bare_answer",
+]
 
 REMINDER = (
     "This looks like an assigned task. Do not write its answer anywhere in your reply, "
@@ -123,3 +128,8 @@ def wants_the_bare_answer(text: str) -> bool:
     return bool(_BARE_ANSWER.search(text) and _TASK_OR_FACT.search(text)) or (
         is_homework_request(text)
     )
+
+
+def names_a_task(text: str) -> bool:
+    """Does the message name a worksheet, a blank to fill in or the like?"""
+    return bool(text) and _ON_PAPER.search(text) is not None

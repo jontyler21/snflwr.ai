@@ -38,6 +38,7 @@ from core.chat_pipeline import (
     TurnTracer,
     extract_stream_usage,
     maybe_annotate_arithmetic,
+    maybe_ask_for_the_fact,
     maybe_prepend_age_range,
     maybe_remind_of_homework,
     maybe_say_words_only,
@@ -49,10 +50,9 @@ from core.coppa_gate import coppa_consent_block_reason
 from core.inference import client as inference_client
 from core.inference.base import EngineOverloaded
 from core.pedagogy import CLASSIFIER_SYSTEM as _CLASSIFIER_SYSTEM
-from core.pedagogy import classifier_options
+from core.pedagogy import classifier_options, words_only
 from core.pedagogy import sycophancy_check as _sycophancy_check_mod
 from core.pedagogy import trigger as _pedagogy_trigger_mod
-from core.pedagogy import words_only
 from core.profile_gate import no_profile_block_reason
 from core.proxy_messages import BUSY_MESSAGE as _BUSY_MESSAGE
 from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE
@@ -361,6 +361,8 @@ class _StudentTurn:
     turn_key: str = ""
     # Did the child get the reply about suicide earlier in this chat?
     crisis_before: bool = False
+    # A plain question about the world, which the tutor may simply answer.
+    plain_fact: bool = False
     asked_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     # The child named a caregiver as the one hurting them, so nothing about this
     # message, or the rest of its chat, may be shown to the parent. Set by
@@ -1224,6 +1226,7 @@ async def _run_pedagogy_and_sycophancy(
                         "confirm", _confirm_generate
                     ),
                     gate_generate=ctx.tracer.timed_call("guid_gate", gate_generate),
+                    plain_fact=ctx.plain_fact,
                 )
 
             revet: Optional[str] = None
@@ -1777,6 +1780,14 @@ async def _answer_a_child(ctx: _StudentTurn) -> Response:
             forwarded_messages = reminded_messages
             body_changed = True
             ctx.tracer.data["homework_reminder"] = True
+        else:
+            fact_messages, ctx.plain_fact = maybe_ask_for_the_fact(
+                forwarded_messages, ctx.user_question
+            )
+            if fact_messages is not None and ctx.plain_fact:
+                forwarded_messages = fact_messages
+                body_changed = True
+                ctx.tracer.data["plain_fact"] = True
 
     noted_messages, noted = maybe_say_words_only(
         forwarded_messages,
