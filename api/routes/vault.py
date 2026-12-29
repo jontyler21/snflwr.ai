@@ -107,7 +107,7 @@ async def search_profile_vault(
     }
 
 
-@router.get("/{profile_id}/notes/{note_id}")
+@router.get("/{profile_id}/notes/{note_id:path}")
 async def get_profile_note(
     profile_id: str,
     note_id: str,
@@ -149,7 +149,7 @@ async def save_profile_note(
     return saved.to_dict()
 
 
-@router.delete("/{profile_id}/notes/{note_id}")
+@router.delete("/{profile_id}/notes/{note_id:path}")
 async def delete_profile_note(
     profile_id: str,
     note_id: str,

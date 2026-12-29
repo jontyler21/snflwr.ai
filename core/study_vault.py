@@ -538,19 +538,42 @@ class StudyVault:
     def _find_note(self, profile_id: str, note_id: str) -> Optional[Path]:
         """The file of the listed note with this id, or None, and never another file.
 
-        A note written by hand keeps its own name, such as "My Notes.md", so an id
-        is matched as it is. Rewriting it into the tidy form would name a different
-        file, which could then be opened, changed or deleted in its place.
+        A note written by hand keeps its own name, such as "My Notes.md" or
+        "Math/Fractions.md", so an id is matched as it is. Rewriting it into the
+        tidy form would name a different file, which could then be opened, changed
+        or deleted in its place.
         """
         pdir = self._profile_dir(profile_id, create=False)
-        name = note_id or ""
-        if not name or name.startswith((".", "_")) or "/" in name or "\\" in name:
+        parts = (note_id or "").split("/")
+        # No empty, ".." or hidden part, and nothing that another system reads as one.
+        if any(not p or p.startswith((".", "_")) or "\\" in p for p in parts):
             return None
-        exact = os.path.join(str(pdir), f"{name}.md")
+        exact = os.path.join(str(pdir), *parts) + ".md"
         # os.path answers False, not an error, for a name the disk cannot hold.
-        if not os.path.isfile(exact) or os.path.islink(exact):
+        # A link anywhere on the way makes the real path differ.
+        if not os.path.isfile(exact) or os.path.realpath(exact) != exact:
             return None
         return Path(exact)
+
+    @staticmethod
+    def _note_files(pdir: Path) -> List[Path]:
+        """Every note file in a child's folder and its subfolders.
+
+        SilverBullet makes a subfolder for a page such as "Math/Fractions". Links,
+        and files and folders whose names start with "." or "_", are left out.
+        """
+        found: List[Path] = []
+        for folder, subfolders, names in os.walk(pdir, followlinks=False):
+            subfolders[:] = [d for d in subfolders if not d.startswith((".", "_"))]
+            for name in names:
+                path = Path(folder) / name
+                if name.startswith((".", "_")) or not name.endswith(".md"):
+                    continue
+                if path.is_symlink():
+                    logger.warning("Skipping symlink in the vault: %s", name)
+                    continue
+                found.append(path)
+        return sorted(found)
 
     def _read_note_file(self, profile_id: str, path: Path) -> Optional[VaultNote]:
         try:
@@ -577,6 +600,7 @@ class StudyVault:
             meta.get("updated_at")
             or datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
         )
+        inside = path.relative_to(self._profile_dir(profile_id, create=False))
         validation = (
             _screened_notes.validate(title, body)
             if is_utf8
@@ -587,7 +611,7 @@ class StudyVault:
             )
         )
         return VaultNote(
-            note_id=stem,
+            note_id=inside.with_suffix("").as_posix(),
             profile_id=profile_id,
             title=title,
             subject=subject,
@@ -604,14 +628,8 @@ class StudyVault:
         pdir = self._profile_dir(profile_id, create=False)
         if not pdir.exists():
             return []
-        pdir_resolved = pdir.resolve()
         notes: List[VaultNote] = []
-        for path in sorted(pdir.glob("*.md")):
-            if path.name.startswith(".") or path.name.startswith("_"):
-                continue
-            if path.is_symlink() or not path.resolve().is_relative_to(pdir_resolved):
-                logger.warning("Skipping symlink/out-of-vault file: %s", path.name)
-                continue
+        for path in self._note_files(pdir):
             note = self._read_note_file(profile_id, path)
             if note is not None:
                 notes.append(note)
@@ -651,8 +669,7 @@ class StudyVault:
                 )
 
         if not path.exists():
-            existing = list(pdir.glob("*.md"))
-            if len(existing) >= MAX_NOTES_PER_PROFILE:
+            if len(self._note_files(pdir)) >= MAX_NOTES_PER_PROFILE:
                 return None, VaultValidationResult(
                     False,
                     f"Vault limit of {MAX_NOTES_PER_PROFILE} notes reached for this profile.",
@@ -866,11 +883,7 @@ class StudyVault:
                     and (only is None or child.name in only)
                 ):
                     profile_count += 1
-                    note_count += sum(
-                        1
-                        for p in child.glob("*.md")
-                        if not p.name.startswith(".") and not p.name.startswith("_")
-                    )
+                    note_count += len(self._note_files(child))
         return {
             "enabled": self.enabled,
             "engine": "silverbullet-markdown",
