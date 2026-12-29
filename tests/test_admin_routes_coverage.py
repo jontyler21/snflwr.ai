@@ -418,9 +418,8 @@ class TestAdminAccountsRoute:
                 # accounts list
                 [{"parent_id": "p1", "name": "Test", "role": "parent",
                   "created_at": "2024-01-01", "last_login": None, "is_active": 1,
-                  "encrypted_email": "enc", "email_verified": 1, "failed_login_attempts": 0}],
-                # child count
-                [{"c": 2}],
+                  "encrypted_email": "enc", "email_verified": 1, "failed_login_attempts": 0,
+                  "child_count": 2}],
                 # total count
                 [{"c": 1}],
             ]
