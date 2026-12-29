@@ -1104,6 +1104,33 @@ def _move_sidecars(db_path: Path, dest: Path) -> None:
             shutil.move(str(sidecar), f"{dest}{suffix}")
 
 
+def _close_own_connections() -> None:
+    """End this process's connections to the database that is about to be replaced.
+
+    Loading the app's modules can open one. Its changes belong into the old file.
+    """
+    database = sys.modules.get("storage.database")
+    if database is not None:
+        database.db_manager.close()
+
+
+def _put_in_place(source: Path, target: Path) -> None:
+    """Replace ``target`` with a copy of ``source``, as a new file.
+
+    Copied over the old one, it would be the same file to whoever still has that
+    open, and SQLite writes its open changes into it when it closes. On a new
+    computer that left an almost empty database after a restore that said OK.
+    """
+    new = target.with_name(f"{target.name}.restoring")
+    try:
+        shutil.copy2(source, new)
+        with open(new, "rb+") as copied:
+            os.fsync(copied.fileno())
+        os.replace(new, target)
+    finally:
+        new.unlink(missing_ok=True)
+
+
 def _unpack_if_needed(backup_file: Path) -> Tuple[Path, Optional[Path]]:
     """Return (restore_source, temp_to_delete). temp is None for a plain file."""
     if backup_file.suffix not in (".gz", _SEALED_SUFFIX):
@@ -1130,6 +1157,7 @@ def restore_sqlite(backup_file: Path) -> bool:
         # First, because a backup that can't be read must leave the live database
         # alone. Its newest rows may only be in the WAL that is moved away below.
         restore_source, temp_file = _unpack_if_needed(backup_file)
+        _close_own_connections()
 
         # Backup current database, with its WAL, and clear the sidecars so they
         # are not replayed onto the restored file.
@@ -1143,7 +1171,7 @@ def restore_sqlite(backup_file: Path) -> bool:
             _move_sidecars(db_path, db_path.with_suffix(".db.pre-restore"))
 
         # Restore database
-        shutil.copy2(restore_source, db_path)
+        _put_in_place(restore_source, db_path)
 
         logger.info("[OK] SQLite database restored successfully")
         return True

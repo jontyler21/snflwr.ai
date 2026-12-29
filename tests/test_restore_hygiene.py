@@ -18,8 +18,11 @@ Real SQLite throughout: the corruption only exists in WAL replay.
 from __future__ import annotations
 
 import gzip
+import os
 import shutil
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -27,6 +30,8 @@ import pytest
 from scripts.backup_database import restore_postgresql, restore_sqlite
 
 from config import system_config
+
+REPO = Path(__file__).resolve().parent.parent
 
 
 def _count(path) -> int:
@@ -204,3 +209,72 @@ def test_successful_pg_restore_removes_the_plaintext_dump(tmp_path):
         )
         run.assert_called_once()
     assert not gz.with_suffix("").exists()
+
+
+def test_a_connection_that_is_still_open_does_not_undo_the_restore(db_env):
+    """SQLite writes the open changes when a connection closes, into the file that it
+    opened. That must not be the restored one."""
+    db, backup, conn = db_env
+    assert restore_sqlite(backup) is True
+    conn.close()
+    assert _integrity(db) == "ok"
+    assert db.read_bytes() == backup.read_bytes()
+    assert not list(db.parent.glob("*.restoring"))
+
+
+def test_a_restore_that_fails_leaves_the_database_alone(db_env):
+    db, backup, conn = db_env
+    conn.close()
+    before = db.read_bytes()
+    with patch("scripts.backup_database.os.replace", side_effect=OSError("disk full")):
+        assert restore_sqlite(backup) is False
+    assert db.read_bytes() == before
+    assert not list(db.parent.glob("*.restoring"))
+
+
+@pytest.mark.parametrize("encrypted", ["true", "false"])
+def test_everything_comes_back_on_a_new_computer(tmp_path, encrypted):
+    """As the runbook says it: the backup goes into an empty data folder, and one
+    command restores it. Loading the app makes an empty database there first, which
+    used to end up in place of the restored one."""
+
+    def run(folder, *command):
+        done = subprocess.run(
+            [sys.executable, *command],
+            cwd=REPO,
+            env={
+                "PATH": os.environ["PATH"],
+                "SNFLWR_DATA_DIR": str(folder),
+                "BACKUP_PATH": str(tmp_path / "backups"),
+                "DB_ENCRYPTION_ENABLED": encrypted,
+                "DB_ENCRYPTION_KEY": "k" * 48,
+                "MASTER_KEY_PASSPHRASE": "p" * 48,
+                "ENVIRONMENT": "development",
+            },
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        return done.stdout
+
+    add = (
+        "from storage.database import db_manager as d; d.initialize_database(); "
+        "d.execute_write('INSERT INTO accounts (parent_id, username, password_hash, "
+        "device_id, created_at) VALUES (?, ?, ?, ?, ?)', ('p1', 'u', 'h', 'd', '2026'))"
+    )
+    read = (
+        "from storage.database import db_manager as d; "
+        "print('FOUND', [r['parent_id'] for r in "
+        "d.execute_query('SELECT parent_id FROM accounts')])"
+    )
+    tool = "scripts/backup_database.py"
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir()
+    new.mkdir()
+    run(old, "-c", add)
+    run(old, tool, "backup")
+    (saved,) = (tmp_path / "backups").glob("snflwr_sqlite_*.db.gz")
+    stamp = saved.name.removeprefix("snflwr_sqlite_").removesuffix(".db.gz")
+    run(new, tool, "restore", "--run", stamp)
+    assert "FOUND ['p1']" in run(new, "-c", read)

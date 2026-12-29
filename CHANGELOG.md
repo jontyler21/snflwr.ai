@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Answers are read aloud only by a voice of the device or of the family's own voice server, which keeps no copy. An answer with help lines, such as 988, is never read aloud by itself.
 
+### Fixed
+- **Restoring a home backup on a new computer lost the profiles, reports and settings**, although the restore said that it was successful. The backups themselves are good. To move to a new computer, restore them with this version, also when an older one made them.
+- `./deploy.sh` stopped at its database check after such a restore.
+- When the tutor can't be loaded or stops in the middle of an answer, the child is told that, with the help lines. The answer used to be empty.
+- The Quick Start says how to get snflwr.ai, the backup guide says how often a home is backed up, and the website no longer says that Python code in the browser has no access to the network.
+
 ## [1.6.0] - 2026-12-28
 
 ### Upgrade notes

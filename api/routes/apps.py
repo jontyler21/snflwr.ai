@@ -122,7 +122,7 @@ def get_supplemental_apps_status(
             "enabled": True,
             "url": None,  # Runs directly inside Open WebUI student browser tab
             "description": "Runs small Python programs for math, science and drawings inside the child's browser.",
-            "compliance": "Zero server-side execution; server Jupyter locked OFF; no host/LAN access",
+            "compliance": "Zero server-side execution; server Jupyter locked OFF; no host access",
             "details": {"engine": "pyodide", "server_side_execution": False},
         },
         {

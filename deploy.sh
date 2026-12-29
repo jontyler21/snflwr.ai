@@ -842,12 +842,15 @@ section "Preflight"
 DATA_VOLUME="${DATA_VOLUME:-compose_snflwr-home-data}"
 if docker volume inspect "$DATA_VOLUME" >/dev/null 2>&1; then
     info "Checking that $ENV_FILE opens the production database..."
+    # Without the image's entrypoint, which gives up root: only root can read a
+    # database that was just restored, until the first start changes its owner.
     if docker run --rm \
         --env-file "$ENV_FILE" \
         -e PREFLIGHT_ENV_LABEL="$ENV_FILE" \
         -v "$DATA_VOLUME":/realdata:ro \
+        --entrypoint python \
         snflwr-api:latest \
-        python scripts/preflight_db_key.py --db /realdata/snflwr.db 2>&1 \
+        scripts/preflight_db_key.py --db /realdata/snflwr.db 2>&1 \
         | without_log_lines
     then
         info "Database credentials verified."

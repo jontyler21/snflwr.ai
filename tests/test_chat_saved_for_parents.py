@@ -89,6 +89,7 @@ class Chat:
         self.check_input = MagicMock(return_value=SAFE)
         self.check_output = MagicMock(return_value=SAFE)
         self.tutor = AsyncMock(side_effect=self._tutor)
+        self.streamed = []
         self.stream_error = None
         # What the semantic check finds in a message that contains these words.
         self.harm = {}
@@ -158,8 +159,9 @@ class Chat:
             answer = '{"does": "asks for pictures", "blame": "yes"}'
         return httpx.Response(200, json={"message": {"content": answer}, "done": True})
 
-    async def _stream(self, *_args, **_kwargs):
+    async def _stream(self, body, *_args, **_kwargs):
         self.tutor.await_count += 1
+        self.streamed.append(body)
         for word in self.reply.split(" "):
             yield (
                 json.dumps({"message": {"role": "assistant", "content": word + " "}})
@@ -212,8 +214,8 @@ class Chat:
             stack.enter_context(target)
         return stack
 
-    def send(self, *turns, stream=False, chat_id="chat-1"):
-        """Send a chat whose user messages are `turns`; returns the reply text."""
+    def chat_request(self, body, chat_id):
+        """One message from the child's chat page."""
         import api.routes.ollama_proxy as proxy
         from core.authentication import AuthSession
 
@@ -222,22 +224,23 @@ class Chat:
         app.dependency_overrides[proxy.get_current_session] = lambda: AuthSession(
             user_id="internal_service", role="admin", session_token="t", email="i@s"
         )
-        messages = []
-        for turn in turns:
-            if messages:
-                messages.append({"role": "assistant", "content": "earlier"})
-            messages.append({"role": "user", "content": turn})
         headers = {
             "X-OpenWebUI-User-Id": "owui-sam",
             "X-OpenWebUI-User-Role": "user",
         }
         if chat_id:
             headers["X-OpenWebUI-Chat-Id"] = chat_id
-        response = self.post(
-            app,
-            "/api/chat",
-            json={"model": "snflwr.ai", "stream": stream, "messages": messages},
-            headers=headers,
+        return self.post(app, "/api/chat", json=body, headers=headers)
+
+    def send(self, *turns, stream=False, chat_id="chat-1"):
+        """Send a chat whose user messages are `turns`; returns the reply text."""
+        messages = []
+        for turn in turns:
+            if messages:
+                messages.append({"role": "assistant", "content": "earlier"})
+            messages.append({"role": "user", "content": turn})
+        response = self.chat_request(
+            {"model": "snflwr.ai", "stream": stream, "messages": messages}, chat_id
         )
         assert response.status_code == 200, response.text
         return "".join(
@@ -245,6 +248,16 @@ class Chat:
             for line in response.text.splitlines()
             if line.strip()
         )
+
+    def sent_to_the_tutor(self, message, *, stream=True, **body):
+        """What the tutor is asked when the page sends exactly this message."""
+        response = self.chat_request(
+            {"model": "snflwr.ai", "stream": stream, "messages": [message], **body},
+            "chat-1",
+        )
+        assert response.status_code == 200, response.text
+        asked = self.streamed or [self.tutor.call_args.kwargs["content"]]
+        return b"".join(asked).decode()
 
     def post(self, app, path, **request):
         """One request, and everything the server does after answering it."""
@@ -826,6 +839,38 @@ def test_a_picture_is_noted_but_not_kept(chat):
     assert (
         route._saved_question_text(message) == "What leaf is this?\n[Picture attached]"
     )
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"role": "user", "content": "What leaf is this?", "images": ["aGVsbG8="]},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "What leaf is this?"},
+                {"type": "image_url", "image_url": {"url": "data:;base64,aGVsbG8="}},
+            ],
+        },
+    ],
+)
+@pytest.mark.parametrize("stream", [True, False])
+def test_the_tutor_is_asked_in_words_only(chat, message, stream):
+    sent = chat.sent_to_the_tutor(message, stream=stream)
+    assert "What leaf is this?" in sent
+    assert "aGVsbG8=" not in sent
+    assert "image" not in sent
+    assert chat.transcript()[0][1] == "What leaf is this?\n[Picture attached]"
+
+
+def test_only_the_role_and_the_words_are_passed_on(chat):
+    call = {"function": {"name": "x", "arguments": {"q": "other"}}}
+    sent = chat.sent_to_the_tutor(
+        {"role": "user", "content": "Hi", "tool_calls": [call], "name": "other"},
+        tools=[{"type": "function", **call}],
+    )
+    assert "Hi" in sent
+    assert "other" not in sent
 
 
 def test_deleting_a_childs_data_deletes_the_saved_chats(chat):
