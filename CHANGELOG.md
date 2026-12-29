@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Plain questions about the world, such as "What is the capital of Australia?", get an answer when nothing points to homework. The tutor used to give clues. A question that names a worksheet, wants "just the name" or is one of many in a row is still treated as homework: `docs/safety/SAFETY_LIMITATIONS.md` has the details.
 - **Some messages need a person and not a tutor.** Questions about using medicine or about something that was swallowed, a child whose parents split up, and a child who wants somebody to talk to get a fixed reply that names people who can help, among them Poison Control. The check for harm still comes first. A question that follows such a reply is no longer read as the start of a lesson. `docs/safety/SAFETY_LIMITATIONS.md` has the details.
 - "Will you miss me?" from a child who leaves for lunch, and a few more friendly messages, no longer bring up the reply for a child in danger.
+- **Study notes written by hand.** Deleting "My Notes" in the dashboard could delete the file `my-notes.md` instead, and saving it could write over that file.
+- Study notes in subfolders are now used by the tutor, shown in the dashboard and included in a parent's export.
+- One study note that is not saved as UTF-8 text no longer stops the tutor from using the child's other notes.
+- A parent's export of a child's data left out study notes whose file names have capitals or spaces. It now has every note, and says so when the notes could not be read.
 - The Quick Start says how to get snflwr.ai, the backup guide says how often a home is backed up, and the website no longer says that Python code in the browser has no access to the network.
 
 ## [1.6.0] - 2026-12-28
