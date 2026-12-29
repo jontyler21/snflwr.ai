@@ -537,9 +537,15 @@ class StudyVault:
 
     def _read_note_file(self, profile_id: str, path: Path) -> Optional[VaultNote]:
         try:
-            raw = path.read_text(encoding="utf-8")
+            data = path.read_bytes()
         except OSError:
             return None
+        try:
+            raw, is_utf8 = data.decode("utf-8"), True
+        except UnicodeDecodeError:
+            # Show the parent what can be read of it, and keep it from the tutor:
+            # text that was decoded wrongly cannot be screened.
+            raw, is_utf8 = data.decode("utf-8", errors="replace"), False
         meta, body = _parse_frontmatter(raw)
         stem = path.stem
         title = str(meta.get("title") or stem.replace("-", " ").title()).strip()
@@ -554,7 +560,15 @@ class StudyVault:
             meta.get("updated_at")
             or datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
         )
-        validation = _screened_notes.validate(title, body)
+        validation = (
+            _screened_notes.validate(title, body)
+            if is_utf8
+            else VaultValidationResult(
+                False,
+                "This note is not saved as UTF-8 text, so the tutor does not use it.",
+                "encoding_error",
+            )
+        )
         return VaultNote(
             note_id=stem,
             profile_id=profile_id,
