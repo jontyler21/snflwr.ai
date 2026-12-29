@@ -670,24 +670,28 @@ def export_profile_data(
 
         # Include Study Vault notes (COPPA/FERPA Right to Data Portability)
         vault_notes_data = []
+        vault_notes_read = True
         try:
             from core.study_vault import study_vault
 
-            for summary in study_vault.list_notes(profile_id):
-                full_note = study_vault.get_note(profile_id, summary.note_id)
-                if full_note is not None:
-                    vault_notes_data.append(
-                        {
-                            "note_id": full_note.note_id,
-                            "title": full_note.title,
-                            "subject": full_note.subject,
-                            "tags": list(full_note.tags),
-                            "updated_at": full_note.updated_at,
-                            "content": full_note.content,
-                        }
-                    )
+            # list_notes has each note in full. Do not read them again by note_id:
+            # get_note rewrites a name such as "My Notes" and then finds no file.
+            for note in study_vault.list_notes(profile_id):
+                vault_notes_data.append(
+                    {
+                        "note_id": note.note_id,
+                        "title": note.title,
+                        "subject": note.subject,
+                        "tags": list(note.tags),
+                        "updated_at": note.updated_at,
+                        "content": note.content,
+                    }
+                )
         except Exception as vault_err:
-            logger.warning(
+            # The rest of the data is still given, and the file says what is missing.
+            vault_notes_read = False
+            vault_notes_data = []
+            logger.error(
                 f"Could not include Study Vault notes in export for {sanitize_log_value(profile_id)!r}: {vault_err}"
             )
 
@@ -721,6 +725,15 @@ def export_profile_data(
                 ],
             },
         }
+        if not vault_notes_read:
+            # An empty list alone would say that the child has no notes.
+            export_data["study_vault_notes_error"] = (
+                "snflwr.ai could not read the study notes, so this file has none of "
+                "them. Make the export again once the notes can be read."
+            )
+            export_data["export_metadata"]["data_types_included"].remove(
+                "study_vault_notes"
+            )
 
         # Audit log
         audit_log("export", "profile_data", profile_id, session)
