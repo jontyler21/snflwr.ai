@@ -457,3 +457,38 @@ def test_excerpts_share_the_character_budget(lessons: StudyVault) -> None:
     assert excerpts(1000, max_notes=0) == [whole]
     assert excerpts(100) == [whole[:99].rstrip() + "…"]
     assert excerpts(79) == []
+
+
+# --------------------------------------------------------------------------- #
+# 8. Flashcards: the first of these forms that a note uses makes its cards
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            "Q: What is  2 + 2?\nA: It is\n4.\nQ: And 3 + 3?\nA: 6\nLCD :: no card",
+            [("What is 2 + 2?", "It is 4."), ("And 3 + 3?", "6 LCD :: no card")],
+        ),
+        (
+            "- **LCD** :: least common denominator\n## Not a card\ntext",
+            [("LCD", "least common denominator")],
+        ),
+        (
+            "Before.\n## Leaves\nMake sugar.\n\nNeed light.\n### Empty\n## Roots\nDrink.",
+            [("Unit 3: Leaves", "Make sugar. Need light."), ("Unit 3: Roots", "Drink.")],
+        ),
+        ("Water boils\nat 100 C.", [("Unit 3 (science)", "Water boils at 100 C.")]),
+    ],
+)
+def test_flashcards_of_each_form(
+    tmp_vault: StudyVault, body: str, expected: list
+) -> None:
+    _write_note(tmp_vault, "unit-3", _lesson("Unit 3", "science", 1, body, "plants"))
+    [note] = tmp_vault.list_notes("child_s")
+    cards = study_vault_mod.extract_flashcards_from_note(note)
+    assert [(c.front, c.back) for c in cards] == expected
+    for card in cards:
+        assert card.tags == ("snflwr::science", "plants")
+        assert (card.note_id, card.subject) == ("unit-3", "science")
