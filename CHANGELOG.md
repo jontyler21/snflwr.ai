@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Answers are read aloud only by a voice of the device or of the family's own voice server, which keeps no copy. An answer with help lines, such as 988, is never read aloud by itself.
+- A child with many study notes gets answers sooner. An unchanged note is no longer checked again for every message, and reading the notes no longer holds up other children.
 
 ### Fixed
 - **Restoring a home backup on a new computer lost the profiles, reports and settings**, although the restore said that it was successful. The backups themselves are good. To move to a new computer, restore them with this version, also when an older one made them.
