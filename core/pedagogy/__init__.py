@@ -1,3 +1,4 @@
+from config import safety_config
 from core.pedagogy.guidance_enforcer import EnforceMeta, enforce_guidance  # noqa: F401
 from core.pedagogy.trigger import is_homework_request  # noqa: F401
 
@@ -35,8 +36,17 @@ def classifier_options(model: str, tutor_model: str | None = None) -> dict:
     Passing ``tutor_model`` explicitly keeps this decidable at the call site; a
     caller that does not know the tutor gets the pinned options, which is the
     safe default for every dedicated-checker deployment.
+
+    A card with room for the checker as well can take it: see
+    ``DISCLOSURE_MODEL_NUM_GPU`` in config.py. -1 leaves out ``num_gpu``, and
+    core.gpu_placement then decides, as it does for the tutor.
     """
     opts = dict(PEDAGOGY_CLASSIFIER_OPTIONS)
+    layers = safety_config.DISCLOSURE_MODEL_NUM_GPU
+    if layers < 0:
+        opts.pop("num_gpu")
+    else:
+        opts["num_gpu"] = layers
     if tutor_model and model and model.strip() == tutor_model.strip():
         opts.pop("num_gpu", None)
     return opts

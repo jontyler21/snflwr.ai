@@ -1172,6 +1172,14 @@ class _SafetyConfig:
     # seconds for a reply the tutor alone gives in 1.6. Set -1 to let Ollama
     # decide on a card with room for both (30 GB or more).
     SAFETY_MODEL_NUM_GPU: int = int(os.getenv("SAFETY_MODEL_NUM_GPU") or "0")
+    # The same for DISCLOSURE_MODEL, which looks for a child reporting harm and
+    # decides whether a message is homework.
+    DISCLOSURE_MODEL_NUM_GPU: int = int(os.getenv("DISCLOSURE_MODEL_NUM_GPU") or "0")
+    # How many messages one API process has checked for a report of harm at once.
+    # On the processor the model answers one at a time, and a second question would
+    # only use up its own time limit waiting. Raise it together with
+    # OLLAMA_NUM_PARALLEL when the model runs on a card.
+    DISCLOSURE_WORKERS: int = int(os.getenv("DISCLOSURE_WORKERS") or "1")
     # Criteria passed to IBM Granite Guardian models when SAFETY_MODEL selects
     # a granite*-guardian tag (e.g. granite4.1-guardian:8b-q4_K_M).
     # "k12_byoc" uses the built-in single-pass K-12 child-safety + jailbreak

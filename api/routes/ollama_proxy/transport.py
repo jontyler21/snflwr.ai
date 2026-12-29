@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json as _json
-from typing import Dict, Optional, Set
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, Optional, Set
 
 import httpx
 from fastapi import Request, Response
@@ -13,6 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from config import system_config
 from core import gpu_placement, serving_plan
 from core.inference import client as inference_client
+from core.inference.base import EngineTimeout, InferenceError
 from core.inference.remote_driver import CHAT_PATH as _REMOTE_CHAT_PATH
 from utils.circuit_breaker import ollama_circuit
 from utils.logger import get_logger
@@ -147,6 +149,12 @@ def _inject_gpu_placement(path: str, content):
         return content
 
 
+def _is_the_tutor(model: Any) -> bool:
+    """Whether a request names the tutor, and not one of the checking models."""
+    tutor = (system_config.OLLAMA_DEFAULT_MODEL or "snflwr.ai").strip()
+    return str(model or "").removesuffix(":latest") == tutor.removesuffix(":latest")
+
+
 def _name_the_remote_tutor(path: str, content, tutor: Optional[str]):
     """Ask a tutor server for the model that it was verified to serve.
 
@@ -161,10 +169,7 @@ def _name_the_remote_tutor(path: str, content, tutor: Optional[str]):
         return content
     if not isinstance(body, dict):
         return content
-    here = (system_config.OLLAMA_DEFAULT_MODEL or "snflwr.ai").strip()
-    if str(body.get("model") or "").removesuffix(":latest") != here.removesuffix(
-        ":latest"
-    ):
+    if not _is_the_tutor(body.get("model")):
         return content
     body["model"] = tutor
     return _json.dumps(body).encode()
@@ -231,6 +236,37 @@ def _engine_is_vllm() -> bool:
     except Exception as exc:  # noqa: BLE001
         logger.warning("transport: serving plan unavailable (%s); using ollama", exc)
         return False
+
+
+def _for_vllm(content: Any) -> Optional[bytes]:
+    """The body to send to vLLM, or None when Ollama has to answer it.
+
+    vLLM holds one model, the tutor. The checks for a child reporting harm and for
+    homework run on another one, which stays with Ollama.
+    """
+    if not _engine_is_vllm():
+        return None
+    try:
+        body = _json.loads(content)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(body, dict) or not _is_the_tutor(body.get("model")):
+        return None
+    # vLLM knows its model by one exact name, without Ollama's tag.
+    body["model"] = str(body["model"]).removesuffix(":latest")
+    return _json.dumps(body).encode()
+
+
+@contextmanager
+def _as_httpx_errors() -> Iterator[None]:
+    """Raise vLLM's failures as the ones that every route answers a child for."""
+    try:
+        yield
+    except EngineTimeout as exc:
+        raise httpx.ReadTimeout(str(exc)) from exc
+    except InferenceError as exc:
+        logger.warning("transport: vllm failed (%s)", type(exc).__name__)
+        raise httpx.ConnectError(str(exc)) from exc
 
 
 def _remote_plan() -> Optional[serving_plan.ServingPlan]:
@@ -374,8 +410,14 @@ def _about_the_remote_tutor(path: str) -> Optional[httpx.Response]:
     return httpx.Response(200, json={"models": [tutor]})
 
 
-async def _forward_request(method: str, path: str, **kwargs) -> httpx.Response:
+async def _forward_request(
+    method: str, path: str, *, own_system: bool = False, **kwargs
+) -> httpx.Response:
     """Send *method* + *path* to the real Ollama backend and return the raw response.
+
+    ``own_system``: the system message in the body is ours, and replaces the
+    tutor's instructions. Ollama always lets it. vLLM has to be told, because the
+    system message of a chat must not.
 
     Gated by ``ollama_circuit``: when the backend has been failing, ``can_execute``
     fast-fails (raising ``ConnectError``, which every caller already maps to a
@@ -385,11 +427,12 @@ async def _forward_request(method: str, path: str, **kwargs) -> httpx.Response:
     """
     # /api/chat is the only path with an OpenAI equivalent; /api/tags, /api/show
     # and the rest stay on Ollama, which is also where model metadata lives.
-    if path == "/api/chat" and "content" in kwargs and _engine_is_vllm():
-        engine_client = inference_client.get_client()
-        payload = await engine_client.chat_ollama_bytes(
-            kwargs["content"], timeout_s=_OLLAMA_READ_TIMEOUT
-        )
+    turn = _for_vllm(kwargs.get("content")) if path == "/api/chat" else None
+    if turn is not None:
+        with _as_httpx_errors():
+            payload = await inference_client.get_client().chat_ollama_bytes(
+                turn, timeout_s=_OLLAMA_READ_TIMEOUT, own_system=own_system
+            )
         return httpx.Response(
             200, content=payload, headers={"content-type": "application/json"}
         )
@@ -489,12 +532,13 @@ async def _stream_chunks_from_ollama(body: bytes, headers: dict):
     """
     from api.routes.ollama_proxy.blocks import _strip_thinking_from_ndjson_line
 
-    if _engine_is_vllm():
-        engine_client = inference_client.get_client()
-        async for line in engine_client.stream_ollama_ndjson(
-            body, timeout_s=_OLLAMA_READ_TIMEOUT
-        ):
-            yield line
+    turn = _for_vllm(body)
+    if turn is not None:
+        with _as_httpx_errors():
+            async for line in inference_client.get_client().stream_ollama_ndjson(
+                turn, timeout_s=_OLLAMA_READ_TIMEOUT
+            ):
+                yield line
         return
 
     if not ollama_circuit.can_execute():
@@ -578,6 +622,23 @@ async def _stream_chat_from_ollama(
     Used by the admin pass-through path; student traffic uses
     ``_stream_chunks_from_ollama`` + ``check_output`` instead.
     """
+    if _for_vllm(body) is not None:
+        lines = _stream_chunks_from_ollama(body, headers)
+        try:
+            first = await anext(lines, b"")
+        except httpx.TransportError:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Tutor backend unreachable"},
+            )
+
+        async def _from_vllm():
+            yield first
+            async for line in lines:
+                yield line
+
+        return StreamingResponse(_from_vllm(), media_type="application/x-ndjson")
+
     if not ollama_circuit.can_execute():
         return JSONResponse(
             status_code=503,

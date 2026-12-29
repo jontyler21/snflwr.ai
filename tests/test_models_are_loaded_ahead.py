@@ -417,7 +417,7 @@ async def test_a_shared_card_is_not_taken_while_nobody_waits(ollama, monkeypatch
     [
         ({"tutoring_enabled": False}, []),
         ({"engine": "remote"}, [GUARD]),
-        ({"engine": "vllm"}, [GUARD]),
+        ({"engine": "vllm"}, [GUARD, DISCLOSURE_MODEL]),
     ],
 )
 async def test_only_what_this_machine_serves_is_loaded(ollama, plan, changes, expected):

@@ -66,7 +66,15 @@ def _fake_client(text="Four-ish. What do you think?"):
     return InferenceClient(plan=_plan("vllm"), driver=_FakeDriver(text))
 
 
+@pytest.fixture
+def the_tutor_is_set(monkeypatch):
+    from config import system_config
+
+    monkeypatch.setattr(system_config, "OLLAMA_DEFAULT_MODEL", "snflwr.ai-31b")
+
+
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("the_tutor_is_set")
 class TestVLLMRouting:
     async def test_buffered_turn_is_served_by_the_engine_and_shaped_for_the_proxy(self):
         with (

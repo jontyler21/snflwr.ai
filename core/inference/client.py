@@ -124,9 +124,11 @@ class InferenceClient:
             raise ValueError("body must be a JSON object")
         return body
 
-    async def chat_ollama_bytes(self, body_bytes: bytes, *, timeout_s: float) -> bytes:
+    async def chat_ollama_bytes(
+        self, body_bytes: bytes, *, timeout_s: float, own_system: bool = False
+    ) -> bytes:
         body = self._parse(body_bytes)
-        req = shape.request_from_ollama(body)
+        req = shape.request_from_ollama(body, own_system=own_system)
         result = await self.chat(req, timeout_s=timeout_s)
         return json.dumps(shape.result_to_ollama(result, model=req.model)).encode()
 
@@ -166,7 +168,11 @@ def build_client(refresh: bool = False) -> InferenceClient:
         driver = VLLMDriver(
             base_url=os.getenv("VLLM_BASE_URL", "http://vllm:8000"),
             persona=spec.persona,
-            sampling=spec.sampling,
+            sampling=(
+                {**spec.sampling, "max_tokens": spec.num_predict}
+                if spec.num_predict > 0
+                else spec.sampling
+            ),
             max_slots=plan.max_concurrent_requests,
         )
     else:

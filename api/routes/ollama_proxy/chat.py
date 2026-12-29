@@ -191,7 +191,9 @@ def _disclosure_queue():
     """Lazily build the per-process queue."""
     global _DISCLOSURE_QUEUE  # pylint: disable=global-statement
     if _DISCLOSURE_QUEUE is None:
-        _DISCLOSURE_QUEUE = _disclosure_queue_mod.DisclosureQueue()
+        _DISCLOSURE_QUEUE = _disclosure_queue_mod.DisclosureQueue(
+            workers=safety_config.DISCLOSURE_WORKERS
+        )
     return _DISCLOSURE_QUEUE
 
 
@@ -313,7 +315,11 @@ async def _pedagogy_oneshot(
         }
     ).encode()
     upstream = await transport._forward_request(
-        "POST", "/api/chat", content=payload, headers=fwd_headers
+        "POST",
+        "/api/chat",
+        own_system=system is not None,
+        content=payload,
+        headers=fwd_headers,
     )
     reply = upstream.json()
     if reply.get("error"):

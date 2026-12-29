@@ -176,7 +176,7 @@ class TestVLLMSpecifics:
         assert seen["messages"][0] == {"role": "system", "content": "PERSONA TEXT"}
         assert seen["temperature"] == 0.7
         assert seen["stop"] == ["Student:"]
-        assert seen["chat_template_kwargs"] == {"thinking": False}
+        assert seen["chat_template_kwargs"] == {"enable_thinking": False}
 
     async def test_posts_to_the_openai_endpoint(self):
         seen = {}
