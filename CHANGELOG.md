@@ -8,16 +8,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Upgrade notes
-- This version changes the database (migration 0018). Older releases still work with it.
+- From 1.6.1 or 1.6.0, nobody has to consent again and no chat is deleted. `docs/guides/UPGRADING.md` has the steps for each kind of install.
+- This version changes the database (migrations 0018 and 0019). Older releases still work with it.
 - **Schools** that keep their own copy of `nginx.conf` need `microphone=(self)` in its `Permissions-Policy`, or no student can speak.
 - **Schools** that keep their own copy of the Kubernetes file `open-webui-deployment.yaml` need the new script in its ConfigMap `open-webui-scripts`, the new command and the higher limits. On Kubernetes the speech program is copied by hand: `docs/guides/VOICE_INPUT.md`.
+- **One-computer install:** the Ollama that snflwr.ai starts is only reachable from the computer itself. If other programs on your network use it, set `OLLAMA_HOST` yourself.
 
 ### Added
 - **Children can speak to the tutor instead of typing.** It is off until a parent or the school allows it. For a child under 13, a parent signs a form that comes by email. The recording is turned into text on the computer that runs snflwr.ai and is not kept. The child can correct the text before sending it, and every safety check reads it like a typed message. English only. The first time, that computer downloads a program of about 650 MB. A word that was misheard can hide something from a safety check: `docs/safety/SAFETY_LIMITATIONS.md` has the numbers.
+- **Children who get into trouble are told what to do, and an adult hears of it.** This covers dares, unsafe drivers, running away, a friend in danger, threats against a school, being lost, injuries, drugs and meetings with strangers. A death, an arrest in the family, scams and hateful claims get a kind reply that names people who can help, without an alert. Reports about somebody at home are still kept from that parent.
+- **When a child's words about suicide point to a plan or an attempt, the reply is firmer and the alert says that it can't wait.** A parent's alert also says when it isn't the first one in 90 days. The list of words behind this misses many: without a sign, the usual reply and the usual urgent alert stay. Replies that name 988 for suicide link to 988lifeline.org.
+- **Students have settings of their own.** `my settings` in the chat shows them. A student can set a shorter time limit and earlier breaks, and choose whether the tutor uses what was written before. The settings of a parent or a school still win: `docs/guides/STUDENT_SETTINGS.md`.
+- A school's server can be set up with one or more 96 GB graphics cards that share the students (`scripts/several_cards.py`). It is not ready for students until the tutor is certified for it. It replaces `docker-compose.vllm.yml` and the `docker-compose.ollama-cluster` files.
 
 ### Changed
+- **The check for harm keeps up when a child writes quickly or two children write at once**, so the right reply and the alert come sooner. This was the known limit of 1.6.1.
+- When a message says little by itself, the check for harm also reads what the child wrote just before it in the same chat.
 - Answers are read aloud only by a voice of the device or of the family's own voice server, which keeps no copy. An answer with help lines, such as 988, is never read aloud by itself.
 - A child with many study notes gets answers sooner. An unchanged note is no longer checked again for every message, and reading the notes no longer holds up other children.
+
+### Fixed
+- **Windows: the install for one computer works.** `START_SNFLWR.bat` used to end at once, and the chat page never came up. Now snflwr.ai starts with a double-click, and updates, backups and restores work as the guide says.
+- A computer without the graphics card that the tutor needs, such as any Mac, is told so before anything is installed.
+- An update of the one-computer install also installs the Python packages that it needs.
 
 ## [1.6.1] - 2026-12-30
 
