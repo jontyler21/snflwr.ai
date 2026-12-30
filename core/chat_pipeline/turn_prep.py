@@ -11,18 +11,54 @@ from core.chat_pipeline.timing import usage_from
 logger = logging.getLogger(__name__)
 
 
-def strip_system_messages(messages: List[Any]) -> Tuple[List[Any], bool]:
-    """Remove any client-supplied ``system`` messages.
+# What a student's chat page sends. Everything else in a request is left out, also a name
+# in other letters: Ollama reads "Messages" as "messages" and takes the last of the two.
+_SPOKEN_ROLES = frozenset({"user", "assistant"})
+_STUDENT_FIELDS = frozenset(
+    {"model", "messages", "stream", "think", "keep_alive", "options"}
+)
+# Only how the words are picked. ``num_ctx`` and ``num_keep`` decide how much of the
+# tutor's instructions the model gets to see.
+_STUDENT_OPTIONS = frozenset({"temperature", "top_k", "top_p", "min_p", "seed"})
 
-    Ollama treats a ``system`` message as a replacement for the tutor
-    Modelfile's persona and safety prompt. Returns ``(filtered, changed)``.
+
+def only_spoken_turns(messages: List[Any]) -> Tuple[List[Any], bool]:
+    """Keep what the student and the tutor said, up to the student's last message.
+
+    The roles are compared exactly. Ollama lowercases them, so "System" would replace the
+    tutor's persona and safety prompt just like "system", and the input checks read only
+    the role "user". The last message has to be the student's: a model carries on from any
+    other one, and the history ledger always keeps the last. Returns ``(kept, changed)``.
     """
-    if not any(isinstance(m, dict) and m.get("role") == "system" for m in messages):
-        return messages, False
-    filtered = [
-        m for m in messages if not (isinstance(m, dict) and m.get("role") == "system")
+    kept = [
+        m
+        for m in messages
+        if isinstance(m, dict)
+        and isinstance(m.get("role"), str)
+        and m["role"] in _SPOKEN_ROLES
     ]
-    return filtered, True
+    while kept and kept[-1]["role"] != "user":
+        kept.pop()
+    return (messages, False) if len(kept) == len(messages) else (kept, True)
+
+
+def only_student_fields(body: Dict[str, Any]) -> bool:
+    """Leave out of ``body`` what a student has no say in. Returns whether it changed."""
+    extra = [name for name in body if name not in _STUDENT_FIELDS]
+    for name in extra:
+        del body[name]
+    if "options" not in body:
+        return bool(extra)
+    options = body["options"]
+    allowed = (
+        {name: value for name, value in options.items() if name in _STUDENT_OPTIONS}
+        if isinstance(options, dict)
+        else {}
+    )
+    if allowed == options:
+        return bool(extra)
+    body["options"] = allowed
+    return True
 
 
 def extract_stream_usage(chunks: List[bytes]) -> Optional[Dict[str, int]]:
