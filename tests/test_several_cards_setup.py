@@ -93,7 +93,7 @@ def test_nothing_a_child_writes_is_logged_or_sent_away():
 def test_no_card_can_be_reached_from_outside_or_by_the_chat_page():
     for name, service in _services(3).items():
         assert "ports" not in service, name
-        if name != "snflwr-api":
+        if name not in ("snflwr-api", "open-webui"):
             assert set(service.get("networks", ["snflwr-ollama-net"])) == {
                 "snflwr-ollama-net"
             }, name
@@ -118,10 +118,26 @@ def test_the_checks_run_on_the_card_and_stay_there():
 
 @pytest.mark.parametrize("cards", range(1, 9))
 def test_the_database_has_room_for_every_process(cards):
-    """tests/test_school_stack.py adds up the whole stack with 16 processes of 8."""
-    api = _services(cards)["snflwr-api"]["environment"]
+    """tests/test_school_stack.py adds up the whole stack with 16 processes of 8 for the
+    API and one of the chat page, which keeps two pools of 10."""
+    services = _services(cards)
+    api = services["snflwr-api"]["environment"]
+    page = services["open-webui"]["environment"]
     connections = (int(api["API_WORKERS"]) + 1) * int(api["POSTGRES_MAX_CONNECTIONS"])
-    assert connections <= 17 * 8
+    connections += 2 * int(page["UVICORN_WORKERS"]) * int(page["DATABASE_POOL_SIZE"])
+    assert connections <= 17 * 8 + 2 * 10
+    assert int(api["POSTGRES_MAX_CONNECTIONS"]) >= 3 <= int(page["DATABASE_POOL_SIZE"])
+
+
+@pytest.mark.parametrize("cards, processes", [(1, 4), (2, 6), (3, 8), (8, 8)])
+def test_the_chat_page_grows_with_the_cards(cards, processes):
+    """One process of it has nothing left to give at 240 students."""
+    page = _services(cards)["open-webui"]["environment"]
+    assert int(page["UVICORN_WORKERS"]) == processes
+    # Otherwise an answer only reaches students whose page is held by the same process.
+    assert page["WEBSOCKET_MANAGER"] == "redis"
+    stack = STACK["open-webui"]["environment"]
+    assert any(line.startswith("REDIS_URL=") for line in stack)
 
 
 def test_every_service_that_stays_reports_its_health():
@@ -134,7 +150,10 @@ def test_every_service_that_stays_reports_its_health():
 
 def test_the_files_are_written_where_compose_looks_and_git_does_not(tmp_path):
     written = several_cards.write(2, several_cards.first(2), tmp_path)
-    assert {path.name for path in written} == {"docker-compose.cards.yml", "haproxy.cfg"}
+    assert {path.name for path in written} == {
+        "docker-compose.cards.yml",
+        "haproxy.cfg",
+    }
     mounted = _services(2)["cards"]["volumes"][0].split(":")[0]
     folder = ROOT / "docker" / "compose"
     assert (folder / mounted).resolve() == (several_cards.FOLDER / "haproxy.cfg")
@@ -159,9 +178,12 @@ def test_a_smaller_card_is_refused(monkeypatch):
 
 
 def test_compose_accepts_the_stack_with_the_cards(tmp_path):
-    if shutil.which("docker") is None or subprocess.run(
-        ["docker", "compose", "version"], capture_output=True
-    ).returncode:
+    if (
+        shutil.which("docker") is None
+        or subprocess.run(
+            ["docker", "compose", "version"], capture_output=True
+        ).returncode
+    ):
         pytest.skip("needs docker compose")
     several_cards.write(3, several_cards.first(3), tmp_path)
     settings = tmp_path / "env"
@@ -267,8 +289,12 @@ class Server:
         self.name = name
         self.asked = []
         self.tested = []
-        self.waiting = threading.Event()
-        self.waiting.set()
+        # Cleared: a question waits, and the card's test is answered (busy), or
+        # nothing is answered any more (works).
+        self.free = threading.Event()
+        self.free.set()
+        self.works = threading.Event()
+        self.works.set()
         self.status = 200
         self.fails_the_test = False
         self.hung_up = threading.Event()
@@ -281,7 +307,9 @@ class Server:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 kept = card.tested if b"Hello" in body else card.asked
                 kept.append((self.path, body))
-                card.waiting.wait(10)
+                card.works.wait(10)
+                if kept is card.asked:
+                    card.free.wait(10)
                 failed = card.fails_the_test and kept is card.tested
                 self.send_response(500 if failed else card.status)
                 self.send_header("Transfer-Encoding", "chunked")
@@ -349,7 +377,8 @@ def balancer(tmp_path):
     with _haproxy(tmp_path, config, ports["8081"]):
         yield ports["8000"], cards, ports["11434"]
     for card in cards:
-        card.waiting.set()
+        card.free.set()
+        card.works.set()
         card.stop()
 
 
@@ -373,26 +402,26 @@ def _ask(port, path="/v1/chat/completions", body=b"{}"):
 def test_students_are_shared_between_the_cards(balancer):
     port, cards, _checks = balancer
     for card in cards:
-        card.waiting.clear()
+        card.free.clear()
     with ThreadPoolExecutor(20) as pool:
         asked = [pool.submit(_ask, port) for _ in range(20)]
         time.sleep(1)
         assert [len(card.asked) for card in cards] == [10, 10]
         for card in cards:
-            card.waiting.set()
+            card.free.set()
         assert {a.result()[0] for a in asked} == {200}
 
 
 def test_the_card_with_less_to_do_gets_the_next_student(balancer):
     port, (first, second), _checks = balancer
-    first.waiting.clear()
+    first.free.clear()
     with ThreadPoolExecutor(8) as pool:
         for _ in range(8):
             pool.submit(_ask, port)
             time.sleep(0.05)
         time.sleep(0.3)
         assert len(first.asked) < len(second.asked)
-        first.waiting.set()
+        first.free.set()
 
 
 def test_a_card_that_is_gone_is_passed_over(balancer):
@@ -463,7 +492,7 @@ def test_each_card_is_tested_with_a_real_question(balancer):
 def test_a_card_that_hangs_is_left_out_and_its_students_are_let_go(balancer):
     """The programs of a card whose driver hangs still take questions, and never answer."""
     port, (first, second), _checks = balancer
-    first.waiting.clear()
+    first.works.clear()
     with ThreadPoolExecutor(6) as pool:
         started = time.monotonic()
         waiting = [pool.submit(_ask, port) for _ in range(6)]
@@ -476,13 +505,13 @@ def test_a_card_that_hangs_is_left_out_and_its_students_are_let_go(balancer):
     asked = len(first.asked)
     assert {_ask(port) for _ in range(10)} == {(200, "card 2")}
     assert len(first.asked) == asked
-    first.waiting.set()
+    first.works.set()
     _wait_until(lambda: _ask(port)[1] == "card 1")
 
 
 def test_a_safety_check_on_a_card_that_hangs_is_asked_again_elsewhere(balancer):
     _port, (first, second), checks = balancer
-    first.waiting.clear()
+    first.works.clear()
     with ThreadPoolExecutor(4) as pool:
         answers = pool.map(lambda _n: _ask(checks, "/api/generate"), range(4))
         assert set(answers) == {(200, "card 2")}

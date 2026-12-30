@@ -60,8 +60,10 @@ _TUTORS_SHARE = 0.72
 # to try again, because a check that waits too long withholds a good answer.
 _TURNS_FOR_EACH_CARD = 64
 
-# The stack's PostgreSQL has room for this many connections from the API.
-_API_CONNECTIONS = 128
+# The stack's PostgreSQL has room for this many connections from the API and the chat
+# page together.
+_API_CONNECTIONS = 96
+_PAGE_CONNECTIONS = 48
 
 
 # The short question for each card. A card whose driver hangs still takes questions and
@@ -102,6 +104,11 @@ def _numbers(cards: int) -> range:
 def api_workers(cards: int) -> int:
     """Processes of the API: 16 carried 240 students of one card."""
     return min(32, 8 + 8 * cards)
+
+
+def page_workers(cards: int) -> int:
+    """Processes of the chat page. One was at its limit with 240 students."""
+    return min(8, 2 + 2 * cards)
 
 
 _HEAD = """\
@@ -245,6 +252,13 @@ _APP = """\
           memory: {memory}G
           cpus: "0"  # no limit
 
+  open-webui:
+    environment:
+      UVICORN_WORKERS: "{page_workers}"
+      # An answer finds its student whichever process holds the page.
+      WEBSOCKET_MANAGER: redis
+      DATABASE_POOL_SIZE: "{page_connections}"  # each process keeps two pools
+
   celery-worker:
     environment:
       OLLAMA_BASE_URL: http://cards:11434
@@ -259,9 +273,7 @@ def compose_file(cards: int, devices: List[str]) -> str:
     parts = [
         _HEAD.format(cards=cards, s="" if cards == 1 else "s"),
         _CARDS.format(image=HAPROXY_IMAGE, config=CONFIG_IN_IMAGE),
-        _WEIGHTS.format(
-            image=VLLM_IMAGE, weights=WEIGHTS, revision=WEIGHTS_REVISION
-        ),
+        _WEIGHTS.format(image=VLLM_IMAGE, weights=WEIGHTS, revision=WEIGHTS_REVISION),
     ]
     for card, device in zip(_numbers(cards), devices, strict=True):
         gpu = _GPU.format(device=device)
@@ -281,11 +293,15 @@ def compose_file(cards: int, devices: List[str]) -> str:
     parts.append(
         _APP.format(
             tutors=",".join(f"http://tutor-{card}:8000" for card in _numbers(cards)),
-            checks=",".join(f"http://{_ollama(card)}:11434" for card in _numbers(cards)),
+            checks=",".join(
+                f"http://{_ollama(card)}:11434" for card in _numbers(cards)
+            ),
             turns=_TURNS_FOR_EACH_CARD * cards,
             workers=workers,
             connections=_API_CONNECTIONS // workers,
             memory=workers // 2,
+            page_workers=page_workers(cards),
+            page_connections=_PAGE_CONNECTIONS // (2 * page_workers(cards)),
         )
     )
     return "\n".join(parts)

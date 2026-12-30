@@ -520,9 +520,7 @@ def _certified_for(engine: str, vram_gb: float) -> Optional[CertifiedBackbone]:
     return max(candidates, key=lambda e: e.vram_gb) if candidates else None
 
 
-def _certified_on_vllm(
-    vram_gb: float, configured: str
-) -> Optional[CertifiedBackbone]:
+def _certified_on_vllm(vram_gb: float, configured: str) -> Optional[CertifiedBackbone]:
     """The certified backbone this vLLM serves, or None.
 
     A card that isn't visible (0) says nothing about its size: the API container

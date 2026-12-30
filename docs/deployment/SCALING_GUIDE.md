@@ -74,6 +74,9 @@ of cards, run the script again and then the second command with `--remove-orphan
   20 seconds. `ADMIN_EMAIL` gets an email when a card has been away for 10 minutes, and another when
   it is back.
 - **How many turns at once:** 64 for each card. Beyond that, students are told to try again in a moment.
+- **The chat page and the API** get more processes with each card. One process of the chat page is at its
+  limit with 240 students. Plan about 650 MB of memory for each process of the chat page (4 with one
+  card, 6 with two, 8 from three on) and 150 MB for each of the API (16, 24, 32), on top of what the rest needs.
 
 **What was measured, on one rented 96 GB card** (RTX PRO 6000, December 2026), with made-up students
 who each asked something every 70 to 80 seconds, and without the chat page:
@@ -84,9 +87,9 @@ who each asked something every 70 to 80 seconds, and without the chat page:
 | 120 | 8.9 s |
 | 240 | 18.1 s |
 
-Two cards have only been tried with programs that stand in for the models and take as long. With 240
-students, each email to an adult about a report of harm left within 15 seconds. With a card that hung in
-the middle of it, each one left within 35 seconds.
+Two cards have only been tried with programs that stand in for the models and take as long, once
+without the chat page and once with it. With 240 students, each email to an adult about a report of harm
+left within 15 seconds. With a card that hung in the middle of it, each one left within 35 seconds.
 
 On [Kubernetes](../../enterprise/k8s/README.md) the API runs on several machines, so one of them can
 fail. The tutor still runs once, on one card. Don't raise the `replicas` of `ollama`: its volume
