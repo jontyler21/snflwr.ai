@@ -30,7 +30,8 @@ counted from (``last``) and when the child was last seen (``seen``). A gap
 longer than ``idle_reset_seconds`` is itself a break and starts a new stretch. The
 first reply of a stretch carries ``NOTICE_TEXT``. Once ``interval_seconds`` have
 passed since the stretch start or the last reminder, the next reply carries
-``REMINDER_TEXT``. A child who asks whether this is a person gets ``NOTICE_TEXT``,
+``REMINDER_TEXT``. A student can ask for it sooner (``core/student_settings.py``), never
+later. A child who asks whether this is a person gets ``NOTICE_TEXT``,
 so that the answer does not depend on the model. All of them go at the TOP of the
 reply, where they are conspicuous, and at most one goes on a reply.
 
@@ -231,16 +232,26 @@ class BreakReminder:
 
     # -- public API --------------------------------------------------------
 
-    def notice_for(self, profile_id: str, question: Optional[str] = "") -> str:
+    def notice_for(
+        self,
+        profile_id: str,
+        question: Optional[str] = "",
+        own_minutes: Optional[int] = None,
+    ) -> str:
         """Record activity for this child and return the notice that the reply has to
-        carry, or "". Never raises."""
+        carry, or "". Never raises.
+
+        ``own_minutes``: after how long the student wants the reminder."""
         try:
             now = self._now()
+            interval = self.interval_seconds
+            if own_minutes:
+                interval = min(interval, own_minutes * 60)
             state = self._load(profile_id)
             if state is None or now - state.get("seen", 0) > self.idle_reset_seconds:
                 self._save(profile_id, {"last": now, "seen": now})
                 return NOTICE_TEXT
-            if now - state.get("last", now) >= self.interval_seconds:
+            if now - state.get("last", now) >= interval:
                 self._save(profile_id, {"last": now, "seen": now})
                 return REMINDER_TEXT
             self._save(profile_id, {"last": state["last"], "seen": now})
@@ -254,7 +265,16 @@ class BreakReminder:
 break_reminder = BreakReminder()
 
 
-def notice_for(profile_id: str, question: Optional[str] = "") -> str:
+def notice_for(
+    profile_id: str,
+    question: Optional[str] = "",
+    own_minutes: Optional[int] = None,
+) -> str:
     """See :meth:`BreakReminder.notice_for`. Resolves the singleton at call time so
     tests can swap it."""
-    return break_reminder.notice_for(profile_id, question)
+    return break_reminder.notice_for(profile_id, question, own_minutes)
+
+
+def minutes_between() -> int:
+    """How long a stretch of chat may be before the reminder, for everybody."""
+    return max(1, break_reminder.interval_seconds // 60)
