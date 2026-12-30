@@ -357,7 +357,12 @@ def _check_the_running_prompt_is_the_certified_one() -> list:
         import httpx
 
         from config import system_config
-        from core.serving_plan import certified_prompt_for, fingerprint_system_prompt
+        from core.inference import modelfile
+        from core.serving_plan import (
+            certified_prompt_for,
+            fingerprint_system_prompt,
+            get_plan,
+        )
     except Exception as exc:
         print(f"  [FAIL] prompt fingerprint check could not run ({exc})")
         return ["prompt fingerprint check broken"]
@@ -373,10 +378,14 @@ def _check_the_running_prompt_is_the_certified_one() -> list:
         return []
 
     try:
-        target = system_config.OLLAMA_PROXY_TARGET.rstrip("/")
-        r = httpx.post(f"{target}/api/show", json={"model": model}, timeout=30)
-        r.raise_for_status()
-        running = r.json().get("system") or ""
+        if get_plan().engine == "vllm":
+            # vLLM holds no instructions. The API sends these with every question.
+            running = modelfile.get().persona
+        else:
+            target = system_config.OLLAMA_PROXY_TARGET.rstrip("/")
+            r = httpx.post(f"{target}/api/show", json={"model": model}, timeout=30)
+            r.raise_for_status()
+            running = r.json().get("system") or ""
     except Exception as exc:
         print(f"  [FAIL] could not read the running system prompt ({exc})")
         return ["prompt fingerprint unreadable"]
@@ -649,8 +658,19 @@ def _check_confirm_actually_detects_a_reveal() -> list:
 
         return await asyncio.to_thread(_call)
 
+    async def _gen_on_vllm(prompt: str) -> str:
+        from api.routes.ollama_proxy.chat import _pedagogy_oneshot
+
+        said = await _pedagogy_oneshot(
+            prompt, model, {}, system=confirm_system, tutor_model=tutor
+        )
+        if not said:
+            raise RuntimeError("confirm model returned nothing")
+        return said
+
+    ask = _gen_on_vllm if get_plan().engine == "vllm" else _gen
     try:
-        verdict = asyncio.run(confirm_reveal(question, revealing, _gen))
+        verdict = asyncio.run(confirm_reveal(question, revealing, ask))
     except Exception as exc:
         # ⚠️ "The model could not LOAD" is not "the shipped code is WRONG" --
         # but it is NOT "verified" either. See classify_confirm_failure.

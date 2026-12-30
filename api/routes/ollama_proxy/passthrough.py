@@ -151,7 +151,7 @@ async def proxy_health() -> JSONResponse:
     try:
         resp = await transport._forward_request("GET", "/api/version")
         ollama_version = resp.json() if resp.status_code == 200 else None
-    except httpx.ConnectError:
+    except httpx.TransportError:
         return JSONResponse(
             status_code=503,
             content={

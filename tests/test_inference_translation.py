@@ -74,7 +74,7 @@ class TestRequestToOpenAI:
         """A thinking reply reaches a child as an empty bubble (#2026-09-13)."""
         payload = shape.request_to_openai(shape.request_from_ollama(self._body()),
                                           persona=PERSONA, sampling={})
-        assert payload["chat_template_kwargs"] == {"thinking": False}
+        assert payload["chat_template_kwargs"] == {"enable_thinking": False}
 
     def test_stream_flag_carries_and_asks_for_usage(self):
         body = self._body(stream=True)

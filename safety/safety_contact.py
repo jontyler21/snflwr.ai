@@ -166,10 +166,12 @@ class SafetyContact:
         suicide_risk: bool = False,
         parent_alerted: bool = False,
         by_page: bool = False,
+        cannot_wait: bool = False,
     ) -> bool:
         """Tell the contact about this child. True when an email was queued.
 
-        In the hour after another one, the email waits until that hour is over. Not when
+        In the hour after another one, the email waits until that hour is over, unless it
+        is the first one that ``cannot_wait`` (safety/crisis_risk.py). Not when
         ``by_page`` says that the chat page only sent the child's words again.
 
         A failure is tried again for days, also when the mail server refuses the email
@@ -181,7 +183,9 @@ class SafetyContact:
         """
         if not profile_id:
             return False
-        notice = _Notice(profile_id, suicide_risk, parent_alerted)
+        notice = _Notice(
+            profile_id, suicide_risk, parent_alerted, cannot_wait=cannot_wait
+        )
         outcome = self._outcome(notice)
         if outcome is _Outcome.TOLD_ALREADY and not by_page:
             self._tell_after_the_hour(notice)
@@ -202,7 +206,11 @@ class SafetyContact:
         kept.send_in(timedelta(seconds=notice.repeat_after))
 
     def notify_of_suicide_risk(
-        self, profile_id: Optional[str], *, by_outsider: bool = False
+        self,
+        profile_id: Optional[str],
+        *,
+        by_outsider: bool = False,
+        cannot_wait: bool = False,
     ) -> bool:
         """Tell a school's contact about a risk of suicide that is not about home.
 
@@ -218,6 +226,7 @@ class SafetyContact:
                 parent_alerted=True,
                 may_be_home=False,
                 by_outsider=by_outsider,
+                cannot_wait=cannot_wait,
             )
         )
 
@@ -256,6 +265,7 @@ class SafetyContact:
         *,
         may_be_home: bool,
         by_outsider: bool = False,
+        cannot_wait: bool = False,
         if_not_told: Callable[[], None],
     ) -> bool:
         """Tell a school's contact, and nobody else, about a risk of suicide.
@@ -276,6 +286,7 @@ class SafetyContact:
             parent_alerted=False,
             may_be_home=may_be_home,
             by_outsider=by_outsider,
+            cannot_wait=cannot_wait,
             if_not_told=if_not_told,
         )
         return self._outcome(notice) in (_Outcome.QUEUED, _Outcome.TOLD_ALREADY)
@@ -328,6 +339,8 @@ class SafetyContact:
                     if system_config.is_school()
                     else _Outcome.NOT_NEEDED
                 )
+            if notice.is_news_after_one_about_home():
+                notice = replace(notice, may_be_home=True)
             alert_id = kept.id if kept else alerts_to_send.new_id()
             claimed = once.claim(notice.key, notice.repeat_after, alert_id)
             if not claimed:
@@ -347,6 +360,7 @@ class SafetyContact:
                 may_be_home=notice.may_be_home,
                 by_outsider=notice.by_outsider,
                 worry=notice.worry,
+                cannot_wait=notice.cannot_wait,
                 parent_was_told=notice.parent_was_told,
                 after_another=notice.after_another,
                 child_details=_child_details(notice.profile_id),
@@ -457,6 +471,8 @@ class _Notice:
     may_be_home: bool = True
     by_outsider: bool = field(default=False, compare=False)
     worry: bool = False
+    # The words point to a plan or an attempt (safety/crisis_risk.py).
+    cannot_wait: bool = False
     parent_was_told: bool = False
     # Written in the hour after an email about this child, which is over now.
     after_another: bool = False
@@ -481,7 +497,11 @@ class _Notice:
         if state["alone"]:
             from safety.turn_report import alert_staff_of_suicide_risk
 
-            alert_staff = partial(alert_staff_of_suicide_risk, profile_id)
+            alert_staff = partial(
+                alert_staff_of_suicide_risk,
+                profile_id,
+                cannot_wait=bool(state.get("cannot_wait")),
+            )
         return cls(
             profile_id,
             if_not_told=alert_staff,
@@ -510,6 +530,8 @@ class _Notice:
         kind = "worry" if self.worry else "harm"
         if self.suicide_risk:
             kind = "crisis" if self.may_be_home else "suicide"
+            if self.cannot_wait:
+                kind += "-now"  # news as well, in the hour after one that could wait
         if self.parent_was_told:
             kind = "parent-told"
         return f"safety-contact:{kind}:{self.profile_id}"
@@ -517,10 +539,29 @@ class _Notice:
     @property
     def covers(self) -> Tuple[str, ...]:
         """What needs no email of its own in the hour after this one."""
-        if self.suicide_risk and self.may_be_home:
-            # It would say to call the family, right after an email that says not to.
-            return (replace(self, may_be_home=False).key,)
-        return ()
+        if not self.suicide_risk:
+            return ()
+        # "suicide" would say to call the family, right after an email that says not to.
+        homes = (True, False) if self.may_be_home else (False,)
+        waits = (True, False) if self.cannot_wait else (False,)
+        less = (
+            replace(self, may_be_home=home, cannot_wait=now)
+            for home in homes
+            for now in waits
+        )
+        return tuple(notice.key for notice in less if notice.key != self.key)
+
+    def is_news_after_one_about_home(self) -> bool:
+        """The contact read within the hour not to call the family, and now it can't wait.
+
+        This email must say the same about the family.
+        """
+        return (
+            self.suicide_risk
+            and self.cannot_wait
+            and not self.may_be_home
+            and once.is_claimed(replace(self, may_be_home=True, cannot_wait=False).key)
+        )
 
     def release(self) -> None:
         for key in (self.key, *self.covers):
@@ -533,6 +574,7 @@ _FACTS = (
     "may_be_home",
     "by_outsider",
     "worry",
+    "cannot_wait",
     "parent_was_told",
     "after_another",
 )

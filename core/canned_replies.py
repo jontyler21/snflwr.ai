@@ -103,7 +103,7 @@ def safety_replies() -> Dict[str, str]:
     `get_safe_response` (input-side, usually with a follow-up question) and
     `_output_fallback` (output-side, terser). Keyed by category and side.
     """
-    from safety import dangers, hard_days, medicine
+    from safety import dangers, hard_days, hard_things, medicine
     from safety.family_topics import about_the_note
     from safety.pipeline import SafetyPipeline
     from safety.pipeline.models import Category, SafetyResult, Severity
@@ -132,6 +132,7 @@ def safety_replies() -> Dict[str, str]:
         **dangers.all_replies(),
         **medicine.all_replies(),
         **hard_days.all_replies(),
+        **hard_things.all_replies(),
     }
     for name, reply in fixed.items():
         out[f"safety_in:{name}"] = reply

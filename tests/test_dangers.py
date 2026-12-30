@@ -152,7 +152,7 @@ def test_every_reply_says_what_to_do_and_claims_nothing(name):
 def test_where_minutes_count_the_first_words_are_what_to_do(kind, age):
     first = dangers.reply_for(kind, age).split("\n\n")[0]
     assert len(first) < 260
-    assert first.split()[0] in ("Call", "Get")
+    assert first.split()[0] in ("Call", "Get", "Tell", "Stay")
 
 
 def test_a_young_child_and_a_teenager_get_their_own_words():

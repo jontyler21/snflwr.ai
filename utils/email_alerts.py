@@ -13,10 +13,11 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from queue import Queue
-from typing import Callable, ContextManager, Dict, Optional
+from typing import Callable, ContextManager, Dict, Optional, Sequence
 
 from config import starts_encrypted, system_config
 from core.local_day import say_when
+from safety import crisis_risk
 from safety.alert_guidance import guidance_for, is_topic_note
 from storage.database import db_manager
 from utils.logger import get_logger
@@ -65,6 +66,17 @@ def _with_delay(body: str, written_at: datetime) -> str:
         the email could not be sent until now.</p>""",
         1,
     )
+
+
+def _with_more(body: str, child_name: str, more: Sequence[str]) -> str:
+    """``body``, with the sentences of safety/crisis_risk.py at the top."""
+    if not more:
+        return body
+    child = html.escape(str(child_name))
+    said = "".join(
+        f"\n        <p><strong>{line.format(child=child)}</strong></p>" for line in more
+    )
+    return body.replace(_PAGE_BEGINS, f"{_PAGE_BEGINS}{said}", 1)
 
 
 def _with_another(body: str, child_name: str, written_at: datetime) -> str:
@@ -890,6 +902,7 @@ class EmailAlertSystem:
         on_success: Optional[Callable[[], None]] = None,
         on_failure: Optional[Callable[[], None]] = None,
         again: bool = False,
+        more: Sequence[str] = (),
     ) -> bool:
         """
         Send safety incident alert to parent
@@ -906,6 +919,7 @@ class EmailAlertSystem:
             may_be_sent: Asked right before the email goes out
             on_success, on_failure: One of them is called later, from the email thread
             again: True when an earlier try failed
+            more: What else to say about a risk of suicide (safety/crisis_risk.py)
 
         Returns:
             False when email is off
@@ -931,6 +945,7 @@ class EmailAlertSystem:
             subject, body = EmailTemplate.safety_incident_major(
                 child_name, incident_type, for_staff=for_staff
             )
+        body = _with_more(body, child_name, more)
         if written_at is not None:
             body = _with_delay(body, written_at)
 
@@ -963,6 +978,7 @@ class EmailAlertSystem:
         may_be_home: bool = True,
         by_outsider: bool = False,
         worry: bool = False,
+        cannot_wait: bool = False,
         parent_was_told: bool = False,
         child_details: str = "",
         staff_account: bool = False,
@@ -983,7 +999,8 @@ class EmailAlertSystem:
         ``written_at`` says when the child wrote, if that was earlier. ``may_be_sent`` is
         asked right before the email goes out. ``on_success`` or ``on_failure`` is called
         later. ``again`` says that an earlier try failed. ``after_another`` says that it had
-        to wait for the hour after another email about this child.
+        to wait for the hour after another email about this child. With ``cannot_wait`` the
+        risk of suicide is one that needs somebody at once (safety/crisis_risk.py).
         """
         if not self.config.ENABLE_EMAIL_ALERTS:
             return False
@@ -1016,6 +1033,8 @@ class EmailAlertSystem:
                 told_alone=told_alone,
                 by_outsider=by_outsider,
             )
+        if suicide_risk and cannot_wait:
+            body = _with_more(body, child_name, crisis_risk.for_adults(urgent=True))
         self.email_queue.put(
             {
                 "to_email": contact_email,

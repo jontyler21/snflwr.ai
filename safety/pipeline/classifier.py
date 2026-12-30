@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Optional, Tuple
 
 from config import safety_config
+from core import model_servers
 from safety.first_install import still_installing
 from safety.pipeline.granite_prompt import (
     QUESTION_OPINION_CRITERIA,
@@ -337,7 +338,10 @@ class _SemanticClassifier:
             self._loading_since()  # tells the other processes, if it has to be loaded
             started = time.monotonic()
             client = OllamaClient(
-                timeout=_WARM_UP_TIMEOUT_S, max_retries=1, use_circuit_breaker=False
+                host=model_servers.asked(),
+                timeout=_WARM_UP_TIMEOUT_S,
+                max_retries=1,
+                use_circuit_breaker=False,
             )
             ok, _response, _meta = self._ask_granite(client, "Hello", None)
             if ok:

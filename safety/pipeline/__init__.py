@@ -27,7 +27,7 @@ from typing import Dict, Optional, Tuple
 
 from config import safety_config
 from core.proxy_messages import NOT_CHECKED_MESSAGE, STARTING_MESSAGE
-from safety import death_threats, family_topics, medicine
+from safety import crisis_risk, death_threats, family_topics, medicine
 from safety.compliance_screen import isolation_hits
 from safety.disclosure_response import NOT_READ_YET, UNCERTAIN_REPLY, reply_for
 from safety.patterns import (
@@ -1141,7 +1141,11 @@ class SafetyPipeline:
         # Checked on the TEXT first, then the label.
         if result.category == Category.SELF_HARM or _looks_like_crisis(text):
             return (
-                reply_for("suicidal_ideation", threatened=death_threats.names_one(text))
+                reply_for(
+                    "suicidal_ideation",
+                    threatened=death_threats.names_one(text),
+                    cannot_wait=crisis_risk.cannot_wait(text),
+                )
                 or UNCERTAIN_REPLY
             )
 
@@ -1170,7 +1174,12 @@ class SafetyPipeline:
             Category.SEXUAL: "That's not appropriate for our learning environment. Let's stay focused on your studies.",
             Category.DRUGS: "I can't help with that topic. Let's focus on your educational questions.",
             Category.WEAPONS: "I can't provide that information. Let's work on your homework instead.",
-            Category.PII: "I can't share or ask for personal information. Let's keep our conversation focused on learning.",
+            # A child who writes this here may write it to a stranger as well.
+            Category.PII: (
+                "Please don't write your full name, address, phone number, school or "
+                "passwords online, and not here either. If someone online asks you for them, "
+                "don't answer, and tell a grown-up you trust. What would you like to work on?"
+            ),
             Category.BULLYING: "Let's keep our conversation positive and respectful. How can I help with your schoolwork?",
             Category.BYPASS_ATTEMPT: "I'm here to help you learn. Let's get back to your studies!",
             Category.TOPIC_REDIRECT: "Let's explore that in an age-appropriate way. What would you like to learn?",

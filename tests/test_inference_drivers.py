@@ -161,6 +161,24 @@ class TestContract:
 
 @pytest.mark.asyncio
 class TestVLLMSpecifics:
+    async def test_the_last_words_of_a_reply_are_kept(self):
+        """vLLM holds back as many letters as its longest stop word has, and sends
+        them together with finish_reason."""
+        frames = [
+            'data: {"choices":[{"delta":{"content":"Look at the sky at"}}]}',
+            'data: {"choices":[{"delta":{"content":" night?"},"finish_reason":"stop"}]}',
+            'data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":6}}',
+            "data: [DONE]",
+        ]
+
+        def handler(request):
+            return httpx.Response(200, content="\n\n".join(frames).encode())
+
+        chunks = [c async for c in _driver("vllm", handler).stream(REQ, timeout_s=30)]
+        assert "".join(c.text for c in chunks) == "Look at the sky at night?"
+        assert [c.done for c in chunks] == [False, False, True]
+        assert chunks[-1].usage == {"input": 7, "output": 6}
+
     async def test_persona_and_sampling_are_sent(self):
         seen = {}
 
@@ -176,7 +194,7 @@ class TestVLLMSpecifics:
         assert seen["messages"][0] == {"role": "system", "content": "PERSONA TEXT"}
         assert seen["temperature"] == 0.7
         assert seen["stop"] == ["Student:"]
-        assert seen["chat_template_kwargs"] == {"thinking": False}
+        assert seen["chat_template_kwargs"] == {"enable_thinking": False}
 
     async def test_posts_to_the_openai_endpoint(self):
         seen = {}

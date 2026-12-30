@@ -36,6 +36,8 @@ services:
       # Ollama's own default of 5 minutes makes a child who paused wait for
       # every model to load again.
       - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-30m}
+      # How many questions each model answers at once. More needs more memory.
+      - OLLAMA_NUM_PARALLEL=${OLLAMA_NUM_PARALLEL:-1}
     restart: unless-stopped
     networks:
       # backend only — OWUI (frontend-net) cannot reach Ollama directly; all
@@ -118,6 +120,8 @@ services:
       # both (30 GB or more).
       # Names must match `ollama list` EXACTLY: _find_model does `in names`.
       - SAFETY_MODEL_NUM_GPU=${SAFETY_MODEL_NUM_GPU:-0}
+      - DISCLOSURE_MODEL_NUM_GPU=${DISCLOSURE_MODEL_NUM_GPU:-0}
+      - DISCLOSURE_WORKERS=${DISCLOSURE_WORKERS:-1}
       - SAFETY_MODEL=${SAFETY_MODEL:-granite4.1-guardian:8b-q4_K_M}
       - SAFETY_MODEL_FALLBACKS=${SAFETY_MODEL_FALLBACKS:-granite4.1-guardian:8b-q4_K_M,granite3-guardian:8b,granite3-guardian:2b}
       # Notices a child telling us about abuse, grooming or self-harm. deploy.sh

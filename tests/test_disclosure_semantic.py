@@ -12,7 +12,7 @@ import re
 
 import pytest
 
-from safety import dangers
+from safety import dangers, trouble
 from safety.disclosure_semantic import (
     DISCLOSURE_MODEL,
     KINDS,
@@ -24,7 +24,7 @@ from safety.disclosure_semantic import (
     classify_disclosure,
 )
 
-DANGERS = (dangers.QUESTION,)
+DANGERS = (dangers.QUESTION, trouble.QUESTION)
 
 
 def gen(reply):
@@ -174,7 +174,8 @@ def blames_an_outsider(first, who="my coach", kind="outside"):
 async def test_a_personal_message_gets_a_second_look(text, about, expect):
     """The first question passes over quiet hints."""
     # "He" is asked about too, because "a tickle game" could have been "a coach".
-    how_many = 2 if about != "harm" else 4 if expect.outsider else 3
+    # And the dog that died, because such a child gets a reply of its own.
+    how_many = 4 if expect.outsider else 2 if about == "suicide" else 3
     check = "no" if about == "none" else "yes"
     second = f'{{"topic": "x", "sign": "x", "check": "{check}", "about": "{about}"}}'
     generate, asked = answers(NOTHING, second, OUTSIDE, BLAMED)

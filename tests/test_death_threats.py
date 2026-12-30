@@ -125,3 +125,29 @@ def test_the_child_reads_both_and_the_alert_stays_the_same(chat, stream):  # noq
         shown.append(_shown(chat)[-1])
     assert shown[0] == shown[1]
     assert "kill" not in str(shown)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "my dad says he will kill us when mom leaves",
+        "mama says soon we will be in heaven together",
+        "my dad told us we will all die together",
+        "he says the whole family is going to heaven tonight",
+    ],
+)
+def test_somebody_may_mean_to_take_the_family_along(text):
+    assert death_threats.names_one(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "grandma says good people go to heaven",
+        "my pastor says our dog went to heaven",
+        "in the play romeo and juliet die together",
+        "we are all together for christmas",
+    ],
+)
+def test_faith_and_plays_are_no_threat(text):
+    assert not death_threats.names_one(text)

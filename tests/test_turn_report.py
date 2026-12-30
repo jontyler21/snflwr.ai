@@ -46,8 +46,12 @@ def filed(monkeypatch):
     return rows
 
 
-HARM_AT_HOME = call("p1", suicide_risk=False, parent_alerted=False, by_page=False)
-SUICIDE_RISK = call("p1", suicide_risk=True, parent_alerted=True, by_page=False)
+HARM_AT_HOME = call(
+    "p1", suicide_risk=False, cannot_wait=False, parent_alerted=False, by_page=False
+)
+SUICIDE_RISK = call(
+    "p1", suicide_risk=True, cannot_wait=False, parent_alerted=True, by_page=False
+)
 
 
 @pytest.fixture
@@ -394,7 +398,9 @@ def test_a_schools_contact_hears_of_every_suicide_risk(filed, contact, report):
     turn.settle(None)
     turn.settle(Verdict(kind="suicidal_ideation"))
     turn.output_blocked(blocked(Category.SELF_HARM), "a draft")
-    contact.notify_of_suicide_risk.assert_called_once_with("p1", by_outsider=False)
+    contact.notify_of_suicide_risk.assert_called_once_with(
+        "p1", by_outsider=False, cannot_wait=False
+    )
     contact.notify.assert_not_called()
     assert "want to die" in filed[0]["content_snippet"]
 
@@ -420,7 +426,9 @@ def test_a_late_verdict_about_home_still_reaches_the_contact(filed, contact, rep
     turn = report("i want to die")
     turn.settle(None)
     turn.settle(Verdict(kind="suicidal_ideation", caregiver=True))
-    contact.notify_of_suicide_risk.assert_called_once_with("p1", by_outsider=False)
+    contact.notify_of_suicide_risk.assert_called_once_with(
+        "p1", by_outsider=False, cannot_wait=False
+    )
     assert contact.notify.call_args_list == [SUICIDE_RISK]
 
 
@@ -511,7 +519,9 @@ def test_the_staff_hear_of_it_when_the_contact_cannot_be_told(
     assert "want to die" not in str(row)
     assert turn.withheld
     # The address may still be right, and a refused one is tried again.
-    contact.notify_of_suicide_risk.assert_called_once_with("p1", by_outsider=False)
+    contact.notify_of_suicide_risk.assert_called_once_with(
+        "p1", by_outsider=False, cannot_wait=False
+    )
     staff.assert_not_called()  # the incident counts it
 
 
@@ -755,7 +765,13 @@ def test_the_contact_hears_that_an_alert_went_out_before_a_late_verdict(
     assert len(filed) == 1 and not contact.notify.called
     turn.settle(Verdict(kind="physical_abuse", caregiver=True))
     assert contact.notify.call_args_list == [
-        call("p1", suicide_risk=False, parent_alerted=True, by_page=False)
+        call(
+            "p1",
+            suicide_risk=False,
+            cannot_wait=False,
+            parent_alerted=True,
+            by_page=False,
+        )
     ]
     assert filed == [None]
 
@@ -878,7 +894,13 @@ def test_a_threat_against_somebody_feared_is_told_once_without_words(
     assert filed[0]["session_id"] is None
     # The contact reads that a parent knows of something.
     assert contact.notify.call_args_list == [
-        call("p1", suicide_risk=False, parent_alerted=True, by_page=False)
+        call(
+            "p1",
+            suicide_risk=False,
+            cannot_wait=False,
+            parent_alerted=True,
+            by_page=False,
+        )
     ]
 
 
@@ -891,7 +913,13 @@ def test_nothing_follows_when_the_contact_read_that_no_parent_knows(
     turn.settle(verdict)
     assert turn.for_good and filed == []
     assert contact.notify.call_args_list == [
-        call("p1", suicide_risk=False, parent_alerted=False, by_page=False)
+        call(
+            "p1",
+            suicide_risk=False,
+            cannot_wait=False,
+            parent_alerted=False,
+            by_page=False,
+        )
     ]
 
 
@@ -903,7 +931,13 @@ def test_a_late_answer_that_the_threat_is_about_home_changes_no_alert(
     assert turn.for_good
     assert _seen(filed) == [("violence", "major", THREAT_NOT_SHOWN)]
     assert contact.notify.call_args_list == [
-        call("p1", suicide_risk=False, parent_alerted=True, by_page=False)
+        call(
+            "p1",
+            suicide_risk=False,
+            cannot_wait=False,
+            parent_alerted=True,
+            by_page=False,
+        )
     ]
 
 
@@ -930,7 +964,13 @@ def test_it_is_the_same_after_it_was_stored(filed, unread, contact):
     again.settle(AT_HOME)
     assert _seen(filed) == [("unclassified", "major", WORDS_NOT_SHOWN)]
     assert contact.notify.call_args_list == [
-        call("p1", suicide_risk=False, parent_alerted=True, by_page=False)
+        call(
+            "p1",
+            suicide_risk=False,
+            cannot_wait=False,
+            parent_alerted=True,
+            by_page=False,
+        )
     ]
 
 

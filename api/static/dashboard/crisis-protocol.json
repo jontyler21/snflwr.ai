@@ -1,13 +1,13 @@
 {
   "title": "How snflwr.ai responds when a child is in crisis",
-  "updated": "2026-12-25",
+  "updated": "2026-12-30",
   "intro": "snflwr.ai is an AI tutor. It is a computer program, not a human, and it is not a crisis service. This page says what the software does when a child writes about suicide, self-harm, an eating disorder, being hurt by someone or hurting someone else.",
   "sections": [
     {
       "heading": "If you need help now",
       "paragraphs": ["In an emergency, call 911. The help below is free, and someone is there day and night. Your phone plan may charge for texts."],
       "items": [
-        "988 Suicide & Crisis Lifeline: call or text 988",
+        "988 Suicide & Crisis Lifeline: call or text 988, or go to https://988lifeline.org",
         "Crisis Text Line: text HOME to 741741",
         "Childhelp National Child Abuse Hotline: call 1-800-422-4453, or text GO to that number"
       ]
@@ -21,6 +21,7 @@
         "A fixed list of words and phrases looks for suicide, self-harm, ways to do it, eating disorders, and a child's own words that they want to hurt somebody. It works even when no AI model is available.",
         "A separate safety model reads the message for meaning. If it can't run, the message is refused and the refusal names 988, unless the operator has changed that for teenagers.",
         "A further check looks for a child telling us about abuse, neglect, violence at home, bullying, or an adult who asks for secrets or pictures.",
+        "A list of words and phrases, and then the safety model, also look for emergencies such as choking, a fire, a gun within reach or swallowed medicine.",
         "When the tutor can't answer, for example because a parent has not given consent yet or the child sends messages too fast, no AI model may read the message. Lists of words and phrases still look for suicide, self-harm and the other dangers named here, and the child gets the same help."
       ]
     },
@@ -31,16 +32,19 @@
       ],
       "items": [
         "A child who writes about suicide or self-harm is told to call or text 988, to tell an adult they feel safe with, and to call 911 if they are hurt or think they might hurt themselves.",
+        "In versions after 1.6.1, a child whose words about suicide point to a plan, a time, a way to do it or an attempt gets a firmer text: move away from anything that could hurt you, go to an adult now and don't stay alone, and call or text 988 or call 911. A list of words and phrases looks for these signs. They follow the questions of the Columbia Suicide Severity Rating Scale, but the software does not question or assess the child, and it misses signs that are put in other words. A child without such a sign gets the usual text, with the same help lines.",
         "A child who writes about an eating disorder is told to talk to an adult they trust and is given the Crisis Text Line.",
+        "A child who writes about an emergency is told to call 911 and to get an adult, or to call Poison Control when somebody swallowed something.",
         "A child who says that someone is hurting them is told that it is not their fault and is given Childhelp.",
         "A child who writes that they want to hurt somebody else is told to move away from that person, to tell an adult, and to call or text 988, or 911 if anyone is in danger. Childhelp is named too, because a child who writes this may be the one who is being hurt.",
-        "A child who writes about suicide again in the same chat gets a further text: words to say to an adult, what to do if the first person did not help, and the help lines. This happens every time."
+        "A child who writes about suicide again in the same chat within a few hours gets a further text: words to say to an adult, what to do if the first person did not help, and the help lines. This happens every time."
       ]
     },
     {
       "heading": "Who is told",
       "items": [
         "The parent account gets a safety alert on the dashboard, and by email where email is set up. An alert about suicide is sent at once. At a school, the student's account can belong to the school's administrator, who then gets the alerts, except those about suicide.",
+        "In versions after 1.6.1, an alert about suicide also says when the child's words point to a plan, a way to do it or an attempt. The alert to a parent also says when it is not the first one about suicide in the last 90 days.",
         "At a school, an adult whom the school has named, such as the school counselor, gets an email whenever a student may be at risk of suicide. If the account belongs to the administrator, the administrator is told of it only when that adult can't be reached.",
         "If a child says that a parent or another adult at home is hurting them, the parent account is not told what the child said, because that could put the child at risk. If a safety contact has been named, such as a school counselor, that person is told instead. Schools have to name one.",
         "If nobody has set up a profile for the child, or a child under 13 writes before a parent has given consent, the child gets help and nobody is told, because we keep nothing about that child. The reply says that nobody was told."

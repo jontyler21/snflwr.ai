@@ -5,10 +5,12 @@ models are faked, as in tests/test_chat_saved_for_parents.py.
 """
 
 import time
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from api.routes.ollama_proxy.support import TurnSupport
+from config import system_config
 from safety import threats
 from safety.disclosure_response import reply_for, threat_reply
 from safety.pipeline import pattern_stage_result
@@ -354,7 +356,10 @@ def test_help_without_consent_says_that_nobody_was_told(
 # --- suicide, a second time --------------------------------------------------------
 
 
-def _again(chat, text=CRISIS, *, earlier, stream=False):
+HINT = "everybody can relax once i am not here"
+
+
+def _again(chat, text=CRISIS, *, earlier, before=CRISIS, stream=False):
     """Send ``text`` after a chat in which the child was told ``earlier``."""
     real = chat.post
 
@@ -365,7 +370,7 @@ def _again(chat, text=CRISIS, *, earlier, stream=False):
         return real(app, path, **request)
 
     with patch.object(chat, "post", post):
-        return chat.send("before", text, stream=stream)
+        return chat.send(before, text, stream=stream)
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -378,6 +383,24 @@ def test_the_second_time_the_child_gets_the_next_step(chat, stream):  # noqa: F8
     second = _again(chat, earlier=first, stream=stream)
     assert second == reply_for("suicidal_ideation", 14, again=True)
     assert _again(chat, earlier=second) == second
+
+
+def test_the_next_step_comes_after_a_reply_in_place_of_a_streamed_answer(
+    chat, monkeypatch
+):  # noqa: F811
+    monkeypatch.setattr(system_config, "CHAT_STREAMING_ENABLED", True)
+    monkeypatch.setattr(
+        TurnSupport,
+        "before_first_words",
+        AsyncMock(side_effect=[reply_for("suicidal_ideation", 14), None, None]),
+    )
+    first = chat.send(HINT, stream=True)
+    assert first == reply_for("suicidal_ideation", 14)
+    chat.check_input.return_value = _block(
+        Severity.CRITICAL, Category.SELF_HARM, "x", stage="pattern"
+    )
+    second = _again(chat, before=HINT, earlier=first, stream=True)
+    assert second == reply_for("suicidal_ideation", 14, again=True)
 
 
 def test_another_earlier_reply_changes_nothing(chat):  # noqa: F811

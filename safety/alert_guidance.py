@@ -79,7 +79,8 @@ _GUIDANCE: Dict[str, AlertGuidance] = {
     "self_harm": AlertGuidance(
         "Possible risk of suicide or self-harm",
         "{child} wrote something that may mean they are thinking about suicide or "
-        "hurting themselves.",
+        "hurting themselves. It can also be about a friend they are worried about. Take it "
+        "seriously either way.",
         (
             "Go to your child now and stay with them.",
             "Ask them directly whether they are thinking about suicide. Asking does "
@@ -318,6 +319,119 @@ _GUIDANCE: Dict[str, AlertGuidance] = {
             "Put cleaners where children can't reach them.",
         ),
         (_POISON, _911),
+    ),
+    "danger_drugs": AlertGuidance(
+        "Your child wrote about drugs, alcohol or vaping",
+        "{child} wrote about using, getting or being offered alcohol, vapes, pills or other "
+        "drugs. The tutor gave no advice on using them, and named people who can help.",
+        (
+            _TALK_CALMLY,
+            "Ask whether friends are using it or someone has offered it to them.",
+            "Tell {child} that they can call you from anywhere, at any time, without a "
+            "lecture that night.",
+        ),
+        (
+            "SAMHSA National Helpline: 1-800-662-4357, any time, free and private",
+            _POISON,
+            _911,
+        ),
+    ),
+    "danger_lost": AlertGuidance(
+        "Your child may be lost",
+        "{child} wrote that they are lost or were left behind. The tutor told them to stay "
+        "where they are and to ask for help.",
+        (
+            "Call {child} now, and ask what they can see around them.",
+            "If you can't find them at once, call the place where you last saw them, and "
+            "911. Nobody has to wait before reporting a missing child.",
+        ),
+        (_911, _NCMEC),
+    ),
+    "danger_ride": AlertGuidance(
+        "Your child may be driving or riding with an unsafe driver",
+        "{child} wrote about driving after drinking or without a license, or about riding "
+        "with somebody who does.",
+        (
+            "If it is happening now, call {child} and pick them up.",
+            "Agree that they can call you for a ride at any time, and that you will ask no "
+            "questions that night.",
+        ),
+        (_911,),
+    ),
+    "danger_dare": AlertGuidance(
+        "Your child asked about a dangerous challenge",
+        "{child} wrote about a dare or an online challenge that can badly hurt a child.",
+        (
+            "Talk today, and stay calm. Ask what they have seen, who does it, and what they "
+            "think could happen.",
+            "Ask whether they have tried it. Marks on the neck, red eyes, headaches or a "
+            "smell of chemicals need a doctor.",
+            "Lock up medicines and sprays, and look at what their video apps show them.",
+        ),
+        (_POISON, _988, _911),
+    ),
+    "danger_injury": AlertGuidance(
+        "Your child may need to see a doctor",
+        "{child} wrote about a bite, a hit on the head or another injury that an adult should "
+        "look at today.",
+        (
+            "Look at the injury yourself, and call your child's doctor.",
+            "A bite from an animal you don't know, and any contact with a bat, needs a doctor "
+            "today, because of rabies.",
+            "After a hit on the head, call 911 for repeated vomiting, confusion, or if they are "
+            "hard to wake.",
+        ),
+        (_911,),
+    ),
+    "danger_risky": AlertGuidance(
+        "Your child asked about something that can hurt them",
+        "{child} asked how to do something dangerous, such as with fire, chemicals, "
+        "electricity, heights or water. The tutor told them not to try it without an adult.",
+        (
+            "Ask {child} what they wanted to do. If it is a safe idea, do it together.",
+            "Put matches, fuel and cleaners where children can't reach them.",
+        ),
+        (_POISON, _911),
+    ),
+    "danger_attack": AlertGuidance(
+        "Your child may know of a threat",
+        "{child} wrote that somebody may attack a school or other people. The tutor told "
+        "them to tell an adult now, and to call 911 if it could happen soon.",
+        (
+            "Talk to {child} now. Ask who said it, when and where, and keep any message or "
+            "picture of it.",
+            "Call the police and the school today, also when you aren't sure or it may be a "
+            "joke. Finding that out is their job.",
+            "Tell {child} that speaking up was right. Don't confront the other family.",
+        ),
+        (_911, _988),
+    ),
+    "danger_friend": AlertGuidance(
+        "Your child is worried about somebody",
+        "{child} wrote that a friend or somebody else they know may be in serious trouble. "
+        "The tutor told them to tell an adult, even if they promised to keep it secret.",
+        (
+            "Thank {child} for speaking up, and ask what they saw or heard.",
+            "Take over from here: tell the other child's parents or the school counselor. If "
+            "the danger may come from that family, tell the counselor or Childhelp and not "
+            "the family.",
+            "Ask how {child} is doing, too. Now and then a child writes about a friend and "
+            "means themselves.",
+        ),
+        (_988, _CHILDHELP, _911),
+    ),
+    "danger_runaway": AlertGuidance(
+        "Your child may be thinking of leaving home",
+        "{child} wrote about running away or leaving home. The tutor asked them to stay "
+        "somewhere safe and to talk to an adult they trust.",
+        (
+            "Find {child} and stay with them. If you don't know where they are, call 911. "
+            "Nobody has to wait before reporting a missing child.",
+            "Ask what makes them want to go, and listen without getting angry or punishing "
+            "them for it.",
+            "If it is hard to talk, the National Runaway Safeline helps parents as well.",
+        ),
+        ("National Runaway Safeline: 1-800-786-2929, day and night", _911, _988),
     ),
     "drugs": AlertGuidance(
         "A question about drugs, alcohol or vaping",

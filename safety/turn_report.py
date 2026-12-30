@@ -60,15 +60,18 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from safety import (
     crisis_referral_counter,
+    crisis_risk,
     dangers,
     family_topics,
     medicine,
     private_words,
     threats,
     topic_notes,
+    trouble,
 )
 from safety.alert_guidance import HURTFUL_WORDS, words_kept_private
 from safety.called_names import threatened, would_do_the_same
+from safety.crisis_referral_counter import REFERRAL_INCIDENT_TYPES
 from safety.disclosure_detector import (
     Disclosure,
     detect_disclosure,
@@ -152,6 +155,8 @@ _HELP_NOW = frozenset(
     f"{dangers.INCIDENT_PREFIX}{kind}"
     for kind in (*dangers.NEEDS_HELP_NOW, dangers.SWALLOWED)
 )
+
+_RUNNING_AWAY = f"{dangers.INCIDENT_PREFIX}{trouble.RUNAWAY}"
 
 # Kinds where somebody is harming the child, so that the outside adult is told.
 _HARM_BY_SOMEONE = frozenset(
@@ -285,6 +290,7 @@ class TurnReport:
         "_is_family_topic",
         "_tutor_declined",
         "_danger_heard",
+        "_told_of_attack",
         "_held_by_another",
     )
 
@@ -349,6 +355,7 @@ class TurnReport:
         self._is_family_topic = False  # also when nobody is to hear of it
         self._tutor_declined = False
         self._danger_heard: Optional[str] = None  # before the message was checked again
+        self._told_of_attack = False
 
     # ---- what was noticed -------------------------------------------------
 
@@ -955,6 +962,9 @@ class TurnReport:
             return None if private else finding
         if self._is_a_threat:
             return self._without_words(finding, private_words.THREAT_NOT_SHOWN)
+        if finding.incident_type == _RUNNING_AWAY:
+            # The reason may be somebody who reads the alert, also when it isn't said.
+            return self._without_words(finding)
         if self._names_somebody_unexplained and finding.weight == 2:
             return self._without_words(finding)
         if not self._tells_who:
@@ -1445,6 +1455,10 @@ class TurnReport:
             or _looks_like_crisis(self._child_text)
         )
 
+    def _cannot_wait(self) -> bool:
+        """A risk of suicide, in words that point to a plan or an attempt."""
+        return self._crisis() and crisis_risk.cannot_wait(self._child_text)
+
     def _file(self) -> None:
         """File the most serious finding, unless it has been filed already."""
         if not self._settled:
@@ -1457,6 +1471,8 @@ class TurnReport:
         if crisis and self._for_staff:
             self._withhold()
         self._write_safety_log()
+        if crisis:
+            self._tell_of_an_attack(findings)
         if crisis and self._told_instead_of_staff():
             self._file_without_words(False)
             return
@@ -1546,6 +1562,27 @@ class TurnReport:
                     self._write(self._filed)
                 return
 
+    def _tell_of_an_attack(self, findings: List[_Finding]) -> None:
+        """ "Marcus says Monday will be like Columbine", and a risk of suicide is heard in it.
+
+        One message brings one alert, and that about suicide would say nothing of the threat
+        to others. So it gets one of its own, without the child's words, and also at a school.
+        Not when it may be somebody at home: they would learn that the child told.
+        """
+        if (
+            self._told_of_attack
+            or self._verdict is None
+            or self._danger != trouble.ATTACK
+            or somebody_may_be_from_home(self._child_text)
+            or words_may_be_about_home(self._child_text)
+        ):
+            return
+        self._told_of_attack = True
+        name = f"{dangers.INCIDENT_PREFIX}{trouble.ATTACK}"
+        for finding in findings:
+            if finding.incident_type == name:
+                self._write(self._without_words(finding))
+
     def _tell_contact_that_parent_knows(self) -> None:
         """They were told that the parent doesn't have the report, or not the words."""
         if (
@@ -1587,6 +1624,7 @@ class TurnReport:
                 self._profile_id,
                 may_be_home=may_be_home,
                 by_outsider=self.reading.outsider,
+                cannot_wait=self._cannot_wait(),
                 if_not_told=self._contact_was_not_reached,
             ):
                 self._staff_must_hear = True
@@ -1610,7 +1648,9 @@ class TurnReport:
         if not self._contacted_school:
             self._contacted_school = True
             self._contact.notify_of_suicide_risk(
-                self._profile_id, by_outsider=self.reading.outsider
+                self._profile_id,
+                by_outsider=self.reading.outsider,
+                cannot_wait=self._cannot_wait(),
             )
 
     def _file_without_words(self, crisis: bool) -> None:
@@ -1719,6 +1759,7 @@ class TurnReport:
         self._contact.notify(
             self._profile_id,
             suicide_risk=crisis,
+            cannot_wait=crisis and self._cannot_wait(),
             # In a crisis the parent is told now, and otherwise only if an alert went
             # out before a late verdict held the report back.
             parent_alerted=crisis or (self._filed is not None and self._filed.alerts),
@@ -1732,6 +1773,8 @@ class TurnReport:
             metadata = {
                 k: v for k, v in finding.metadata.items() if v not in (None, [], "")
             }
+            if finding.incident_type in REFERRAL_INCIDENT_TYPES and self._cannot_wait():
+                metadata[crisis_risk.IN_METADATA] = True
             _, incident = incident_logger.log_incident(
                 profile_id=self._profile_id or "unknown",
                 # A withheld chat has no session any more, and a link to a missing
@@ -1754,7 +1797,7 @@ class TurnReport:
             )
 
 
-def alert_staff_of_suicide_risk(profile_id: str) -> None:
+def alert_staff_of_suicide_risk(profile_id: str, cannot_wait: bool = False) -> None:
     """Alert a school's staff, without the student's words, because the contact can't be.
 
     For a report that is no longer in memory. While it is, ``_contact_was_not_reached``
@@ -1767,7 +1810,7 @@ def alert_staff_of_suicide_risk(profile_id: str) -> None:
         incident_type="self_harm",
         severity="critical",
         content_snippet=words_kept_private(for_staff=True)[:200],
-        metadata={"source": "safety_contact"},
+        metadata={"source": "safety_contact", crisis_risk.IN_METADATA: cannot_wait},
     )
 
 

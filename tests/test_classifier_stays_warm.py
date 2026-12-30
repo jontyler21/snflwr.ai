@@ -92,7 +92,6 @@ def test_nothing_that_runs_beside_the_tutor_sends_keep_alive():
     [
         "docker/compose/docker-compose.home.yml",
         "docker/compose/docker-compose.yml",
-        "docker/compose/docker-compose.ollama-cluster.yml",
         "enterprise/k8s/ollama-deployment.yaml",
         "start_snflwr.ps1",
         "start_snflwr.sh",

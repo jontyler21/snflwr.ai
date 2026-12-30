@@ -8,11 +8,12 @@ Handles chat requests with integrated safety monitoring
 """
 
 import asyncio
+import json
 import secrets
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
@@ -23,12 +24,12 @@ from config import system_config
 _resources = _get_resource_profile()
 from api.middleware.auth import VerifySessionAccess, audit_log, get_current_session
 from api.routes.ollama_proxy import break_reminder
-from core import gpu_placement, student_settings
+from core import gpu_placement, serving_plan, student_settings
 from core.authentication import AuthSession, auth_manager
 from core.chat_recorder import ChatTurn, chat_key, chat_recorder
 from core.coppa_gate import coppa_consent_block_reason
 from core.inference import client as inference_client
-from core.inference.base import EngineOverloaded
+from core.inference.base import EngineOverloaded, InferenceError
 from core.profile_manager import ProfileManager
 from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE
 from core.serving_plan import CERTIFIED_BACKBONES, baked_num_ctx_for
@@ -62,6 +63,36 @@ router = APIRouter()
 # new backbone cannot be added without being covered; `snflwr.ai` is the legacy
 # override wrapper, built from the same Modelfile.
 _BAKED_SYSTEM_MODELS = frozenset(b.model for b in CERTIFIED_BACKBONES) | {"snflwr.ai"}
+
+_Answer = Tuple[bool, Optional[str], Optional[Dict[str, Any]]]
+
+
+async def _ask_the_model(
+    model: str,
+    messages: list,
+    options: Dict[str, Any],
+    ask_ollama: Callable[[], _Answer],
+) -> _Answer:
+    """(worked, the reply, details), from vLLM when it serves the tutor.
+
+    Ollama may hold a copy of the tutor there. Loading it would push the safety models
+    off the card.
+    """
+    if (
+        model != system_config.OLLAMA_DEFAULT_MODEL
+        or serving_plan.get_plan().engine != "vllm"
+    ):
+        return await asyncio.to_thread(ask_ollama)
+    body = {"model": model, "messages": messages, "options": options, "think": False}
+    try:
+        reply = await inference_client.get_client().chat_ollama_bytes(
+            json.dumps(body).encode(), timeout_s=float(system_config.OLLAMA_TIMEOUT)
+        )
+    except InferenceError as exc:
+        if isinstance(exc, EngineOverloaded):
+            raise  # the caller asks the child to try again
+        return False, None, {"error": type(exc).__name__}
+    return True, json.loads(reply)["message"]["content"], {}
 
 
 def _age_band(age: int) -> str:
@@ -791,28 +822,28 @@ async def send_chat_message(
         try:
             async with inference_client.get_client().turn():
 
+                options = {
+                    "temperature": 0.7,
+                    "num_predict": _resources.num_predict,
+                    # The tutor's own window. Sizing it from this container's RAM
+                    # asked the card for up to 32768, which it cannot hold.
+                    "num_ctx": baked_num_ctx_for(model_name) or _resources.num_ctx,
+                }
+
                 def _call_ollama():
                     from core.response_scaffolding import think_setting_for
 
                     return ollama_client.chat(
                         model=model_name,
                         messages=messages,
-                        options=gpu_placement.apply_to_options(
-                            {
-                                "temperature": 0.7,
-                                "num_predict": _resources.num_predict,
-                                # The tutor's own window. Sizing it from this
-                                # container's RAM asked the card for up to
-                                # 32768, which it cannot hold.
-                                "num_ctx": baked_num_ctx_for(model_name)
-                                or _resources.num_ctx,
-                            },
-                            model_name,
-                        ),
+                        options=gpu_placement.apply_to_options(options, model_name),
                         think=think_setting_for(model_name),
                     )
 
-                success, response_text, metadata = await asyncio.to_thread(_call_ollama)
+                success, response_text, metadata = await _ask_the_model(
+                    model_name, messages, options, _call_ollama
+                )
+                response_text = response_text or ""
         except EngineOverloaded:
             logger.warning("chat/send rejected before it started: no capacity")
             # Imported here, not re-typed: a second copy of this string is

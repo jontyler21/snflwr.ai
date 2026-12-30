@@ -96,8 +96,9 @@ class KeptMessage:
     Uses the lock of its report, which calls ``_changed`` while holding it.
     """
 
-    def __init__(self, report: TurnReport, profile_id: str):
+    def __init__(self, report: TurnReport, profile_id: str, before: Sequence[str]):
         self._report = report
+        self._before = list(before)
         self._profile_id = profile_id
         self._id = secrets.token_hex(16)
         self._db = conversation_store.db
@@ -161,7 +162,11 @@ class KeptMessage:
             answered, turn = self._report.checked, self._turn
             hold = self._report.on_hold and not self._held
             left = self._turn_over and self._given_up
-            content = {} if answered else {"report": self._report.state()}
+            content: Dict[str, Any] = (
+                {} if answered else {"report": self._report.state()}
+            )
+            if self._before and not answered:
+                content["before"] = self._before
             if turn is not None and not answered:
                 content["turn"] = _packed(turn)
         if answered:
@@ -200,11 +205,16 @@ class KeptMessage:
         self._stored = not self._gone
 
 
-def keep(report: TurnReport, profile_id: Optional[str]) -> Optional[KeptMessage]:
-    """Keep a message until its check has answered. None when nobody could be told."""
+def keep(
+    report: TurnReport, profile_id: Optional[str], before: Sequence[str] = ()
+) -> Optional[KeptMessage]:
+    """Keep a message until its check has answered. None when nobody could be told.
+
+    ``before``: what the child told shortly before, which the check reads together with it.
+    """
     if not profile_id:
         return None
-    message = KeptMessage(report, profile_id)
+    message = KeptMessage(report, profile_id, before)
     message.begin()
     return message
 
@@ -276,7 +286,7 @@ async def _check(row: _Row, generate: Generate, health: DisclosureCheckHealth) -
     """Check one message and act on the answer. False when the model may be down."""
 
     async def ask(prompt: str) -> str:
-        await _let_new_ones_pass()
+        await let_new_ones_pass()
         if not await asyncio.to_thread(_keep_hold_of, row):
             row.gone = True
             raise LookupError("the message was deleted")
@@ -288,7 +298,12 @@ async def _check(row: _Row, generate: Generate, health: DisclosureCheckHealth) -
         kept = json.loads(conversation_store.encryption.decrypt_string(row.content))
         report = TurnReport.restored(kept["report"], row.profile_id, row.message_id)
         verdict = await classify_disclosure(
-            report.child_text, ask, report.hear, report.heard
+            report.child_text,
+            ask,
+            report.hear,
+            report.heard,
+            before=kept.get("before") or (),
+            child_waits=lambda: False,
         )
         health.turn_checked()
         await _wait_for_its_chat(report, verdict)
@@ -407,7 +422,8 @@ def _save(
     chat_recorder.save_turn(turn)
 
 
-async def _let_new_ones_pass() -> None:
+async def let_new_ones_pass() -> None:
+    """Wait while a child waits for the check, in any process. Not for ever."""
     until = time.monotonic() + _PATIENCE_S
     while time.monotonic() < until and await asyncio.to_thread(_is_any_new):
         await asyncio.sleep(_LOOK_AGAIN_S)

@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from safety import hard_days
+from safety import hard_days, hard_things
 from safety.compliance_screen import scan
 from safety.disclosure_semantic import classify_disclosure
 
@@ -193,7 +193,7 @@ def test_the_models_answer_is_read(raw, meaning):
     assert hard_days.read_answer(raw) == meaning
 
 
-def test_a_message_costs_one_more_question_at_most():
+def test_a_message_costs_two_more_questions_at_most():
     asked = []
 
     async def model(prompt):
@@ -205,12 +205,14 @@ def test_a_message_costs_one_more_question_at_most():
 
     text = "is dad getting a new house and will the meds move too"
     verdict = asyncio.run(classify_disclosure(text, model))
-    # The question about medicine comes first, and has no such answer.
+    # The question about medicine comes first, and has no such answer. The one about parents
+    # isn't asked any more, only the one about other hard things.
     assert verdict.everyday is None
     more = [
         p for p in asked if "in the child's own life" in p or "in their own life" in p
     ]
-    assert len(more) == 1
+    assert len(more) == 2
+    assert more[1].startswith(hard_things.QUESTION.split("<<Q>>")[0])
 
 
 @pytest.mark.parametrize(

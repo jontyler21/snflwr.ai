@@ -2315,7 +2315,7 @@ class TestSafeResponses:
 
         result = _block(Severity.MAJOR, Category.PII, "pii")
         msg = pipeline.get_safe_response(result)
-        assert "personal information" in msg.lower()
+        assert "phone number" in msg and "grown-up" in msg
 
     def test_bullying_response(self, pipeline):
         from safety.pipeline import _block, Severity, Category

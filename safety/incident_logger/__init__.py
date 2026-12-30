@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from config import safety_config
 from core.email_crypto import get_email_crypto
 from safety.alert_guidance import is_topic_note
+from safety.crisis_risk import IN_METADATA
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS, DB_INTEGRITY_ERRORS
 from storage.encryption import encryption_manager
@@ -185,7 +186,11 @@ class IncidentLogger(_IncidentQueryMixin, _IncidentEscalationMixin):
                     severity in ["major", "critical"] or is_topic_note(incident_type)
                 ):
                     self._send_parent_alert(
-                        profile_id, incident_id, severity, incident_type
+                        profile_id,
+                        incident_id,
+                        severity,
+                        incident_type,
+                        cannot_wait=bool((metadata or {}).get(IN_METADATA)),
                     )
 
                 return True, incident_id

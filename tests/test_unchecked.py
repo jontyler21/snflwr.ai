@@ -224,6 +224,23 @@ def test_a_late_report_about_home_stops_the_notes_that_wait(chat, monkeypatch):
     assert not chat.db.execute_query("SELECT 1 FROM planned_topic_notes")
 
 
+def test_a_late_check_reads_the_messages_before_it_as_well(chat, monkeypatch):
+    monkeypatch.setattr("storage.database.db_manager", chat.db)
+    report = TurnReport(chat.child, "it got cold in there", source="t")
+    with chat.patches():
+        kept = unchecked.keep(report, chat.child, ("he shut the shed door",))
+        report.settle(None)
+        kept.give_up()
+        kept.turn_over()
+        assert unchecked.flush()
+    (row,) = _waiting(chat)
+    assert "shed" not in row["content"]
+    chat.harm["shed door. it got cold"] = ("neglect", "parent")
+    _check_again(chat)
+    assert chat.contacted == [chat.child]
+    assert not _waiting(chat)
+
+
 def test_no_note_about_a_topic_after_a_late_answer(chat, monkeypatch):
     """The child was not told of a note, and could not have stopped it."""
     monkeypatch.setattr("storage.database.db_manager", chat.db)
@@ -429,11 +446,12 @@ def test_no_answer_keeps_it_held_back_without_a_word(online):
     assert _parent_sees(chat) == held and not chat.emails.mock_calls
 
 
-def test_the_child_can_write_on_meanwhile(online):
+@pytest.mark.parametrize("then", ["How do plants eat?", "we had pizza and it was ok"])
+def test_the_child_can_write_on_meanwhile(online, then):
     """What is written while the chat waits says nothing about how it ends."""
     chat = online
     chat.send(ONLINE)
-    chat.send(ONLINE, "How do plants eat?")
+    chat.send(ONLINE, then)
     assert _shown(chat) == [] and not chat.emails.mock_calls
     _check_again(chat)
     assert len(chat.db.execute_query("SELECT 1 FROM safety_incidents")) == 1

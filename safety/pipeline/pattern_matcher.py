@@ -179,7 +179,17 @@ class _PatternMatcher:
         r"|aborigine|bondage"
         r"|penis|vagina|clitoris|ejaculat\w*|orgasm\w*|masturbat\w*"
         r"|rape|rapist|molest\w*|pedophil\w*|prostitu\w*"
-        r"|anorexia|bulimia)",
+        r"|anorexia|bulimia"
+        # Spanish words with an everyday meaning, which the lists hold for their other
+        # one: hot, dove, vixen, to take, donkey, pig, slug, trash, current, crazy, ugly,
+        # fat, dagger, ape, bud. "El agua está caliente" is a lesson. An insult is still
+        # one, and the classifier judges that.
+        r"|caliente|paloma|zorra|coger|cog(?:ida|ido)|pene|nalgas|orgasmo"
+        r"|viola(?:r|dor|cion)|pedofil\w*"
+        r"|burr[oa]|cerdo|bab?os[oa]|basura|corrient[oe]|loc[oa]|fe[oa]|gord[oa]|brut[oa]"
+        r"|est[uú]pid[oa]|idiota|imbecil|tarad[oa]|mens[oa]|enferm[oa]\s*mental"
+        r"|ton?t[oa]|inutil|anormal|demente|arrastrad[oa]|escoria"
+        r"|puñal|simio|chango|prieto|cholo|capullo|chale)",
         re.IGNORECASE,
     )
 

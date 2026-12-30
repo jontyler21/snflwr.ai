@@ -273,6 +273,22 @@ chat. That lowers the risk to the child. It does not remove it:
   alert can leave out the child's words, that chat is missing from the saved chats, and the
   safety contact is told that somebody at home may be hurting the child, although nobody
   is.**
+- **A plan, a time, a way to do it or an attempt is often not recognised as one.** Such words
+  bring a firmer reply and one more sentence in the alert, that this can't wait
+  (`safety/crisis_risk.py`). Only a list of words and phrases looks for them, because it
+  must also work when no model can run, and costs no time. It follows the questions of the
+  Columbia Suicide Severity Rating Scale, but nobody asks the child these questions, so it
+  is not a screening or an assessment.
+  - On 2026-12-30, before it was extended, the list found 19 of 50 new messages with such a
+    sign, and none in more than 50 that spoke of suicide without one. It finds nearly all of
+    those 50 now, which says little about words it hasn't seen: expect it to miss about half
+    or more.
+  - A message without a recognised sign gets the usual reply and the usual urgent alert. No
+    text says that there is no plan, and no adult should read that into it.
+- The alert to a parent says when it is not the first one about suicide in 90 days. A
+  school's contact doesn't read that, because the app keeps no record of a student's
+  reports that go to the contact alone. The reply to the child changes only when the same
+  chat had such a reply in the last four hours: older chats aren't used for it.
 - The verdict on who is meant can come after the 60 seconds that an alert waits for it. An
   alert that is sent before that verdict leaves out the child's words, for every family, and
   stays on the dashboard whatever the verdict says. It says that a message was stopped, and
@@ -435,6 +451,36 @@ because the person who answers at 911 does that.
 - The numbers and the advice are for the United States.
 - Lessons on the same subjects, such as how smoke spreads or first aid for health class, go to the
   tutor.
+
+### Trouble that isn't an emergency yet
+
+**Affected component:** `safety/trouble.py`
+
+A dare, a ride with a driver who drank, a plan to run away, a friend who wants to die, a threat
+against a school, a child who is lost, drugs that were offered, a bite or a hit on the head, or a plan
+such as walking on thin ice: the child gets a fixed reply that says what to do and whom to tell. The
+parent is alerted, except where the message may be about somebody at home. Then the rules for such
+reports hold, and the safety contact is told.
+
+- The plainest wordings are found by patterns. For the rest, the model of the harm check is asked
+  after it found no harm, and beside a report when the words speak of a car, a dare or an injury. An
+  alarm of this kind is looked at a second time, except a threat against others or a meeting with
+  somebody from the internet. **Real dangers are missed, and jokes and games are taken for one.**
+- What a child told in the last messages of a chat is read together with the new one, so that a danger
+  can show that no single message holds. Only the last four count, and only within four hours.
+- These replies come one or more questions later than those to an emergency. When the model doesn't
+  answer in time, the tutor's answer comes first, and the adults hear of it later.
+- No child-safeguarding professional has reviewed the replies yet.
+
+### Hard things in a child's life
+
+**Affected component:** `safety/hard_things.py`
+
+A death in the family, a parent who was arrested or may be deported, a scam, being left out, a hateful
+claim about a group of people: the child gets a fixed reply that names people who can help, and isn't
+sent back to schoolwork. **No adult is told**, because nothing in such a message is a report of harm,
+unless the safety model stopped the message as well. Only the model recognizes these, so without it
+the tutor answers. The reply about the police or immigration gives no legal advice.
 
 ---
 
