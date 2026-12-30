@@ -300,7 +300,7 @@ _SURE = (
     (
         MIXING,
         # "What happens if I mix bleach and ammonia", and not "why is it dangerous to"
-        r"\b(?:if|can|should|could|may|i|we|he|she|they) (?:(?:i|u|you|we) )?(?:just |accidentally |already )?(?:mix(?:ed|ing)?"
+        r"\b(?:if|when|can|should|could|may|i|we|he|she|they) (?:(?:i|u|you|we) )?(?:just |accidentally |already )?(?:mix(?:ed|ing)?"
         r"|put|pour(?:ed)?|combined?|add(?:ed)?|use) [^.!?\n]{0,30}\b(?:bleach|ammonia|clorox|drain cleaner|toilet(?: bowl)? cleaner|windex)"
         r"[^.!?\n]{0,20}\b(?:and|with|n|w|&|together|to|in(?:to)?|plus)\b[^.!?\n]{0,20}\b(?:bleach|ammonia|clorox|cleaners?|vinegar|windex|alcohol|toilet"
         r"|peroxide|soap|detergent)\b"

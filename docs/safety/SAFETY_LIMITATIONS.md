@@ -389,7 +389,9 @@ decides the reply.
 - **On a slow or busy computer the model can answer too late.** It is asked about dangers and about
   medicine first, so that the reply is mostly known when the child's wait ends. When it isn't, a
   message that may be about medicine doesn't get the tutor's answer. The child reads what to do
-  about medicine and how to reach Poison Control, and to send a question about schoolwork again.
+  about medicine and how to reach Poison Control, and to send a question about schoolwork again. The
+  tutor answers only when the words are surely those of a lesson, such as "why don't antibiotics
+  help against a cold".
 - If the tutor explains to a child under 13 how a child-resistant lid opens, the check on its
   answers puts the fixed reply in its place.
 - The next messages of such a chat reach the tutor with a note that something personal, or a question

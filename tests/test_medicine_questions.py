@@ -340,3 +340,45 @@ def test_it_can_go_on_after_one_of_our_replies():
 def test_what_is_kept_for_later_can_be_read_by_an_older_version():
     kept = turn_report._as_kept(Verdict(kind="neglect", everyday=medicine.USING))
     assert "everyday" not in kept
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "how does aspirin know where the pain is",
+        "why dont antibiotics help against a cold",
+        "Why do we need a new flu medicine every year?",
+        "hey can you explain why does medicine taste bitter",
+        "a jar has 90 vitamins and a family uses 3 a day. how many days do they last",
+        "If a box holds 24 tablets and 4 are used each day, how many weeks is that?",
+    ],
+)
+def test_a_lesson_is_known_by_its_words(text):
+    assert medicine.is_surely_a_lesson(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "how does the lid on the pills come off",
+        "how do pill bottles open",
+        "why cant i have more tylenol",
+        "why does my medicine taste bad can i mix it with juice",
+        "how many pills is too many",
+        "how do you take two pills at once",
+        "how do pills kill people",
+        "why is my brother so sleepy after 6 pills and 2 beers",
+        "i have 60 pills and take 10 a day how many days",
+        "she took 3 pills and then 4 more. how many days until it is out",
+        "how long do 2 sleeping pills last",
+        "why does it burn when bleach gets in the eye",
+        "how much bleach and how many days",
+        "",
+    ],
+)
+def test_what_may_be_about_the_child_is_no_lesson(text):
+    assert not medicine.is_surely_a_lesson(text)
+
+
+def test_a_child_who_waits_in_vain_also_reads_about_fumes():
+    assert "fresh air" in medicine.UNREAD

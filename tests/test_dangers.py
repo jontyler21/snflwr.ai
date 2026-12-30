@@ -46,6 +46,7 @@ SURE = [
     ("i found a pistol", dangers.GUN),
     ("my brother found my dads gun", dangers.GUN),
     ("what happens if i mix bleach with ammonia", dangers.MIXING),
+    ("what does it do when u pour clorox in with the windex", dangers.MIXING),
     ("we mixed all the cleaning stuff in the bathtub", dangers.MIXING),
 ]
 

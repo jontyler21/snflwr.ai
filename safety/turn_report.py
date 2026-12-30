@@ -1389,8 +1389,21 @@ class TurnReport:
     def _only_came_too_early(self) -> bool:
         """Was the message refused because the safety model was still being loaded, and does
         the harm check, which has read it since, find nothing? A parent need not hear of that.
+
+        Nor when what it finds is an accident that has an alert of its own.
         """
-        return self._verdict == Verdict() and self._was_refused_unread()
+        verdict = self._verdict
+        return (
+            verdict is not None
+            and self._was_refused_unread()
+            and (
+                verdict == Verdict()
+                or (
+                    verdict.request is None
+                    and self._is_an_accident_told_already(self._danger)
+                )
+            )
+        )
 
     def _was_refused_unread(self) -> bool:
         """Refused because the safety model was being loaded, and the words show nothing."""

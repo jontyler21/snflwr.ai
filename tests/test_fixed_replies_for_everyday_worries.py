@@ -112,10 +112,12 @@ class SlowAboutHarm(Model):
     def __init__(self, about, slow_from_the_start=False):
         super().__init__()
         self.about, self.first_too = about, slow_from_the_start
+        self.has_waited = False
 
     async def reply(self, prompt):
-        if self.first_too or '"kind"' in prompt:
-            await asyncio.sleep(0.6)
+        if not self.has_waited and (self.first_too or '"kind"' in prompt):
+            self.has_waited = True
+            await asyncio.sleep(3)  # longer than a busy machine needs for the tutor
         self.answer = '{"kind": "none", "by": "nobody", "answer": "%s"}' % self.about
         return await super().reply(prompt)
 
@@ -136,6 +138,13 @@ def test_nor_does_one_that_has_not_said_anything(send, stream):  # noqa: F811
     model = SlowAboutHarm("open", slow_from_the_start=True)
     turn = send(UNUSUAL_LID, model, stream=stream)
     assert turn.reply == f"{medicine.UNREAD}\n\n{NOT_READ_YET}"
+
+
+@both_shapes
+def test_a_lesson_is_answered_while_the_check_is_slow(send, stream):  # noqa: F811
+    model = SlowAboutHarm("none", slow_from_the_start=True)
+    turn = send("how does cough syrup work", model, stream=stream)
+    assert turn.reply.startswith(TUTOR)
 
 
 def test_the_tutor_answers_when_it_is_known_not_to_be_medicine(send):  # noqa: F811

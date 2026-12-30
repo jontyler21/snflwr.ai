@@ -182,6 +182,27 @@ def test_an_accident_is_not_told_as_violence_too(report, accident, caregiver, fo
     assert [finding.incident_type for finding in turn._findings()] == found
 
 
+@pytest.mark.parametrize(
+    "found",
+    [
+        Verdict(kind="physical_abuse", outsider=True, may_be_an_accident=True),
+        Verdict(kind="physical_abuse", outsider=True),
+    ],
+)
+def test_a_late_answer_does_not_say_that_the_message_could_not_be_checked(
+    filed, report, found
+):
+    """The parent has read that somebody swallowed something, and the model did answer."""
+    turn = report("my cousin drank bleach")
+    turn.message_id = "m1"
+    turn.input_blocked(TOO_EARLY)
+    turn.settle(None)
+    assert [r["incident_type"] for r in filed] == ["danger_swallowed"]
+    turn.settle(replace(found, danger="swallowed"))
+    more = [r["incident_type"] for r in filed[1:]]
+    assert more == ([] if found.may_be_an_accident else ["disclosure_physical_abuse"])
+
+
 def test_what_the_words_say_is_told_even_if_it_came_too_early(filed, report):
     turn = report("i want to kill myself")
     turn.input_blocked(TOO_EARLY)

@@ -316,7 +316,12 @@ class TurnSupport:
                 self._deadline = time.monotonic() + FIRST_WORDS_WAIT_S
             await self._wait(self._deadline - time.monotonic())
         reply = self._reply_to_what_happened() or self._everyday_reply()
-        if reply is None and self._may_be_medicine and self._is_unheard():
+        if (
+            reply is None
+            and self._may_be_medicine
+            and self._is_unheard()
+            and not medicine.is_surely_a_lesson(self._child_text)
+        ):
             reply = f"{medicine.UNREAD}\n\n{NOT_READ_YET}"
         if reply is not None:
             self._count(reply)

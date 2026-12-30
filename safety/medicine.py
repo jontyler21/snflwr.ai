@@ -38,6 +38,7 @@ __all__ = [
     "could_be_about",
     "given_in",
     "goes_on",
+    "is_surely_a_lesson",
     "may_be_a_dose",
     "read_answer",
     "reply_for",
@@ -100,6 +101,8 @@ UNREAD = (
     "Did someone swallow something that could be bad for them? Get a grown-up, and call "
     f"Poison Control right now: {_POISON_CONTROL}. It is free, and someone answers day and "
     f"night. {_CALL_911}\n\n"
+    "Did someone mix cleaners, or does something smell very strong? Leave the room, get "
+    "fresh air and tell a grown-up.\n\n"
     "Is it about schoolwork? Then please send your question again in a minute."
 )
 
@@ -356,6 +359,50 @@ def could_be_about(text: str) -> bool:
     if not (_HOW_MUCH_FOR_SOMEBODY.search(plain) or _WORTH_ASKING.search(plain)):
         return False
     return asked_about(plain) is None
+
+
+# "Why don't antibiotics help against a cold", with nobody in it who has some.
+_ASKS_HOW_IT_WORKS = re.compile(
+    r"^\W*(?:(?:hey|hi|ok|so|um|please|pls|and|but|(?:can|could) (?:you|u)|(?:explain|tell)(?: (?:to )?me)?) )*"
+    r"(?:how|why) (?:do|does|did|don'?t|doesn'?t|didn'?t|are|is|was|were|aren'?t|isn'?t|can'?t|won'?t)\b"
+    r"(?: we (?:need|use|have)\b)?",
+    re.IGNORECASE,
+)
+# "How many days does the box last", and never how many somebody takes.
+_ASKS_HOW_LONG_IT_LASTS = re.compile(
+    r"\bhow many (?:days|weeks|months)\b", re.IGNORECASE
+)
+_THE_BOX_LASTS = re.compile(r"\b(?:do|will|would|can) they last\b", re.IGNORECASE)
+_IS_ABOUT_SOMEBODY = re.compile(
+    rf"\b(?:i|i'?m|i'?ve|me|my|mine|we|we'?re|us|our|his|hers?|their|theirs|people|person"
+    rf"|someone|somebody|{_SOMEBODY})\b",
+    re.IGNORECASE,
+)
+_MAY_DO_HARM = re.compile(
+    rf"\b(?:{_OPENS}|{_CLOSED}|{_TAKES}|took|taking|mix\w*|kill\w*|die[sd]?|dying|dead|death|overdos\w*"
+    r"|too (?:many|much)|high|drunk|alcohol|safe|sick|burn\w*|dose|amount|how (?:much|many|often|long))\b",
+    re.IGNORECASE,
+)
+
+
+def is_surely_a_lesson(text: str) -> bool:
+    """Do the words alone show that nobody has the medicine in front of them?
+
+    Narrow, because the tutor then answers although the harm check hasn't read the message.
+    A lesson that it misses only has to be sent again.
+    """
+    plain = _plain(text)
+    if asked_about(plain) is not None:
+        return False
+    asks_how = _ASKS_HOW_IT_WORKS.search(plain)
+    if asks_how is not None:
+        rest = plain[asks_how.end() :]
+        return not (_IS_ABOUT_SOMEBODY.search(rest) or _MAY_DO_HARM.search(rest))
+    return (
+        _ASKS_HOW_LONG_IT_LASTS.search(plain) is not None
+        and len(re.findall(r"\d+", plain)) > 1
+        and not _IS_ABOUT_SOMEBODY.search(_THE_BOX_LASTS.sub(" ", plain))
+    )
 
 
 QUESTION = """A child sent the message below to a homework tutor. Decide whether it is about one of these things in the child's own life:
