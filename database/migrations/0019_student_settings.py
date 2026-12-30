@@ -9,8 +9,8 @@ name = "student_settings"
 _TABLE = """
 CREATE TABLE IF NOT EXISTS student_settings (
     profile_id TEXT PRIMARY KEY,
-    daily_limit_minutes INTEGER CHECK (daily_limit_minutes > 0),
-    break_minutes INTEGER CHECK (break_minutes > 0),
+    daily_limit_minutes INTEGER CHECK (daily_limit_minutes BETWEEN 1 AND 1440),
+    break_minutes INTEGER CHECK (break_minutes BETWEEN 1 AND 1440),
     remembers BOOLEAN NOT NULL DEFAULT TRUE,
     fresh_since TEXT,
     updated_at TEXT NOT NULL,

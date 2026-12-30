@@ -283,6 +283,7 @@ def test_a_parents_export_holds_the_notes_in_subfolders(vault):
         patch("api.routes.profiles.incident_logger") as incidents,
         patch("api.routes.profiles.auth_manager"),
         patch("api.routes.profiles.audit_log"),
+        patch("api.routes.profiles.student_settings.for_export", return_value={}),
         patch("core.study_vault.study_vault", vault),
     ):
         manager.return_value.get_profile.return_value = profile
