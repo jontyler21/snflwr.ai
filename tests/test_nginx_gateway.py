@@ -191,11 +191,19 @@ class _Gateway:
             connection.close()
 
     def logged(self, browser):
-        """The lines of every access log about requests of ``browser``."""
-        lines = []
-        for log in self._workdir.glob("*access.log"):
-            lines += [line for line in log.read_text().splitlines() if browser in line]
-        return lines
+        """The lines of every access log about requests of ``browser``. nginx writes
+        them after it has answered, so the first one can take a moment."""
+        until = time.monotonic() + 10
+        while True:
+            lines = [
+                line
+                for log in self._workdir.glob("*access.log")
+                for line in log.read_text().splitlines()
+                if browser in line
+            ]
+            if lines or time.monotonic() > until:
+                return lines
+            time.sleep(0.05)
 
     def statuses(self, method, paths, workers=40):
         """The status of each path. Every worker keeps its connection, so that

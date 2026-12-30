@@ -87,9 +87,21 @@ who each asked something every 70 to 80 seconds, and without the chat page:
 | 120 | 8.9 s |
 | 240 | 18.1 s |
 
-Two cards have only been tried with programs that stand in for the models and take as long, once
-without the chat page and once with it. With 240 students, each email to an adult about a report of harm
-left within 15 seconds. With a card that hung in the middle of it, each one left within 35 seconds.
+**On two of these cards** (rented, December 2026), each time with 48 reports of harm among the questions
+and without the chat page. Every report got the reply with help lines, and every email went to the right adult:
+
+| Students | Half of the answers were complete after | 19 of 20 | Slowest email to an adult |
+|---|---|---|---|
+| 120 | 4.3 s | 9.7 s | 3.6 s |
+| 240 | 5.9 s | 12.9 s | 4.6 s |
+| 240, one card hangs in the middle of it | 7.8 s | 35.5 s | 14.4 s |
+| 240, one card fails in the middle of it | 7.9 s | 17.6 s | 8.4 s |
+
+In the last two, 29 and 10 of about 290 questions were answered with "try again in a moment". The chat page
+with many students has only been tried with programs that stand in for the models.
+
+An RTX PRO 6000 needs Ollama 0.40.26 or later, the version that `docker/Dockerfile.ollama` has from
+snflwr.ai 1.7.0 on. With 0.30.10 the model that looks for reports of harm doesn't load on that card.
 
 On [Kubernetes](../../enterprise/k8s/README.md) the API runs on several machines, so one of them can
 fail. The tutor still runs once, on one card. Don't raise the `replicas` of `ollama`: its volume
