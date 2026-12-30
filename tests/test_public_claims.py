@@ -14,8 +14,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 FALSE_CLAIMS = {
-    # Alert and consent email carries the child's name to a mail provider, and web
-    # search, off-host backup and a remote inference server can be turned on.
+    # Alert and consent email carries the child's name to a mail provider, and
+    # off-host backup and a remote inference server can be turned on.
     "data never leaves": re.compile(
         r"(no|zero|without)\s+(\w+\s+)?data\s+(\w+\s+)?leav(e|es|ing)"
         r"|nothing\s+leaves|(data|chats?|conversations?)\s+never\s+leaves?"
@@ -98,6 +98,13 @@ FALSE_CLAIMS = {
     # (utils/email_alerts.py, _who_must_report).
     "only some jobs have to report abuse": re.compile(
         r"if\s+(your\s+job\s+makes\s+you|you\s+are|you're)\s+a\s+mandat(ed|ory)\s+reporter",
+        re.IGNORECASE,
+    ),
+    # Taken out in 1.7.0: web search sent a child's words to search engines, and no
+    # safety check reads what an encyclopedia shows.
+    "web search or an encyclopedia for children": re.compile(
+        r"searxng|allowlisted\s+(\w+\s+)?search"
+        r"|offline\s+(reference\s+library|encyclopedia)|simple\s+english\s+wikipedia",
         re.IGNORECASE,
     ),
     "perfect security": re.compile(r"100%\s+secure|airtight", re.IGNORECASE),

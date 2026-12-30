@@ -5,8 +5,8 @@ library archive inventory for the bundled Tier 1 self-hosted apps:
   - SilverBullet Study Vault (MIT)
   - Caddy Auto-HTTPS Gateway (Apache 2.0)
   - Speaches offline voice (MIT, CPU-only)
-  - Excalidraw Visual Whiteboard (MIT, static zero-telemetry)
-  - Kiwix-Serve Offline K-12 Reference Library (GPLv3)
+  - Whiteboard (Excalidraw, MIT)
+  - Science simulations (PhET, shown by Kiwix-Serve, GPLv3)
 
 [LOCKED] SECURED: Requires an authenticated parent or admin session.
 """
@@ -47,10 +47,11 @@ def _library_dir() -> Path:
 
 
 def _installed_zim_files(lib_dir: Path) -> List[Dict[str, Any]]:
+    """The files that docker-compose.tier1.yml shows, and no other .zim file."""
     if not lib_dir.exists():
         return []
     files: List[Dict[str, Any]] = []
-    for p in sorted(lib_dir.glob("*.zim")):
+    for p in sorted(lib_dir.glob("phet_*.zim")):
         if p.is_file():
             files.append(
                 {
@@ -76,7 +77,6 @@ def get_supplemental_apps_status(
     )
     library_enabled = _bool_env("LIBRARY_ENABLED", system_config.LIBRARY_ENABLED)
     uptime_enabled = _bool_env("UPTIME_ENABLED", system_config.UPTIME_ENABLED)
-    search_enabled = _bool_env("SEARCH_ENABLED", system_config.SEARCH_ENABLED)
 
     lib_dir = _library_dir()
     zims = _installed_zim_files(lib_dir)
@@ -96,7 +96,10 @@ def get_supplemental_apps_status(
         f"{proxy_url}/library"
         if proxy_enabled and proxy_url
         else os.getenv("LIBRARY_URL", system_config.LIBRARY_URL)
-    )
+    ).rstrip("/")
+    # Settings files from before 1.7.0 name the address without the path.
+    if not library_url.endswith("/library"):
+        library_url += "/library"
 
     apps: List[Dict[str, Any]] = [
         {
@@ -132,7 +135,7 @@ def get_supplemental_apps_status(
             "tier": "tier1",
             "enabled": proxy_enabled,
             "url": proxy_url if proxy_enabled else None,
-            "description": "Unified HTTPS entry point for Student Chat, Parent Portal, Study Vault, Whiteboard, and Library across home Wi-Fi devices.",
+            "description": "Unified HTTPS entry point for Student Chat, Parent Portal, Study Vault, Whiteboard, and Simulations across home Wi-Fi devices.",
             "compliance": "HSTS + local TLS (enables SilverBullet PWA & microphone access)",
             "details": {},
         },
@@ -153,24 +156,24 @@ def get_supplemental_apps_status(
         },
         {
             "id": "whiteboard",
-            "name": "Excalidraw Visual Whiteboard",
+            "name": "Whiteboard (Excalidraw)",
             "license": "MIT",
             "tier": "tier1",
             "enabled": whiteboard_enabled,
             "url": whiteboard_url,
             "description": "A place to draw math and science by hand. Drawings stay in the browser.",
-            "compliance": "Zero telemetry, zero backend, isolated from Ollama",
+            "compliance": "The page can talk to nobody but this server",
             "details": {},
         },
         {
             "id": "library",
-            "name": "Kiwix Offline Reference Library",
+            "name": "Science simulations (PhET)",
             "license": "GPL-3.0",
             "tier": "tier1",
             "enabled": library_enabled or len(zims) > 0,
             "url": library_url,
-            "description": "Curated ad-free offline K-12 archives (Simple English Wikipedia, PhET Science Sims, Project Gutenberg Classics).",
-            "compliance": "100% offline curated .zim packs (zero open-web exposure)",
+            "description": "Interactive simulations for physics, chemistry, biology and math, from the University of Colorado Boulder. They work without internet.",
+            "compliance": "No links that leave this computer",
             "details": {
                 "installed_archives": len(zims),
                 "archives": zims,
@@ -179,7 +182,7 @@ def get_supplemental_apps_status(
         },
         {
             "id": "uptime",
-            "name": "Uptime Kuma v2 Monitoring",
+            "name": "Status page (Uptime Kuma)",
             "license": "MIT",
             "tier": "tier2",
             "enabled": uptime_enabled,
@@ -191,21 +194,6 @@ def get_supplemental_apps_status(
             "description": "Self-hosted status dashboard and push-heartbeat alerting for snflwr-api, Ollama, and backup-cron.",
             "compliance": "Loopback-only admin UI; isolated from Ollama backend network",
             "details": {},
-        },
-        {
-            "id": "search",
-            "name": "Allowlisted K-12 SearXNG",
-            "license": "AGPL-3.0",
-            "tier": "tier2",
-            "enabled": search_enabled,
-            "url": (
-                os.getenv("SEARCH_URL", system_config.SEARCH_URL)
-                if search_enabled
-                else None
-            ),
-            "description": "Optional live reference search strictly restricted to SafeSearch=2 and vetted educational domains (.edu, Khan Academy, NASA, Britannica, Wikipedia, OpenStax).",
-            "compliance": "Default OFF (--profile search); non-allowlisted domains dropped",
-            "details": {"safe_search": 2, "allowlist_enforced": True},
         },
     ]
 

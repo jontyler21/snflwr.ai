@@ -14,8 +14,6 @@ updates:
     ignore:
       - dependency-name: "python-json-logger"
         update-types: ["version-update:semver-major"]
-      - dependency-name: "langfuse"
-        update-types: ["version-update:semver-major"]
       - dependency-name: "redis"
         update-types: ["version-update:semver-major"]
       # 3.x removes the PII controls utils/sentry_config.py relies on.

@@ -1,6 +1,6 @@
 """Tests for the Tier 1 Supplemental Apps Suite:
 - docker-compose.tier1.yml structure, images, loopback binding, and network isolation
-  (none of Caddy, Speaches, Excalidraw, or Kiwix may join snflwr-backend-net / Ollama)
+  (none of Caddy, Speaches, the whiteboard, or Kiwix may join snflwr-backend-net / Ollama)
 - docker/caddy/Caddyfile reverse-proxy routes and TLS/HSTS headers
 - scripts/download_offline_library.py pack catalog, bundle expansion, and host safety
 - /api/apps/status REST endpoint (including Proxy URL rewriting and .zim detection)
@@ -33,7 +33,13 @@ def test_tier1_compose_services_and_network_isolation() -> None:
     data = yaml.safe_load(TIER1_COMPOSE.read_text(encoding="utf-8"))
     services = data["services"]
 
-    for svc in ("snflwr-proxy", "snflwr-voice", "snflwr-whiteboard", "snflwr-library"):
+    for svc in (
+        "snflwr-proxy",
+        "snflwr-voice",
+        "snflwr-voice-model",
+        "snflwr-whiteboard",
+        "snflwr-library",
+    ):
         assert svc in services, f"missing {svc}"
         nets = services[svc].get("networks", [])
         assert "snflwr-frontend-net" in nets
@@ -53,6 +59,40 @@ def test_tier1_compose_services_and_network_isolation() -> None:
 
     # Kiwix uses the opt-in 'library' profile so empty ./data/library never crash-loops
     assert "library" in services["snflwr-library"].get("profiles", [])
+    # Nobody but this computer reaches a page that asks for no password.
+    ports = [p for name in services for p in services[name].get("ports", [])]
+    everywhere = [p for p in ports if not p.startswith("127.0.0.1:")]
+    assert everywhere == [
+        "${PROXY_HTTP_PORT:-8080}:80",
+        "${PROXY_HTTPS_PORT:-8443}:443",
+    ]
+
+
+def test_the_simulations_are_all_that_the_library_shows() -> None:
+    """Older versions downloaded Wikipedia, which has pages that no safety check reads."""
+    services = yaml.safe_load(TIER1_COMPOSE.read_text(encoding="utf-8"))["services"]
+    library = services["snflwr-library"]
+    pattern = library["command"][-1]
+    assert "--blockexternal" in library["command"]
+    assert fnmatchcase("phet_en_all_2026-11.zim", pattern)
+    for older in ("wikipedia_en_simple_all_mini_2026-10.zim", "wiktionary_en.zim"):
+        assert not fnmatchcase(older, pattern)
+    assert [p.prefix for p in dl_lib.CATALOG.values()] == ["phet_en_all_"]
+
+
+def test_the_simulations_can_call_nobody() -> None:
+    """Each asks phet.colorado.edu for a newer version when it opens. Kiwix can't
+    forbid it, so it has no port of its own and the gateway does."""
+    services = yaml.safe_load(TIER1_COMPOSE.read_text(encoding="utf-8"))["services"]
+    assert "ports" not in services["snflwr-library"]
+    text = CADDYFILE.read_text(encoding="utf-8")
+    snippet = re.search(r"\n\(simulations\) \{\n(.*?)\n\}", text, re.DOTALL)
+    assert snippet and "reverse_proxy snflwr-library:8080" in snippet[1]
+    policy = re.search(r'Content-Security-Policy "([^"]+)"', snippet[1])
+    assert policy and policy[1].startswith("default-src 'self' ")
+    assert "http" not in policy[1] and "*" not in policy[1]
+    assert text.count("snflwr-library") == 1
+    assert text.count("\timport simulations") == 2
 
 
 def test_caddyfile_routes_all_tier1_surfaces() -> None:
@@ -60,7 +100,7 @@ def test_caddyfile_routes_all_tier1_surfaces() -> None:
     assert "Strict-Transport-Security" in text
     assert "reverse_proxy snflwr-api:39150" in text
     assert "reverse_proxy snflwr-vault:3000" in text
-    assert "reverse_proxy snflwr-whiteboard:80" in text
+    assert "reverse_proxy snflwr-whiteboard:8080" in text
     assert "reverse_proxy snflwr-library:8080" in text
     assert "reverse_proxy open-webui:8080" in text
 
@@ -140,9 +180,7 @@ def test_caddyfile_never_pins_https_on_a_home_name() -> None:
 def test_offline_library_catalog_and_download_host_safety(tmp_path: Path) -> None:
     starter = dl_lib.expand_pack_selection("starter")
     keys = [p.key for p in starter]
-    assert "simple_wiki" in keys
-    assert "phet_science" in keys
-    assert "gutenberg_classics" in keys
+    assert keys == ["phet_science"]
 
     with pytest.raises(ValueError):
         dl_lib.expand_pack_selection("nonexistent_pack")
@@ -167,6 +205,7 @@ def test_apps_status_endpoint_reports_all_apps_and_proxy_urls(
 ) -> None:
     lib_dir = tmp_path / "library"
     lib_dir.mkdir()
+    (lib_dir / "phet_en_all_2026-11.zim").write_bytes(b"x" * 1024)
     (lib_dir / "wikipedia_en_simple_all_mini_2026-10.zim").write_bytes(b"x" * 1024)
 
     vault = StudyVault(root_dir=tmp_path / "vault")
@@ -203,7 +242,6 @@ def test_apps_status_endpoint_reports_all_apps_and_proxy_urls(
         "whiteboard",
         "library",
         "uptime",
-        "search",
     }
     assert by_id["vault"]["url"] == "https://snflwr.local:8443/vault"
     assert by_id["whiteboard"]["url"] == "https://snflwr.local:8443/whiteboard"
@@ -211,6 +249,18 @@ def test_apps_status_endpoint_reports_all_apps_and_proxy_urls(
     assert by_id["library"]["enabled"] is True
     assert by_id["library"]["details"]["installed_archives"] == 1
     assert by_id["voice"]["enabled"] is True
+
+    # Without the gateway. A settings file from before 1.7.0 leaves out the path.
+    monkeypatch.setenv("PROXY_ENABLED", "false")
+    for address in ("http://localhost:3002", "http://localhost:3002/library/"):
+        monkeypatch.setenv("LIBRARY_URL", address)
+        with patch.object(vault_routes, "study_vault", vault), patch.object(
+            vault_routes, "auth_manager"
+        ) as auth:
+            auth.db.execute_query.return_value = []
+            apps_now = client.get("/api/apps/status").json()["apps"]
+        urls = {a["id"]: a["url"] for a in apps_now}
+        assert urls["library"] == "http://localhost:3002/library"
     assert "never a child's voice" in by_id["voice"]["compliance"]
 
 

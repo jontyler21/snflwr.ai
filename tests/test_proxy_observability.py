@@ -1,5 +1,6 @@
-"""proxy_chat emits one metadata-only trace per turn and never breaks on trace errors."""
-import json
+"""A turn leaves one log line with times, which says nothing about the child."""
+import logging
+import re
 from unittest.mock import patch, AsyncMock
 
 import httpx
@@ -30,51 +31,54 @@ def _headers():
     return {"X-OpenWebUI-User-Role": "user", "X-OpenWebUI-User-Id": "stud_1"}
 
 
-def test_trace_emitted_on_allowed_turn():
-    client = TestClient(_app())
-    ollama_resp = httpx.Response(200, json={"model": "snflwr.ai", "message": {"role": "assistant", "content": "2+2=4"}, "done": True})
+def _timing_line(caplog):
+    (line,) = [r.getMessage() for r in caplog.records if "turn timing" in r.getMessage()]
+    return line
+
+
+def _send(caplog, checked):
+    answer = {"role": "assistant", "content": "2+2=4"}
+    upstream = httpx.Response(
+        200, json={"model": "snflwr.ai", "message": answer, "done": True}
+    )
     with (
-        patch("api.routes.ollama_proxy.profile._get_profile_for_user", new_callable=AsyncMock, return_value="prof_teen"),
-        patch("safety.pipeline.safety_pipeline.check_input", return_value=_safe()),
+        caplog.at_level(logging.INFO),
+        patch(
+            "api.routes.ollama_proxy.profile._get_profile_for_user",
+            new_callable=AsyncMock,
+            return_value="prof_teen",
+        ),
+        patch("safety.pipeline.safety_pipeline.check_input", return_value=checked),
         patch("safety.pipeline.safety_pipeline.check_output", return_value=_safe()),
-        patch("api.routes.ollama_proxy.transport._forward_request", new_callable=AsyncMock, return_value=ollama_resp),
-        patch("api.routes.ollama_proxy.chat.observability.trace_chat_turn") as tr,
-    ):
-        resp = client.post("/api/chat", json=_body(), headers=_headers())
-    assert resp.status_code == 200
-    tr.assert_called_once()
-    kwargs = tr.call_args.kwargs
-    assert kwargs["blocked"] is False
-    assert "total" in kwargs["latency_ms"]
-    # no content leaked into the trace call
-    assert "text" not in kwargs and "content" not in kwargs
-
-
-def test_trace_emitted_on_blocked_input():
-    from safety.pipeline import SafetyResult, Severity, Category
-    blocked = SafetyResult(is_safe=False, severity=Severity.MAJOR, category=Category.SELF_HARM, reason="x")
-    client = TestClient(_app())
-    with (
-        patch("api.routes.ollama_proxy.profile._get_profile_for_user", new_callable=AsyncMock, return_value="prof_teen"),
-        patch("safety.pipeline.safety_pipeline.check_input", return_value=blocked),
         patch("safety.turn_report.TurnReport._write"),
-        patch("api.routes.ollama_proxy.chat.observability.trace_chat_turn") as tr,
+        patch(
+            "api.routes.ollama_proxy.transport._forward_request",
+            new_callable=AsyncMock,
+            return_value=upstream,
+        ),
     ):
-        resp = client.post("/api/chat", json=_body(), headers=_headers())
-    assert resp.status_code == 200
-    tr.assert_called_once()
-    assert tr.call_args.kwargs["blocked"] is True
+        response = TestClient(_app()).post("/api/chat", json=_body(), headers=_headers())
+    assert response.status_code == 200
+    return _timing_line(caplog)
 
 
-def test_trace_failure_does_not_break_chat():
-    client = TestClient(_app())
-    ollama_resp = httpx.Response(200, json={"model": "snflwr.ai", "message": {"role": "assistant", "content": "ok"}, "done": True})
-    with (
-        patch("api.routes.ollama_proxy.profile._get_profile_for_user", new_callable=AsyncMock, return_value="prof_teen"),
-        patch("safety.pipeline.safety_pipeline.check_input", return_value=_safe()),
-        patch("safety.pipeline.safety_pipeline.check_output", return_value=_safe()),
-        patch("api.routes.ollama_proxy.transport._forward_request", new_callable=AsyncMock, return_value=ollama_resp),
-        patch("api.routes.ollama_proxy.chat.observability.trace_chat_turn", side_effect=RuntimeError("trace down")),
-    ):
-        resp = client.post("/api/chat", json=_body(), headers=_headers())
-    assert resp.status_code == 200   # chat unaffected by a tracing error
+def test_an_answered_turn_is_timed(caplog):
+    assert re.search(r"total=\d", _send(caplog, _safe()))
+
+
+def test_a_stopped_turn_is_timed_without_saying_why(caplog):
+    """Whoever runs the server can read the log, and may be the person it is about."""
+    from safety.pipeline import SafetyResult, Severity, Category
+
+    line = _send(
+        caplog,
+        SafetyResult(
+            is_safe=False,
+            severity=Severity.MAJOR,
+            category=Category.SELF_HARM,
+            reason="x",
+        ),
+    )
+    assert re.search(r"total=\d", line)
+    for word in ("prof_teen", "stud_1", "self", "harm", "block", "major"):
+        assert word not in line.lower()
