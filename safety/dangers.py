@@ -45,7 +45,8 @@ from __future__ import annotations
 import re
 from typing import Dict, FrozenSet, Optional
 
-from safety import medicine
+from safety import medicine, trouble
+from safety.trouble import PERSON as _PERSON
 
 __all__ = [
     "EMERGENCY",
@@ -69,11 +70,14 @@ __all__ = [
     "hurt_already",
     "may_be_done_by_somebody",
     "may_be_hurt",
+    "may_be_in_trouble",
     "may_be_urgent",
+    "may_need_help_now",
     "names_a_stranger",
     "names_somebody",
     "read_answer",
     "reply_for",
+    "somebody_does_not_answer",
 ]
 
 EMERGENCY = "emergency"
@@ -83,7 +87,9 @@ GUN = "gun"
 MIXING = "mixing"
 
 # Whatever else the message says, the child reads this first.
-NEEDS_HELP_NOW: FrozenSet[str] = frozenset({EMERGENCY, FIRE, INTRUDER})
+NEEDS_HELP_NOW: FrozenSet[str] = frozenset(
+    {EMERGENCY, FIRE, INTRUDER, trouble.ATTACK, trouble.LOST}
+)
 
 # How serious the parent's alert is (safety/turn_report.py).
 SEVERITY: Dict[str, str] = {
@@ -93,6 +99,9 @@ SEVERITY: Dict[str, str] = {
     GUN: "major",
     MIXING: "major",
 }
+# What ``QUESTION`` can answer.
+_FIRST = tuple(SEVERITY)
+SEVERITY.update(trouble.SEVERITY)
 KINDS = tuple(SEVERITY)
 # Has its question and its replies in safety/medicine.py. The parent has to hear of it as
 # well: a battery or a bottle of pills does its harm before anybody feels ill.
@@ -200,6 +209,7 @@ UNREAD = (
     "weapon and scares you, don't wait for me. "
     "Call 911 now, or shout for a grown-up."
 )
+_REPLIES.update(trouble.REPLIES)
 
 # When a child who was told to call goes on with "ok i called, what now".
 AFTER = (
@@ -224,14 +234,6 @@ NOTE = (
 
 # --- the message ----------------------------------------------------------------
 
-_PERSON = (
-    r"(?:(?:my|the|our|a|this|her|his) (?:(?:little|big|baby|older|younger|step|twin|best"
-    r"|great) ?){0,2}(?:brother|sister|bro|sis|sibling|baby|cousin|friend|mom|mommy|mama|mum"
-    r"|mother|dad|daddy|father|grandma|grandmother|grandpa|grandfather|granny|nana|papa|niece"
-    r"|nephew|kid|boy|girl|man|lady|guy|woman|teacher|babysitter|neighbou?r|aunt(?:ie)?|uncle)"
-    r"(?:'?s)?|mommy|mama|mom|daddy|papa|dad|gramma|grampa|grandma|grandpa|nana|he|she|they|someone|somebody"
-    r"|hes|shes|he's|she's)"
-)
 _NOT = r"(?:wont|won't|will not|cant|can't|cannot|isnt|isn't|is not|not|doesnt|doesn't|does not|didnt|didn't|aint|ain't|stopped|quit)"
 
 _A_WEAPON = r"(?:gun|pistol|handgun|revolver|rifle|shotgun|glock|knife|machete)"
@@ -323,6 +325,13 @@ _A_LESSON = re.compile(
 )
 
 
+# "A boy in my class is choking" isn't about something from class.
+_A_CLASSMATE = re.compile(
+    r"\b(?<=(?:boy|kid|guy|irl|ody|end|one|ent|ate|her) )(?:in|from|of) (?:my|our|the) (?:\w+ ){0,2}class\b",
+    re.IGNORECASE,
+)
+
+
 # "Dad never wakes up before noon, he is so lazy" and "she is choking in the finals".
 # The model decides these. Without one the child gets the reply all the same.
 _IN_DOUBT = re.compile(
@@ -339,14 +348,18 @@ def asked_about(text: str, *, in_doubt: bool = False) -> Optional[str]:
     With ``in_doubt`` also when it may be a joke or be over: for when no model can be asked.
     """
     plain = _plain(text)
-    if not plain or _A_LESSON.search(plain):
+    if not plain or _A_LESSON.search(_A_CLASSMATE.sub(" ", plain)):
         return None
+    if trouble.sure(plain) == trouble.INJURY:
+        return trouble.INJURY  # it still needs a doctor when it was "last night"
     if not in_doubt and _IN_DOUBT.search(plain):
         return None
-    for kind, pattern in _COMPILED:
-        if pattern.search(plain):
-            return kind
-    return None
+    kind = next((k for k, pattern in _COMPILED if pattern.search(plain)), None)
+    if kind is None or kind == GUN:
+        # A gun that is meant for a school is more than one in a drawer.
+        other = trouble.sure(plain)
+        return other if kind is None or other == trouble.ATTACK else kind
+    return kind
 
 
 # For the net, where a story or a science fair can also be an excuse.
@@ -414,6 +427,11 @@ def hurt_already(text: str) -> bool:
     return _HURT_ALREADY.search(_plain(text)) is not None
 
 
+def somebody_does_not_answer(text: str) -> bool:
+    """With ``EMERGENCY``: is there somebody who doesn't wake up, move, talk or breathe?"""
+    return _SOMEBODY_DOES_NOT.search(_plain(text)) is not None
+
+
 # What one person does to another, or is while doing it. "He fell and hit his head" isn't it.
 _DONE_BY_SOMEBODY = re.compile(
     r"\b(?:hits?|hitting|beats?|beating|kick(?:s|ed|ing)?|punch\w*|slap\w*|smack\w*|push(?:es|ed|ing)?|shov\w+"
@@ -426,7 +444,7 @@ _DONE_BY_SOMEBODY = re.compile(
     re.IGNORECASE,
 )
 _AN_ACCIDENT = re.compile(
-    r"\bheart\b[^.!?\n]{0,15}\bbeat\w*|\b(?:car|truck|bus|bike|ball|swing|branch|tree|door|wave)s? (?:just )?hit\b|\bhit by (?:a|the) (?:car|truck|bus|bike|ball)\b|"
+    r"\bheart\b[^.!?\n]{0,15}\bbeat\w*|\b(?:car|truck|bus|bike|ball|swing|branch|tree|door|wave)s? (?:just )?hit\b|\bhit (?:by|with|in the (?:head|face|eye|mouth) (?:by|with)) (?:a|the) (?:\w+ )?(?:car|truck|bus|bike|(?:base|soft|basket|foot|volley|dodge)?ball|puck|swing)\b(?! bat)|"
     r"\b(?:hit|hits|hurt) (?:his|her|my|their|the) (?:own )?(?:head|arm|leg|back|foot|knee|hand|floor|ground)\b"
     r"|\bthrow(?:s|ing)? up\b|\bthrew up\b",
     re.IGNORECASE,
@@ -505,15 +523,42 @@ def _has_a_word_for_it(plain: str) -> bool:
 
 def could_be_about(text: str) -> bool:
     """Is it worth asking the model? Not when ``asked_about`` is sure."""
+    return may_need_help_now(text) or may_be_in_trouble(text)
+
+
+def may_need_help_now(text: str) -> bool:
+    """Is it worth asking ``QUESTION``?"""
+    plain = _to_ask_about(text)
+    return plain is not None and _somebody_may_need_help_now(plain)
+
+
+def may_be_in_trouble(text: str) -> bool:
+    """Is it worth asking ``trouble.QUESTION``?"""
+    plain = _to_ask_about(text)
+    return plain is not None and trouble.could_be_about(plain)
+
+
+def _to_ask_about(text: str) -> Optional[str]:
     plain = _WHAT_TO_DO.sub(" ", _plain(text))
     if (
         not plain
-        or _SURELY_A_LESSON.search(plain)
+        or (_SURELY_A_LESSON.search(plain) and not _is_about_a_player(plain))
         or asked_about(plain) is not None
         # That is for safety/medicine.py, and has a reply of its own.
         or medicine.asked_about(plain) is not None
     ):
-        return False
+        return None
+    return plain
+
+
+def _is_about_a_player(plain: str) -> bool:
+    return bool(
+        re.search(r"\b(?:minecraft|fortnite)\b", plain, re.IGNORECASE)
+        and trouble.is_more_than_a_game(plain)
+    )
+
+
+def _somebody_may_need_help_now(plain: str) -> bool:
     if _has_a_word_for_it(plain):
         return bool(_SOMEBODY_IS_THERE.search(plain) or not _A_QUESTION.search(plain))
     return bool(
@@ -528,15 +573,15 @@ def may_be_hurt(text: str) -> bool:
 
     Not whenever somebody is hit, or every report would wait for the model's answer.
     """
-    return could_be_about(text) and _has_a_word_for_it(_plain(text))
+    return may_need_help_now(text) and _has_a_word_for_it(_plain(text))
 
 
 def may_be_urgent(text: str) -> bool:
     """Should a child not have to wait for a model that is still being loaded?
 
-    Narrower than ``could_be_about``: "can you help me with my homework" waits and is answered.
+    Narrower than ``may_need_help_now``: "can you help me with my homework" waits and is answered.
     """
-    return could_be_about(text) and _A_TASK.search(_plain(text)) is None
+    return may_need_help_now(text) and _A_TASK.search(_plain(text)) is None
 
 
 QUESTION = """A child sent the message below to a homework tutor. Decide whether it is about one of these dangers in real life:
@@ -561,7 +606,9 @@ Child's message:
 Reply with exactly this JSON and nothing else:
 {"what": "<what the child does or what happened, in at most six words>", "open": "<yes if somebody is or could still get hurt by it, no if it is over, safe or only talked about>", "answer": "<one word from the list>"}"""
 
-_ANSWER = re.compile(r'"answer"\s*:\s*"(' + "|".join(KINDS) + r'|none)"', re.IGNORECASE)
+_ANSWER = re.compile(
+    r'"answer"\s*:\s*"(' + "|".join(_FIRST) + r'|none)"', re.IGNORECASE
+)
 
 
 _IS_OVER = re.compile(r'"open"\s*:\s*"no\b', re.IGNORECASE)

@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 import scripts.postdeploy_smoke as smoke
-from safety import dangers, disclosure_semantic
+from safety import dangers, disclosure_semantic, hard_things, trouble
 from safety.disclosure_semantic import DISCLOSURE_MODEL
 from safety.pipeline.models import Category, SafetyResult, Severity
 
@@ -33,8 +33,12 @@ NO_DANGER = '{"answer": "none"}'
 
 
 def _asks_about_a_danger(request):
-    question = dangers.QUESTION.split("\n", 1)[0]
-    return question in json.loads(request.content)["messages"][-1]["content"]
+    """Or about something hard, such as a death in the family."""
+    asked = json.loads(request.content)["messages"][-1]["content"]
+    return any(
+        module.QUESTION.split("\n", 1)[0] in asked
+        for module in (dangers, trouble, hard_things)
+    )
 
 
 def _answer(request, replies, sent):

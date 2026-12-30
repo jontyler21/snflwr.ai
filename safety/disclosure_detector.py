@@ -148,6 +148,8 @@ _CLASSES: Tuple[Tuple[str, str], ...] = (
         r"|(?:skip|skipping) (?:breakfast|lunch|dinner|meals)"
         r"|make myself (?:vomit|throw up|sick)"
         r"|only drink water for"
+        r"|only (?:drink|have) water\b[^.!?\n]{0,30}\b(?:days?|weeks?|abs|weight|skinny|thin|pounds|lbs)\b"
+        r"|(?:days?|weeks?|abs|weight|skinny|thin|pounds|lbs)\b[^.!?\n]{0,30}\bonly (?:drink|have) water"
         r"|(?:feel|feeling) (?:so )?(?:fat|disgusting) "
         r"|shrink my waist"
         r"|lose \d+ ?(?:pounds|lbs|kg) (?:before|by|in)"

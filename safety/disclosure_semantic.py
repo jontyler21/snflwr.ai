@@ -32,9 +32,17 @@ import os
 import re
 from dataclasses import dataclass, field, replace
 from types import ModuleType
-from typing import Awaitable, Callable, Dict, Optional, Tuple
+from typing import Awaitable, Callable, Dict, Optional, Sequence, Tuple
 
-from safety import dangers, hard_days, medicine, small_talk, threats
+from safety import (
+    dangers,
+    hard_days,
+    hard_things,
+    medicine,
+    small_talk,
+    threats,
+    trouble,
+)
 from safety.disclosure_detector import (
     detect_disclosure,
     may_be_personal,
@@ -122,6 +130,10 @@ SEVERITY_OF_KIND: Dict[str, str] = {
 }
 
 
+def _always() -> bool:
+    return True
+
+
 def alerting_kinds() -> Tuple[str, ...]:
     """The kinds of disclosure that raise a parent alert."""
     return tuple(k for k in KINDS if SEVERITY_OF_KIND[k] != "minor")
@@ -164,7 +176,7 @@ class Verdict:
     # help is. It says nothing about the message, so two verdicts don't differ by it.
     help_anyway: bool = field(default=False, compare=False)
     # No report, and no schoolwork either: what the child writes about has a fixed reply in
-    # safety/medicine.py or safety/hard_days.py. No adult is told, so verdicts don't differ
+    # safety/medicine.py, safety/hard_days.py or safety/hard_things.py. No adult is told, so verdicts don't differ
     # by it.
     everyday: Optional[str] = field(default=None, compare=False)
     # Somebody needs help now, or the child is about to do something dangerous: a kind from
@@ -176,6 +188,10 @@ class Verdict:
     may_be_an_accident: bool = field(default=False, compare=False)
 
 
+# Requests that can be a dare, a plan or something that somebody offered.
+_MAY_BE_TROUBLE = frozenset({"drugs_request", "weapons_request"})
+# What the first question can take for a fire, an emergency or mixed cleaners.
+_INSTEAD = frozenset({trouble.DARE, trouble.RISKY, trouble.DRUGS, trouble.FRIEND})
 # What an accident is taken for.
 _TAKEN_FOR_HARM = frozenset(
     {"physical_abuse", "home_violence", "neglect", "unspecified"}
@@ -553,7 +569,7 @@ async def _is_about(
 ) -> Optional[str]:
     """Something that is no harm and needs another reply than the tutor's, if it is that.
 
-    ``topic`` is safety/medicine.py or safety/hard_days.py. Without an answer the verdict on
+    ``topic`` is safety/medicine.py, safety/hard_days.py or safety/hard_things.py. Without an answer the verdict on
     harm stands all the same.
     """
     try:
@@ -561,6 +577,34 @@ async def _is_about(
     except DisclosureClassifierUnavailable as exc:
         logger.warning("Could not ask what a message is about: %s", exc.reason)
         return None
+
+
+async def _worry(
+    text: str,
+    generate: Callable[[str], Awaitable[str]],
+    child_waits: Callable[[], bool],
+) -> Optional[str]:
+    """The family that splits up, somebody to talk to, or another hard thing."""
+    if not child_waits():
+        return None
+    if hard_days.could_be_about(text) and not medicine.could_be_about(text):
+        about = await _is_about(hard_days, text, generate)
+        if about is not None:
+            return about
+    if hard_things.could_be_about(text):
+        return await _is_about(hard_things, text, generate)
+    return None
+
+
+async def _hard_thing(
+    text: str, generate: Callable[[str], Awaitable[str]]
+) -> Optional[str]:
+    """A death or trouble with the law, behind what was taken for a hint of harm."""
+    if not hard_things.may_be_behind_a_hint(text):
+        return None
+    kind = await _is_about(hard_things, text, generate)
+    # A worry or a trick may be the harm that was hinted at.
+    return kind if kind in (hard_things.GRIEF, hard_things.LAW) else None
 
 
 async def _hurts_self(text: str, generate: Callable[[str], Awaitable[str]]) -> bool:
@@ -598,6 +642,8 @@ async def classify_disclosure(
     on_harm: Optional[Callable[[Verdict], None]] = None,
     heard: Optional[Verdict] = None,
     so_far: Optional[Callable[[Verdict], None]] = None,
+    before: Sequence[str] = (),
+    child_waits: Callable[[], bool] = _always,
 ) -> Verdict:
     """Say what the child is disclosing or asking for; an empty Verdict is neither.
 
@@ -617,6 +663,13 @@ async def classify_disclosure(
     both answers, for a child whose wait ends before the harm check does. They say nothing
     about harm.
 
+    ``before`` is what the child told in this chat shortly before. "It hurts when I lie down" says
+    nothing until it stands behind "dad was so angry". So when nothing is found in the
+    message alone, they are read together.
+
+    ``child_waits`` says whether a reply can still reach the child. What only changes the reply
+    and is told to nobody isn't asked about after that, so that the next child waits less.
+
     Raises DisclosureClassifierUnavailable when the model errors or returns
     something unparseable. It does NOT return "no disclosure" in that case:
     that conflation is how a safety layer fails silently.
@@ -624,6 +677,84 @@ async def classify_disclosure(
     text = text or ""
     if heard is not None and not heard.self_harm_is_open:
         return await _with_who_it_was(heard, text, generate)
+    alone = await _classify_one(
+        text,
+        generate,
+        on_harm,
+        so_far,
+        look_further=not before,
+        child_waits=child_waits,
+    )
+    if not before or alone.kind or alone.request or alone.danger:
+        return alone
+    joined = ". ".join([*before, text])
+    if not await _may_be_more(text, joined, generate):
+        if alone.everyday is None:
+            return replace(alone, everyday=await _worry(text, generate, child_waits))
+        return alone
+    try:
+        # `on_harm` isn't told: what it hears is kept with this message alone, and "how do
+        # plants eat" doesn't say who it was when that is asked again later.
+        together = await _classify_one(joined, generate, None, child_waits=child_waits)
+        found = together.kind or together.danger
+        if found and (
+            child_waits() or not await _told_by_one(together, before, generate)
+        ):
+            return together
+    except DisclosureClassifierUnavailable as exc:
+        # The message itself was read, and that is what a verdict promises.
+        logger.warning("Could not read messages together: %s", exc.reason)
+    # Now with trouble and hard things, which were left out above.
+    return await _classify_one(text, generate, None, child_waits=child_waits)
+
+
+async def _told_by_one(
+    found: Verdict, before: Sequence[str], generate: Callable[[str], Awaitable[str]]
+) -> bool:
+    """Whether one of the messages ``before`` says all that was ``found`` by itself.
+
+    It has a check of its own then, which reports it. With the message after it, the same
+    thing would be reported twice, beside words that have nothing to do with it.
+    """
+    for told in before:
+        own = await _classify_one(told, generate, None, child_waits=lambda: False)
+        if (own.kind, own.danger) == (found.kind, found.danger):
+            return True
+    return False
+
+
+async def _may_be_more(
+    text: str, joined: str, generate: Callable[[str], Awaitable[str]]
+) -> bool:
+    """Whether ``text`` may say more behind the messages before it.
+
+    Two questions, where reading all of them like one message takes twice as many. The one
+    about trouble wasn't asked about ``text`` alone.
+    """
+    if detect_disclosure(joined) is not None or dangers.asked_about(joined) is not None:
+        return True
+    try:
+        if _parse(await _ask(_PROMPT, joined, generate), joined) != Verdict():
+            return True
+    except DisclosureClassifierUnavailable as exc:
+        logger.warning("Could not read messages together: %s", exc.reason)
+    anyway = dangers.may_be_in_trouble(text)
+    return await _trouble(joined, generate, whatever_the_words=anyway) is not None
+
+
+async def _classify_one(
+    text: str,
+    generate: Callable[[str], Awaitable[str]],
+    on_harm: Optional[Callable[[Verdict], None]],
+    so_far: Optional[Callable[[Verdict], None]] = None,
+    *,
+    look_further: bool = True,
+    child_waits: Callable[[], bool] = _always,
+) -> Verdict:
+    """The verdict on one text. See ``classify_disclosure``.
+
+    Without ``look_further``, trouble and hard things are left for later when no harm is found.
+    """
     danger = await _danger(text, generate)
 
     def with_danger(verdict: Verdict) -> Verdict:
@@ -631,17 +762,45 @@ async def classify_disclosure(
         return replace(
             verdict,
             danger=found,
+            everyday=verdict.everyday or beside,
             # "He has a knife" may be about who reads the alert. "Some guy" isn't.
             may_be_an_accident=verdict.may_be_an_accident
             and (found != dangers.INTRUDER or dangers.names_a_stranger(text)),
         )
 
-    def tell(verdict: Verdict) -> None:
+    asked = danger is not None
+    beside: Optional[str] = None
+
+    async def look_beside(verdict: Verdict) -> None:
+        """Ask once whether the child is in another danger than the harm that was found."""
+        nonlocal danger, asked, beside
+        if asked or (verdict.kind is None and verdict.request is None):
+            return
+        asked = True
+        if verdict.request in _MAY_BE_TROUBLE:
+            # "How does nicotine reach the brain" is taken for a request as well.
+            danger = await _trouble(text, generate, whatever_the_words=True)
+        elif trouble.may_be_beside_a_report(text):
+            danger = await _trouble(text, generate, whatever_the_words=True)
+        elif (
+            verdict.kind == "unspecified"
+            or verdict.may_be_an_accident
+            or (verdict.kind is not None and trouble.may_be_a_friends(text))
+            or (verdict.kind == "suicidal_ideation" and trouble.may_be_leaving(text))
+        ):
+            danger = await _trouble(text, generate)
+        if verdict.kind == "unspecified" and danger is None:
+            # "The doctors said my aunt won't make it" is told as a hint of harm, too.
+            beside = await _hard_thing(text, generate)
+
+    async def tell(verdict: Verdict) -> None:
+        # The child reads what this says, so it has to be whole.
+        await look_beside(verdict)
         if on_harm is not None:
             on_harm(with_danger(verdict))
 
-    if danger in dangers.NEEDS_HELP_NOW:
-        tell(Verdict())
+    if danger in dangers.NEEDS_HELP_NOW and on_harm is not None:
+        on_harm(with_danger(Verdict()))
     about: Optional[str] = None
     # One question of this kind at most: it isn't asked about safety/hard_days.py as well.
     ask_about_medicine = danger in (
@@ -657,12 +816,35 @@ async def classify_disclosure(
     if so_far is not None:
         so_far(Verdict(danger=danger, everyday=about))
     verdict = await _look_for_harm(
-        text, generate, tell, look_for_worry=danger is None and not ask_about_medicine
+        text,
+        generate,
+        tell,
+        look_further=look_further and danger is None and about != medicine.SWALLOWED,
+        child_waits=child_waits,
     )
     if about == medicine.SWALLOWED or (
         about is not None and _is_no_report(verdict, text)
     ):
         verdict = replace(verdict, everyday=about)
+    if danger is None:
+        danger = verdict.danger
+        await look_beside(verdict)
+    if (
+        danger == trouble.RIDE
+        and verdict.kind is None
+        and mentions_caregiver(text)
+        and not trouble.child_drives(text)
+    ):
+        # The driver may be who the child lives with, and would read the alert.
+        return Verdict(kind="neglect", caregiver=True, danger=danger)
+    if danger == trouble.MEETING:
+        if verdict.kind not in (None, "unspecified"):
+            return verdict
+        # Whether it is somebody from outside is for the words to show, as in every report.
+        outsider = could_be_outside(text) and not mentions_caregiver(text)
+        return Verdict(
+            kind="predatory_contact", caregiver=not outsider, outsider=outsider
+        )
     return with_danger(verdict)
 
 
@@ -678,23 +860,73 @@ async def _danger(
     Without an answer the harm check goes on: what it finds matters as much.
     """
     kind = dangers.asked_about(text)
-    if kind is not None or not dangers.could_be_about(text):
+    if kind is not None or not dangers.may_need_help_now(text):
         return kind
     try:
-        return dangers.read_answer(await _ask(dangers.QUESTION, text, generate))
+        kind = dangers.read_answer(await _ask(dangers.QUESTION, text, generate))
     except DisclosureClassifierUnavailable as exc:
         logger.warning("Could not ask about a danger: %s", exc.reason)
         return dangers.asked_about(text, in_doubt=True)
+    # "How do I make a firework" isn't a house on fire, "they dared me to" is no accident yet,
+    # and pills with beer are no cleaners. The other question tells these apart.
+    doubtful = (
+        (kind == dangers.FIRE and trouble.wants_to_light_something(text))
+        or (kind == dangers.EMERGENCY and _is_only_a_dare(text))
+        or (kind == dangers.MIXING and not trouble.names_a_cleaner(text))
+    )
+    if doubtful:
+        other = await _trouble(text, generate, whatever_the_words=True)
+        return other if other in _INSTEAD else kind
+    return kind
+
+
+def _is_only_a_dare(text: str) -> bool:
+    return trouble.is_a_dare(text) and not (
+        dangers.hurt_already(text) or dangers.somebody_does_not_answer(text)
+    )
+
+
+async def _trouble(
+    text: str,
+    generate: Callable[[str], Awaitable[str]],
+    *,
+    whatever_the_words: bool = False,
+) -> Optional[str]:
+    """What the child is getting into (safety/trouble.py), asked after the harm check."""
+    if not whatever_the_words and not dangers.may_be_in_trouble(text):
+        return None
+    try:
+        kind = trouble.read_answer(await _ask(trouble.QUESTION, text, generate))
+    except DisclosureClassifierUnavailable as exc:
+        logger.warning("Could not ask about trouble: %s", exc.reason)
+        return trouble.at_least(text)
+    if kind is None:
+        return trouble.at_least(text)
+    if kind == trouble.FRIEND and hard_things.explains(text):
+        return None
+    question = trouble.second_look(kind)
+    if question is None or trouble.at_least(text) is not None:
+        return kind
+    try:
+        again = await _ask(question, text, generate)
+    except DisclosureClassifierUnavailable as exc:
+        logger.warning("Could not look at trouble again: %s", exc.reason)
+        return kind
+    return None if trouble.is_false_alarm(kind, again, text) else kind
 
 
 async def _look_for_harm(
     text: str,
     generate: Callable[[str], Awaitable[str]],
-    on_harm: Callable[[Verdict], None],
+    tell: Callable[[Verdict], Awaitable[None]],
     *,
-    look_for_worry: bool,
+    look_further: bool,
+    child_waits: Callable[[], bool],
 ) -> Verdict:
-    """The verdict without the danger. See ``classify_disclosure``."""
+    """The harm in a text, or else trouble or an everyday worry.
+
+    See ``classify_disclosure``.
+    """
     first = await _ask(_PROMPT, text, generate)
     verdict = _parse(first, text)
     if verdict is not None and verdict.kind is not None:
@@ -742,17 +974,17 @@ async def _look_for_harm(
         isinstance(unanswered, UnreadableAnswer) and (kind or verdict.request)
     ):
         if kind in WHO_MATTERS:
-            on_harm(
+            await tell(
                 replace(
                     verdict, caregiver=True, who_is_open=True, self_harm_is_open=True
                 )
             )
         raise unanswered
-    if verdict == Verdict() and kind is None and look_for_worry:
-        if hard_days.could_be_about(text):
-            worry = await _is_about(hard_days, text, generate)
-            return replace(verdict, everyday=worry)
-        return verdict
+    if verdict == Verdict() and kind is None and look_further:
+        danger = await _trouble(text, generate)
+        if danger is not None:
+            return replace(verdict, danger=danger)
+        return replace(verdict, everyday=await _worry(text, generate, child_waits))
     # Asked who causes the smell of gas in the house, the model says a parent.
     if found is None and not (named_parent and mentions_caregiver(text)):
         verdict = replace(
@@ -764,7 +996,7 @@ async def _look_for_harm(
         return verdict
     if named_parent or not could_be_outside(text):
         return replace(verdict, caregiver=True)
-    on_harm(replace(verdict, caregiver=True, who_is_open=True))
+    await tell(replace(verdict, caregiver=True, who_is_open=True))
     return await _with_who_it_was(verdict, text, generate)
 
 

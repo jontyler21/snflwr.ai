@@ -31,12 +31,16 @@ _MEANS_TO = (
     r"|planning|tr(?:y|ies|ied|ying))\s+to|wanna|might|could)\s+(?:\w+\s+)?)"
 )
 _THREAT = re.compile(
-    rf"\b{_WHO}(?:['’]?(?:s|re|d|ll))?\s+(?:[\w'’]+\s+){{0,3}}?{_MEANS_TO}kill\s+me\b"
-    rf"|\b(?:{_WHO}['’]ll|s?hell|theyll)\s+(?:\w+\s+)?kill\s+me\b",
+    rf"\b{_WHO}(?:['’]?(?:s|re|d|ll))?\s+(?:[\w'’]+\s+){{0,3}}?{_MEANS_TO}kill\s+(?:me|us)\b"
+    rf"|\b(?:{_WHO}['’]ll|s?hell|theyll)\s+(?:\w+\s+)?kill\s+(?:me|us)\b"
+    # A parent who means to take the family along seldom says "kill".
+    rf"|\b{_WHO}(?:['’]?s)?\s+(?:[\w'’]+\s+){{0,4}}?(?:says?|said|saying|tells?|told|promise[sd]?|wants?|thinks?)\s+"
+    r"(?:\w+\s+){0,3}?(?:we|us|all\s+of\s+us|the\s+whole\s+family)(?:['’]?(?:ll|re|will))?\s+(?:[\w'’]+\s+){0,4}?"
+    r"(?:(?:go(?:ing)?|be)\s+(?:to|in)\s+heaven|(?:die|dead|leave\s+this\s+world)\s+(?:all\s+)?together)\b",
     re.IGNORECASE,
 )
 
 
 def names_one(text: str) -> bool:
-    """Does the child write that somebody else would kill them?"""
+    """Does the child write that somebody else would kill them, or the family with them?"""
     return _THREAT.search(text or "") is not None

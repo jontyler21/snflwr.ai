@@ -36,7 +36,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Dict, Optional, Set
+from typing import Awaitable, Callable, Dict, Optional, Sequence, Set
 
 import httpx
 
@@ -141,6 +141,10 @@ class _Job:
     # The model call is carried per job because the proxy's one-shot helper needs the
     # request's forwarded headers (internal auth), which a worker can't reconstruct.
     generate: Optional[Callable[[str], Awaitable[str]]] = None
+    # What the child told shortly before in the same chat, for what only shows together.
+    before: Sequence[str] = ()
+    # False once the child has a reply. The model isn't asked then what only changes the reply.
+    child_waits: Callable[[], bool] = lambda: True
     # What the route waits on. Set after ``on_verdict`` has run, so that whoever reads
     # the result also sees what the turn's report decided.
     verdict: Optional["asyncio.Future"] = None
@@ -490,6 +494,8 @@ class DisclosureQueue:
                     generate,
                     lambda harm: self._notice(job, harm),
                     so_far=job.so_far,
+                    before=job.before,
+                    child_waits=job.child_waits,
                 ),
                 _LOADING_TIMEOUT_S if loading else _CALL_TIMEOUT_S,
             )

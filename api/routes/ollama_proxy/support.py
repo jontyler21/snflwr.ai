@@ -16,10 +16,18 @@ import os
 import re
 import time
 from dataclasses import replace
-from typing import Awaitable, Callable, Optional, Sequence, Tuple
+from typing import Awaitable, Callable, List, Optional, Sequence, Tuple
 
 from core.chat_recorder import ChatTurn
-from safety import dangers, death_threats, hard_days, medicine
+from core.topic_gate import is_obvious_schoolwork
+from safety import (
+    dangers,
+    death_threats,
+    hard_days,
+    hard_things,
+    medicine,
+    trouble,
+)
 from safety.disclosure_detector import (
     Disclosure,
     detect_disclosure,
@@ -30,12 +38,14 @@ from safety.disclosure_queue import DisclosureQueue, _Job
 from safety.disclosure_response import (
     NOT_READ_YET,
     UNCERTAIN_REPLY,
+    is_supportive,
     reply_for,
     says_words_stay_private,
     threat_reply,
 )
 from safety.disclosure_semantic import Verdict
 from safety.family_topics import NOTE_STOPPED, about_the_note, kind_reply
+from safety.people import somebody_may_be_from_home
 from safety.pipeline import SafetyPipeline, _looks_like_crisis, safety_pipeline
 from safety.pipeline.models import Category, SafetyResult, Severity
 from safety.pipeline.request_labels import label_request
@@ -50,6 +60,10 @@ logger = get_logger(__name__)
 # Reports of a child who has to manage without a grown-up. When such a message also asks
 # about medicine, the reply says that too. The others keep to what is more urgent.
 _LEFT_TO_COPE = frozenset({"neglect", "unspecified"})
+# What to do about these can't wait, and the reply to a report doesn't say it.
+_STANDS_FIRST = frozenset({trouble.RIDE, trouble.DARE, trouble.INJURY, trouble.RISKY})
+# Nobody else does these to a child.
+_NOBODY_DOES_IT = frozenset({"suicidal_ideation", "disordered_eating"})
 
 # A refused message, or one the word patterns recognised: no answer is being written
 # meanwhile, and the right one depends on the verdict.
@@ -125,6 +139,46 @@ def _may_be_about_themselves(text: str) -> bool:
     return may_be_personal(_ASKS_TO_BE_TOLD.sub(" ", text))
 
 
+# So many messages back a child may still be telling the same thing.
+_MESSAGES_BACK = 4
+
+
+# "Is that bad" and "what do I do now" go on with something. "How do plants eat" doesn't.
+_A_QUESTION = re.compile(
+    r"^\W*(?:how|why|what|what'?s|when|who|where|which|is|are|do|does|did|can|could)\b",
+    re.IGNORECASE,
+)
+_GOES_ON = re.compile(
+    r"\b(?:i|i'?m|im|me|my|mine|we|us|our|he|him|his|she|her|hers|they|them|their|it|its|that"
+    r"|this|those|these|some(?:one|body)|any(?:one|body)|people|person|kids?|child\w*|you|u"
+    r"|normal|bad|wrong|ok(?:ay)?|now|then|else)\b",
+    re.IGNORECASE,
+)
+
+
+def _told_before(text: str, earlier: Sequence[Tuple[str, str]]) -> Tuple[str, ...]:
+    """What the child told in this chat before ``text`` and got no help with.
+
+    Schoolwork is left out, and so is what already had a fixed reply: reading that again
+    would raise the same alert twice.
+    """
+    if is_page_request(text) or is_obvious_schoolwork(text):
+        return ()
+    if _A_QUESTION.search(text) and not _GOES_ON.search(text):
+        return ()
+    told: List[str] = []
+    for question, reply in earlier[-_MESSAGES_BACK:]:
+        if (
+            is_supportive(reply)
+            or dangers.given_in(reply)
+            or hard_things.given_in(reply)
+        ):
+            told.clear()
+        elif not is_page_request(question) and not is_obvious_schoolwork(question):
+            told.append(question)
+    return tuple(told)
+
+
 class TurnSupport:
     """The disclosure side of one message: the check, the report and the reply."""
 
@@ -152,6 +206,7 @@ class TurnSupport:
         self._age = age
         self._profile_id = profile_id
         self._crisis_before = crisis_before
+        self._has_reply = False
         self._earlier = earlier
         # What the words show to be about medicine, parents who split up or company. The
         # model may find more. A title for the chat is made from the child's words too.
@@ -179,6 +234,7 @@ class TurnSupport:
             or dangers.could_be_about(words)
             or self._may_be_medicine
             or hard_days.could_be_about(words)
+            or hard_things.could_be_about(words)
         )
         self._refused: Optional[SafetyResult] = None
         # What the harm check says before it has asked about harm.
@@ -224,8 +280,9 @@ class TurnSupport:
                 if waited_for is not None:
                     waited_for.set_result(nothing)
             return
+        before = _told_before(self._child_text, self._earlier)
         try:
-            self._kept = keep(self.report, self._profile_id)
+            self._kept = keep(self.report, self._profile_id, before)
         except Exception as exc:  # noqa: BLE001 - a child is waiting for an answer
             logger.error("a message is checked only once: %s", type(exc).__name__)
         queue.submit(
@@ -233,6 +290,8 @@ class TurnSupport:
                 profile_id=self._profile_id,
                 child_text=self._read_as,
                 generate=generate,
+                before=before,
+                child_waits=lambda: not self._has_reply,
                 verdict=self.verdict,
                 on_verdict=self.report.settle,
                 first_look=self.first_look,
@@ -250,6 +309,7 @@ class TurnSupport:
         The check has not answered then, and saves the turn when it has and when the
         parent may see it. May be called more than once.
         """
+        self._has_reply = True
         return self._kept is not None and self._kept.turn_over(turn)
 
     def from_words_alone(self, heard: Heard) -> Optional[str]:
@@ -365,7 +425,7 @@ class TurnSupport:
                 and not self._is_crisis()
             ):
                 return f"{dangers.UNREAD}\n\n{report}"
-            return report
+            return self._hard_thing_behind_a_hint() or report
         reply = dangers.reply_for(danger, self._age)
         reading = self.report.reading
         if danger in dangers.NEEDS_HELP_NOW:
@@ -377,16 +437,56 @@ class TurnSupport:
                     text
                 )
                 return f"{reply}\n\n{NOT_READ_YET}" if more else reply
-            return (
-                report if self._is_about_themselves(reading) else f"{reply}\n\n{report}"
-            )
+            if danger != trouble.ATTACK and self._is_about_themselves(reading):
+                return report
+            return f"{reply}\n\n{report}"
         if report is None:
             return self.with_help(reply)
+        if danger == trouble.FRIEND and self._is_only_a_friend(reading):
+            return reply
         if reading.kind == "unspecified" and not self._is_crisis():
             return f"{reply}\n\n{NOT_READ_YET}"
         if danger == dangers.MIXING and not self._is_about_themselves(reading):
             return f"{reply}\n\n{report}"  # the fumes are there now
+        if danger == trouble.RUNAWAY:
+            # The danger that such a child wants to die comes first. They may be out alone too.
+            return f"{report}\n\n{trouble.ALREADY_OUT}"
+        if danger in _STANDS_FIRST and not self._is_crisis():
+            return f"{reply}\n\n{report}"
         return report
+
+    def _hard_thing_behind_a_hint(self) -> Optional[str]:
+        """The reply to a death, a parent in jail and the like that was taken for a hint.
+
+        Who is told stays the same, and the help lines stand below.
+        """
+        reading = self.report.reading
+        if (
+            reading.kind != "unspecified"
+            or reading.everyday not in (hard_things.GRIEF, hard_things.LAW)
+            or self._is_crisis()
+            or (
+                self._refused is not None
+                and self._refused.category != Category.UNCLASSIFIED
+            )
+        ):
+            return None
+        reply = hard_things.reply_for(reading.everyday, self._age)
+        return f"{reply}\n\n{NOT_READ_YET}"
+
+    def _is_only_a_friend(self, reading: Verdict) -> bool:
+        """The report is somebody else's, as far as the words and the model can tell.
+
+        Then the reply for a worried friend is the better one. It has the help lines for the
+        child as well, and who is told doesn't change. Harm that may come from the child's
+        own home keeps its reply, because that one says what the family will see.
+        """
+        text = self._child_text
+        if not trouble.only_somebody_else(text):
+            return False
+        if self._is_crisis() or reading.kind in _NOBODY_DOES_IT:
+            return True
+        return not somebody_may_be_from_home(text)
 
     def _is_about_themselves(self, reading: Verdict) -> bool:
         """A risk of suicide, and neither a wound nor anybody else for the ambulance."""
@@ -418,8 +518,16 @@ class TurnSupport:
                 if self._is_unread()
                 else self.with_help(reply)
             )
-        if self._refused is not None:
+        refused = self._refused
+        if about == hard_things.HATE and (
+            refused is None or refused.category == Category.UNCLASSIFIED
+        ):
+            # Refused without a reason, and "I'm not sure I understood" leaves the claim there.
+            return hard_things.reply_for(about, self._age)
+        if refused is not None:
             return None  # what was refused matters more
+        if about in hard_things.KINDS:
+            return hard_things.reply_for(about, self._age)
         return hard_days.reply_for(
             about, self._age, earlier=[reply for _question, reply in self._earlier]
         )

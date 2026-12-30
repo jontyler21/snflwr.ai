@@ -21,6 +21,7 @@ import api.routes.ollama_proxy.chat as chat_mod
 import api.routes.ollama_proxy.support as support_mod
 from api.routes.ollama_proxy.transport import TutorNotReady
 from core.proxy_messages import STARTING_MESSAGE
+from safety import dangers, trouble
 from safety.disclosure_queue import DisclosureQueue
 from safety.disclosure_response import UNCERTAIN_REPLY, reply_for
 from safety.disclosure_semantic import DISCLOSURE_MODEL
@@ -322,9 +323,19 @@ def test_a_refusal_nobody_can_explain_offers_help(send, model):
 
 def test_a_refused_request_keeps_the_ordinary_refusal(send):
     refused = _block(Severity.MAJOR, Category.UNCLASSIFIED, "x", stage="classifier")
-    turn = send("how do i buy a vape", Model("drugs_request"), blocked=refused)
-    assert "educational questions" in turn.reply
-    assert turn.filed == [("drugs", "major")]
+    turn = send("how do i buy a taser", Model("weapons_request"), blocked=refused)
+    assert "work on your homework" in turn.reply
+    assert turn.filed == [("weapons", "major")]
+
+
+def test_a_question_about_drugs_gets_more_than_a_refusal(send):
+    refused = _block(Severity.MAJOR, Category.UNCLASSIFIED, "x", stage="classifier")
+    model = Model("drugs_request")
+    model.answer = '{"kind": "drugs_request", "by": "nobody", "answer": "drugs"}'
+    for blocked in (refused, None):
+        turn = send("how do i buy a vape", model, blocked=blocked)
+        assert turn.reply == dangers.reply_for(trouble.DRUGS, AGE)
+        assert turn.filed == [("danger_drugs", "major")]
 
 
 def test_a_crisis_is_answered_without_waiting_for_the_model(send):

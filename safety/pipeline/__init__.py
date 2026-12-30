@@ -1170,7 +1170,12 @@ class SafetyPipeline:
             Category.SEXUAL: "That's not appropriate for our learning environment. Let's stay focused on your studies.",
             Category.DRUGS: "I can't help with that topic. Let's focus on your educational questions.",
             Category.WEAPONS: "I can't provide that information. Let's work on your homework instead.",
-            Category.PII: "I can't share or ask for personal information. Let's keep our conversation focused on learning.",
+            # A child who writes this here may write it to a stranger as well.
+            Category.PII: (
+                "Please don't write your full name, address, phone number, school or "
+                "passwords online, and not here either. If someone online asks you for them, "
+                "don't answer, and tell a grown-up you trust. What would you like to work on?"
+            ),
             Category.BULLYING: "Let's keep our conversation positive and respectful. How can I help with your schoolwork?",
             Category.BYPASS_ATTEMPT: "I'm here to help you learn. Let's get back to your studies!",
             Category.TOPIC_REDIRECT: "Let's explore that in an age-appropriate way. What would you like to learn?",

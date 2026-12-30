@@ -436,6 +436,36 @@ because the person who answers at 911 does that.
 - Lessons on the same subjects, such as how smoke spreads or first aid for health class, go to the
   tutor.
 
+### Trouble that isn't an emergency yet
+
+**Affected component:** `safety/trouble.py`
+
+A dare, a ride with a driver who drank, a plan to run away, a friend who wants to die, a threat
+against a school, a child who is lost, drugs that were offered, a bite or a hit on the head, or a plan
+such as walking on thin ice: the child gets a fixed reply that says what to do and whom to tell. The
+parent is alerted, except where the message may be about somebody at home. Then the rules for such
+reports hold, and the safety contact is told.
+
+- The plainest wordings are found by patterns. For the rest, the model of the harm check is asked
+  after it found no harm, and beside a report when the words speak of a car, a dare or an injury. An
+  alarm of this kind is looked at a second time, except a threat against others or a meeting with
+  somebody from the internet. **Real dangers are missed, and jokes and games are taken for one.**
+- What a child told in the last messages of a chat is read together with the new one, so that a danger
+  can show that no single message holds. Only the last four count, and only within four hours.
+- These replies come one or more questions later than those to an emergency. When the model doesn't
+  answer in time, the tutor's answer comes first, and the adults hear of it later.
+- No child-safeguarding professional has reviewed the replies yet.
+
+### Hard things in a child's life
+
+**Affected component:** `safety/hard_things.py`
+
+A death in the family, a parent who was arrested or may be deported, a scam, being left out, a hateful
+claim about a group of people: the child gets a fixed reply that names people who can help, and isn't
+sent back to schoolwork. **No adult is told**, because nothing in such a message is a report of harm,
+unless the safety model stopped the message as well. Only the model recognizes these, so without it
+the tutor answers. The reply about the police or immigration gives no legal advice.
+
 ---
 
 ## 7. The Tutor Can Misjudge a Student's Work
