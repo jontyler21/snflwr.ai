@@ -523,7 +523,7 @@ async def test_a_fault_does_not_end_the_task(ollama, monkeypatch):
 
 
 def test_opening_the_chat_page_is_harmless_when_the_task_is_not_running(monkeypatch):
-    monkeypatch.setattr(warm_up, "_opened", None)
+    monkeypatch.setattr(warm_up, "_opened", set())
     warm_up.chat_opened()
 
 

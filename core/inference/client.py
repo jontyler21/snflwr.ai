@@ -78,8 +78,15 @@ class InferenceClient:
     ):
         self.plan = plan
         self.driver = driver
-        # vLLM schedules its own batches; the app gate would only get in the way.
-        max_concurrent = 0 if plan.engine == "vllm" else plan.max_concurrent_requests
+        # vLLM schedules its own batches, so by default the app gate stays open.
+        # An operator who knows what the cards can take may still close it at a
+        # number of turns: past that a student hears "busy" instead of getting
+        # an answer whose checks ran out of time in the queue.
+        max_concurrent = (
+            max(0, _env_int("INFERENCE_MAX_CONCURRENT", 0))
+            if plan.engine == "vllm"
+            else plan.max_concurrent_requests
+        )
         self.admission = Admission(
             max_concurrent=max_concurrent,
             queue_wait_s=(

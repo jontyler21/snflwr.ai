@@ -49,6 +49,16 @@ groups:
           summary: "The tutor doesn't answer"
           description: "Students see that the tutor is away. The admin page and docker logs snflwr-ollama say why."
 
+      # Only on a server with several graphics cards.
+      - alert: GraphicsCardDown
+        expr: snflwr_card_up == 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Graphics card {{ $labels.card }} doesn't do its part ({{ $labels.part }})"
+          description: "The other cards take its work, so replies get slower when many students write. snflwr.ai emails the administrator what was seen, and nvidia-smi lists the cards that the server still has."
+
       - alert: ServerRestartsOften
         expr: resets(snflwr_uptime_seconds[30m]) > 2
         labels:

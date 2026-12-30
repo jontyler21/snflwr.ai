@@ -46,7 +46,7 @@ import httpx
 from api.routes.ollama_proxy import transport
 from api.routes.ollama_proxy.chat import _make_disclosure_generate
 from config import system_config
-from core import gpu_placement, serving_plan
+from core import gpu_placement, model_servers, serving_plan
 from safety import disclosure_health, disclosure_semantic
 from utils import once, shared_state
 
@@ -100,16 +100,23 @@ _PAUSED = "model_warm_up_paused"
 # otherwise start again from the shortest wait.
 _FAILURES = "model_warm_up_failures"
 
-# Set while keep_ready runs. Made there, because an event belongs to one loop.
-_opened: Optional[asyncio.Event] = None
+# One for each server that keep_ready looks after. Made there, because an event
+# belongs to one loop.
+_opened: Set[asyncio.Event] = set()
 
 Loader = Callable[[], Awaitable[None]]
 
 
 def chat_opened() -> None:
     """Somebody opened the chat page or wrote there: have the models ready."""
-    if _opened is not None:
-        _opened.set()
+    for opened in _opened:
+        opened.set()
+
+
+def _here(key: str) -> str:
+    """``key``, for the server that is being asked: each card has its own models."""
+    server = model_servers.asked()
+    return f"{key}@{server}" if server else key
 
 
 def _full_name(model: str) -> str:
@@ -119,7 +126,7 @@ def _full_name(model: str) -> str:
 
 async def _names(path: str) -> Set[str]:
     """The model names that Ollama lists at ``path``. Raises when it is down."""
-    url = system_config.OLLAMA_PROXY_TARGET.rstrip("/") + path
+    url = model_servers.ollama_url() + path
     async with httpx.AsyncClient(timeout=_LOOK_TIMEOUT_S) as client:
         response = await client.get(url)
         response.raise_for_status()
@@ -147,7 +154,7 @@ async def _load_tutor(model: str) -> None:
     if json.loads(body)["options"].get("num_gpu") == gpu_placement.CPU_ONLY:
         logger.info("The tutor will load with the first message: no graphics card")
         return
-    url = system_config.OLLAMA_PROXY_TARGET.rstrip("/") + "/api/chat"
+    url = model_servers.ollama_url() + "/api/chat"
     async with httpx.AsyncClient(timeout=_LOAD_TIMEOUT_S) as client:
         response = await client.post(url, content=body)
     if response.status_code != 200:
@@ -196,17 +203,17 @@ def _loaders() -> Dict[str, Loader]:
 async def _hold_claim() -> None:
     while True:
         await asyncio.sleep(_CLAIM_S / 3)
-        await asyncio.to_thread(once.renew, _CLAIM, _CLAIM_S)
+        await asyncio.to_thread(once.renew, _here(_CLAIM), _CLAIM_S)
 
 
 def _claim(cut_pause_short: bool = False) -> bool:
     """Whether this process may load now. Nobody else does until it lets go."""
     store = shared_state.widest_store()
-    if cut_pause_short and store.get(_PAUSED):
-        once.release(_CLAIM)
-    if not once.claim(_CLAIM, _CLAIM_S):
+    if cut_pause_short and store.get(_here(_PAUSED)):
+        once.release(_here(_CLAIM))
+    if not once.claim(_here(_CLAIM), _CLAIM_S):
         return False
-    store.delete(_PAUSED)
+    store.delete(_here(_PAUSED))
     return True
 
 
@@ -220,20 +227,20 @@ async def _claim_held() -> AsyncIterator[None]:
         renewing.cancel()
         await asyncio.wait({renewing})
         # Also when the API is stopped half way: the next one must not wait.
-        await asyncio.to_thread(once.release, _CLAIM)
+        await asyncio.to_thread(once.release, _here(_CLAIM))
 
 
 def _pause_after(failed: bool) -> None:
     """After a failure, keep every process from trying again for a while."""
     store = shared_state.widest_store()
     if not failed:
-        store.delete(_FAILURES)
+        store.delete(_here(_FAILURES))
         return
-    failures = int(store.get(_FAILURES) or 0)
-    store.set(_FAILURES, failures + 1, int(3 * _RETRY_AT_MOST_EVERY_S))
+    failures = int(store.get(_here(_FAILURES)) or 0)
+    store.set(_here(_FAILURES), failures + 1, int(3 * _RETRY_AT_MOST_EVERY_S))
     pause_s = min(_RETRY_AFTER_S * 2**failures, _RETRY_AT_MOST_EVERY_S)
-    if once.claim(_CLAIM, pause_s):
-        store.set(_PAUSED, 1, int(pause_s))
+    if once.claim(_here(_CLAIM), pause_s):
+        store.set(_here(_PAUSED), 1, int(pause_s))
 
 
 class ModelKeeper:
@@ -259,7 +266,7 @@ class ModelKeeper:
             logger.debug("Ollama is not answering: %s", exc)
             self.want_all()
             # What the last attempt loaded is gone, so it need not hold up a new one.
-            await asyncio.to_thread(once.release, _CLAIM)
+            await asyncio.to_thread(once.release, _here(_CLAIM))
 
     async def _load_missing(self, loaders: Dict[str, Loader]) -> None:
         """Raises one of ``_DOWN`` when Ollama is down, or goes down meanwhile."""
@@ -347,7 +354,25 @@ async def load_all(
     ``on_step`` hears which model is being asked. Returns the models that did not
     answer, with the reason. Leaves out models that are not installed, and raises
     one of ``_DOWN`` when Ollama can't be reached: waiting helps with neither.
+
+    With several graphics cards, every card's models have to answer.
     """
+
+    async def one_card(card: int, server: str) -> Dict[str, str]:
+        with model_servers.asking(server):
+            silent = await _load_all(limit_s, on_step)
+        return {f"{model} on card {card}": why for model, why in silent.items()}
+
+    servers = system_config.CARD_CHECK_SERVERS
+    if not servers:
+        return await _load_all(limit_s, on_step)
+    found = await asyncio.gather(
+        *(one_card(card, server) for card, server in enumerate(servers, 1))
+    )
+    return {model: why for silent in found for model, why in silent.items()}
+
+
+async def _load_all(limit_s: float, on_step: Callable[[str], None]) -> Dict[str, str]:
     loaders = await asyncio.to_thread(_loaders)
     silent: Dict[str, str] = {}
     try:
@@ -401,7 +426,7 @@ async def _ask_all(
 
 async def _connect() -> Tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     """Raises ``OSError`` when nobody listens, or when the name is unknown."""
-    url = httpx.URL(system_config.OLLAMA_PROXY_TARGET)
+    url = httpx.URL(model_servers.ollama_url())
     secure = url.scheme == "https"
     return await asyncio.wait_for(
         asyncio.open_connection(
@@ -427,7 +452,7 @@ async def _ollama_restarts() -> None:
                 gone = True
                 # What the last attempt loaded is gone, so it need not hold up a
                 # new one. Not later: by then somebody may be loading again.
-                await asyncio.to_thread(once.release, _CLAIM)
+                await asyncio.to_thread(once.release, _here(_CLAIM))
             await asyncio.sleep(_TRY_TO_CONNECT_EVERY_S)
             continue
         try:
@@ -444,9 +469,26 @@ async def _ollama_restarts() -> None:
 
 
 async def keep_ready() -> None:
-    """Background task: have the models loaded before a child writes."""
-    global _opened  # pylint: disable=global-statement
-    opened = _opened = asyncio.Event()
+    """Background task: have the models loaded before a child writes.
+
+    With several graphics cards, on each of them. The address in front of them
+    would only show the models of the card that happened to answer.
+    """
+
+    async def one_card(server: str) -> None:
+        with model_servers.asking(server):
+            await _keep_ready()
+
+    servers = system_config.CARD_CHECK_SERVERS
+    if servers:
+        await asyncio.gather(*(one_card(server) for server in servers))
+    else:
+        await _keep_ready()
+
+
+async def _keep_ready() -> None:
+    opened = asyncio.Event()
+    _opened.add(opened)
     keeper = ModelKeeper()
     restarted = asyncio.create_task(_ollama_restarts())
     asked = asyncio.create_task(opened.wait())
@@ -474,5 +516,6 @@ async def keep_ready() -> None:
                 else:  # looking now and then still notices most restarts
                     logger.warning("Not watching Ollama for restarts: %r", fault)
     finally:
+        _opened.discard(opened)
         for task in waiting:
             task.cancel()

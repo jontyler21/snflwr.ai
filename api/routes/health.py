@@ -255,6 +255,22 @@ async def health_check_detailed(session=Depends(require_admin)):
         }
         unhealthy_count += 1
 
+    # On a server with several graphics cards, students don't notice that one is
+    # gone: the others take its work.
+    try:
+        from core import card_watch
+
+        cards = await asyncio.to_thread(card_watch.status)
+        if cards:
+            away = any(card["up"] is False for card in cards)
+            health["checks"]["cards"] = {
+                "status": "degraded" if away else "healthy",
+                "cards": cards,
+            }
+            unhealthy_count += int(away)
+    except Exception as e:  # noqa: BLE001 - health must never raise
+        logger.exception(f"State of the graphics cards unavailable: {e}")
+
     # The model that notices a child disclosing harm. It never blocks a turn, so
     # this and the operator email are where an outage shows.
     try:

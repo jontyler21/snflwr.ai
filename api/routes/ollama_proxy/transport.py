@@ -12,7 +12,7 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from config import system_config
-from core import gpu_placement, serving_plan
+from core import gpu_placement, model_servers, serving_plan
 from core.inference import client as inference_client
 from core.inference.base import EngineTimeout, InferenceError
 from core.inference.remote_driver import CHAT_PATH as _REMOTE_CHAT_PATH
@@ -331,8 +331,7 @@ def _address(path: str, headers: Optional[Dict[str, str]]) -> tuple[str, dict]:
     here for the safety models.
     """
     if _remote_plan() is None or path != "/api/chat":
-        local = system_config.OLLAMA_PROXY_TARGET.rstrip("/")
-        return f"{local}{path}", dict(headers or {})
+        return f"{model_servers.ollama_url()}{path}", dict(headers or {})
     base, credential = _upstream()
     return (
         f"{base}{_REMOTE_CHAT_PATH}",
@@ -444,7 +443,10 @@ async def _forward_request(
     if described is not None:
         return described
 
-    if not ollama_circuit.can_execute():
+    # The breaker is for the address that children's messages use. One card out of
+    # several that fails while its models are loaded must not close all of them.
+    circuit = None if model_servers.asked() else ollama_circuit
+    if circuit and not circuit.can_execute():
         raise httpx.ConnectError("Ollama circuit breaker open")
     if "content" in kwargs:
         kwargs["content"] = _as_we_send_it(path, kwargs["content"])
@@ -457,9 +459,11 @@ async def _forward_request(
         ) as client:
             resp = await client.request(method, url, **kwargs)
     except httpx.TransportError as exc:
-        ollama_circuit.record_failure(exc)
+        if circuit:
+            circuit.record_failure(exc)
         raise
-    ollama_circuit.record_success()
+    if circuit:
+        circuit.record_success()
 
     # The card is shared with a co-tenant ollama daemon that this one cannot see.
     # When the co-tenant holds the GPU, a load here dies with
@@ -482,9 +486,11 @@ async def _forward_request(
             ) as client:
                 resp = await client.request(method, url, **retry_kwargs)
         except httpx.TransportError as exc:
-            ollama_circuit.record_failure(exc)
+            if circuit:
+                circuit.record_failure(exc)
             raise
-        ollama_circuit.record_success()
+        if circuit:
+            circuit.record_success()
     if path == "/api/chat":
         _refuse_a_failed_remote_turn(resp)
     return resp

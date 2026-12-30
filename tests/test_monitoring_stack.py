@@ -38,6 +38,9 @@ def exported():
             _safety_model_works=works,
             _harm_check_works=works,
             _email_works=works,
+        ), patch(
+            "core.card_watch.status",
+            lambda: [{"card": 1, "part": "tutor", "up": True, "reason": None}],
         ), patch("api.routes.metrics.system_config") as config:
             config.SMTP_ENABLED = True
             config.APP_DATA_DIR = "/"

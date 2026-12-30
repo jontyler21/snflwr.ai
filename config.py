@@ -122,6 +122,11 @@ def _is_placeholder(value: Optional[str]) -> bool:
 MIN_JWT_KEY_LENGTH = 32
 
 
+def _listed(name: str) -> tuple:
+    """The values of a setting that holds several, separated by commas."""
+    return tuple(v.strip() for v in os.getenv(name, "").split(",") if v.strip())
+
+
 @dataclass
 class _SystemConfig:
     # Use SNFLWR_DATA_DIR if set, otherwise ./data (relative to working directory)
@@ -191,6 +196,12 @@ class _SystemConfig:
             "OLLAMA_BASE_URL", os.getenv("OLLAMA_HOST", "http://localhost:11434")
         ),
     )
+    # Only on a server with several graphics cards (scripts/several_cards.py): the
+    # Ollama and the vLLM of each card, by themselves, in the order of the cards.
+    # OLLAMA_BASE_URL and VLLM_BASE_URL then name what spreads the messages over them.
+    CARD_CHECK_SERVERS: tuple = _listed("CARD_CHECK_SERVERS")
+    CARD_TUTOR_SERVERS: tuple = _listed("CARD_TUTOR_SERVERS")
+
     # HTTP request timeout for RequestTimeoutMiddleware — must exceed OLLAMA_TIMEOUT
     # so the middleware never kills a request while Ollama is still generating.
     REQUEST_TIMEOUT_SECONDS: int = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "360"))
