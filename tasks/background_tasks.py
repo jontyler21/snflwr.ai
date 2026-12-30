@@ -21,7 +21,7 @@ from utils.logger import get_logger, mask_email
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 import core.profile_manager.field_crypto as field_crypto
-from core import chat_page_copy, child_age, child_deletion, retention
+from core import chat_page_copy, child_age, child_deletion, release_notice, retention
 from core.chat_recorder import EXPORT_NOTE
 from core.email_service import email_service
 from core.email_crypto import get_email_crypto
@@ -638,6 +638,19 @@ def send_deletion_notices() -> int:
     """
     retention.record_notices(db_manager)
     return retention.send_notices(db_manager)
+
+
+@celery_app.task(name='tasks.background_tasks.look_for_a_newer_version')
+def look_for_a_newer_version() -> bool:
+    """
+    Tell whoever runs snflwr.ai when a newer version is out
+    Runs daily via Celery Beat. Being offline is no failure.
+
+    Returns:
+        True when an email was sent
+    """
+    release_notice.look(db_manager)
+    return release_notice.email_once(db_manager)
 
 
 @celery_app.task(

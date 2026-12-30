@@ -13,6 +13,7 @@ Setup and configuration guides.
 - [Speaking to the Tutor](VOICE_INPUT.md)
 - [Students' Own Settings](STUDENT_SETTINGS.md)
 - [Upgrading](UPGRADING.md)
+- [Hearing about New Versions](UPDATE_NOTICES.md)
 - [Keys and Passwords](SECRETS_MANAGEMENT_GUIDE.md)
 - [Database Guide](DATABASE_GUIDE.md)
 - [Database Encryption](DATABASE_ENCRYPTION.md)

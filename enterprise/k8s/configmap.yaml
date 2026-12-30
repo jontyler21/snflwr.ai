@@ -111,6 +111,10 @@ data:
   AUDIT_LOG_RETENTION_DAYS: "365"
   LOG_FILE_RETENTION_DAYS: "30"
 
+  # --- Newer versions -------------------------------------------------------
+  # A daily look at the releases on GitHub. It sends nothing about the school.
+  UPDATE_CHECK_ENABLED: "true"
+
   # --- Email ----------------------------------------------------------------
   SMTP_ENABLED: "true"
   # The adult who is told when a child reports harm by a parent, or may be at risk of

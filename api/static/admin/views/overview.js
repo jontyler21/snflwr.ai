@@ -4,6 +4,7 @@ import { apiJson } from '../core/api.js';
 import { clear, el, loadingEl } from '../core/dom.js';
 import { safetyContactBanner } from '../components/safetyContactBanner.js';
 import { toast } from '../components/toast.js';
+import { updateBanner } from '../components/updateBanner.js';
 
 function statCard({ accent, icon, value, label, onClick }) {
   const card = el(
@@ -115,6 +116,7 @@ export async function renderOverview(main, { navigate, onStatsLoaded }) {
     ])
   );
 
+  main.appendChild(updateBanner());
   main.appendChild(safetyContactBanner());
   main.appendChild(chatDeletionsBanner());
 

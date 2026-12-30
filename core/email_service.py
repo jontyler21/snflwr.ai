@@ -11,7 +11,7 @@ import asyncio
 import smtplib
 from datetime import datetime, timezone
 from html import escape as html_escape
-from typing import List, Optional, Tuple
+from typing import TYPE_CHECKING, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from config import safety_config, system_config
@@ -24,6 +24,9 @@ from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, mask_email, sanitize_log_value
 from utils.mail_message import build_message
 from utils.mail_server import signed_in
+
+if TYPE_CHECKING:
+    from core.release_notice import Notice
 
 logger = get_logger(__name__)
 
@@ -1254,6 +1257,52 @@ class EmailService:
             to_email=to_email,
             subject="Some data in snflwr.ai will be deleted soon",
             html_content=html_body,
+        )
+
+    def send_release_notice(
+        self, to_email: str, notice: "Notice"
+    ) -> tuple[bool, Optional[str]]:
+        """
+        Tell whoever runs snflwr.ai about a newer version (core/release_notice.py).
+
+        Returns:
+            tuple: (success, error_message or None)
+        """
+        subject = f"snflwr.ai {notice.version} is out"
+        urgent = ""
+        if notice.security:
+            subject = f"Security update: {subject}"
+            urgent = """
+    <p style="font-size: 16px;"><strong>It fixes a security problem in the version that you
+        have. Update as soon as you can.</strong></p>
+"""
+        html_body = f"""
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>{html_escape(subject)}</title>
+</head>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+    <h1 style="font-size: 24px;">{html_escape(subject)}</h1>
+{urgent}
+    <p style="font-size: 16px;">
+        This computer runs snflwr.ai {html_escape(notice.installed)}. Nothing is updated by itself.
+    </p>
+    <ul style="font-size: 16px;">
+        <li><a href="{_safe_url(notice.notes_url)}">What is new</a></li>
+        <li><a href="{_safe_url(notice.guide_url)}">How to update</a>. Make a backup first.</li>
+    </ul>
+    <p style="font-size: 12px; color: #666; margin-top: 30px;">
+        snflwr.ai - K-12 AI tutor. Your own snflwr.ai sent this to its ADMIN_EMAIL, once for
+        this version. It looks at the public list of releases once a day. You can switch that
+        off on the Updates page of the admin dashboard.
+    </p>
+</body>
+</html>
+"""
+        return self.send_email(
+            to_email=to_email, subject=subject, html_content=html_body
         )
 
     def send_account_deleted(

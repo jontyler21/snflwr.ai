@@ -483,6 +483,11 @@ class _SystemConfig:
     # Whether the API makes a backup before those jobs. Only the start scripts turn it
     # on: every other install has a backup container, a Celery worker or a cron job.
     BACKUP_IN_API: bool = os.getenv("BACKUP_IN_API", "false").lower() == "true"
+    # Whether a daily job looks on GitHub for a newer version (core/release_notice.py).
+    # "false" switches it off for good. An administrator can also do that on the page.
+    UPDATE_CHECK_ENABLED: bool = (
+        os.getenv("UPDATE_CHECK_ENABLED") or "true"
+    ).lower() == "true"
     REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
     REDIS_PORT: int = int(os.getenv("REDIS_PORT") or "6379")
     REDIS_PASSWORD: str = os.getenv("REDIS_PASSWORD", "")
@@ -491,7 +496,6 @@ class _SystemConfig:
         os.getenv("REDIS_SENTINEL_ENABLED", "false").lower() == "true"
     )
     REDIS_SENTINEL_MASTER: str = os.getenv("REDIS_SENTINEL_MASTER", "mymaster")
-
 
     # CORS Configuration
     CORS_ORIGINS: List[str] = field(

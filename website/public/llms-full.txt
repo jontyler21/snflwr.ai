@@ -54,7 +54,7 @@ snflwr.ai runs locally via Ollama with automatic hardware detection and US-origi
 - **Primary Tutoring Backbone**: **Google Gemma 4 31B**. There is one tutor model, because the smaller ones taught wrong content too often in our tests.
 - **Safety Classifier**: **IBM Granite Guardian 4.1 8B** (`granite4.1-guardian:8b-q4_K_M`, Apache 2.0, single-pass `k12_byoc` policy — 24/24 on K-12 child-safety & jailbreak benchmark) with **IBM Granite Guardian 3.0** (`granite3-guardian:8b` / `granite3-guardian:2b`) fallbacks.
 - **No Cloud AI Service**: By default, inference, safety classification, embeddings, and storage run on a single machine or inside the local network.
-- **What Can Leave the Network**: Only what the operator turns on. Email sends safety alerts, which include the child's name, through a mail provider the operator chooses, and is required for under-13 parental consent. Off-site backup, error reporting and a remote inference server are optional.
+- **What Can Leave the Network**: Only what the operator turns on. Email sends safety alerts, which include the child's name, through a mail provider the operator chooses, and is required for under-13 parental consent. Off-site backup, error reporting and a remote inference server are optional. Once a day it reads the public list of its releases on GitHub to tell whoever runs it about updates. That sends nothing about anybody, and can be switched off.
 
 ---
 

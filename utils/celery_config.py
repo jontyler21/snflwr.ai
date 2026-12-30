@@ -216,6 +216,13 @@ celery_app.conf.update(
             "schedule": timedelta(hours=1),  # Hourly
             "options": {"queue": "maintenance"},
         },
+        "look-for-a-newer-version": {
+            "task": "tasks.background_tasks.look_for_a_newer_version",
+            # A fixed time, so that a redeploy does not skip a day (see below). Morning in
+            # the U.S., because it can send an email.
+            "schedule": crontab(hour=15, minute=0),
+            "options": {"queue": "email"},
+        },
         "vacuum-database": {
             "task": "tasks.background_tasks.vacuum_database",
             "schedule": timedelta(days=7),  # Weekly

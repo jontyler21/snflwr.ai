@@ -3,6 +3,7 @@
 import { apiJson } from '../core/api.js';
 import { clear, el, emptyStateEl, fmtTime, loadingEl } from '../core/dom.js';
 import { toast } from '../components/toast.js';
+import { updateCheckCard } from '../components/updateBanner.js';
 
 function copyText(text, label) {
   if (!navigator.clipboard) {
@@ -93,10 +94,12 @@ export async function renderUpdates(main) {
       main.appendChild(
         el('div', {
           class: 'msg msg-warning',
-          text: 'Registry lookups are currently offline — showing local lockfile and version status only.',
+          text: 'Showing only what is installed here. Nothing was looked up on the internet.',
         })
       );
     }
+
+    main.appendChild(updateCheckCard());
 
     const relValue = rel.current_version ? 'v' + rel.current_version : '—';
     const relSub = rel.update_available && rel.latest_version
