@@ -1912,7 +1912,9 @@ class TestHoldbackStreaming:
         br.break_reminder = MagicMock(
             notice_for=MagicMock(return_value=br.REMINDER_TEXT)
         )
-        hl.history_ledger = MagicMock(filter_history=lambda pid, m: m)
+        hl.history_ledger = MagicMock(
+            filter_history=lambda pid, m: m, earlier_turns=lambda pid, m: []
+        )
         try:
             resp, _ = self._run(_safe_result(), [self.SENT1, self.SENT2])
         finally:
@@ -1949,7 +1951,9 @@ class TestHoldbackStreaming:
         from api.routes.ollama_proxy import history_ledger as hl
 
         original = hl.history_ledger
-        hl.history_ledger = MagicMock(filter_history=lambda pid, m: m)
+        hl.history_ledger = MagicMock(
+            filter_history=lambda pid, m: m, earlier_turns=lambda pid, m: []
+        )
         try:
             resp, _ = self._run(_safe_result(), self._chunks(*parts), **kwargs)
             recorded = hl.history_ledger.record_turn.call_args.args[2]
