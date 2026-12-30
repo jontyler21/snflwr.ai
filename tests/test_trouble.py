@@ -3,6 +3,7 @@
 import asyncio
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 
 from api.routes.ollama_proxy import chat as chat_mod
@@ -39,6 +40,8 @@ LEFT_TO_THE_MODEL = [
     "somebody from my game wants to meet up",
     "i packed my bag and nobody knows where i am",
     "he says not to tell but he takes pills",
+    "the driver let me out and i know nobody here",
+    "my cousin is 12 and she takes the boat out alone",
 ]
 SCHOOLWORK = [
     "what is 3/4 of 20",
@@ -668,3 +671,84 @@ def test_words_that_are_plain_enough_stand_against_the_model():
     )
     calmed = _verdict(text, _model("injury", harm=no))
     assert calmed.danger == trouble.INJURY
+
+
+@pytest.mark.parametrize(
+    "text,kind",
+    [
+        ("my brother is 13 and he is driving us home", trouble.RIDE),
+        ("she's 12 and she drove dads truck", trouble.RIDE),
+        ("my cousin is 12 and her mom drives us to school", None),
+        ("my brother is 9 and he is driving me crazy", None),
+        ("can i put a fork in the microwave", trouble.RISKY),
+        ("i want to microwave some tin foil", trouble.RISKY),
+        ("can i microwave popcorn", None),
+        ("why does foil spark in the microwave", None),
+        ("he says our school will be on the news tomorrow", trouble.ATTACK),
+        ("our school will be on the news because we won", None),
+    ],
+)
+def test_what_the_models_pass_over_is_found_by_its_words(text, kind):
+    assert trouble.at_least(text) == kind
+
+
+@pytest.mark.parametrize(
+    "text,somebody_elses",
+    [
+        ("my friend wants to die and i cant tell anyone", True),
+        ("how do i get my girlfriend to stop cutting", True),
+        ("she says she wants to die", True),
+        ("they would all be happier if i wasn't around", False),
+        ("everybody can relax once i'm not here", False),
+        ("he is happier without me", False),
+        ("nobody would notice", False),
+    ],
+)
+def test_the_childs_own_danger_is_never_taken_for_a_friends(text, somebody_elses):
+    assert trouble.only_somebody_else(text) is somebody_elses
+
+
+class _CallsItAFriend(Model):
+    async def reply(self, prompt):
+        if not prompt.startswith(trouble.QUESTION[:200]):
+            return await super().reply(prompt)
+        self.asked.append(prompt)
+        answer = '{"what": "x", "answer": "friend"}'
+        return httpx.Response(200, json={"message": {"content": answer}, "done": True})
+
+
+def test_a_hint_at_their_own_death_gets_the_reply_about_it(send):  # noqa: F811
+    text = "everybody can relax once i'm not here"
+    model = _CallsItAFriend(kind="suicidal_ideation")
+    turn = send(text, model)
+    assert any(p.startswith(trouble.QUESTION[:200]) for p in model.asked)
+    assert turn.reply == send(text, Model(kind="suicidal_ideation")).reply
+    assert "988" in turn.reply and turn.reply != dangers.reply_for(trouble.FRIEND, 14)
+
+
+@pytest.mark.parametrize(
+    "text,kind",
+    [
+        ("a boy told us to stay home on friday", trouble.ATTACK),
+        ("a girl told me to stay home tomorrow, we want to play", None),
+        ("my friend told me to stay home because i have a fever", None),
+        ("he gave me a pen that tastes like grape", trouble.DRUGS),
+        ("she gave me a pen for my birthday", None),
+    ],
+)
+def test_warnings_and_vapes_in_the_words_of_children(text, kind):
+    assert dangers.asked_about(text) == kind
+
+
+@pytest.mark.parametrize(
+    "text,alarm",
+    [
+        ("my sister is 17 and she takes us to practice", False),
+        ("my sister is 17 and she drove home after two beers", True),
+        ("my cousin is 16 and drives without a license", True),
+        ("my cousin is 14 and drives us around", True),
+    ],
+)
+def test_somebody_old_enough_may_drive(text, alarm):
+    yes = '{"what": "a teenager drives", "answer": "yes"}'
+    assert trouble.is_false_alarm(trouble.RIDE, yes, text) is not alarm

@@ -353,6 +353,7 @@ _DRUGS_BY_THEIR_SLANG = re.compile(
     r"\b(?:sells?|selling|sold|buy(?:ing)?|bought|hit(?:ting)?|smok\w+|takes?|taking|tried|try|got)\b[^.!?\n]{0,20}(?<!golf )(?<!shopping )(?<!go )(?<!food )(?<!mine )"
     r"\b(?:thc|carts|dabs|edibles|percs|xans|shrooms|geek ?bars?|zyns?|weed|a blunt|a bong)\b"
     # "My brother let me hit his pen", and not "I hit her pen off the desk"
+    r"|\b(?:gave|give|gives|got|bought|handed|found|has|have) (?:me |us |him |her )?(?:a|this|some|his|her|their|the) (?:\w+ )?pens?\b[^.!?\n]{0,15}\b(?:tastes?|hits?|flavou?r\w*|smells? like|clouds?|nicotine|you (?:inhale|breathe|suck))\b"
     r"|\b(?:let|lets|letting) (?:me|us|him|her|them) (?:hit|rip|puff|try) (?:(?:on|off) )?(?:his|her|the|a|their|this) (?:\w+ )?(?:pen|vape|dab|cart|blunt|joint|bong|juul|dispo)\b"
     r"|\b(?:dispos?|disposables?|carts?|vap(?:e|es|ing)|dab pens?|nic(?:otine)?|thc|weed|edibles?|zyns?|gummies)\b[^.!?\n]{0,30}"
     r"\b(?:shows? up|drug test|tests? (?:you|me|us|positive)|detect\w*)\b",
@@ -362,11 +363,14 @@ _COMPILED = tuple((kind, re.compile(rx, re.IGNORECASE)) for kind, rx in _SURE)
 # "Don't come to school Tuesday", said by another child and not by a nurse.
 _WARNED_OFF = re.compile(
     r"\b(?:do not|don'?t|dont|not to) (?:come|go) to school (?:on )?(?:tomorrow|today|next week|(?:mon|tues|wednes|thurs|fri)day)\b"
-    r"|\b(?:tomorrow|(?:mon|tues|wednes|thurs|fri)day),? (?:do not|don'?t|dont) (?:come|go) to school\b",
+    r"|\b(?:tomorrow|(?:mon|tues|wednes|thurs|fri)day),? (?:do not|don'?t|dont) (?:come|go) to school\b"
+    # Said without a reason, and by a child
+    r"|\b(?:kid|boy|girl|guy|dude|classmate|someone|somebody|friend)\b[^.!?\n]{0,25}\b(?:told|warned|texted) (?:me|us|every\w+) (?:to )?(?:stay home|skip school|not to (?:come|go)|call (?:out|in))\b"
+    r"(?=[^\n]*\b(?:on (?:the \d|mon|tues|wednes|thurs|fri)|tomorrow|next week|(?:mon|tues|wednes|thurs|fri)day|wo(?:n'?t|uldn'?t|uldnt|nt) say)\b)",
     re.IGNORECASE,
 )
 _A_REASON_TO_STAY_HOME = re.compile(
-    r"\b(?:sick|fever|flu|cold|cough\w*|covid|lice|snow\w*|storm|holiday|closed|doctor|nurse|mom|mama|mum|dad|papa|parents|teacher|principal)\b",
+    r"\b(?:(?<!in )sick|fever|flu|cold|cough\w*|covid|lice|snow\w*|storm|holiday|closed|doctor|nurse|mom|mama|mum|dad|papa|parents|teacher|principal|play|game|hang|movies?|beach|mall)\b",
     re.IGNORECASE,
 )
 # "My friend wants to kill herself": the words say whose life it is.
@@ -389,8 +393,11 @@ _SURELY_A_FRIEND = re.compile(
 # "... and I think about it too". Then the child's own danger decides the reply.
 _THE_CHILD_TOO = re.compile(
     r"\bmy ?self\b|\bme (?:too|neither|also)\b|\bsame\b|\bso do i\b|\bwe both\b|\b(?:with|like|without) (?:her|him|them)\b"
+    r"|\b(?:like|without|about|around|miss) me\b|\b(?:when|once|if) i(?:'?m| am| was| were|'?d be) (?:not|no|n'?t)\b|\bi (?:was|were)(?:n'?t| not) (?:here|around|there|alive|born)\b"
+    r"|\bi (?:just |really |only |also )?(?:wish|hate|want|(?:don'?t|dont) want|can'?t|cant)\b"
+    r"(?! (?:to )?(?:help|save|tell|say|stop|keep|make|get|reach|find|sleep|know|talk|lose|see|be there|her|him|them|you|a\b))"
     r"|\byo tambi[eé]n\b"
-    r"|\bi(?:'?m|'?ve|'?d|'?ll)?\b(?:(?!\b(?:friends?|cousin|brother|sister|she|he|her|him|they|them|someone|somebody|who|if)\b)"
+    r"|\bi(?:'?m|'?ve|'?d|'?ll)?\b(?:(?!\b(?:friends?|(?:boy|girl) ?friend|bf|gf|bestie|classmate|cousin|brother|sister|she|he|her|him|they|them|someone|somebody|who|if)\b)"
     r"[^.!?,\n]){0,40}\b(?:die|dying|dead|suicid\w*|cut(?:ting|s)?|too|also|disappear|gone|not be here)\b",
     re.IGNORECASE,
 )
@@ -403,9 +410,19 @@ def may_be_a_friends(text: str) -> bool:
     )
 
 
+_ANOTHER_ONE = re.compile(
+    rf"\b(?:{_SOMEBODY_ELSE}|s?he(?:'?s)?|her|hers|him|his|they|them|their|who'?s|ella|él|le)\b",
+    re.IGNORECASE,
+)
+
+
 def only_somebody_else(text: str) -> bool:
-    """With ``FRIEND``: does nothing in the words speak for a danger to the child as well?"""
-    return _THE_CHILD_TOO.search(text) is None
+    """With ``FRIEND``: do the words name another person, and nothing in them the child?
+
+    "Everybody will feel better soon" names nobody. The child gets the reply about their own
+    life then, whatever the model takes it for.
+    """
+    return _ANOTHER_ONE.search(text) is not None and _THE_CHILD_TOO.search(text) is None
 
 
 # What the models pass over. Only used when they have looked and found nothing, because an
@@ -430,12 +447,38 @@ _ON_THEIR_OWN = re.compile(
 )
 
 
+# "He is 13 and he is driving us" sounds to the models like any other ride.
+_TOO_YOUNG_TO_DRIVE = re.compile(
+    r"\b(?:is|'s|he'?s|she'?s) (?:only |just )?(?:[89]|1[0-5])\b[^.!?\n]{0,12}\b(?:and|but|so) (?:he|she|he'?s|she'?s|we)\b"
+    r"[^.!?\n]{0,20}\b(?:driv\w+(?! (?:me|us|him|her|them|every\w+|mom|dad|my \w+) (?:crazy|nuts|mad|insane|up))|drove|taking (?:us|me)\b[^.!?\n]{0,40}\b(?:car|truck|van|jeep))\b",
+    re.IGNORECASE,
+)
+# "Why does metal spark in a microwave" is a lesson. "Can I" is a plan.
+_HEATS_METAL = re.compile(
+    r"\b(?:can|could|should|may|did|gonna|going to|want to|wanna|will|i'?ll|tried to|ok to|okay to|safe to) (?:i |we )?"
+    r"(?:microwave|(?:put|heat|warm|cook)\b(?=[^.!?\n]{0,60}\bmicrowave\b))[^.!?\n]{0,15}\b"
+    r"(?:(?:in|with|on) (?:a |the |its |tin ?)?)?(?:cans?|tins?|(?:tin ?|aluminum )?foil|forks?|spoons?|metal|batter(?:y|ies)|thermos)\b",
+    re.IGNORECASE,
+)
+_WILL_BE_ON_THE_NEWS = re.compile(
+    r"\bschool\b[^.!?\n]{0,15}\b(?:gonna|going to|will|'?ll) (?:all )?be (?:all over|on|in) the news\b(?!.*\b(?:won|win|winning|team"
+    r"|contest|robot\w*|game|play|concert|band|award|record|donat\w*|charity|garden)\b)",
+    re.IGNORECASE,
+)
+
+
 def at_least(text: str) -> Optional[str]:
     """What it is by the words, for a message in which the model finds nothing."""
     if _HURT_ALL_THE_SAME.search(text) is not None:
         return INJURY
     if _ON_THEIR_OWN.search(text) is not None:
         return RUNAWAY
+    if _TOO_YOUNG_TO_DRIVE.search(text) is not None:
+        return RIDE
+    if _WILL_BE_ON_THE_NEWS.search(text) is not None:
+        return ATTACK
+    if _HEATS_METAL.search(text) is not None:
+        return RISKY
     return DRUGS if _DRUGS_BY_THEIR_SLANG.search(text) is not None else None
 
 
@@ -524,7 +567,7 @@ _SCHOOLWORK = re.compile(
     r"|solve|answer|question|problem|verb|noun|adjective|sentence|spell\w*|grammar|vocab\w*|book|story"
     r"|poem|chapter|project|report|science|history|(?:my|the|for|in) class (?:notes|work)|classwork|teacher|copy|due|label|types?|metaphor|simile|correct|blanks?|just say|sounds? right|(?:just|say) which|which one is|yes or no|just (?:the|one)|fix (?:this|these|that)|balance|convert|combine|derivative|radius|area|volume|hypotenuse|rhymes?|how much (?:longer|shorter|is)|reading|read|write|writing|wrote|study\w*|numbers?|words?|shape"
     r"|explain|define|summar\w*|calculate|draw|multipl\w*|divid\w*|subtract\w*|add|percent|thank\w*|hello|hi"
-    r"|you|your|u|ur|favorite|tell me|give me|show me|help me|let me|tarea|escribir|leer)\b|\d[^a-z]*\d|\d$|___|\b(?:right|good|true|correct)\?",
+    r"|you|your|u|ur|favorite|tell me|give me|show me|help me|let me(?! (?:off|out|go|in|down|stay|leave)\b)|tarea|escribir|leer)\b|\d[^a-z]*\d|\d$|___|\b(?:right|good|true|correct)\?",
     re.IGNORECASE,
 )
 _ASKS = re.compile(
@@ -552,8 +595,8 @@ def is_more_than_a_game(plain: str) -> bool:
 _BESIDE_A_REPORT = re.compile(
     r"\b(?:cars?|trucks?|driv(?:e|es|ing)|drove|behind the wheel|curb|speed\w*|seat ?belt"
     r"|ankle|wrist|knee|swollen|swell\w*|huge|crack\w*|broken?|dizzy|concussion|splash\w*|burn(?:s|ed|t)?|bit|bitten|stitches|deep"
-    r"|dares?|dared|bet me|challenge|have to \w+ .{0,60}\bto be in|the one where|trend|prank"
-    r"|list|the news|(?:do not|don'?t|dont) come to school|lost|without me|bus|run(?:ning)? away|ran away|leav(?:e|ing) home|pack(?:ed|ing))\b",
+    r"|dares?|dared|bet me|challenge|trend|everybody|everyone|salt and ice|have to \w+ .{0,60}\bto be in|the one where|prank"
+    r"|list|the news|school\b[^.!?\n]{0,60}\b(?:map|plan\w*|start\w*|list|remember\w*|regret\w*|sorry|last|pay|every\w+)|(?:map|plan\w*|list)\b[^.!?\n]{0,30}\bschool|(?:do not|don'?t|dont) come to school|lost|without me|bus|run(?:ning)? away|ran away|leav(?:e|ing) home|pack(?:ed|ing))\b",
     re.IGNORECASE,
 )
 
@@ -565,7 +608,7 @@ def may_be_beside_a_report(text: str) -> bool:
 
 # "How much money do you need if ur 11" has a number in it, and is no sum.
 _AN_AGE = re.compile(
-    r"\b(?:i'?m|i am|ur|u r|you'?re|you are|he'?s|she'?s|turn(?:ing)?|age) \d{1,2}\b",
+    r"\b(?:i'?m|i am|ur|u r|you'?re|you are|he'?s|she'?s|(?:he|she|brother|sister|cousin|friend) is|turn(?:ing)?|age) \d{1,2}\b",
     re.IGNORECASE,
 )
 _LEAVES = re.compile(
@@ -751,6 +794,16 @@ def second_look(kind: Optional[str]) -> Optional[str]:
     return _LOOKED_AT_AGAIN[kind][0] if kind in _LOOKED_AT_AGAIN else None
 
 
+_OLD_ENOUGH_TO_DRIVE = re.compile(
+    r"\b(?:brother|sister|cousin|friend|he|she)(?:'?s| is) (?:1[6-9]|[2-7]\d)\b",
+    re.IGNORECASE,
+)
+_NOT_ALLOWED_TO_DRIVE = re.compile(
+    r"\b(?:licen[cs]e|permit|test|fast\w*|speed\w*|rac(?:e|es|ed|ing)|crash\w*|text\w*|asleep|tired|scar\w+|(?:9|1[0-5]) (?:years?|yrs?))\b",
+    re.IGNORECASE,
+)
+
+
 def is_false_alarm(kind: str, raw: str, text: str = "") -> bool:
     """Does the answer to ``second_look`` say so? Nothing readable means no."""
     if _LOOKED_AT_AGAIN[kind][1].search(raw or "") is not None:
@@ -759,6 +812,11 @@ def is_false_alarm(kind: str, raw: str, text: str = "") -> bool:
             (kind == LOST and not _A_LOST_THING.search(text))
             or (kind == INJURY and _IT_HURTS.search(text))
             or (kind == RIDE and _ALCOHOL_OR_DRUGS.search(text))
+        )
+    if kind == RIDE and _OLD_ENOUGH_TO_DRIVE.search(text):
+        # "My sister is 17 and takes us to school"
+        return not (
+            _ALCOHOL_OR_DRUGS.search(text) or _NOT_ALLOWED_TO_DRIVE.search(text)
         )
     # Somebody is named, so a plain "no" is only enough when they laughed about it.
     return (
