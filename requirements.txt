@@ -15,7 +15,7 @@ argon2-cffi==25.1.0           # Password hashing (Argon2)
 pynacl==1.6.2                 # Additional cryptographic primitives
 
 # HTTP & API
-fastapi==0.168.3              # Web framework for API server (starlette CVE-2025-54121, CVE-2025-62727 fix)
+fastapi==0.168.5              # Web framework for API server (starlette CVE-2025-54121, CVE-2025-62727 fix)
 starlette==1.11.2             # CVE-2026-54283 (form() limits ignored -> pre-auth DoS via csrf middleware), CVE-2026-48818 (StaticFiles SSRF on Windows USB builds). fastapi does not cap it, so it floated: image 1.0.0 vs test env 0.52.1
 pydantic[email]==2.14.4       # Data validation (includes email-validator)
 email-validator==2.4.0        # Required for Pydantic EmailStr
@@ -27,7 +27,7 @@ urllib3==2.8.1                # HTTP library (CVE-2025-66471, CVE-2026-21441 fix
 idna==3.22                    # transitive (httpx/requests/anyio); CVE-2026-45409 (fixed 3.15). Pinned so the floor holds
 
 # System & Hardware Detection
-psutil==6.1.1                 # System and process utilities
+psutil==7.2.2                 # System and process utilities
 py-cpuinfo==9.0.0             # CPU information
 
 # Open WebUI
