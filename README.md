@@ -92,8 +92,7 @@ per child with parent-controlled export
 
 Browser-only Pyodide WASM Python
 sandbox (no host access), Excalidraw
-whiteboard, offline science simulations
-and Speaches read-aloud.
+whiteboard and Speaches read-aloud.
 
 </td>
 <td align="center">
@@ -455,7 +454,7 @@ Commercial licensing: licensing@snflwr.ai
 - [Ollama](https://ollama.com) — Local LLM inference
 - [Google DeepMind](https://deepmind.google/) — Gemma 4 model family (`gemma4:31b` certified tutor backbone, `gemma4:e4b` gate)
 - [IBM Granite](https://www.ibm.com/granite) — Granite Guardian safety classifier (Apache 2.0)
-- [SilverBullet](https://silverbullet.md/), [Pyodide](https://pyodide.org/), [Excalidraw](https://excalidraw.com/), [PhET](https://phet.colorado.edu/), and [Kiwix](https://kiwix.org/) — Open-source student workspace and offline learning suite
+- [SilverBullet](https://silverbullet.md/), [Pyodide](https://pyodide.org/), and [Excalidraw](https://excalidraw.com/) — Open-source student workspace and offline learning suite
 - K-12 educators who provided feedback and testing
 
 ---

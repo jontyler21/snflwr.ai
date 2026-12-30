@@ -1,12 +1,11 @@
 """Supplemental Learning Suite Apps Status API (/api/apps).
 
-Reports the configuration, compliance guarantees, launch URLs, and offline
-library archive inventory for the bundled Tier 1 self-hosted apps:
+Reports the configuration, compliance guarantees and launch URLs of the bundled
+Tier 1 self-hosted apps:
   - SilverBullet Study Vault (MIT)
   - Caddy Auto-HTTPS Gateway (Apache 2.0)
   - Speaches offline voice (MIT, CPU-only)
   - Whiteboard (Excalidraw, MIT)
-  - Science simulations (PhET, shown by Kiwix-Serve, GPLv3)
 
 [LOCKED] SECURED: Requires an authenticated parent or admin session.
 """
@@ -14,7 +13,6 @@ library archive inventory for the bundled Tier 1 self-hosted apps:
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends
@@ -34,34 +32,6 @@ def _bool_env(name: str, default: bool) -> bool:
     return raw.lower() in ("1", "true", "yes")
 
 
-def _library_dir() -> Path:
-    configured = (
-        os.getenv("LIBRARY_DATA_DIR", "").strip() or system_config.LIBRARY_DATA_DIR
-    )
-    if configured:
-        return Path(configured)
-    data_dir = os.getenv("SNFLWR_DATA_DIR", "").strip() or str(
-        getattr(system_config, "DATA_DIR", "./data")
-    )
-    return Path(data_dir) / "library"
-
-
-def _installed_zim_files(lib_dir: Path) -> List[Dict[str, Any]]:
-    """The files that docker-compose.tier1.yml shows, and no other .zim file."""
-    if not lib_dir.exists():
-        return []
-    files: List[Dict[str, Any]] = []
-    for p in sorted(lib_dir.glob("phet_*.zim")):
-        if p.is_file():
-            files.append(
-                {
-                    "filename": p.name,
-                    "size_mb": round(p.stat().st_size / (1024 * 1024), 1),
-                }
-            )
-    return files
-
-
 @router.get("/status")
 def get_supplemental_apps_status(
     auth_session: AuthSession = Depends(get_current_session),
@@ -75,11 +45,7 @@ def get_supplemental_apps_status(
     whiteboard_enabled = _bool_env(
         "WHITEBOARD_ENABLED", system_config.WHITEBOARD_ENABLED
     )
-    library_enabled = _bool_env("LIBRARY_ENABLED", system_config.LIBRARY_ENABLED)
     uptime_enabled = _bool_env("UPTIME_ENABLED", system_config.UPTIME_ENABLED)
-
-    lib_dir = _library_dir()
-    zims = _installed_zim_files(lib_dir)
 
     # Prefer unified HTTPS gateway subpaths when Caddy is enabled unless an explicit URL overrides
     vault_url = (
@@ -92,14 +58,6 @@ def get_supplemental_apps_status(
         if proxy_enabled and proxy_url
         else os.getenv("WHITEBOARD_URL", system_config.WHITEBOARD_URL)
     )
-    library_url = (
-        f"{proxy_url}/library"
-        if proxy_enabled and proxy_url
-        else os.getenv("LIBRARY_URL", system_config.LIBRARY_URL)
-    ).rstrip("/")
-    # Settings files from before 1.7.0 name the address without the path.
-    if not library_url.endswith("/library"):
-        library_url += "/library"
 
     apps: List[Dict[str, Any]] = [
         {
@@ -135,7 +93,7 @@ def get_supplemental_apps_status(
             "tier": "tier1",
             "enabled": proxy_enabled,
             "url": proxy_url if proxy_enabled else None,
-            "description": "Unified HTTPS entry point for Student Chat, Parent Portal, Study Vault, Whiteboard, and Simulations across home Wi-Fi devices.",
+            "description": "Unified HTTPS entry point for Student Chat, Parent Portal, Study Vault, and Whiteboard across home Wi-Fi devices.",
             "compliance": "HSTS + local TLS (enables SilverBullet PWA & microphone access)",
             "details": {},
         },
@@ -164,21 +122,6 @@ def get_supplemental_apps_status(
             "description": "A place to draw math and science by hand. Drawings stay in the browser.",
             "compliance": "The page can talk to nobody but this server",
             "details": {},
-        },
-        {
-            "id": "library",
-            "name": "Science simulations (PhET)",
-            "license": "GPL-3.0",
-            "tier": "tier1",
-            "enabled": library_enabled or len(zims) > 0,
-            "url": library_url,
-            "description": "Interactive simulations for physics, chemistry, biology and math, from the University of Colorado Boulder. They work without internet.",
-            "compliance": "No links that leave this computer",
-            "details": {
-                "installed_archives": len(zims),
-                "archives": zims,
-                "download_command": "python3 scripts/download_offline_library.py --pack starter",
-            },
         },
         {
             "id": "uptime",
