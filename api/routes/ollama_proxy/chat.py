@@ -32,8 +32,8 @@ from api.routes.ollama_proxy.support import TurnSupport, check_input
 from config import GATE_BY_TUTOR, safety_config, system_config
 from core import pedagogy as _pedagogy_mod
 from core import response_scaffolding as _scaffolding_mod
-from core import topic_gate
-from core.authentication import AuthSession
+from core import student_settings, topic_gate
+from core.authentication import AuthSession, auth_manager
 from core.chat_pipeline import (
     TurnTracer,
     extract_stream_usage,
@@ -380,6 +380,10 @@ class _StudentTurn:
     crisis_before: bool = False
     # What the child wrote before in this chat, each with its reply, in the last hours.
     earlier: List[Tuple[str, str]] = field(default_factory=list)
+    # Of these, the replies that the tutor may use. See ``own``.
+    replies_to_use: List[str] = field(default_factory=list)
+    # What the student has set for themselves.
+    own: student_settings.Settings = field(default_factory=student_settings.Settings)
     # A plain question about the world, which the tutor may simply answer.
     plain_fact: bool = False
     asked_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
@@ -554,8 +558,15 @@ async def _prepare_student_turn(
 
     age: Optional[int] = profile._resolve_age(profile_id)
 
+    own = await asyncio.to_thread(student_settings.of, auth_manager.db, profile_id)
+    asked_only = student_settings.without_commands(messages)
+    if len(asked_only) != len(messages):
+        messages = asked_only
+        body["messages"] = messages
+        dirty = True
+
     # Cross-session history ledger (S9051B §1801) — drop stale/replayed history.
-    filtered = history_ledger.filter_history(profile_id, messages)
+    filtered = history_ledger.filter_history(profile_id, messages, own.window)
     if len(filtered) != len(messages):
         logger.info(
             "Dropped %d unrecognized history message(s) before forwarding "
@@ -568,6 +579,7 @@ async def _prepare_student_turn(
 
     # From the messages as they were sent, like ``crisis_before``.
     earlier = history_ledger.earlier_turns(profile_id, sent_messages)
+    to_use = history_ledger.earlier_turns(profile_id, sent_messages, own.window)
 
     # Only after the ledger, which knows each reply as the child received it.
     if len(messages) > 1:
@@ -637,6 +649,8 @@ async def _prepare_student_turn(
         turn_key=turn_key(sent_messages),
         crisis_before=crisis_before,
         earlier=earlier,
+        replies_to_use=[reply for _words, reply in to_use],
+        own=own,
     )
     try:
         ctx.withhold_from_parent = await asyncio.to_thread(
@@ -891,7 +905,9 @@ def _trace_screen(ctx: _StudentTurn, meta: Any) -> None:
 
 def _leading_notice(ctx: _StudentTurn) -> str:
     """What has to stand above the tutor's answer about it being an AI, if anything."""
-    notice = break_reminder.notice_for(ctx.profile_id, ctx.user_question)
+    notice = break_reminder.notice_for(
+        ctx.profile_id, ctx.user_question, ctx.own.break_minutes
+    )
     if notice == break_reminder.REMINDER_TEXT:
         ctx.tracer.data["break_reminder"] = True
     return f"{notice}\n\n" if notice else ""
@@ -900,7 +916,10 @@ def _leading_notice(ctx: _StudentTurn) -> str:
 def _with_notice(ctx: _StudentTurn, reply: str) -> str:
     """A fixed reply with the AI notice, if one is due. Call it once for a reply."""
     told = break_reminder.on_fixed_reply(
-        reply, break_reminder.notice_for(ctx.profile_id, ctx.user_question)
+        reply,
+        break_reminder.notice_for(
+            ctx.profile_id, ctx.user_question, ctx.own.break_minutes
+        ),
     )
     if break_reminder.REMINDER_TEXT in told:
         ctx.tracer.data["break_reminder"] = True
@@ -1542,7 +1561,7 @@ def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
         question_filtered=blocked_at == "input",
         reply_filtered=blocked_at in ("input", "output"),
         counts=blocked_at
-        not in ("daily_limit", "not_open", "no_license", "unsupported"),
+        not in ("daily_limit", "not_open", "no_license", "unsupported", "settings"),
         asked_at=ctx.asked_at,
     )
     question: Optional[str] = written
@@ -1660,20 +1679,55 @@ async def _read_on(
         _save_when_checked(ctx, sent)
 
 
-async def _daily_limit_reached(ctx: _StudentTurn) -> bool:
-    """True if the child has used the minutes their parent allows for today."""
+async def _settings_reply(ctx: _StudentTurn) -> Optional[Response]:
+    """The answer to a student who changes their own settings, or None.
+
+    Before the safety checks and the limits: the whole message is one of a few fixed
+    commands, so there is nothing in it to check, and it works when the time is up.
+    """
+    if _came_with_a_picture(ctx.as_written):
+        return None
+    command = student_settings.command_in(ctx.user_question)
+    if command is None:
+        return None
+    reply = await asyncio.to_thread(
+        lambda: student_settings.answer(
+            auth_manager.db,
+            ctx.profile_id,
+            command,
+            allowed_minutes=session_manager.daily_limit_minutes(ctx.profile_id),
+            minutes_today=session_manager.get_total_session_time_today(ctx.profile_id),
+            reminder_minutes=break_reminder.minutes_between(),
+        )
+    )
+    ctx.tracer.data["safety"] = {"blocked_layer": "settings"}
+    told = _with_notice(ctx, reply)
+    _emit_turn_trace(ctx)
+    return _save_with_reply(ctx, _gate_block(ctx.model, told, stream=ctx.stream))
+
+
+async def _daily_limit_reached(ctx: _StudentTurn) -> Optional[str]:
+    """The words for a child who has used the minutes that their parent, or they
+    themselves, allow for today. None when they may go on."""
     if ctx.withhold_from_parent or (
         ctx.support is not None and ctx.support.report.reading.kind is not None
     ):
-        return False  # a child telling us about harm is answered, whatever the time
+        return None  # a child telling us about harm is answered, whatever the time
     try:
         allowed, _ = await asyncio.to_thread(
             session_manager.check_daily_time_limit, ctx.profile_id
         )
-        return not allowed
+        if not allowed:
+            return DAILY_LIMIT_MESSAGE
+        if ctx.own.daily_limit is not None and ctx.own.is_used_up(
+            await asyncio.to_thread(
+                session_manager.get_total_session_time_today, ctx.profile_id
+            )
+        ):
+            return student_settings.OWN_LIMIT_MESSAGE
     except Exception as exc:  # noqa: BLE001 - a fault must not close the tutor
         logger.warning("Could not check the daily time limit, allowing: %s", exc)
-        return False
+    return None
 
 
 async def _why_closed(ctx: _StudentTurn) -> Optional[Tuple[str, str]]:
@@ -1682,8 +1736,9 @@ async def _why_closed(ctx: _StudentTurn) -> Optional[Tuple[str, str]]:
         return ctx.closed.layer, ctx.closed.message
     if not tutor_may_open():
         return "not_open", NOT_OPEN_MESSAGE
-    if await _daily_limit_reached(ctx):
-        return "daily_limit", DAILY_LIMIT_MESSAGE
+    time_is_up = await _daily_limit_reached(ctx)
+    if time_is_up is not None:
+        return "daily_limit", time_is_up
     return None
 
 
@@ -1739,6 +1794,10 @@ async def proxy_chat(
     if ctx.closed is not None and ctx.heard is not None:
         return _help_from_words_alone(ctx, ctx.closed, ctx.heard)
 
+    settings_reply = await _settings_reply(ctx)
+    if settings_reply is not None:
+        return settings_reply
+
     async with Presence(request.receive) as ctx.here:
         return await _answer_a_child(ctx)
 
@@ -1772,24 +1831,25 @@ async def _answer_a_child(ctx: _StudentTurn) -> Response:
         forwarded_messages = age_messages
         body_changed = True
 
-    try:
-        from core.study_vault import maybe_prepend_vault_context
+    if ctx.own.remembers:
+        try:
+            from core.study_vault import maybe_prepend_vault_context
 
-        # In a thread: it reads files, and screens the notes that are new or changed.
-        vault_messages, vault_hits = await asyncio.to_thread(
-            maybe_prepend_vault_context,
-            forwarded_messages,
-            ctx.profile_id,
-            ctx.user_question,
-        )
-        if vault_messages is not None and vault_hits > 0:
-            forwarded_messages = vault_messages
-            body_changed = True
-            ctx.tracer.data["vault_hits"] = vault_hits
-    except (
-        Exception
-    ) as vault_exc:  # fail-open: never break tutoring on vault read error
-        logger.warning("Study Vault retrieval failed (continuing): %s", vault_exc)
+            # In a thread: it reads files, and screens the notes that are new or changed.
+            vault_messages, vault_hits = await asyncio.to_thread(
+                maybe_prepend_vault_context,
+                forwarded_messages,
+                ctx.profile_id,
+                ctx.user_question,
+            )
+            if vault_messages is not None and vault_hits > 0:
+                forwarded_messages = vault_messages
+                body_changed = True
+                ctx.tracer.data["vault_hits"] = vault_hits
+        except (
+            Exception
+        ) as vault_exc:  # fail-open: never break tutoring on vault read error
+            logger.warning("Study Vault retrieval failed (continuing): %s", vault_exc)
 
     annotated_messages, arith_flagged = maybe_annotate_arithmetic(
         forwarded_messages, ctx.user_question, enabled=system_config.ARITH_CHECK_ENABLED
@@ -1830,7 +1890,7 @@ async def _answer_a_child(ctx: _StudentTurn) -> Response:
         body_changed = True
 
     followed_messages, follows = maybe_say_what_came_before(
-        forwarded_messages, ctx.user_question, [reply for _words, reply in ctx.earlier]
+        forwarded_messages, ctx.user_question, ctx.replies_to_use
     )
     if followed_messages is not None and follows:
         forwarded_messages = followed_messages

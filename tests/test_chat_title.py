@@ -75,6 +75,11 @@ def test_our_own_suggestions_name_their_chats():
     assert NEUTRAL_TITLE not in titles
 
 
+def test_a_students_own_settings_have_a_title():
+    assert title_for("my settings") == title_for("My limit 30") == "Settings"
+    assert title_for("my dad is in my settings") == NEUTRAL_TITLE
+
+
 def test_a_title_does_not_tell_that_a_check_noticed_something():
     """A parent who reads the list must not find a report by a title of its own."""
     ordinary = "my mom says i should learn my times tables"

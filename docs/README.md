@@ -39,6 +39,7 @@ Setup and configuration guides.
 - [Email Setup](./guides/SMTP_SETUP_GUIDE.md)
 - [Backups and Restore](./guides/DR_RUNBOOK.md)
 - [Speaking to the Tutor](./guides/VOICE_INPUT.md)
+- [Students' Own Settings](./guides/STUDENT_SETTINGS.md)
 - [Upgrading](./guides/UPGRADING.md)
 - [Database Guide](./guides/DATABASE_GUIDE.md)
 - [Troubleshooting Guide](./guides/TROUBLESHOOTING_GUIDE.md)

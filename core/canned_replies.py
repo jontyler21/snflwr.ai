@@ -33,7 +33,7 @@ WHAT COUNTS AS A CANNED REPLY
 Any fixed string served to a child in place of a freely-composed tutor answer:
 
   * infrastructure  -- busy, timeout, unsupported box, no profile, no
-                       consent, no license
+                       consent, no license, a student's own settings
   * pedagogy        -- the withholding fallback (a deliberate teaching choice)
   * safety          -- every category's refusal, both the input-side
                        (`get_safe_response`) and output-side (`_output_fallback`)
@@ -71,6 +71,7 @@ def infrastructure_replies() -> Dict[str, str]:
         TIMEOUT_MESSAGE,
         UNSUPPORTED_MESSAGE,
     )
+    from core.student_settings import all_replies as settings_replies
 
     return {
         "busy": BUSY_MESSAGE,
@@ -84,6 +85,7 @@ def infrastructure_replies() -> Dict[str, str]:
         "no_profile": NO_PROFILE_MESSAGE,
         "no_consent": COPPA_BLOCK_MESSAGE,
         "no_license": LICENSE_MESSAGE,
+        **{f"settings:{name}": text for name, text in settings_replies().items()},
     }
 
 

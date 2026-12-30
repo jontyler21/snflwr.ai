@@ -13,7 +13,7 @@ import secrets
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
@@ -24,7 +24,7 @@ from config import system_config
 _resources = _get_resource_profile()
 from api.middleware.auth import VerifySessionAccess, audit_log, get_current_session
 from api.routes.ollama_proxy import break_reminder
-from core import gpu_placement, serving_plan
+from core import gpu_placement, serving_plan, student_settings
 from core.authentication import AuthSession, auth_manager
 from core.chat_recorder import ChatTurn, chat_key, chat_recorder
 from core.coppa_gate import coppa_consent_block_reason
@@ -147,12 +147,17 @@ async def _hide_while_undecided(support: Any, profile_id: str, session_id: str) 
 
 
 async def _supportive_response(
-    support: Any, reply: str, model: str, request: "ChatRequest", session_id: str
+    support: Any,
+    reply: str,
+    model: str,
+    request: "ChatRequest",
+    session_id: str,
+    own: student_settings.Settings,
 ) -> "ChatResponse":
     """A fixed reply to a child who told us about harm. Not saved to the history."""
     await _hide_while_undecided(support, request.profile_id, session_id)
     return ChatResponse(
-        message=_with_notice(request, reply),
+        message=_with_notice(request, reply, own),
         blocked=False,
         model=model,
         timestamp=datetime.now(timezone.utc).isoformat(),
@@ -160,12 +165,30 @@ async def _supportive_response(
     )
 
 
-def _with_notice(request: "ChatRequest", reply: str) -> str:
+def _with_notice(
+    request: "ChatRequest", reply: str, own: student_settings.Settings
+) -> str:
     """A fixed reply to a student with the AI notice, if one is due. On the same clock
     for each child as the proxy path. Call it once for a reply."""
     return break_reminder.on_fixed_reply(
-        reply, break_reminder.notice_for(request.profile_id, request.message)
+        reply,
+        break_reminder.notice_for(
+            request.profile_id, request.message, own.break_minutes
+        ),
     )
+
+
+def _to_use(messages: List[Any], window: student_settings.Window) -> List[Any]:
+    """The saved ``messages`` that the student lets the tutor use."""
+    newer = datetime.now(timezone.utc).timestamp()
+    for position in range(len(messages) - 1, -1, -1):
+        written = messages[position].timestamp
+        if written.tzinfo is None:
+            written = written.replace(tzinfo=timezone.utc)
+        if not window.reaches(written.timestamp(), newer):
+            return messages[position + 1 :]
+        newer = written.timestamp()
+    return messages
 
 
 def _chat_keys(profile_id: str) -> tuple:
@@ -421,6 +444,12 @@ async def send_chat_message(
                         status_code=500, detail="Failed to create session"
                     )
 
+        own = student_settings.Settings()
+        if not skip_safety and not is_admin_test:
+            own = await asyncio.to_thread(
+                student_settings.of, auth_manager.db, request.profile_id
+            )
+
         # Load prior conversation messages for multi-turn context (skipped for admin test)
         history_messages = []
         if not is_admin_test:
@@ -431,7 +460,7 @@ async def send_chat_message(
                 prior_messages = conversation_store.get_conversation_messages(conv_id)
                 history_messages = [
                     {"role": m.role, "content": m.content}
-                    for m in prior_messages
+                    for m in _to_use(prior_messages, own.window)
                     # "system" rows are the chat page's own requests; sent to the
                     # tutor they would replace its instructions.
                     if not m.safety_filtered and m.role != "system"
@@ -439,7 +468,7 @@ async def send_chat_message(
                 # Keep only the most recent messages to stay within num_ctx budget.
                 # Each turn is ~2 messages; 20 messages ≈ 10 turns of context.
                 history_messages = break_reminder.without_notices(
-                    history_messages[-20:]
+                    student_settings.without_commands(history_messages)[-20:]
                 )
             except DB_ERRORS as e:
                 logger.warning(f"Could not load conversation history: {e}")
@@ -468,6 +497,33 @@ async def send_chat_message(
                     blocked=True,
                     block_reason="parental_consent_required",
                     block_category="coppa",
+                    model=request.model,
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                    session_id=session.session_id,
+                )
+
+        # A student's own settings. Before the safety checks and the limits: the whole
+        # message is one of a few fixed commands, so there is nothing in it to check.
+        # Not saved, like the other fixed replies on this route.
+        if not skip_safety and not is_admin_test:
+            command = student_settings.command_in(request.message)
+            if command is not None:
+                reply = await asyncio.to_thread(
+                    lambda: student_settings.answer(
+                        auth_manager.db,
+                        request.profile_id,
+                        command,
+                        allowed_minutes=session_manager.daily_limit_minutes(
+                            request.profile_id
+                        ),
+                        minutes_today=session_manager.get_total_session_time_today(
+                            request.profile_id
+                        ),
+                        reminder_minutes=break_reminder.minutes_between(),
+                    )
+                )
+                return ChatResponse(
+                    message=_with_notice(request, reply, own),
                     model=request.model,
                     timestamp=datetime.now(timezone.utc).isoformat(),
                     session_id=session.session_id,
@@ -534,12 +590,12 @@ async def send_chat_message(
             await _hide_while_undecided(support, request.profile_id, session.session_id)
             if reply is not None and filter_result.is_safe:
                 return await _supportive_response(
-                    support, reply, request.model, request, session.session_id
+                    support, reply, request.model, request, session.session_id, own
                 )
             if reply is not None:
                 category = support.report.input_category() or filter_result.category
                 return ChatResponse(
-                    message=_with_notice(request, reply),
+                    message=_with_notice(request, reply, own),
                     blocked=True,
                     block_reason=filter_result.reason,
                     block_category=category.value,
@@ -560,10 +616,10 @@ async def send_chat_message(
             reply = await support.before_first_words() if support else None
             if reply is not None:
                 return await _supportive_response(
-                    support, reply, request.model, request, session.session_id
+                    support, reply, request.model, request, session.session_id, own
                 )
             return ChatResponse(
-                message=_with_notice(request, NOT_OPEN_MESSAGE),
+                message=_with_notice(request, NOT_OPEN_MESSAGE, own),
                 blocked=True,
                 block_reason="tutor_not_open",
                 block_category="not_open",
@@ -572,11 +628,21 @@ async def send_chat_message(
                 session_id=session.session_id,
             )
 
-        # The parent's daily time limit. After the safety checks, so that a child in
+        # The parent's daily time limit, and the student's own. After the safety checks, so that a child in
         # trouble is answered whatever the time.
         if not skip_safety and not is_admin_test:
+            limit_message = DAILY_LIMIT_MESSAGE
             try:
                 allowed, _ = session_manager.check_daily_time_limit(request.profile_id)
+                if (
+                    allowed
+                    and own.daily_limit is not None
+                    and own.is_used_up(
+                        session_manager.get_total_session_time_today(request.profile_id)
+                    )
+                ):
+                    allowed = False
+                    limit_message = student_settings.OWN_LIMIT_MESSAGE
             except Exception as limit_exc:  # noqa: BLE001 - must not close the tutor
                 logger.warning(
                     "Could not check the daily time limit, allowing: %s", limit_exc
@@ -589,10 +655,10 @@ async def send_chat_message(
                 reply = await support.before_first_words() if support else None
                 if reply is not None:
                     return await _supportive_response(
-                        support, reply, request.model, request, session.session_id
+                        support, reply, request.model, request, session.session_id, own
                     )
                 return ChatResponse(
-                    message=_with_notice(request, DAILY_LIMIT_MESSAGE),
+                    message=_with_notice(request, limit_message, own),
                     blocked=True,
                     block_reason="daily_time_limit_reached",
                     block_category="time_limit",
@@ -719,8 +785,14 @@ async def send_chat_message(
                 from core.study_vault import study_vault
 
                 # In a thread: it reads files, and screens new or changed notes.
-                vault_hits = await asyncio.to_thread(
-                    study_vault.retrieve_context, request.profile_id, request.message
+                vault_hits = (
+                    await asyncio.to_thread(
+                        study_vault.retrieve_context,
+                        request.profile_id,
+                        request.message,
+                    )
+                    if own.remembers
+                    else []
                 )
                 if vault_hits:
                     vault_block = study_vault.format_context_block(vault_hits)
@@ -782,7 +854,7 @@ async def send_chat_message(
 
             busy = support.with_help(_BUSY_MESSAGE) if support else _BUSY_MESSAGE
             return ChatResponse(
-                message=busy if skip_safety else _with_notice(request, busy),
+                message=busy if skip_safety else _with_notice(request, busy, own),
                 blocked=False,
                 safety_metadata={"admission": "rejected_no_capacity"},
                 model=model_name,
@@ -834,7 +906,7 @@ async def send_chat_message(
             reply = await support.before_first_words()
             if reply is not None:
                 return await _supportive_response(
-                    support, reply, model_name, request, session.session_id
+                    support, reply, model_name, request, session.session_id, own
                 )
 
         # Response validation via safety pipeline (skipped for admins)
@@ -879,9 +951,9 @@ async def send_chat_message(
         # workers). Before storage so the stored reply is what the child saw.
         if not skip_safety:
             if response_filter is not None and not response_filter.is_safe:
-                response_text = _with_notice(request, response_text)
+                response_text = _with_notice(request, response_text, own)
             elif notice := break_reminder.notice_for(
-                request.profile_id, request.message
+                request.profile_id, request.message, own.break_minutes
             ):
                 response_text = f"{notice}\n\n{response_text}"
         if support is not None:

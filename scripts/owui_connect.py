@@ -107,7 +107,8 @@ _DISCLOSURE_BANNER_CONTENT = (
     "parent may get a short note that the topic came up, without what you wrote. If "
     "someone hurts or pressures you, you can write it here or tell an adult you trust. "
     "AI chatbots may not be suitable for some minors; a parent can see "
-    "and manage this account from the parent dashboard."
+    "and manage this account from the parent dashboard. To see or change your own "
+    "settings, write: my settings."
 )
 _DISCLOSURE_BANNER = {
     "id": _DISCLOSURE_BANNER_ID,
@@ -247,7 +248,13 @@ _PROMPT_SUGGESTIONS = [
         "title": ["Help me write", "a story of my own"],
         "content": "Help me write my own story. Ask me questions about the characters and what happens.",
     },
+    {
+        "title": ["My settings", "time, breaks and memory"],
+        "content": "my settings",
+    },
 ]
+# What earlier versions set, so that an update brings the entry above.
+_OLDER_SUGGESTIONS = _PROMPT_SUGGESTIONS[:-1]
 _ADULT_SUGGESTIONS = {
     "Help me study",
     "Give me ideas",
@@ -264,7 +271,9 @@ def _is_adult_suggestion(suggestion: object) -> bool:
 
 def _suggestions_ok(config: dict) -> bool:
     stored = (config.get("ui") or {}).get("prompt_suggestions")
-    return stored is not None and not any(_is_adult_suggestion(s) for s in stored)
+    if stored is None or stored == _OLDER_SUGGESTIONS:
+        return False
+    return not any(_is_adult_suggestion(s) for s in stored)
 
 
 def _apply_suggestions(config: dict) -> dict:
