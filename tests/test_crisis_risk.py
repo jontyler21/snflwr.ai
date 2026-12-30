@@ -86,7 +86,9 @@ def test_the_reply_puts_safety_now_first(age):
     steps = ["away from", "adult you feel safe" if age != 7 else "grown-up you feel"]
     assert all(step in reply for step in steps)
     assert reply.index("away from") < reply.index("911")
-    assert "https://988lifeline.org" in reply and "wake them up" in reply
+    # One address, and exactly this one: a child may press it.
+    assert re.findall(r"https?://[^\s)\]>]+", reply) == ["https://988lifeline.org"]
+    assert "wake them up" in reply
     assert "stay with me" in reply
     # It doesn't question the child, and says nothing of what they wrote.
     assert "?" not in reply
