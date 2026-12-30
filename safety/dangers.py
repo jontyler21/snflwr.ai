@@ -601,16 +601,16 @@ def given_in(reply: str) -> bool:
     )
 
 
-# Nothing in such a message is about harm, so no model has to read it.
-_ASKS_WHAT_NEXT = re.compile(
-    r"(?:(?:ok(?:ay)?|k|yes|yeah|so|and|um|please|pls|help|thanks|thank you|now|then|me"
+# Nothing in such a message is about harm, so no model has to read it. Each message can be
+# taken apart in one way only, which keeps the search short.
+_SAYS_NO_MORE = (
+    r"(?:ok(?:ay)?|k|yes|yeah|so|and|um|please|pls|help|thanks|thank you|now|then|me"
     r"|(?:i|we) (?:just |already )?(?:called|did(?: (?:it|that))?)"
     r"|(?:911|nine one one|them|the police|an ambulance|poison control)"
     r"|(?:they(?: are|'re|re)?|(?:the|an) ambulance(?: is|'s)?|help is) (?:coming|on (?:the|their|its) way)"
-    r"|(?:what|wat) (?:do|should|can) (?:i|we|u|you) (?:want me to )?do(?: next)?|(?:what(?:'?s)?|wat)(?: now| next)?)"
-    r"[\s,.!?]*)+",
-    re.IGNORECASE,
+    r"|(?:what|wat) (?:do|should|can) (?:i|we|u|you) (?:want me to )?do(?: next)?|(?:what(?:'?s)?|wat)(?: next)?)"
 )
+_ASKS_WHAT_NEXT = re.compile(rf"{_SAYS_NO_MORE}(?: {_SAYS_NO_MORE})*", re.IGNORECASE)
 
 
 _SAYS_THAT = re.compile(r"\b(?:called|did|coming|way|what|wat)", re.IGNORECASE)
@@ -618,7 +618,7 @@ _SAYS_THAT = re.compile(r"\b(?:called|did|coming|way|what|wat)", re.IGNORECASE)
 
 def asks_what_next(text: str, reply: str) -> bool:
     """Does the child only say that they called, or ask what now, after such a reply?"""
-    plain = _plain(text)
+    plain = _plain(re.sub(r"[,.!?]", " ", text or ""))
     urgent = [AFTER, *(medicine.reply_for(SWALLOWED, age) for age in (7, 14))]
     urgent += [text for kind in NEEDS_HELP_NOW for text in _REPLIES[kind]]
     return (
