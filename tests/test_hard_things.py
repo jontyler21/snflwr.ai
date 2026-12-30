@@ -1,11 +1,13 @@
 """A death, a parent taken away, a scam, being left out: a reply that stays with the child."""
 
+import time
+
 import pytest
 
 from api.routes.ollama_proxy import chat as chat_mod
 from core.canned_replies import safety_replies
 from core.chat_pipeline import turn_prep
-from safety import hard_days, hard_things
+from safety import hard_days, hard_things, trouble
 from safety.compliance_screen import scan
 from safety.disclosure_response import NOT_READ_YET
 from safety.pipeline.models import Category, Severity, _block
@@ -149,3 +151,27 @@ def test_a_report_of_harm_keeps_its_reply(send):  # noqa: F811
 )
 def test_an_ill_relative_is_no_friend_in_danger(text, meaning):
     assert hard_things.explains(text) is meaning
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["0" * 20_000, "0 " * 10_000, "0 how " * 4_000, "how many " * 3_000],
+    ids=["digits", "numbers", "numbers and how", "how many"],
+)
+def test_a_page_of_numbers_takes_no_time(text):
+    started = time.perf_counter()
+    hard_things.could_be_about(text)
+    trouble.could_be_about(text)
+    assert time.perf_counter() - started < 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "my mom has 12 roses how many are left",
+        "how many roses does my mom have from 12",
+    ],
+)
+def test_a_sum_about_the_family_is_a_lesson(text):
+    assert not hard_things.could_be_about(text)
+    assert not trouble.could_be_about(text)

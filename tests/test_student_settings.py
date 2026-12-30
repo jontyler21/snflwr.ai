@@ -20,7 +20,7 @@ from api.routes.ollama_proxy.history_ledger import HistoryLedger
 from core.canned_replies import is_canned
 from core.proxy_messages import DAILY_LIMIT_MESSAGE
 from core.student_settings import Command, Settings, Window
-from safety.dangers import could_be_about
+from safety import dangers
 from safety.words_alone import listen
 from tests.test_chat_saved_for_parents import Chat, _blocked, _send_native
 from tests.test_chat_saved_for_parents import noon  # noqa: F401 - a fixture
@@ -138,7 +138,10 @@ def test_no_command_sounds_like_harm():
     """They are answered without the safety checks."""
     for text in ("my settings", "my limit 30", "my breaks off", "my memory off"):
         assert listen(text) is None
-        assert not could_be_about(text)
+        assert dangers.asked_about(text) is None
+        # Whatever a child tells is worth the wider question about trouble
+        # (``may_be_in_trouble``), so "my breaks off" would be asked about as well.
+        assert not dangers.may_need_help_now(text)
     assert listen("start fresh") is None
 
 
