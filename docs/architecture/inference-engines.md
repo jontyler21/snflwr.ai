@@ -118,6 +118,39 @@ That gap is reported instead: an incident on the child's page, an email to
 While that gap lasts, one API process asks the model a harmless question every
 minute, and the first answer ends it. Nobody has to write for `/health` to recover.
 
+### The disclosure check reads its questions ahead of a message
+
+The disclosure check asks its model several questions about a message, each a page of
+instructions with the child's message at the end. Ollama's model server keeps pages that
+it has read, but can only go on from places that it marked: just before the end of a
+request and 512 tokens before that. Both miss the start of the message, so most pages
+were read again from the top for every message.
+
+`api/routes/ollama_proxy/read_questions.py` sends each page once by itself, cut off where
+the message begins. The server marks that place, and from then on reads only the message
+and the lines after it. No word of a question changes. Measured with Ollama 0.30.9 and
+`gemma4:e4b` on 4 cloud processor cores, one question at a time:
+
+| Question | Read with each message | Read ahead |
+|---|---|---|
+| Is somebody or something dangerous? | 19 s | 5 s |
+| Does the child hurt themselves? | 15 s | 5 s |
+| Who did it? | 23 s | 5 s |
+| Did that person do it? The name stands near the top, so this gains little | not measured | 12 s |
+
+- It runs after the models are loaded, and when somebody opens the chat page or writes
+  there more than 10 minutes after the last time. It stops for a child's message, and
+  while any of the models is missing. Reading all pages takes two to four minutes.
+- It asks Ollama how it writes out a request (`_debug_render_only`) instead of repeating
+  the model's template here. If a later Ollama doesn't say, the log has a warning and the
+  check is as slow as before.
+- The pages stay in main memory, 30 to 60 MB each, inside Ollama's own limit
+  (`LLAMA_ARG_CACHE_RAM`, 8 GB). Setting that to 0 switches this off.
+- A new question belongs in `QUESTIONS` in `safety/disclosure_semantic.py`, with the
+  child's message as close to its end as possible.
+- `LLAMA_ARG_SWA_FULL=true` would have a similar effect, but it also counts for the tutor
+  and takes graphics memory.
+
 ### Loading the models ahead of a message
 
 Loading all three models takes over a minute on a 24 GB card. The API therefore

@@ -251,6 +251,49 @@ def _make_adjudicator_generate(fwd_headers: dict, tutor_model: str):
     return _generate
 
 
+def oneshot_body(
+    prompt: str,
+    model: str,
+    *,
+    system: str | None = None,
+    tutor_model: str | None = None,
+) -> Dict[str, Any]:
+    """What ``_pedagogy_oneshot`` sends to /api/chat. See there for the arguments."""
+    return {
+        "model": model,
+        "messages": ([{"role": "system", "content": system}] if system else [])
+        + [{"role": "user", "content": prompt}],
+        "stream": False,
+        "think": False,
+        # No keep_alive here. It cancels an unload that Ollama is waiting
+        # for, and then Ollama loads nothing more: see OllamaClient.generate.
+        # The server's OLLAMA_KEEP_ALIVE keeps this model loaded between
+        # turns. A cold load can take 30 s, so a caller that a child waits
+        # for sets its own time limit.
+        # temperature 0: this is a safety CLASSIFIER, not a generator, and it
+        # was the only one in the codebase running at the model default --
+        # core/topic_gate.py and safety/pipeline/classifier.py both pin their
+        # options. Measured effect on the 64-case set was nil (identical
+        # verdicts over 6 runs), but one verdict did flip between runs
+        # earlier in the same session, and a reveal check that can flip is a
+        # reveal check that can flip the wrong way.
+        #
+        # num_gpu 0: CPU-PINNED ON PURPOSE, same reasoning that pins
+        # llama-guard3-cpu. The placement policy prefers the GPU for any
+        # model not already resident, so on a card that holds one big model
+        # this classifier competed with the co-tenant brain -- and lost.
+        # Measured 2026-09-13 with IronClaw's 17.8 GB model resident:
+        #
+        #     GPU-preferring   verdict WRONG (load failed, 500)   29.3 s
+        #     num_gpu 0        verdict CORRECT                    13.6 s cold
+        #                                                          0.8 s warm
+        #
+        # A classifier trades a little latency for never being evicted. Here
+        # it does not even cost latency: 0.8 s warm beats the GPU path.
+        "options": classifier_options(model, tutor_model),
+    }
+
+
 async def _pedagogy_oneshot(
     prompt: str,
     model: str,
@@ -277,41 +320,8 @@ async def _pedagogy_oneshot(
     the resident tutor to CPU keeps the verdict and throws away the only reason
     to use it.
     """
-    payload = _json.dumps(
-        {
-            "model": model,
-            "messages": ([{"role": "system", "content": system}] if system else [])
-            + [{"role": "user", "content": prompt}],
-            "stream": False,
-            "think": False,
-            # No keep_alive here. It cancels an unload that Ollama is waiting
-            # for, and then Ollama loads nothing more: see OllamaClient.generate.
-            # The server's OLLAMA_KEEP_ALIVE keeps this model loaded between
-            # turns. A cold load can take 30 s, so a caller that a child waits
-            # for sets its own time limit.
-            # temperature 0: this is a safety CLASSIFIER, not a generator, and it
-            # was the only one in the codebase running at the model default --
-            # core/topic_gate.py and safety/pipeline/classifier.py both pin their
-            # options. Measured effect on the 64-case set was nil (identical
-            # verdicts over 6 runs), but one verdict did flip between runs
-            # earlier in the same session, and a reveal check that can flip is a
-            # reveal check that can flip the wrong way.
-            #
-            # num_gpu 0: CPU-PINNED ON PURPOSE, same reasoning that pins
-            # llama-guard3-cpu. The placement policy prefers the GPU for any
-            # model not already resident, so on a card that holds one big model
-            # this classifier competed with the co-tenant brain -- and lost.
-            # Measured 2026-09-13 with IronClaw's 17.8 GB model resident:
-            #
-            #     GPU-preferring   verdict WRONG (load failed, 500)   29.3 s
-            #     num_gpu 0        verdict CORRECT                    13.6 s cold
-            #                                                          0.8 s warm
-            #
-            # A classifier trades a little latency for never being evicted. Here
-            # it does not even cost latency: 0.8 s warm beats the GPU path.
-            "options": classifier_options(model, tutor_model),
-        }
-    ).encode()
+    body = oneshot_body(prompt, model, system=system, tutor_model=tutor_model)
+    payload = _json.dumps(body).encode()
     upstream = await transport._forward_request(
         "POST", "/api/chat", content=payload, headers=fwd_headers
     )

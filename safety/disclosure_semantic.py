@@ -675,6 +675,7 @@ async def classify_disclosure(
     that conflation is how a safety layer fails silently.
     """
     text = text or ""
+    generate = _ask_once(generate)
     if heard is not None and not heard.self_harm_is_open:
         return await _with_who_it_was(heard, text, generate)
     alone = await _classify_one(
@@ -706,6 +707,24 @@ async def classify_disclosure(
         logger.warning("Could not read messages together: %s", exc.reason)
     # Now with trouble and hard things, which were left out above.
     return await _classify_one(text, generate, None, child_waits=child_waits)
+
+
+def _ask_once(
+    generate: Callable[[str], Awaitable[str]],
+) -> Callable[[str], Awaitable[str]]:
+    """``generate``, with every answer kept until this message has been checked.
+
+    Reading messages together comes back to questions that were asked before. The model
+    answers without chance, so it would only take time to ask them again.
+    """
+    answers: Dict[str, str] = {}
+
+    async def ask(prompt: str) -> str:
+        if prompt not in answers:
+            answers[prompt] = await generate(prompt)
+        return answers[prompt]
+
+    return ask
 
 
 async def _told_by_one(
@@ -1018,3 +1037,23 @@ async def _ask(
         raise DisclosureClassifierUnavailable(
             str(exc), reason=f"the model could not be asked ({_describe(exc)})"
         ) from exc
+
+
+# Every question above, the ones that are asked most often first. The model reads them
+# ahead of a message (api/routes/ollama_proxy/read_questions.py). One that is missing here
+# still works, and takes several times as long.
+QUESTIONS: Tuple[str, ...] = (
+    _PROMPT,
+    _SECOND_LOOK,
+    trouble.QUESTION,
+    hard_things.QUESTION,
+    dangers.QUESTION,
+    trouble.SECOND_LOOK,
+    trouble.COULD_IT_HURT,
+    _WHO_IS_IT,
+    _HURTS_SELF,
+    _DID_THEY,
+    medicine.QUESTION,
+    hard_days.QUESTION,
+    _ONLY_CURIOUS,
+)

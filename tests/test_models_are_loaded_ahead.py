@@ -8,6 +8,7 @@ Ollama that lists, loads and loses models as the real one does.
 import asyncio
 import json
 import logging
+from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -16,6 +17,7 @@ import pytest
 from api.routes.ollama_proxy import passthrough, transport, warm_up
 from config import system_config
 from core import gpu_placement, serving_plan
+from safety import disclosure_semantic, unchecked
 from safety.disclosure_semantic import DISCLOSURE_MODEL
 from safety.pipeline import safety_pipeline
 from utils import once, shared_state
@@ -35,6 +37,8 @@ class FakeOllama:
         self.bodies = {}
         self.full_card = False
         self.room_for = 3  # OLLAMA_MAX_LOADED_MODELS
+        self.read = []  # what the harm check's model was sent without a message
+        self.writes_requests_out = True
 
     def load(self, model):
         """As Ollama 0.30.9 does it: the tutor pushes everything else out."""
@@ -57,8 +61,19 @@ class FakeOllama:
         if path in ("/api/ps", "/api/tags"):
             names = self.loaded if path == "/api/ps" else self.installed
             return httpx.Response(200, json={"models": [{"name": n} for n in names]})
-        assert path == "/api/chat"
         body = json.loads(request.content)
+        if body.get("_debug_render_only") and self.writes_requests_out:
+            texts = [m["content"] for m in body["messages"]]
+            written_out = "<turn>".join(texts) + "<turn>model"
+            return httpx.Response(
+                200, json={"_debug_info": {"rendered_template": written_out}}
+            )
+        if path == "/api/generate":
+            if body["model"] not in self.loaded:
+                self.load(body["model"])
+            self.read.append(body)
+            return httpx.Response(200, json={"response": "{"})
+        assert path == "/api/chat"
         name = warm_up._full_name(body["model"])
         self.bodies[name] = body
         if name == TUTOR and self.full_card:
@@ -82,7 +97,7 @@ def ollama(monkeypatch, plan):
     monkeypatch.setattr(
         httpx,
         "AsyncClient",
-        lambda **kw: real(transport=httpx.MockTransport(fake.reply), **kw),
+        lambda **kw: real(transport=httpx.MockTransport(lambda r: fake.reply(r)), **kw),
     )
     monkeypatch.setattr(system_config, "OLLAMA_DEFAULT_MODEL", "snflwr.ai-31b")
     monkeypatch.setattr(
@@ -95,6 +110,7 @@ def ollama(monkeypatch, plan):
     guard = MagicMock(available=True, model=GUARD)
     guard.warm_up.side_effect = lambda: fake.load(GUARD)
     monkeypatch.setattr(safety_pipeline, "_classifier", guard)
+    monkeypatch.setattr(unchecked, "_is_any_new", lambda: False)
     fake.guard = guard
     return fake
 
@@ -162,7 +178,7 @@ async def test_a_restart_has_the_tutor_loaded_first_and_at_once(ollama, monkeypa
     monkeypatch.setattr(warm_up, "_LOOK_EVERY_S", 60)
     monkeypatch.setattr(warm_up, "_ollama_restarts", back.wait)
     task = asyncio.create_task(warm_up.keep_ready())
-    await _until(lambda: ollama.loaded == ALL)
+    await _until(lambda: len(ollama.read) == len(disclosure_semantic.QUESTIONS))
     ollama.restart()
     back.set()
     await asyncio.sleep(0)
@@ -170,7 +186,7 @@ async def test_a_restart_has_the_tutor_loaded_first_and_at_once(ollama, monkeypa
     assert ollama.loads[:3] == [TUTOR, GUARD, DISCLOSURE_MODEL]
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
-    assert len(asyncio.all_tasks()) == 1  # nothing is left watching
+    await _until(lambda: len(asyncio.all_tasks()) == 1)  # nothing is left watching
 
 
 @pytest.fixture
@@ -648,3 +664,144 @@ async def test_nothing_is_waited_for_where_tutoring_is_off(ollama, plan):
     plan.tutoring_enabled = False
     assert await warm_up.load_all(5) == {}
     assert ollama.loads == []
+
+
+# --- the harm check's questions ----------------------------------------------------------
+
+
+def _read(ollama):
+    """The questions that were read ahead, by their first words."""
+    system = disclosure_semantic.CLASSIFIER_SYSTEM + "<turn>"
+    return [body["prompt"].removeprefix(system) for body in ollama.read]
+
+
+async def test_the_harm_check_has_read_its_questions_before_a_child_writes(ollama):
+    await warm_up.ModelKeeper().look()
+    assert _read(ollama) == [
+        question.split("<<")[0] for question in disclosure_semantic.QUESTIONS
+    ]
+    for body in ollama.read:
+        assert body["raw"] is True
+        assert body["options"].pop("num_predict") == 1
+        # Anything else would have Ollama load the model a second time.
+        assert body["options"] == ollama.bodies[DISCLOSURE_MODEL]["options"]
+        assert "keep_alive" not in body
+
+
+def test_every_question_of_the_harm_check_is_read_ahead():
+    """One that is missing is read in full with each message, and nobody would notice."""
+    names = vars(disclosure_semantic).values()
+    places = [disclosure_semantic, *(v for v in names if isinstance(v, ModuleType))]
+    questions = {
+        value
+        for place in places
+        for value in vars(place).values()
+        if isinstance(value, str) and "<<Q>>" in value
+    }
+    assert questions == set(disclosure_semantic.QUESTIONS)
+    assert len(questions) == len(disclosure_semantic.QUESTIONS)
+
+
+def test_the_message_stands_at_the_end_of_every_question():
+    """Everything after it is read again with each message."""
+    for question in disclosure_semantic.QUESTIONS:
+        assert len(question.partition("<<Q>>")[2]) < 500
+
+
+async def test_a_child_who_writes_goes_before_the_questions(ollama, monkeypatch):
+    waiting = [True, True, False]
+    monkeypatch.setattr(unchecked, "_LOOK_AGAIN_S", 0.01)
+
+    def _is_any_new():
+        assert not ollama.read or not waiting
+        return waiting.pop(0) if waiting else False
+
+    monkeypatch.setattr(unchecked, "_is_any_new", _is_any_new)
+    await warm_up.ModelKeeper().look()
+    assert waiting == []
+    assert len(ollama.read) == len(disclosure_semantic.QUESTIONS)
+
+
+async def test_the_questions_are_read_once_for_all_processes(ollama):
+    keepers = [warm_up.ModelKeeper() for _ in range(8)]
+    for _ in range(3):
+        await asyncio.gather(*(k.look() for k in keepers))
+    assert len(ollama.read) == len(disclosure_semantic.QUESTIONS)
+
+
+async def test_a_model_that_was_unloaded_reads_its_questions_again(ollama):
+    keeper = warm_up.ModelKeeper()
+    await keeper.look()
+    ollama.read.clear()
+    ollama.loaded.clear()  # after a quiet time
+    await keeper.look()
+    assert ollama.read == []
+    keeper.want_all()
+    await keeper.look()
+    assert len(ollama.read) == len(disclosure_semantic.QUESTIONS)
+
+
+async def test_a_reload_that_no_look_saw_is_made_good(ollama):
+    """A child's message can load the model again between two looks."""
+    keeper = warm_up.ModelKeeper()
+    await keeper.look()
+    ollama.read.clear()
+    clock = shared_state.process_state._now
+    shared_state.process_state._now = lambda: clock() + warm_up._QUESTIONS_KEPT_S + 1
+    await keeper.look()
+    assert ollama.read == []  # nobody is there, and asking would keep it loaded
+    keeper.want_all()
+    await keeper.look()
+    assert len(ollama.read) == len(disclosure_semantic.QUESTIONS)
+
+
+async def test_the_tutor_is_not_kept_waiting_by_the_questions(ollama):
+    """If it is unloaded meanwhile, the next look loads it, and then they are read."""
+    keeper = warm_up.ModelKeeper()
+    reply = ollama.reply
+
+    def _third_question_loses_the_tutor(request):
+        answer = reply(request)
+        if len(ollama.read) == 3:
+            ollama.loaded.discard(TUTOR)
+        return answer
+
+    ollama.reply = _third_question_loses_the_tutor
+    await keeper.look()
+    assert len(ollama.read) == 3
+    ollama.reply = reply
+    keeper.want_all()
+    await keeper.look()
+    assert ollama.loaded == ALL
+    assert len(ollama.read) == 3 + len(disclosure_semantic.QUESTIONS)
+
+
+async def test_an_ollama_that_cannot_do_it_is_asked_once(ollama, caplog):
+    ollama.writes_requests_out = False
+    keeper = warm_up.ModelKeeper()
+    for _ in range(3):
+        await keeper.look()
+        keeper.want_all()
+    assert ollama.read == []
+    assert ollama.loaded == ALL
+    assert caplog.text.count("reads its questions again with every message") == 1
+
+
+async def test_a_failure_is_tried_again_after_a_pause(ollama, monkeypatch):
+    read_ahead = AsyncMock(side_effect=[RuntimeError("x"), True])
+    monkeypatch.setattr(warm_up.read_questions, "read_ahead", read_ahead)
+    keeper = warm_up.ModelKeeper()
+    await keeper.look()
+    await keeper.look()
+    assert read_ahead.await_count == 1
+    clock = shared_state.process_state._now
+    shared_state.process_state._now = lambda: clock() + warm_up._RETRY_AFTER_S + 1
+    await keeper.look()
+    await keeper.look()
+    assert read_ahead.await_count == 2
+
+
+async def test_no_questions_where_the_check_does_not_run(ollama, plan):
+    plan.engine = "vllm"
+    await warm_up.ModelKeeper().look()
+    assert ollama.read == []

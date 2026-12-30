@@ -25,7 +25,10 @@ Each request is the one that a child's message would send, so Ollama puts the
 model where it will be used and does not load it a second time. The tutor also
 reads its instructions here, which it would otherwise do in the first turn.
 
-``load_all`` does the same once, for an installer that has to know when the models
+Then the harm check's model reads its questions, so that a child's message doesn't wait
+for that (read_questions.py). A message that comes meanwhile goes first.
+
+``load_all`` loads the models once, for an installer that has to know when the models
 have answered.
 
 One process loads for all of them (``utils.once``), one model at a time: eight that
@@ -43,11 +46,11 @@ from typing import AsyncIterator, Awaitable, Callable, Dict, List, Optional, Set
 
 import httpx
 
-from api.routes.ollama_proxy import transport
+from api.routes.ollama_proxy import read_questions, transport
 from api.routes.ollama_proxy.chat import _make_disclosure_generate
 from config import system_config
 from core import gpu_placement, serving_plan
-from safety import disclosure_health, disclosure_semantic
+from safety import disclosure_health, disclosure_semantic, unchecked
 from utils import once, shared_state
 
 logger = logging.getLogger(__name__)
@@ -99,6 +102,15 @@ _PAUSED = "model_warm_up_paused"
 # How many attempts have failed in a row, for all processes together. Each would
 # otherwise start again from the shortest wait.
 _FAILURES = "model_warm_up_failures"
+
+# Set while the harm check's model should still know its questions. It forgets them when it
+# is unloaded, which is noticed unless somebody loads it again between two looks. So they
+# are sent once more after this time, if anybody is there: what it still knows costs it
+# under a second each.
+_QUESTIONS_READ = "harm_check_questions_read"
+_QUESTIONS_KEPT_S = 600.0
+_READING = "harm_check_questions_reading"
+_READ, _FAILED = "read", "failed"
 
 # Set while keep_ready runs. Made there, because an event belongs to one loop.
 _opened: Optional[asyncio.Event] = None
@@ -169,6 +181,15 @@ def _tutor() -> str:
     return system_config.OLLAMA_DEFAULT_MODEL or "snflwr.ai"
 
 
+def _harm_check_model() -> str:
+    return _full_name(disclosure_semantic.DISCLOSURE_MODEL)
+
+
+def _forget_questions() -> None:
+    """The harm check's model is not in memory, and nothing it has read is either."""
+    shared_state.widest_store().delete(_QUESTIONS_READ)
+
+
 def _loaders() -> Dict[str, Loader]:
     """What a child's message needs from this Ollama, and how to load each."""
     from safety.pipeline import safety_pipeline
@@ -187,16 +208,16 @@ def _loaders() -> Dict[str, Loader]:
         loaders[_full_name(classifier.model)] = _load_safety_model
     if plan.engine == "ollama":
         loaders.setdefault(
-            _full_name(disclosure_semantic.DISCLOSURE_MODEL),
+            _harm_check_model(),
             lambda: _load_disclosure_model(tutor),
         )
     return loaders
 
 
-async def _hold_claim() -> None:
+async def _hold_claim(claim: str) -> None:
     while True:
         await asyncio.sleep(_CLAIM_S / 3)
-        await asyncio.to_thread(once.renew, _CLAIM, _CLAIM_S)
+        await asyncio.to_thread(once.renew, claim, _CLAIM_S)
 
 
 def _claim(cut_pause_short: bool = False) -> bool:
@@ -211,16 +232,16 @@ def _claim(cut_pause_short: bool = False) -> bool:
 
 
 @asynccontextmanager
-async def _claim_held() -> AsyncIterator[None]:
-    """Keep a claim that was just won for as long as the loading takes."""
-    renewing = asyncio.create_task(_hold_claim())
+async def _claim_held(claim: str = _CLAIM) -> AsyncIterator[None]:
+    """Keep a claim that was just won for as long as the work takes."""
+    renewing = asyncio.create_task(_hold_claim(claim))
     try:
         yield
     finally:
         renewing.cancel()
         await asyncio.wait({renewing})
         # Also when the API is stopped half way: the next one must not wait.
-        await asyncio.to_thread(once.release, _CLAIM)
+        await asyncio.to_thread(once.release, claim)
 
 
 def _pause_after(failed: bool) -> None:
@@ -244,9 +265,12 @@ class ModelKeeper:
         # One that is gone again was unloaded after a quiet time, and stays so.
         self._seen: Set[str] = set()
         self._looks_without_any = 0
+        # Somebody may write soon, and the harm check may not know its questions.
+        self._questions_wanted = True
 
     def want_all(self) -> None:
         self._seen.clear()
+        self._questions_wanted = True
 
     async def look(self) -> None:
         """Load what is missing, if there is a reason to."""
@@ -255,6 +279,8 @@ class ModelKeeper:
             return
         try:
             await self._load_missing(loaders)
+            if self._questions_wanted:
+                await self._have_questions_read(loaders)
         except _DOWN as exc:
             logger.debug("Ollama is not answering: %s", exc)
             self.want_all()
@@ -271,6 +297,8 @@ class ModelKeeper:
         else:
             self._looks_without_any = 0
 
+        if _harm_check_model() not in loaded:
+            await asyncio.to_thread(_forget_questions)
         self._seen |= loaded
         tutor = _full_name(_tutor())
         tutor_is_loaded = tutor in loaded
@@ -322,6 +350,51 @@ class ModelKeeper:
                     ", ".join(sorted(pushed_out)),
                 )
         await asyncio.to_thread(_pause_after, failed)
+
+    async def _have_questions_read(self, loaders: Dict[str, Loader]) -> None:
+        """Once for all processes, and only while every model stays loaded.
+
+        If one is gone, loading it again matters more, and the next look does that.
+        """
+        if _harm_check_model() not in loaders:
+            self._questions_wanted = False
+            return
+        store = shared_state.widest_store()
+        last = await asyncio.to_thread(store.get, _QUESTIONS_READ)
+        if last:
+            self._questions_wanted = last != _READ
+            return
+
+        async def all_loaded() -> bool:
+            return set(loaders) <= await _names("/api/ps")
+
+        async def may_go_on() -> bool:
+            await unchecked.let_new_ones_pass()
+            return await all_loaded()
+
+        if not await all_loaded():
+            return
+        if not await asyncio.to_thread(once.claim, _READING, _CLAIM_S):
+            return
+        async with _claim_held(_READING):
+            result, keep_s = _READ, _QUESTIONS_KEPT_S
+            try:
+                if not await read_questions.read_ahead(
+                    system_config.OLLAMA_PROXY_TARGET, _tutor(), may_go_on
+                ):
+                    return
+            except _DOWN:
+                raise
+            except Exception as exc:  # noqa: BLE001 - the check works, only slower
+                if not isinstance(exc, read_questions.CannotReadAhead):
+                    result, keep_s = _FAILED, _RETRY_AFTER_S
+                logger.warning(
+                    "The harm check's model reads its questions again with every "
+                    "message, which takes several times as long: %r",
+                    exc,
+                )
+            await asyncio.to_thread(store.set, _QUESTIONS_READ, result, int(keep_s))
+        self._questions_wanted = result != _READ
 
     async def _load_one(self, model: str, load: Loader) -> bool:
         started = time.monotonic()

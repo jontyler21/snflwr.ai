@@ -286,7 +286,7 @@ async def _check(row: _Row, generate: Generate, health: DisclosureCheckHealth) -
     """Check one message and act on the answer. False when the model may be down."""
 
     async def ask(prompt: str) -> str:
-        await _let_new_ones_pass()
+        await let_new_ones_pass()
         if not await asyncio.to_thread(_keep_hold_of, row):
             row.gone = True
             raise LookupError("the message was deleted")
@@ -422,7 +422,8 @@ def _save(
     chat_recorder.save_turn(turn)
 
 
-async def _let_new_ones_pass() -> None:
+async def let_new_ones_pass() -> None:
+    """Wait while a child waits for the check, in any process. Not for ever."""
     until = time.monotonic() + _PATIENCE_S
     while time.monotonic() < until and await asyncio.to_thread(_is_any_new):
         await asyncio.sleep(_LOOK_AGAIN_S)
