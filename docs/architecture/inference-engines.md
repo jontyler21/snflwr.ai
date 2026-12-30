@@ -147,7 +147,8 @@ and the lines after it. No word of a question changes. Measured with Ollama 0.30
 
 - It runs after the models are loaded, and when somebody opens the chat page or writes
   there more than 10 minutes after the last time. It stops for a child's message, and
-  while any of the models is missing. Reading all pages takes two to four minutes.
+  while any of the models is missing. Reading all pages takes two to four minutes. A
+  message that comes in the middle of a page waits for the end of that page.
 - It asks Ollama how it writes out a request (`_debug_render_only`) instead of repeating
   the model's template here. If a later Ollama doesn't say, the log has a warning and the
   check is as slow as before.

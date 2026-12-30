@@ -662,7 +662,7 @@ def test_i_think_is_not_always_an_answer_to_a_task(text):
         ("my teacher says to copy the notes", False),
         ("fix this for me: she have a cat", False),
         ("ok thanks", False),
-        ("why do cats purr", False),
+        ("why do horses neigh", False),
         ("the area is 12 right?", False),
     ],
 )
