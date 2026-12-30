@@ -74,6 +74,19 @@ def test_bad_signature_unlicensed():
     assert not st.allowed and st.state == "unlicensed"
 
 
+def test_a_sign_in_session_is_no_license():
+    """license-server/app/auth.py signs {"acct", "exp"} with the key of the licenses."""
+    priv, pub = _setup()
+    for payload in (
+        {"acct": "a", "exp": 1000},
+        {"acct": "a", "sub": "a", "plan": "family", "exp": 1000},
+        {"sub": "a", "exp": 1000},
+        {"plan": "family", "exp": 1000},
+    ):
+        st = licensing.evaluate(_make_token(priv, payload), pub, now=500)
+        assert not st.allowed and st.state == "unlicensed", payload
+
+
 # --- Task 10: storage ------------------------------------------------------
 
 

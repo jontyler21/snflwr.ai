@@ -1,3 +1,4 @@
+import hashlib
 import os
 import secrets
 import warnings
@@ -110,6 +111,19 @@ def _homework_gate_model() -> str:
     if chosen == os.getenv("DISCLOSURE_MODEL", "gemma4:e4b"):
         return GATE_BY_TUTOR
     return chosen or GATE_BY_TUTOR
+
+
+# SHA-256 of the database key that docs/guides/DATABASE_ENCRYPTION.md once showed as an
+# example. It is public, so it protects nothing.
+_PUBLISHED_DB_KEY_SHA256 = (
+    "2c7aad518f0c04b379d9ccecb6c43d35557b30ce694b1dc2b23d17736f0de376"
+)
+
+
+def _is_published_db_key(value: Optional[str]) -> bool:
+    return bool(value) and (
+        hashlib.sha256(value.encode("utf-8")).hexdigest() == _PUBLISHED_DB_KEY_SHA256
+    )
 
 
 def _is_placeholder(value: Optional[str]) -> bool:
@@ -835,6 +849,14 @@ class _SystemConfig:
                 "python -c 'import secrets; print(secrets.token_hex(32))'"
             )
             (errors if is_prod else warnings_list).append(msg)
+
+        # A warning, for the reason above: the data has to be moved to a new key first.
+        if _is_published_db_key(self.DB_ENCRYPTION_KEY):
+            warnings_list.append(
+                "DB_ENCRYPTION_KEY is the example from our public documentation, so "
+                "everybody knows it. Move the database to a new key now: "
+                "scripts/database/rotate_encryption_key.py"
+            )
 
         # =================================================================
         # CRITICAL: Database Encryption for FERPA Compliance

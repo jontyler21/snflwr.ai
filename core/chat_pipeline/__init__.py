@@ -10,7 +10,8 @@ from core.chat_pipeline.turn_prep import (
     maybe_remind_of_homework,
     maybe_say_what_came_before,
     maybe_say_words_only,
-    strip_system_messages,
+    only_spoken_turns,
+    only_student_fields,
 )
 
 __all__ = [
@@ -23,6 +24,7 @@ __all__ = [
     "maybe_remind_of_homework",
     "maybe_say_what_came_before",
     "maybe_say_words_only",
-    "strip_system_messages",
+    "only_spoken_turns",
+    "only_student_fields",
     "usage_from",
 ]

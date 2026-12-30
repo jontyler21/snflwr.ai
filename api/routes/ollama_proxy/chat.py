@@ -43,7 +43,8 @@ from core.chat_pipeline import (
     maybe_remind_of_homework,
     maybe_say_what_came_before,
     maybe_say_words_only,
-    strip_system_messages,
+    only_spoken_turns,
+    only_student_fields,
     usage_from,
 )
 from core.chat_recorder import ChatTurn, chat_key, chat_recorder, turn_key
@@ -511,11 +512,13 @@ async def _prepare_student_turn(
         body["model"] = pinned
         dirty = True
 
-    # Strip client-supplied system messages so a student cannot replace the
-    # tutor Modelfile's persona and safety prompt.
-    messages, sys_stripped = strip_system_messages(messages)
-    if sys_stripped:
+    # A student cannot replace the tutor Modelfile's persona and safety prompt, or end the
+    # request with something that the input checks do not read.
+    messages, turns_dropped = only_spoken_turns(messages)
+    if turns_dropped:
         body["messages"] = messages
+        dirty = True
+    if only_student_fields(body):
         dirty = True
 
     # The tutor is asked in words only. The saved chat still says that a picture was there.
@@ -523,8 +526,6 @@ async def _prepare_student_turn(
     messages, more_than_words = blocks._words_only(messages)
     if more_than_words:
         body["messages"] = messages
-        dirty = True
-    if body.pop("tools", None) is not None:
         dirty = True
 
     # Rate limit, circuit breaker, license, hardware. The turn ends here only when nobody

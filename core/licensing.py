@@ -80,6 +80,11 @@ def evaluate(token, public_key, now: int) -> LicenseState:
     except LicenseError as exc:
         logger.info("License token rejected: %s", exc)
         return _unlicensed(str(exc))
+    # The license server signs its sign-in sessions with the same key. One of those says
+    # who somebody is ("acct"), not that they have a license ("sub" and "plan").
+    if "acct" in payload or not payload.get("sub") or not payload.get("plan"):
+        logger.info("License token rejected: it is not a license")
+        return _unlicensed("not a license")
     exp = int(payload.get("exp", 0))
     grace_secs = int(payload.get("grace_days", 0)) * 86400
     plan = payload.get("plan")

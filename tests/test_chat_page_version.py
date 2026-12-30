@@ -153,12 +153,14 @@ def test_the_simple_start_shows_its_key_to_the_api():
 def test_the_simple_start_finds_the_api_with_and_without_a_network_of_its_own():
     """Docker Desktop (Windows, Mac) gives the container one. On Linux it shares ours."""
     own, shared = _simple_start(), _simple_start("docker-compose.hostnet.yaml")
-    assert own["ports"] == ["3000:3000"] and "network_mode" not in own
+    assert own["ports"] == ["127.0.0.1:3000:3000"] and "network_mode" not in own
     assert shared["network_mode"] == "host" and shared["ports"] == "left out"
 
     here, there = "http://localhost:39150", _API["simple start"]
     addresses = {n: v for n, v in _settings("simple start").items() if there in v}
-    assert dict(line.split("=", 1) for line in shared["environment"]) == {
+    settings = dict(line.split("=", 1) for line in shared["environment"])
+    assert settings.pop("HOST") == "127.0.0.1"
+    assert settings == {
         name: value.replace(there, here) for name, value in addresses.items()
     }
     assert set(addresses) >= {
@@ -166,6 +168,16 @@ def test_the_simple_start_finds_the_api_with_and_without_a_network_of_its_own():
         "SNFLWR_PROXY_URL",
         "OPENID_PROVIDER_URL",
     }
+
+
+def test_the_simple_start_is_closed_to_the_network():
+    """It has no HTTPS, and the first account made on the chat page owns everything."""
+    for script, line in (
+        ("start_snflwr.sh", "API_HOST=127.0.0.1 MAINTENANCE_IN_API=true"),
+        ("start_snflwr.ps1", '$env:API_HOST = "127.0.0.1"'),
+    ):
+        text = (ROOT / script).read_text(encoding="utf-8")
+        assert text.index(line) < text.index("-m api.server"), script
 
 
 # ---------------------------------------------------------------------------

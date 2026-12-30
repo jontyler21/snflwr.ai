@@ -206,17 +206,17 @@ cp data/snflwr.db data/snflwr_backup_$(date +%Y%m%d).db
 # Generate 32-byte random key (base64 encoded)
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 
-# Example output: hK7f9mP2xQ8nL4vR6tY1wE3sA5uC9gH0jB2dF8kM6pN4
+# It prints a new key. Never use a key from a document: everybody can read it.
 ```
 
 ### Step 3: Set Environment Variable
 
 ```bash
 # Add to .env file
-echo "DB_ENCRYPTION_KEY=hK7f9mP2xQ8nL4vR6tY1wE3sA5uC9gH0jB2dF8kM6pN4" >> .env
+echo "DB_ENCRYPTION_KEY=<the key you made>" >> .env
 
 # Or export directly
-export DB_ENCRYPTION_KEY="hK7f9mP2xQ8nL4vR6tY1wE3sA5uC9gH0jB2dF8kM6pN4"
+export DB_ENCRYPTION_KEY="<the key you made>"
 ```
 
 ### Step 4: Run Migration Tool
@@ -275,7 +275,7 @@ Encryption: AES-256 with PBKDF2 (256,000 iterations)
    Original database is now encrypted
 
 ⚠️  IMPORTANT: Set DB_ENCRYPTION_KEY environment variable:
-   export DB_ENCRYPTION_KEY='hK7f9mP2xQ8nL4vR6tY1wE3sA5uC9gH0jB2dF8kM6pN4'
+   export DB_ENCRYPTION_KEY='<the key you made>'
 ```
 
 ### Step 5: Verify Encrypted Database
@@ -287,7 +287,7 @@ from storage.encrypted_db_adapter import test_encryption_key
 # Test if key works
 key_valid = test_encryption_key(
     Path("data/snflwr.db"),
-    "hK7f9mP2xQ8nL4vR6tY1wE3sA5uC9gH0jB2dF8kM6pN4"
+    "<the key you made>"
 )
 
 if key_valid:
@@ -436,8 +436,8 @@ sdelete data/temp_unencrypted.db   # Windows
    # BAD: Short, predictable key
    DB_ENCRYPTION_KEY="password123"
    
-   # GOOD: Long, random key
-   DB_ENCRYPTION_KEY="hK7f9mP2xQ8nL4vR6tY1wE3sA5uC9gH0jB2dF8kM6pN4"
+   # GOOD: Long, random key that you made yourself in step 2
+   DB_ENCRYPTION_KEY="<the key you made>"
    ```
 
 3. **Don't Share Keys**

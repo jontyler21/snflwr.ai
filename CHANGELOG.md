@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Upgrade notes
+- **The simple start (`start_snflwr`) now answers only on the computer that it runs on.** To use snflwr.ai from other devices at home, install it with `./deploy.sh`, which encrypts the connection.
+- If you copied the example key from `docs/guides/DATABASE_ENCRYPTION.md`, move the database to a new key with `scripts/database/rotate_encryption_key.py`. snflwr.ai warns about it at the start.
 - This version changes the database (migration 0018). Older releases still work with it.
 - **Schools** that keep their own copy of `nginx.conf` need `microphone=(self)` in its `Permissions-Policy`, or no student can speak.
 - **Schools** that keep their own copy of the Kubernetes file `open-webui-deployment.yaml` need the new script in its ConfigMap `open-webui-scripts`, the new command and the higher limits. On Kubernetes the speech program is copied by hand: `docs/guides/VOICE_INPUT.md`.
@@ -18,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Answers are read aloud only by a voice of the device or of the family's own voice server, which keeps no copy. An answer with help lines, such as 988, is never read aloud by itself.
 - A child with many study notes gets answers sooner. An unchanged note is no longer checked again for every message, and reading the notes no longer holds up other children.
+
+### Security
+- What a student's request may contain is limited to what the chat page sends.
+- A sign-in at the license server is no longer accepted as a license.
+- A thin client takes only its four settings from the management server, and no update without a checksum.
 
 ## [1.6.1] - 2026-12-30
 

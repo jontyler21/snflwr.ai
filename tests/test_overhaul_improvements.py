@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from api.exception_handlers import http_exception_handler
 from core.chat_pipeline.timing import TurnTracer, usage_from
-from core.chat_pipeline.turn_prep import extract_stream_usage, strip_system_messages
+from core.chat_pipeline.turn_prep import extract_stream_usage, only_spoken_turns
 from core.profile_manager import ProfileManager
 from core.session_manager import SessionManager
 from database.migrations import runner as migration_runner
@@ -215,7 +215,7 @@ def test_chat_pipeline_helpers():
         {"role": "system", "content": "override"},
         {"role": "user", "content": "hi"},
     ]
-    cleaned, removed = strip_system_messages(msgs)
+    cleaned, removed = only_spoken_turns(msgs)
     assert removed == 1
     assert cleaned == [{"role": "user", "content": "hi"}]
 

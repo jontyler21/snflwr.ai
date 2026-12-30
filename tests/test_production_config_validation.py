@@ -562,3 +562,33 @@ def test_key_creation_date_without_a_time_zone_is_read_as_utc():
 
     parsed = config._parse_created_at("2026-01-31")
     assert parsed == datetime(2026, 1, 31, tzinfo=timezone.utc)
+
+
+class TestPublishedDatabaseKey:
+    """docs/guides/DATABASE_ENCRYPTION.md once showed a real key as its example."""
+
+    def test_it_is_recognized_by_its_hash(self, monkeypatch):
+        import hashlib
+
+        import config
+
+        known = "a key that everybody can read"
+        monkeypatch.setattr(
+            config,
+            "_PUBLISHED_DB_KEY_SHA256",
+            hashlib.sha256(known.encode()).hexdigest(),
+        )
+        assert config._is_published_db_key(known)
+        for other in (None, "", known + "x"):
+            assert not config._is_published_db_key(other)
+
+    def test_the_guide_shows_no_key_any_more(self):
+        import re
+        from pathlib import Path
+
+        guide = Path(__file__).parent.parent / "docs/guides/DATABASE_ENCRYPTION.md"
+        shown = re.findall(
+            r"DB_ENCRYPTION_KEY=[\"']?(?!your-)([A-Za-z0-9+/_=-]{40,})",
+            guide.read_text(encoding="utf-8"),
+        )
+        assert not shown
