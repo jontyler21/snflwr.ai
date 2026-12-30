@@ -24,14 +24,14 @@ from config import system_config
 _resources = _get_resource_profile()
 from api.middleware.auth import VerifySessionAccess, audit_log, get_current_session
 from api.routes.ollama_proxy import break_reminder
-from core import gpu_placement, serving_plan, student_settings
+from core import gpu_placement, pause, serving_plan, student_settings
 from core.authentication import AuthSession, auth_manager
 from core.chat_recorder import ChatTurn, chat_key, chat_recorder
 from core.coppa_gate import coppa_consent_block_reason
 from core.inference import client as inference_client
 from core.inference.base import EngineOverloaded, InferenceError
 from core.profile_manager import ProfileManager
-from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE
+from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE, PAUSED_MESSAGE
 from core.serving_plan import CERTIFIED_BACKBONES, baked_num_ctx_for
 from core.session_manager import SessionError, SessionLimitError, session_manager
 from safety.pipeline import safety_pipeline
@@ -610,19 +610,27 @@ async def send_chat_message(
                     session_id=session.session_id,
                 )
 
-        # A school that has not named the adult who hears about reports from home. After
-        # the safety checks, so that a child in trouble is answered all the same.
-        if not skip_safety and not is_admin_test and not tutor_may_open():
+        # Paused for all students, or a school that has not named the adult who hears about
+        # reports from home. After the safety checks, so that a child in trouble is answered
+        # all the same.
+        shut: Optional[Tuple[str, str]] = None
+        if not skip_safety and not is_admin_test:
+            if await asyncio.to_thread(pause.is_on, auth_manager.db):
+                shut = "paused", PAUSED_MESSAGE
+            elif not tutor_may_open():
+                shut = "not_open", NOT_OPEN_MESSAGE
+        if shut is not None:
+            layer, closed_message = shut
             reply = await support.before_first_words() if support else None
             if reply is not None:
                 return await _supportive_response(
                     support, reply, request.model, request, session.session_id, own
                 )
             return ChatResponse(
-                message=_with_notice(request, NOT_OPEN_MESSAGE, own),
+                message=_with_notice(request, closed_message, own),
                 blocked=True,
-                block_reason="tutor_not_open",
-                block_category="not_open",
+                block_reason=f"tutor_{layer}",
+                block_category=layer,
                 model=request.model,
                 timestamp=datetime.now(timezone.utc).isoformat(),
                 session_id=session.session_id,

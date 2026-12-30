@@ -32,7 +32,7 @@ from api.routes.ollama_proxy.support import TurnSupport, check_input
 from config import GATE_BY_TUTOR, safety_config, system_config
 from core import pedagogy as _pedagogy_mod
 from core import response_scaffolding as _scaffolding_mod
-from core import student_settings, topic_gate
+from core import pause, student_settings, topic_gate
 from core.authentication import AuthSession, auth_manager
 from core.chat_pipeline import (
     TurnTracer,
@@ -56,7 +56,7 @@ from core.pedagogy import sycophancy_check as _sycophancy_check_mod
 from core.pedagogy import trigger as _pedagogy_trigger_mod
 from core.profile_gate import no_profile_block_reason
 from core.proxy_messages import BUSY_MESSAGE as _BUSY_MESSAGE
-from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE
+from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE, PAUSED_MESSAGE
 from core.proxy_messages import STARTING_MESSAGE as _STARTING_MESSAGE
 from core.proxy_messages import TIMEOUT_MESSAGE as _TIMEOUT_MESSAGE
 from core.proxy_messages import UNSUPPORTED_MESSAGE as _UNSUPPORTED_MESSAGE
@@ -1734,6 +1734,8 @@ async def _why_closed(ctx: _StudentTurn) -> Optional[Tuple[str, str]]:
     """What stopped the tutor and the words for it, or None when it may answer."""
     if ctx.closed is not None:
         return ctx.closed.layer, ctx.closed.message
+    if await asyncio.to_thread(pause.is_on, auth_manager.db):
+        return "paused", PAUSED_MESSAGE
     if not tutor_may_open():
         return "not_open", NOT_OPEN_MESSAGE
     time_is_up = await _daily_limit_reached(ctx)

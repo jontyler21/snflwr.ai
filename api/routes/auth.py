@@ -14,7 +14,7 @@ from api.middleware.auth import audit_log, get_current_session, is_genuine_admin
 from api.middleware.csrf_protection import set_csrf_cookie
 from api.middleware.login_throttle import login_rate_limit
 from config import safety_config, system_config
-from core import release_notice
+from core import pause, release_notice
 from core.authentication import (
     AccountLockedError,
     AuthenticationError,
@@ -356,6 +356,7 @@ def get_account(session: AuthSession = Depends(get_current_session)):
         contact_problem = safety_contact.problem()
         return {
             # An administrator's account runs the install (account_deletion.py).
+            "role": info.get("role"),
             "can_delete": info.get("role") == "parent",
             # What the screen for deleting the account has to say.
             "at_a_school": system_config.is_school(),
@@ -376,6 +377,8 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             # /api/billing answers administrators only.
             "can_manage_billing": info.get("role") == "admin"
             and bool(system_config.LS_CUSTOMER_PORTAL_URL),
+            # Paused for all students (core/pause.py).
+            "tutor_paused": pause.is_on(db_manager),
             # A newer version, for whoever runs the install.
             "newer_version": _newer_version(info),
             # Why the mail server can't be used at the moment, else None. Never

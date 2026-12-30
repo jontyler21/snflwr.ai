@@ -14,6 +14,7 @@ Setup and configuration guides.
 - [Students' Own Settings](STUDENT_SETTINGS.md)
 - [Upgrading](UPGRADING.md)
 - [Hearing about New Versions](UPDATE_NOTICES.md)
+- [Pausing the Tutor for All Students](PAUSE.md)
 - [Keys and Passwords](SECRETS_MANAGEMENT_GUIDE.md)
 - [Database Guide](DATABASE_GUIDE.md)
 - [Database Encryption](DATABASE_ENCRYPTION.md)

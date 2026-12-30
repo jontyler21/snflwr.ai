@@ -2,6 +2,7 @@
 
 import { apiJson } from '../core/api.js';
 import { clear, el, loadingEl } from '../core/dom.js';
+import { pauseCard } from '../components/pauseCard.js';
 import { safetyContactBanner } from '../components/safetyContactBanner.js';
 import { toast } from '../components/toast.js';
 import { updateBanner } from '../components/updateBanner.js';
@@ -119,6 +120,7 @@ export async function renderOverview(main, { navigate, onStatsLoaded }) {
   main.appendChild(updateBanner());
   main.appendChild(safetyContactBanner());
   main.appendChild(chatDeletionsBanner());
+  main.appendChild(pauseCard());
 
   main.appendChild(
     el('div', { class: 'stat-grid' }, [
