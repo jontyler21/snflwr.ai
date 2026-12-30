@@ -1,28 +1,26 @@
-# snflwr.ai — Tier 1 Supplemental Apps Overlay
+# snflwr.ai — learning tools for the home stack (optional)
 #
-# Ships the full K-12 self-hosted learning appliance on top of docker-compose.home.yml:
-#   1. Caddy (Apache 2.0)        — Unified auto-HTTPS gateway (Chat, Dashboard, Vault, Whiteboard, Library)
-#   2. Speaches (MIT, CPU-only)  — offline Read-Aloud TTS (Kokoro/Piper) wired directly into Open WebUI.
-#                                  Speaking to the tutor doesn't need it: every install turns speech
-#                                  into text itself (docker/open-webui/voice_input.py)
-#   3. Excalidraw (MIT)          — Static visual whiteboard / geometry scratchpad (zero tracking, zero backend)
-#   4. Kiwix-Serve (GPLv3)       — Curated offline K-12 reference library (Wikipedia for Schools, PhET, Gutenberg)
-#                                  enabled with `--profile library` after running scripts/download_offline_library.py
+#   1. Read aloud (Speaches, MIT)  — reads the tutor's answers aloud in a natural voice. The
+#                                    sound is made on this computer. Speaking to the tutor
+#                                    doesn't need it: every install turns speech into text
+#                                    itself (docker/open-webui/voice_input.py)
+#   2. Whiteboard (Excalidraw, MIT) — a place to draw. docker/whiteboard/ takes out the parts
+#                                    that would talk to other servers
+#   3. Science simulations (PhET, shown by Kiwix-Serve, GPLv3) — with `--profile library`,
+#                                    after running scripts/download_offline_library.py
+#   4. Gateway (Caddy, Apache 2.0) — one HTTPS address for all of it
 #
-# Usage:
-#   # Core Tier 1 (Caddy HTTPS + Offline Voice + Excalidraw Whiteboard + SilverBullet Study Vault):
-#   docker compose \
+#   docker compose --env-file .env.home \
 #     -f docker/compose/docker-compose.home.yml \
 #     -f docker/compose/docker-compose.tier1.yml \
-#     up -d
+#     up -d --build
 #
-#   # With Offline Encyclopedia (after downloading .zim packs):
+# With the simulations:
 #   python3 scripts/download_offline_library.py --pack starter
-#   docker compose \
-#     -f docker/compose/docker-compose.home.yml \
-#     -f docker/compose/docker-compose.tier1.yml \
-#     --profile library \
-#     up -d
+#   and add `--profile library` before `up`.
+#
+# ./deploy.sh starts the home stack alone and takes these away. Run the command above again
+# after it.
 
 services:
   # Wire Open WebUI to the local CPU-only Speaches voice server (100% offline read-aloud)
@@ -46,18 +44,21 @@ services:
       - WHITEBOARD_ENABLED=${WHITEBOARD_ENABLED:-true}
       - WHITEBOARD_URL=${WHITEBOARD_URL:-http://localhost:3003}
       - LIBRARY_ENABLED=${LIBRARY_ENABLED:-false}
-      - LIBRARY_URL=${LIBRARY_URL:-http://localhost:3002}
+      - LIBRARY_URL=${LIBRARY_URL:-http://localhost:3002/library}
       - LIBRARY_DATA_DIR=/app/data/library
     volumes:
       - ${LIBRARY_HOST_DIR:-../../data/library}:/app/data/library:ro
 
   # 1. Caddy — Unified HTTPS Reverse Proxy (Apache 2.0)
   snflwr-proxy:
-    image: caddy:${CADDY_IMAGE_TAG:-2.11-alpine}
+    # Not a setting, like the other images here: older settings files name old versions.
+    image: caddy:2.11-alpine
     container_name: snflwr-proxy
     ports:
       - "${PROXY_HTTP_PORT:-8080}:80"
       - "${PROXY_HTTPS_PORT:-8443}:443"
+      # The simulations, on this computer
+      - "127.0.0.1:${LIBRARY_PORT:-3002}:3002"
     environment:
       - SNFLWR_SITE_ADDRESS=${SNFLWR_SITE_ADDRESS:-https://localhost}
       - CADDY_TLS_DIRECTIVE=${CADDY_TLS_DIRECTIVE:-internal}
@@ -81,11 +82,11 @@ services:
       retries: 3
       start_period: 15s
 
-  # 2. Speaches (MIT) — 100% offline read-aloud TTS (Kokoro/Piper)
+  # 2. Speaches (MIT) — reads aloud with Kokoro/Piper, on this computer
   # Runs on CPU so it never competes with the tutor model or Granite Guardian for VRAM.
   # It gets the tutor's answers and never a child's voice.
   snflwr-voice:
-    image: ghcr.io/speaches-ai/speaches:${SPEACHES_IMAGE_TAG:-0.8.3-cpu}
+    image: ghcr.io/speaches-ai/speaches:0.8.3-cpu
     container_name: snflwr-voice
     ports:
       - "127.0.0.1:${VOICE_PORT:-8001}:8000"
@@ -106,43 +107,60 @@ services:
       retries: 3
       start_period: 25s
 
-  # 3. Excalidraw (MIT) — Self-hosted static visual whiteboard & geometry scratchpad
-  # Zero telemetry, zero backend, local-first browser autosave.
+  # The voice server has no voice of its own. This fetches one, about 700 MB, the first time
+  # and ends. Without internet it tries again until there is some.
+  snflwr-voice-model:
+    image: ghcr.io/speaches-ai/speaches:0.8.3-cpu
+    container_name: snflwr-voice-model
+    command: ["python3", "/fetch_model.py"]
+    environment:
+      - VOICE_URL=http://snflwr-voice:8000
+      - VOICE_TTS_MODEL=${VOICE_TTS_MODEL:-speaches-ai/Kokoro-82M-v1.0-ONNX}
+    volumes:
+      - ../speaches/fetch_model.py:/fetch_model.py:ro
+    depends_on:
+      snflwr-voice:
+        condition: service_healthy
+    restart: on-failure
+    networks:
+      - snflwr-frontend-net
+    healthcheck:
+      disable: true
+
+  # 3. Whiteboard (Excalidraw, MIT). Drawings stay in the browser, and the page can talk to
+  # nobody but this server (docker/whiteboard/nginx.conf).
   snflwr-whiteboard:
-    image: excalidraw/excalidraw:${EXCALIDRAW_IMAGE_TAG:-latest}
+    build: ../whiteboard
+    image: snflwr-whiteboard:latest
     container_name: snflwr-whiteboard
     ports:
-      - "127.0.0.1:${WHITEBOARD_PORT:-3003}:80"
+      - "127.0.0.1:${WHITEBOARD_PORT:-3003}:8080"
     restart: unless-stopped
     networks:
       # frontend-net only — isolated from Ollama on backend-net.
       - snflwr-frontend-net
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:80/ || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
 
-  # 4. Kiwix-Serve (GPLv3) — Curated Offline K-12 Reference Library (.zim archives)
-  # Enabled via `--profile library` once at least one .zim pack is downloaded:
+  # 4. Science simulations (.zim files), shown by Kiwix-Serve (GPLv3)
+  # It shows only these files and no other .zim file in the folder: no safety check reads
+  # what is in one, and older versions downloaded Wikipedia.
+  # Starts with `--profile library`, once a file is there:
   #   python3 scripts/download_offline_library.py --pack starter
   snflwr-library:
-    image: ghcr.io/kiwix/kiwix-serve:${KIWIX_IMAGE_TAG:-3.8.2}
+    image: ghcr.io/kiwix/kiwix-serve:4.0.0
     container_name: snflwr-library
     profiles:
       - library
-    ports:
-      - "127.0.0.1:${LIBRARY_PORT:-3002}:8080"
     volumes:
       - ${LIBRARY_HOST_DIR:-../../data/library}:/data:ro
-    command: ["*.zim"]
+    # Under /library, as at the gateway, and without links that leave this computer. It has
+    # no port of its own, because the gateway keeps the pages from calling their maker.
+    command: ["--blockexternal", "--urlRootLocation=/library", "phet_*.zim"]
     restart: unless-stopped
     networks:
       # frontend-net only — isolated from Ollama on backend-net.
       - snflwr-frontend-net
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/ || exit 1"]
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/library/ || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3

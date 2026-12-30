@@ -1,11 +1,9 @@
 """Tests for Pyodide browser-WASM code sandbox lock and Tier 2 supplemental apps:
 1. Both home & enterprise Compose files pin Open WebUI code execution to client-side
    Pyodide (zero server-side execution; server Jupyter locked off).
-2. Tier 2 Compose overlay (Uptime Kuma v2 + opt-in allowlisted SearXNG) enforces
-   strict network isolation from Ollama and default-OFF live search.
-3. SearXNG K-12 allowlist regex in docker/searxng/settings.yml allows curated
-   educational domains and drops all non-allowlisted domains.
-4. Study Vault spaced-repetition flashcard extraction and real Anki (.apkg & .tsv)
+2. The Tier 2 Compose overlay (Uptime Kuma) can't reach Ollama, no add-on runs an
+   unknown version, and children have no web search.
+3. Study Vault spaced-repetition flashcard extraction and real Anki (.apkg & .tsv)
    export (excluding non-compliant S9051B notes) + /api/vault/flashcards endpoints.
 """
 
@@ -37,7 +35,6 @@ ROOT = Path(__file__).resolve().parents[1]
 HOME_COMPOSE = ROOT / "docker" / "compose" / "docker-compose.home.yml"
 ENT_COMPOSE = ROOT / "docker" / "compose" / "docker-compose.yml"
 TIER2_COMPOSE = ROOT / "docker" / "compose" / "docker-compose.tier2.yml"
-SEARXNG_SETTINGS = ROOT / "docker" / "searxng" / "settings.yml"
 
 
 # --------------------------------------------------------------------------- #
@@ -60,7 +57,7 @@ def test_open_webui_code_execution_pinned_to_pyodide_sandbox(compose_path: Path)
 
 
 # --------------------------------------------------------------------------- #
-# 2. Tier 2 Compose isolation & SearXNG K-12 allowlist regex verification
+# 2. Tier 2 Compose isolation, image versions, no web search
 # --------------------------------------------------------------------------- #
 
 
@@ -68,59 +65,44 @@ def test_tier2_compose_isolation_and_defaults() -> None:
     data = yaml.safe_load(TIER2_COMPOSE.read_text(encoding="utf-8"))
     services = data["services"]
 
-    for svc in ("snflwr-uptime", "snflwr-search"):
-        assert svc in services
-        nets = services[svc].get("networks", [])
-        assert "snflwr-frontend-net" in nets
-        assert "snflwr-backend-net" not in nets
-
-    assert "louislam/uptime-kuma:${UPTIME_KUMA_IMAGE_TAG:-2}" == services["snflwr-uptime"]["image"]
-    assert "search" in services["snflwr-search"].get("profiles", [])
-
-    owui_env = services["open-webui"]["environment"]
-    assert "ENABLE_RAG_WEB_SEARCH=${SEARCH_ENABLED:-false}" in owui_env
-    assert "RAG_WEB_SEARCH_ENGINE=searxng" in owui_env
+    uptime = services["snflwr-uptime"]
+    assert uptime["networks"] == ["snflwr-frontend-net"]
+    assert uptime["ports"] == ["127.0.0.1:${UPTIME_PORT:-3004}:3001"]
+    # A full version, and not a setting: a settings file keeps the one it was made with.
+    assert re.fullmatch(r"louislam/uptime-kuma:\d+\.\d+\.\d+", uptime["image"])
 
 
-def test_searxng_k12_strict_safesearch_and_domain_allowlist() -> None:
-    cfg = yaml.safe_load(SEARXNG_SETTINGS.read_text(encoding="utf-8"))
-    assert cfg["search"]["safe_search"] == 2
-    assert cfg["plugins"]["searx.plugins.hostnames.SXNGPlugin"]["active"] is True
+@pytest.mark.parametrize(
+    "path",
+    [
+        HOME_COMPOSE,
+        ENT_COMPOSE,
+        ROOT / "frontend/open-webui/docker-compose.yaml",
+        ROOT / "enterprise/k8s/open-webui-deployment.yaml",
+    ],
+)
+def test_children_have_no_web_search(path: Path) -> None:
+    """It would send their words to search engines, which no safety check reads."""
+    text = path.read_text(encoding="utf-8")
+    assert re.findall(
+        r"USER_PERMISSIONS_FEATURES_WEB_SEARCH(?:=|, value: \")(\w+)", text
+    ) == ["false"]
+    assert not re.search(r"ENABLE_(RAG_)?WEB_SEARCH=", text)
 
-    remove_patterns = [re.compile(p, re.IGNORECASE) for p in cfg["hostnames"]["remove"]]
 
-    def is_removed(host: str) -> bool:
-        return any(rx.search(host) for rx in remove_patterns)
-
-    # Curated K-12 educational domains MUST pass
-    for allowed_host in (
-        "simple.wikipedia.org",
-        "en.wikipedia.org",
-        "www.khanacademy.org",
-        "phet.colorado.edu",
-        "mit.edu",
-        "www.nasa.gov",
-        "www.britannica.com",
-        "docs.python.org",
-        "developer.mozilla.org",
-        "openstax.org",
-        "www.loc.gov",
-        "www.si.edu",
-    ):
-        assert not is_removed(allowed_host), f"Expected K-12 host allowed: {allowed_host}"
-
-    # Open-web / social / arbitrary / spoofed domains MUST be removed
-    for blocked_host in (
-        "www.reddit.com",
-        "www.tiktok.com",
-        "facebook.com",
-        "youtube.com",
-        "example.com",
-        "evil-edu.com",
-        "wikipedia.org.evil.net",
-        "random-unvetted-site.xyz",
-    ):
-        assert is_removed(blocked_host), f"Expected non-allowlisted host removed: {blocked_host}"
+def test_no_add_on_changes_by_itself() -> None:
+    """"latest" is whatever its maker published last, tested by nobody here."""
+    loose = [
+        (path.name, name, service["image"])
+        for path in sorted(TIER2_COMPOSE.parent.glob("docker-compose*.yml"))
+        for name, service in yaml.safe_load(path.read_text(encoding="utf-8"))
+        .get("services", {})
+        .items()
+        if "image" in service
+        and not service["image"].startswith("snflwr-")
+        and (":" not in service["image"] or service["image"].endswith(":latest"))
+    ]
+    assert loose == []
 
 
 # --------------------------------------------------------------------------- #

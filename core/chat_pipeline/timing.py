@@ -1,4 +1,4 @@
-"""Per-turn stage timing and metadata-only observability tracing.
+"""Per-turn stage timing.
 
 Extracted from ``api/routes/ollama_proxy/chat.py`` so stage attribution can be
 unit-tested independently and reused across chat routes without 130+ lines of
@@ -25,10 +25,10 @@ def usage_from(payload: Any) -> Optional[Dict[str, int]]:
 
 
 class TurnTracer:
-    """Tracks per-stage wall-clock timing and metadata-only trace fields.
+    """Tracks per-stage wall-clock timing and what each check decided in a turn.
 
     Never stores or logs message content (COPPA/FERPA hygiene). All timing
-    writes are fail-safe so observability errors never break a child's turn.
+    writes are fail-safe so that a timing error can never break a child's turn.
     """
 
     def __init__(
@@ -108,12 +108,12 @@ class TurnTracer:
 
         return _wrapped
 
-    def emit(
-        self,
-        log: logging.Logger,
-        trace_fn: Callable[..., Any],
-    ) -> None:
-        """Finalize total latency, log structured stage timing, and emit trace."""
+    def emit(self, log: logging.Logger) -> None:
+        """Finalize total latency and log the timing of each stage.
+
+        ``data`` stays in memory and ends with the turn. The log line has numbers only:
+        whoever runs the server can read it, and may be the person a child wrote about.
+        """
         self.data["latency_ms"]["total"] = round(
             (time.perf_counter() - self._t0) * 1000, 2
         )
@@ -140,8 +140,4 @@ class TurnTracer:
                 {k: v for k, v in lat.items() if k.endswith("_n")},
             )
         except Exception:  # timing must never break a child's turn
-            pass
-        try:
-            trace_fn(**self.data)
-        except Exception:  # belt-and-suspenders; wrapper is already fail-safe
             pass

@@ -9,7 +9,7 @@ import time
 import pytest
 
 from core.pedagogy.algebra_check import check_claims
-from core.pedagogy.work_note import build_note
+from core.pedagogy.work_note import build_note, is_the_work_right
 
 RIGHT = [
     "I solved 3x + 7 = 22 and got x = 5. Good?",
@@ -24,6 +24,20 @@ RIGHT = [
     "I simplified 6x + 3 - 2x + 8 and got 4x + 11",
     "Solve 1/2 x = 6, I got x = 12",
     "solve 3(x-2)=15. x-2=5, x=7. ok",
+    # The answer first, and the task after it.
+    "I got 5x^4 cos(x^5) for the derivative of sin(x^5). Right?",
+    "I got (3x^2 + 4)/(x^3 + 4x) for the derivative of ln(x^3 + 4x)",
+    "I wrote x^5 for the integral of 5x^4 dx",
+    "I put (x + 4)(x + 5) for factoring x^2 + 9x + 20",
+    # Roots, powers and angles in words.
+    "I simplified the square root of 75 to 5 root 3. Done?",
+    "I got 2 root 11 for the square root of 44.",
+    "I said the derivative of x cubed is 3x^2",
+    "I wrote root 2 over 2 for cos 45",
+    "I got sin(150) = 1/2. ok?",
+    "I wrote root 3 for tan 60 degrees",
+    "I solved x^2 - x - 12 = 0 and got 4 and -3",
+    "Solve 4x + 5 = 25. I subtracted 5, divided by 4 and got 5",
 ]
 WRONG = [
     "I solved 2(x + 4) = 20 and got x = 8. Good?",
@@ -37,6 +51,11 @@ WRONG = [
     "x + y = 12 and x - y = 2. I got x = 8 and y = 4",
     "i expanded (x+3)(x-8) and got x^2 + 5x - 24",
     "I wrote 4x + 3x = 7x^2",
+    "I got cos(x^5) for the derivative of sin(x^5). Right?",
+    "I got 3 root 5 for the square root of 75",
+    "I simplified sqrt(48) to 5 sqrt(2). Good?",
+    "I wrote 1/2 for cos 45",
+    "I solved x^2 - x - 12 = 0 and got -4 and 3",
 ]
 # Nothing is claimed, or it can't be settled by putting numbers in.
 NOT_JUDGED = [
@@ -52,6 +71,22 @@ NOT_JUDGED = [
     "3x = 10 so x = 3.33",
     "I have a 6 m rope and cut 2 m",
     "in python I wrote x = x + 3, is that ok?",
+    # A step on the way, and not yet x.
+    "Solve 4x + 5 = 25. I subtracted 5 and got 20",
+    # The value at one place, between two limits, or of the next derivative.
+    "I got 12 for the derivative of x^3 at x = 2",
+    "I said the derivative of x^3 is 12 when x = 2",
+    "I got 8 for the integral of 2x dx from 1 to 3",
+    "I got 8 for the integral of 2x dx",
+    "I got that the second derivative of x^3 is 6x",
+    # Rounded, in radians, or said in a way that can mean two things.
+    "I got 4.47 for the square root of 20",
+    "I got 0.85 for sin 45 radians",
+    "I got 2 for sin 2",
+    "I wrote root 3/2 for sin 60",
+    "I got 9 for the square root of 16 plus 5",
+    "I got 5 for 3x",
+    "I got 4 and 5 wrong on x^2 = 16",
 ]
 
 
@@ -103,3 +138,37 @@ def test_hostile_input_is_quick(text):
     start = time.perf_counter()
     check_claims(text)
     assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize(
+    "text, open_still",
+    [
+        ("I simplified sqrt(75) to 5 sqrt(3). Good?", False),
+        ("I simplified sqrt(48) to 2 sqrt(12). Good?", True),
+        ("I simplified 6x + 9 to 3(2x + 3). Good?", True),
+    ],
+)
+def test_whether_a_root_can_be_shortened_is_said_when_it_is_known(text, open_still):
+    note = build_note(text)
+    assert "right" in note
+    assert ("simplified or factored further" in note) is open_still
+
+
+@pytest.mark.parametrize(
+    "text, right",
+    [
+        ("I solved 3x + 7 = 22 and got x = 5. Good?", True),
+        ("I solved 3x + 7 = 22 and got x = 6. Good?", False),
+        ("I solved x^2 = 36 and got x = 6. Good?", None),
+        ("I got 5x^4 for the derivative of x^5", True),
+        ("I simplified sqrt(75) to 5 sqrt(3). Good?", True),
+        ("I simplified sqrt(48) to 2 sqrt(12). Good?", None),
+        ("Round 6,248 to the nearest hundred. I wrote 6,200", True),
+        ("I did 12 + 5 = 18", False),
+        # Right, and perhaps not what the question needed.
+        ("I did 12 + 5 = 17", None),
+        ("I think a whale is a fish", None),
+    ],
+)
+def test_whether_the_whole_answer_is_settled(text, right):
+    assert is_the_work_right(text) is right

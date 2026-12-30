@@ -270,17 +270,6 @@ snflwr.ai does not store the passwords, so the list can't be opened again. If a 
 
 ## Optional Add-ons
 
-### Redis High Availability (Sentinel)
-
-For automatic failover with 3 Sentinel nodes:
-
-```bash
-docker compose --env-file .env.production \
-  -f docker/compose/docker-compose.yml \
-  -f docker/compose/docker-compose.redis-sentinel.yml \
-  up -d
-```
-
 ### Monitoring (Prometheus + Grafana)
 
 Emails `ADMIN_EMAIL` when a part of snflwr.ai stops working, and draws how busy the server is:

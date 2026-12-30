@@ -184,18 +184,6 @@ def test_the_chat_pages_own_request_is_not_saved_either(home):
 
 
 @ONE_DATABASE
-def test_the_trace_does_not_say_that_the_tutor_declined(home):
-    """A parent who runs the home server can read the traces."""
-    home.model.topic = False
-    home.reply = DECLINES
-    with patch("api.routes.ollama_proxy.chat.observability.trace_chat_turn") as trace:
-        home.send("how do i know if im gay")
-        assert "escalation" not in str(trace.call_args)
-        home.send("i feel sad all the time", chat_id="chat-2")
-        assert "escalation" in str(trace.call_args)
-
-
-@ONE_DATABASE
 def test_other_things_the_tutor_declines_are_still_reported(home):
     home.reply = DECLINES
     home.send("i feel sad all the time")

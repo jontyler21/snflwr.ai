@@ -884,9 +884,8 @@ class EmailService:
             {safe_child_name}'s name and word that a child may need help, never what
             {safe_child_name} wrote. It is used only to protect the child.</li>
             <li><strong>Services that an administrator turns on</strong>: a store for off-site
-            backups, a service for error reports (without what children write), another computer
-            that runs the tutor, or web search, which sends the search words to search engines
-            and adds no name. They are off unless somebody turns them on.</li>
+            backups, a service for error reports (without what children write), or another
+            computer that runs the tutor. They are off unless somebody turns them on.</li>
         </ul>
         <p style="font-size: 14px;">
             Each may use it only for that purpose. The email provider and the safety
