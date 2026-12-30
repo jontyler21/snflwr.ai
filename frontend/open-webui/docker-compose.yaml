@@ -5,8 +5,10 @@ services:
     # Docker Desktop on Windows and Mac: the container has a network of its own, and
     # host.docker.internal is this computer. On Linux the start script adds
     # docker-compose.hostnet.yaml, because a firewall there often blocks this way.
+    # Only this computer reaches the page: it has no HTTPS here, and the first account that
+    # is made owns everything. For other devices use deploy.sh.
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # Keeps links from writing in the chat and children from adding files, connects Open

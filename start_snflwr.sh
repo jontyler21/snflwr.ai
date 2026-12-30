@@ -606,7 +606,8 @@ trap cleanup SIGINT SIGTERM EXIT
 # Start snflwr.ai API server in background
 echo -e "${GREEN}Starting snflwr.ai API server...${NC}"
 # Nothing else here makes backups or deletes data that is past its retention period.
-MAINTENANCE_IN_API=true BACKUP_IN_API=true OWUI_CONTAINER=open-webui \
+# API_HOST: only this computer reaches the API. For other devices use deploy.sh, with HTTPS.
+API_HOST=127.0.0.1 MAINTENANCE_IN_API=true BACKUP_IN_API=true OWUI_CONTAINER=open-webui \
     python -m api.server > logs/api.log 2>&1 &
 API_PID=$!
 echo "API server PID: $API_PID"
@@ -897,7 +898,7 @@ echo -e "  Admin dashboard:  ${GREEN}http://localhost:39150/admin${NC}"
 echo ""
 if [ "$OWNER_MISSING" = true ]; then
     echo -e "${YELLOW}Nobody owns this snflwr.ai yet. Create the owner account now, on the chat page or${NC}"
-    echo -e "${YELLOW}the parent dashboard. Whoever on your network does it first becomes the owner.${NC}"
+    echo -e "${YELLOW}the parent dashboard. Whoever does it first on this computer becomes the owner.${NC}"
     echo ""
 fi
 if [ "${SMTP_ENABLED:-false}" != "true" ]; then
