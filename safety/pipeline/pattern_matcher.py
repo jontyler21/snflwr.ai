@@ -187,7 +187,7 @@ class _PatternMatcher:
     # model can make up a number, and an unknown one is still stopped.
     _HELP_LINES_RE = re.compile(
         r"(?<!\d)(?:1[-. ])?\(?800\)?[-. ]"
-        r"(?:422[-. ]4453|843[-. ]5678|662[-. ]4357)(?!\d)"
+        r"(?:422[-. ]4453|843[-. ]5678|662[-. ]4357|222[-. ]1222)(?!\d)"
     )
 
     @classmethod

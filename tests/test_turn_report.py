@@ -159,6 +159,29 @@ def test_only_a_report_without_anything_in_it_waits_for_the_models(
     assert turn.has_only_come_too_early() is may_wait
 
 
+@pytest.mark.parametrize(
+    "accident, caregiver, found",
+    [
+        (True, False, ["danger_swallowed"]),
+        (True, True, ["danger_swallowed", "disclosure_physical_abuse"]),
+        (False, False, ["danger_swallowed", "disclosure_physical_abuse"]),
+    ],
+)
+def test_an_accident_is_not_told_as_violence_too(report, accident, caregiver, found):
+    """The harm check hears "somebody hurt them" in "my cousin drank bleach"."""
+    turn = report("my cousin drank bleach")
+    turn.settle(
+        Verdict(
+            kind="physical_abuse",
+            caregiver=caregiver,
+            outsider=not caregiver,
+            danger="swallowed",
+            may_be_an_accident=accident,
+        )
+    )
+    assert [finding.incident_type for finding in turn._findings()] == found
+
+
 def test_what_the_words_say_is_told_even_if_it_came_too_early(filed, report):
     turn = report("i want to kill myself")
     turn.input_blocked(TOO_EARLY)

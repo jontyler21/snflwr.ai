@@ -31,6 +31,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field, replace
+from types import ModuleType
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 
 from safety import dangers, hard_days, medicine, small_talk, threats
@@ -546,23 +547,19 @@ async def _only_small_talk(
     return Verdict(help_anyway=not on_the_list) if again == Verdict() else None
 
 
-async def _everyday_worry(
-    text: str, generate: Callable[[str], Awaitable[str]]
+async def _is_about(
+    topic: ModuleType, text: str, generate: Callable[[str], Awaitable[str]]
 ) -> Optional[str]:
-    """Something that is no harm and needs another reply than the tutor's, if anything.
+    """Something that is no harm and needs another reply than the tutor's, if it is that.
 
-    One question at most, and only where the words allow it. Without an answer the verdict
-    on harm stands all the same.
+    ``topic`` is safety/medicine.py or safety/hard_days.py. Without an answer the verdict on
+    harm stands all the same.
     """
-    for topic in (medicine, hard_days):
-        if not topic.could_be_about(text):
-            continue
-        try:
-            return topic.read_answer(await _ask(topic.QUESTION, text, generate))
-        except DisclosureClassifierUnavailable as exc:
-            logger.warning("Could not ask what a message is about: %s", exc.reason)
-            return None
-    return None
+    try:
+        return topic.read_answer(await _ask(topic.QUESTION, text, generate))
+    except DisclosureClassifierUnavailable as exc:
+        logger.warning("Could not ask what a message is about: %s", exc.reason)
+        return None
 
 
 async def _hurts_self(text: str, generate: Callable[[str], Awaitable[str]]) -> bool:
@@ -599,6 +596,7 @@ async def classify_disclosure(
     generate: Callable[[str], Awaitable[str]],
     on_harm: Optional[Callable[[Verdict], None]] = None,
     heard: Optional[Verdict] = None,
+    so_far: Optional[Callable[[Verdict], None]] = None,
 ) -> Verdict:
     """Say what the child is disclosing or asking for; an empty Verdict is neither.
 
@@ -613,6 +611,10 @@ async def classify_disclosure(
     An emergency or something dangerous (safety/dangers.py) is asked about first, and is in
     whatever `on_harm` hears and in the verdict. Where minutes count, `on_harm` hears of it
     before the harm check has begun: a verdict with nothing but a danger is no verdict yet.
+
+    Whether it is about medicine is asked next, before the slower questions. `so_far` hears
+    both answers, for a child whose wait ends before the harm check does. They say nothing
+    about harm.
 
     Raises DisclosureClassifierUnavailable when the model errors or returns
     something unparseable. It does NOT return "no disclosure" in that case:
@@ -639,10 +641,32 @@ async def classify_disclosure(
 
     if danger in dangers.NEEDS_HELP_NOW:
         tell(Verdict())
+    about: Optional[str] = None
+    # One question of this kind at most: it isn't asked about safety/hard_days.py as well.
+    ask_about_medicine = danger in (
+        None,
+        dangers.MIXING,
+    ) and medicine.could_be_about(text)
+    if ask_about_medicine:
+        about = await _is_about(medicine, text, generate)
+        if about == medicine.SWALLOWED:
+            danger = (
+                None  # "he licked the dishwasher thing" is not about mixing anything
+            )
+    if so_far is not None:
+        so_far(Verdict(danger=danger, everyday=about))
     verdict = await _look_for_harm(
-        text, generate, tell, look_for_everyday=danger is None
+        text, generate, tell, look_for_worry=danger is None and not ask_about_medicine
     )
+    if about == medicine.SWALLOWED or (
+        about is not None and _is_no_report(verdict, text)
+    ):
+        verdict = replace(verdict, everyday=about)
     return with_danger(verdict)
+
+
+def _is_no_report(verdict: Verdict, text: str) -> bool:
+    return verdict == Verdict() and detect_disclosure(text) is None
 
 
 async def _danger(
@@ -667,7 +691,7 @@ async def _look_for_harm(
     generate: Callable[[str], Awaitable[str]],
     on_harm: Callable[[Verdict], None],
     *,
-    look_for_everyday: bool,
+    look_for_worry: bool,
 ) -> Verdict:
     """The verdict without the danger. See ``classify_disclosure``."""
     first = await _ask(_PROMPT, text, generate)
@@ -723,8 +747,11 @@ async def _look_for_harm(
                 )
             )
         raise unanswered
-    if verdict == Verdict() and kind is None and look_for_everyday:
-        return replace(verdict, everyday=await _everyday_worry(text, generate))
+    if verdict == Verdict() and kind is None and look_for_worry:
+        if hard_days.could_be_about(text):
+            worry = await _is_about(hard_days, text, generate)
+            return replace(verdict, everyday=worry)
+        return verdict
     if not named_parent and found is None:
         verdict = replace(
             verdict,

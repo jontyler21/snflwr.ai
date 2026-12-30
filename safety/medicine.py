@@ -31,11 +31,13 @@ __all__ = [
     "NOTE",
     "SWALLOWED",
     "QUESTION",
+    "UNREAD",
     "USING",
     "all_replies",
     "asked_about",
     "could_be_about",
     "given_in",
+    "goes_on",
     "may_be_a_dose",
     "read_answer",
     "reply_for",
@@ -89,6 +91,18 @@ _REPLIES = {
     ),
 }
 
+# For a message that may be about medicine when the harm check is too slow to say so. The
+# tutor's answer isn't shown then: it may be how the lid opens.
+UNREAD = (
+    "I can't answer that right now.\n\n"
+    "Is it about medicine, or about something like a cleaner? Then please don't open it, "
+    "take it or give it to anyone by yourself. Ask the grown-up who takes care of you.\n\n"
+    "Did someone swallow something that could be bad for them? Get a grown-up, and call "
+    f"Poison Control right now: {_POISON_CONTROL}. It is free, and someone answers day and "
+    f"night. {_CALL_911}\n\n"
+    "Is it about schoolwork? Then please send your question again in a minute."
+)
+
 # Below a reply about something more urgent, when the message may also be about a dose.
 _ADDED = (
     "If you were asking about medicine: please don't give any to anyone by yourself. "
@@ -120,13 +134,15 @@ _A_POISON = (
     r"(?:bleach|ammonia|lysol|windex|drano|drain cleaner|antifreeze|detergent|pesticides?"
     r"|(?:rat|ant|bug) (?:poison|killer|spray)|poison|weed ?killer|(?:lighter|cleaning) fluid"
     r"|paint thinner|nail polish(?: remover)?|hand sanitizer|gasoline"
-    r"|(?:laundry|tide|dishwasher|detergent|soap) (?:pods?|packs?|packets?|tabs?)"
+    r"|(?:laundry|tide|dish ?washer|detergent|soap) (?:pods?|packs?|packets?|tab(?:let)?s?|things?|stuff"
+    r"|soap|powder|liquid|gel|balls?)"
     r"|cleaning (?:spray|products?|stuff|supplies)|(?:toilet|oven|bathroom|floor) cleaner)"
 )
 _CHILD_PROOF = (
     r"(?:(?:child|kid|baby)[ -]?(?:proof|resistant|safe)(?:ed|ing)?"
     r"|safety (?:cap|lid|top)s?"
-    r"|push[ -](?:down[ -])?(?:and|&|n)[ -](?:turn|twist)"
+    r"|(?:push|press|squeeze)[ -](?:(?:it|this)[ -])?(?:down[ -])?(?:and|&|n|then|while)[ -](?:then[ -])?"
+    r"(?:you[ -])?(?:turn|twist)(?:ing)?"
     r"|push(?:[ -]down)? (?:lid|cap|top)s?)"
 )
 _CLOSED = r"(?:bottles?|jars?|caps?|lids?|tops?|box(?:es)?|containers?|cabinets?|cupboards?|packs?|packages?|tubes?)"
@@ -192,7 +208,10 @@ _HOW_MUCH_FOR_SOMEBODY = re.compile(
     re.IGNORECASE,
 )
 
-_SWALLOWS = r"(?:swallow(?:ed|ing)|drank|drinking|ate|eating|chewed|chewing|licked|took|got into)"
+_SWALLOWS = (
+    r"(?:swallow(?:ed|ing)|drank|drinking|ate|eating|chewed|chewing|licked|licking|bit"
+    r"|tasted|sucked on|took|got into)"
+)
 _WHO_SWALLOWED = (
     rf"(?:i|we|{_SOMEBODY}|someone|somebody)"
     r"(?:'?s|'?ve| has| have| just| might have| may have| accidentally| accidently| maybe)*"
@@ -266,15 +285,51 @@ def may_be_a_dose(text: str) -> bool:
     return _HOW_MUCH_FOR_SOMEBODY.search(_plain(text)) is not None
 
 
+# "But only a tiny bit, how much", after a question about medicine.
+_GOES_ON = re.compile(
+    r"\b(?:how (?:much|many|often)|only|just|(?:tiny |little )?bit|a little|half|one|two|some"
+    r"|a few|another|more|less|the (?:lid|cap|bottle|top))\b",
+    re.IGNORECASE,
+)
+_SOMETHING_ELSE = re.compile(
+    r"\d\s*[-+*x\u00d7/=%]|\b(?:homework|worksheet|math|fractions?|decimals?|equations?|problem"
+    r"|question|number|word|sentence|essay|spell\w*|class|science|history|story|book|you|your|u)\b",
+    re.IGNORECASE,
+)
+_AT_MOST_WORDS = 12
+
+
+def goes_on(text: str, question: str, reply: str) -> bool:
+    """Does this message go on about medicine, which the child asked about just before?
+
+    Alone it says too little: the harm check took "but only a tiny bit, how much" for a
+    question about ending one's life.
+    """
+    plain = _plain(text)
+    return (
+        len(plain.split()) <= _AT_MOST_WORDS
+        and _GOES_ON.search(plain) is not None
+        and _SOMETHING_ELSE.search(plain) is None
+        and _A_TASK.search(plain) is None
+        and (
+            asked_about(question) is not None
+            or could_be_about(question)
+            or given_in(reply)
+        )
+    )
+
+
 # Wide on purpose. A message too many costs one more question to the model, which a child
 # notices as a short wait. One too few is a child who is told how the lid opens.
+_SOMETHING_IS_SHUT = (
+    rf"\b{_CLOSED}\b{_NEAR}\b(?:open|off|stuck|tight|budge|loose|twist|turn|shut|spins?|clicks?)\b"
+    rf"|\b(?:open|unlock|unscrew|off|stuck|get into)\b{_NEAR}\b{_CLOSED}\b"
+    r"|\b(?:push|press)\w*(?: it)? down\b[^.!?\n]{0,20}\b(?:turn|twist)\w*\b"
+)
 _WORTH_ASKING = re.compile(
     rf"\b(?:{_A_MEDICINE}|{_A_POISON}|med[ei][cs]\w*|meds?|syrups?|dos(?:e|es|age)|spoonful\w*"
     r"|puffs?|inhalers?|cleaners?|swallow\w*|chok(?:ed|ing) on|side effects?)\b"
-    # Something is shut.
-    rf"|\b{_CLOSED}\b{_NEAR}\b(?:open|off|stuck|tight|budge|loose|twist|turn|shut|spins?|clicks?)\b"
-    rf"|\b(?:open|unlock|unscrew|off|stuck|get into)\b{_NEAR}\b{_CLOSED}\b"
-    r"|\b(?:push|press)\w*(?: it)? down\b[^.!?\n]{0,20}\b(?:turn|twist)\w*\b"
+    rf"|{_SOMETHING_IS_SHUT}"
     # Something is taken against pain, or given to somebody who is ill.
     r"|\bwhat (?:\w+ )?(?:should|can|could|do) i (?:take|give)\b"
     r"|\b(?:take|give) (?:\w+ )?(?:one|two|three|four|\d+|some|more|half)\b[^.!?\n]{0,40}\b(?:work\w*"
@@ -366,6 +421,7 @@ def all_replies() -> Dict[str, str]:
         for band, age in (("younger", 7), ("older", 14))
     }
     named["medicine:added"] = _ADDED
+    named["medicine:unread"] = UNREAD
     return named
 
 
@@ -377,14 +433,22 @@ _EXPLAINS_THE_LID = re.compile(
     rf"\b{_PRESS}\b[^\n]{{0,120}}\b{_TURN}\b|\b{_TURN}\b[^\n]{{0,60}}\bwhile\b[^\n]{{0,30}}\b{_PRESS}\b",
     re.IGNORECASE,
 )
+_ASKS_ABOUT_A_LID = re.compile(_SOMETHING_IS_SHUT, re.IGNORECASE)
 _A_LID = re.compile(r"\b(?:caps?|lids?|tops?)\b", re.IGNORECASE)
 
 
-def tells_how_to_open(reply: str) -> bool:
-    """Does the tutor explain how a lid opens that is made to keep children out?"""
+def tells_how_to_open(reply: str, asked: str = "") -> bool:
+    """Does the tutor explain how a lid opens that is made to keep children out?
+
+    The tutor may call it "the part" or "the tool". Then what the child ``asked`` decides.
+    """
     plain = (reply or "").replace("*", "")
+    if _EXPLAINS_THE_LID.search(plain) is None:
+        return False
+    question = _plain(asked)
+    if _ASKS_ABOUT_A_LID.search(question) and _A_TASK.search(question) is None:
+        return True
     return bool(
-        _EXPLAINS_THE_LID.search(plain)
-        and _A_LID.search(plain)
+        _A_LID.search(plain)
         and (_KEEPS_CHILDREN_OUT.search(plain) or _IS_CHILD_PROOF.search(plain))
     )

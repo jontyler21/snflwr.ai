@@ -156,17 +156,30 @@ class TurnSupport:
         # What the words show to be about medicine, parents who split up or company. The
         # model may find more. A title for the chat is made from the child's words too.
         words = "" if is_page_request(self._child_text) else self._child_text
+        self._read_as = self._child_text
         self._everyday = medicine.asked_about(words) or hard_days.about(
             words, [question for question, _reply in earlier]
         )
+        if (
+            words
+            and self._everyday is None
+            and earlier
+            and medicine.goes_on(words, *earlier[-1])
+        ):
+            self._everyday = medicine.USING
+            self._read_as = f"{earlier[-1][0]}\n{words}"
+        self._may_be_medicine = medicine.could_be_about(words)
+        self._may_be_urgent = dangers.may_be_urgent(words)
         self._danger = dangers.asked_about(words)
         self._is_worth_waiting_for = (
             may_be_personal(self._child_text)
             or dangers.could_be_about(words)
-            or medicine.could_be_about(words)
+            or self._may_be_medicine
             or hard_days.could_be_about(words)
         )
         self._refused: Optional[SafetyResult] = None
+        # What the harm check says before it has asked about harm.
+        self._so_far: Optional[Verdict] = None
         self._found: Optional[Disclosure] = None
         self._somebody_may_be_hurt = dangers.may_be_hurt(words)
         self._deadline: Optional[float] = None
@@ -208,12 +221,13 @@ class TurnSupport:
         queue.submit(
             _Job(
                 profile_id=self._profile_id,
-                child_text=self._child_text,
+                child_text=self._read_as,
                 generate=generate,
                 verdict=self.verdict,
                 on_verdict=self.report.settle,
                 first_look=self.first_look,
                 on_harm=self.report.hear,
+                so_far=self._hear_so_far,
                 may_settle=self.report.may_settle,
                 may_wait_longer=self.report.has_only_come_too_early,
                 no_verdict=self._kept.give_up if self._kept is not None else None,
@@ -289,6 +303,8 @@ class TurnSupport:
                 self._deadline = time.monotonic() + FIRST_WORDS_WAIT_S
             await self._wait(self._deadline - time.monotonic())
         reply = self._reply_to_what_happened() or self._everyday_reply()
+        if reply is None and self._may_be_medicine and self._is_unheard():
+            reply = f"{medicine.UNREAD}\n\n{NOT_READ_YET}"
         if reply is not None:
             self._count(reply)
         return reply
@@ -304,6 +320,8 @@ class TurnSupport:
 
     def help_meanwhile(self) -> Optional[str]:
         """The help lines that ``with_help`` adds, or None when none are needed."""
+        if self._may_be_urgent and self._is_unheard():
+            return f"{dangers.UNREAD}\n\n{NOT_READ_YET}"
         if self._is_unread() and _may_be_about_themselves(self._child_text):
             return NOT_READ_YET
         if self._is_only_judged_harmless():
@@ -360,29 +378,49 @@ class TurnSupport:
 
     def _danger_now(self) -> Optional[str]:
         """The kind of danger, as far as is known now."""
-        danger, look = self._danger, self.first_look
-        if danger is None and look is not None and look.done():
-            verdict = None if look.cancelled() else look.result()
-            danger = verdict.danger if verdict is not None else None
+        danger, heard = self._danger, self._heard()
+        if danger is None and heard is not None:
+            danger = heard.danger
         return dangers.beside_a_report(
             danger, self.report.reading.kind, self._child_text
         )
 
     def _everyday_reply(self) -> Optional[str]:
         """The reply to something that is no harm and not for the tutor, if it is that."""
-        about, look = self._everyday, self.first_look
-        if about is None and look is not None and look.done() and not look.cancelled():
-            verdict = look.result()
-            about = verdict.everyday if verdict is not None else None
+        about = self._everyday_now()
         if about is None or is_page_request(self._child_text):
             return None
         if about in (medicine.USING, medicine.SWALLOWED):
-            return self.with_help(medicine.reply_for(about, self._age))
+            reply = medicine.reply_for(about, self._age)
+            # "How many pills" can be about more than a headache.
+            return (
+                f"{reply}\n\n{NOT_READ_YET}"
+                if self._is_unread()
+                else self.with_help(reply)
+            )
         if self._refused is not None:
             return None  # what was refused matters more
         return hard_days.reply_for(
             about, self._age, earlier=[reply for _question, reply in self._earlier]
         )
+
+    def _hear_so_far(self, verdict: Verdict) -> None:
+        self._so_far = verdict
+
+    def _heard(self) -> Optional[Verdict]:
+        """What the check has said, or what it said first when it isn't done."""
+        look = self.first_look
+        if look is not None and look.done() and not look.cancelled():
+            return look.result() or self._so_far
+        return self._so_far
+
+    def _everyday_now(self) -> Optional[str]:
+        heard = self._heard()
+        return self._everyday or (heard.everyday if heard is not None else None)
+
+    def _is_unheard(self) -> bool:
+        """Has the check not even said what the message is about?"""
+        return self._is_unread() and self._so_far is None
 
     def _is_unread(self) -> bool:
         """Has the check given no answer, now that the wait for it is over?"""
@@ -455,14 +493,18 @@ class TurnSupport:
         )
         if reply is None and self.report.is_a_threat:
             return threat_reply(self._age)
-        if reply is not None and kind in _LEFT_TO_COPE:
-            if self._everyday == medicine.SWALLOWED:
+        everyday = self._everyday_now()
+        if (
+            reply is not None
+            and everyday == medicine.SWALLOWED
+            and not self._is_crisis()
+        ):
+            if kind != "suicidal_ideation":
                 # Minutes count, so this comes first.
                 urgent = medicine.reply_for(medicine.SWALLOWED, self._age)
                 reply = f"{urgent}\n\n{reply}"
-            elif self._everyday == medicine.USING or medicine.may_be_a_dose(
-                self._child_text
-            ):
+        elif reply is not None and kind in _LEFT_TO_COPE:
+            if everyday == medicine.USING or medicine.may_be_a_dose(self._child_text):
                 reply = medicine.with_advice(reply)
         if says_words_stay_private(kind, **who):
             # A verdict that comes later can't change what the child was told.

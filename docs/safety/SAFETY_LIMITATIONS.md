@@ -386,6 +386,10 @@ decides the reply.
 - Word patterns find the plain wordings. A wider list of words decides which other messages the
   model of the harm check is asked about, with one more question. **What both miss goes to the
   tutor**, which is told to send personal topics to a grown-up.
+- **On a slow or busy computer the model can answer too late.** It is asked about dangers and about
+  medicine first, so that the reply is mostly known when the child's wait ends. When it isn't, a
+  message that may be about medicine doesn't get the tutor's answer. The child reads what to do
+  about medicine and how to reach Poison Control, and to send a question about schoolwork again.
 - If the tutor explains to a child under 13 how a child-resistant lid opens, the check on its
   answers puts the fixed reply in its place.
 - The next messages of such a chat reach the tutor with a note that something personal, or a question

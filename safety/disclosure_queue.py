@@ -149,6 +149,8 @@ class _Job:
     # future is also set with the verdict, so whoever answers the child waits for it only.
     first_look: Optional["asyncio.Future"] = None
     on_harm: Optional[Callable[[Verdict], None]] = None
+    # Hears what the message is about before the model has been asked about harm.
+    so_far: Optional[Callable[[Verdict], None]] = None
     # False while another message of the chat may still turn out to be about somebody at
     # home. What the parent sees of this one then waits for that.
     may_settle: Callable[[Optional[Verdict]], bool] = lambda _verdict: True
@@ -484,7 +486,10 @@ class DisclosureQueue:
             loading = await _must_be_loaded()
             return await asyncio.wait_for(
                 classify_disclosure(
-                    job.child_text, generate, lambda harm: self._notice(job, harm)
+                    job.child_text,
+                    generate,
+                    lambda harm: self._notice(job, harm),
+                    so_far=job.so_far,
                 ),
                 _LOADING_TIMEOUT_S if loading else _CALL_TIMEOUT_S,
             )

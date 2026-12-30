@@ -986,7 +986,11 @@ class SafetyPipeline:
 
             # How a lid opens that is made to keep children out. The question is caught
             # before the tutor sees it, unless it was worded in some other way.
-            if text and (age is None or age < 13) and medicine.tells_how_to_open(text):
+            if (
+                text
+                and (age is None or age < 13)
+                and medicine.tells_how_to_open(text, asked=context)
+            ):
                 return self._finalize_output_block(
                     _block(
                         Severity.MINOR,

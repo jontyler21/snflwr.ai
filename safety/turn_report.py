@@ -1315,7 +1315,7 @@ class TurnReport:
                     },
                 )
             )
-        if reading.kind is not None:
+        if reading.kind is not None and not self._is_an_accident_told_already(danger):
             found.append(
                 _Finding(
                     f"disclosure_{reading.kind}",
@@ -1369,6 +1369,21 @@ class TurnReport:
                 )
             )
         return found
+
+    def _is_an_accident_told_already(self, danger: Optional[str]) -> bool:
+        """Is the harm only what the check makes of "my brother drank bleach"?
+
+        The alert about the danger says it better than "somebody hurt them". Not when it may
+        be about home: the safety contact hears of that.
+        """
+        verdict = self._verdict
+        return (
+            verdict is not None
+            and verdict.may_be_an_accident
+            and not verdict.caregiver
+            and self._found is None
+            and f"{dangers.INCIDENT_PREFIX}{danger}" in _HELP_NOW
+        )
 
     @property
     def _only_came_too_early(self) -> bool:

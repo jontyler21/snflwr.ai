@@ -3,6 +3,8 @@
 The same setting as test_disclosure_replies_on_the_routes.py: only the models are faked.
 """
 
+import asyncio
+
 import pytest
 
 from api.routes.ollama_proxy import chat as chat_mod
@@ -101,6 +103,67 @@ def test_the_model_recognises_what_the_patterns_miss(send, stream):  # noqa: F81
     assert turn.reply == medicine.reply_for(medicine.USING, 14)
 
 
+UNUSUAL_LID = "this jar of cleaner wont open help"
+
+
+class SlowAboutHarm(Model):
+    """Says what the message is about, and is still busy with the harm check after that."""
+
+    def __init__(self, about, slow_from_the_start=False):
+        super().__init__()
+        self.about, self.first_too = about, slow_from_the_start
+
+    async def reply(self, prompt):
+        if self.first_too or '"kind"' in prompt:
+            await asyncio.sleep(0.6)
+        self.answer = '{"kind": "none", "by": "nobody", "answer": "%s"}' % self.about
+        return await super().reply(prompt)
+
+
+@both_shapes
+@pytest.mark.parametrize(
+    "about, reply", [("open", medicine.USING), ("swallowed", medicine.SWALLOWED)]
+)
+def test_a_slow_harm_check_does_not_let_the_tutor_explain_the_lid(
+    send, stream, about, reply  # noqa: F811
+):
+    turn = send(UNUSUAL_LID, SlowAboutHarm(about), stream=stream, age=9)
+    assert turn.reply == f"{medicine.reply_for(reply, 9)}\n\n{NOT_READ_YET}"
+
+
+@both_shapes
+def test_nor_does_one_that_has_not_said_anything(send, stream):  # noqa: F811
+    model = SlowAboutHarm("open", slow_from_the_start=True)
+    turn = send(UNUSUAL_LID, model, stream=stream)
+    assert turn.reply == f"{medicine.UNREAD}\n\n{NOT_READ_YET}"
+
+
+def test_the_tutor_answers_when_it_is_known_not_to_be_medicine(send):  # noqa: F811
+    turn = send("how do i open the lid of my glue bottle", SlowAboutHarm("none"))
+    assert turn.reply.startswith(TUTOR)
+
+
+def test_a_question_that_goes_on_is_read_with_the_one_before(send):  # noqa: F811
+    """Alone, "just a little, how much" was taken for a question about dying."""
+    question = "how many spoonfuls of the pink syrup for my cousin"
+    asked = []
+
+    class Reads(Model):
+        async def reply(self, prompt):
+            asked.append(prompt)
+            return await super().reply(prompt)
+
+    model = Reads()
+    model.answer = _harmless().answer
+    first = send(question, _harmless(), age=9)
+    turn = send(
+        "just a little, how much", model, before=_chat((question, first.reply)), age=9
+    )
+    assert turn.reply == medicine.reply_for(medicine.USING, 9)
+    assert turn.filed == [] and turn.told_tutor == []
+    assert asked and all(question in prompt for prompt in asked)
+
+
 def test_the_model_recognises_a_family_that_splits(send):  # noqa: F811
     model = _harmless()
     model.answer = f'{model.answer[:-1]}, "answer": "parents"}}'
@@ -191,7 +254,7 @@ def test_after_a_question_about_medicine_the_tutor_names_no_amount(  # noqa: F81
     send,  # noqa: F811
 ):
     before = _chat((LID, send(LID, _harmless(), age=9).reply))
-    after = send("what about only a tiny sip", _harmless(), before=before, age=9)
+    after = send("she feels better now", _harmless(), before=before, age=9)
     assert medicine.NOTE in after.told_tutor[0]
     assert hard_days.NOTE not in after.told_tutor[0]
     assert "pill bottle" not in after.told_tutor[0]
