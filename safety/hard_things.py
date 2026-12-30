@@ -189,17 +189,41 @@ _ABOUT_THE_CHILD = re.compile(
 _A_LESSON = re.compile(
     r"\b(?:essays?|poems?|narrative|paragraphs?|sentences?|spell(?:ing)?|novels?|chapter|(?:a|the|my|this|short) (?:story|book|play)"
     r"|characters?|assignment|project|worksheet|homework|quiz|tests?|math|fractions?|equations?|definition|define|(?:what (?:does|do|is)|meaning of)[^.!?\n]{0,30}\bmean\w*"
-    r"|adjective|noun|verb|synonym|theme|history|science|biology|vocab\w*|century|war|president|king|queen|python|javascript|html"
-    r"|how (?:many|much|far|long|old|tall)[^.!?\n]*\d|\d[^.!?\n]*\bhow (?:many|much|far|long|old|tall))\b"
-    r"|\d+\s*[-+*x/=%^]\s*\d",
+    r"|adjective|noun|verb|synonym|theme|history|science|biology|vocab\w*|century|war|president|king|queen|python|javascript|html)\b"
+    r"|\d\s*[-+*x/=%^]\s*\d",
     re.IGNORECASE,
 )
+_CLAUSE_ENDS = re.compile(r"[.!?\n]")
+_NUMBER_BEGINS = re.compile(r"\b\d")
+_NUMBER_ENDS = re.compile(r"\d\b")
+_HOW_MANY = re.compile(r"\bhow (?:many|much|far|long|old|tall)\b", re.IGNORECASE)
+
+
+def _is_a_lesson(plain: str) -> bool:
+    return _A_LESSON.search(plain) is not None or _is_a_sum(plain)
+
+
+def _is_a_sum(plain: str) -> bool:
+    """ "He has 12 apples, how many are left", with the number on either side.
+
+    Looked for in steps, because one pattern takes very long on a page full of digits.
+    """
+    for clause in _CLAUSE_ENDS.split(plain):
+        asks = _HOW_MANY.search(clause)
+        if asks is None:
+            continue
+        number = _NUMBER_BEGINS.search(clause)
+        if number is not None and _HOW_MANY.search(clause, number.end()):
+            return True
+        if _NUMBER_ENDS.search(clause, asks.end()):
+            return True
+    return False
 
 
 def could_be_about(text: str) -> bool:
     """Is it worth asking the model?"""
     plain = _plain(text)
-    if _A_LESSON.search(plain):
+    if _is_a_lesson(plain):
         return False
     return bool(
         _FAMILY.search(plain)

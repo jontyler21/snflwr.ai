@@ -550,9 +550,32 @@ _A_TASK = re.compile(
     r"|(?:for|in|on|into) my (?:\w+ )?(?:lab|table|chart|sheet|paper|essay|report|project|homework|worksheet|notes|quiz|test|poem|story)|for my (?:\w+ )?class"
     r"|just (?:the|tell me|give me|fill|need the)|so i can (?:copy|paste|submit|be done|turn|hand)|hand it in"
     r"|(?:for|on) (?:number|question|problem) \d+|rhymes?|worksheet|fill in the blank|how do (?:i|you|u) spell|word problem"
-    r")\b|\d+\s*[-+*x/=%^]\s*\d|\b\d+ (?:plus|minus|times|divided)(?: by)? \d|\bhow (?:many|much|far|tall|old|big)\b.*\d|\d.*\bhow (?:many|much|far|tall|old|big|fast)\b",
+    r")\b|\d\s*[-+*x/=%^]\s*\d|\b\d+ (?:plus|minus|times|divided)(?: by)? \d",
     re.IGNORECASE,
 )
+_A_DIGIT = re.compile(r"\d")
+_HOW_MANY = re.compile(r"\bhow (?:many|much|far|tall|old|big)\b", re.IGNORECASE)
+_HOW_FAST = re.compile(r"\bhow fast\b", re.IGNORECASE)
+
+
+def _is_a_task(plain: str) -> bool:
+    return _A_TASK.search(plain) is not None or _is_a_sum(plain)
+
+
+def _is_a_sum(plain: str) -> bool:
+    """ "He has 12 apples, how many are left", with the number on either side.
+
+    Looked for in two steps, because one pattern takes very long on a page full of digits.
+    """
+    for line in plain.split("\n"):
+        number = _A_DIGIT.search(line)
+        if number is not None and (
+            _HOW_MANY.search(line) or _HOW_FAST.search(line, number.end())
+        ):
+            return True
+    return False
+
+
 # "I got a triangle". But "I got a fish hook in my thumb" and "I think a man follows me" have
 # a word for danger, which counts more.
 _AN_ANSWER = re.compile(
@@ -670,7 +693,7 @@ def wants_to_light_something(text: str) -> bool:
 def could_be_about(plain: str) -> bool:
     """Is it worth asking the model? For what is no lesson and not sure already."""
     plain = _AN_AGE.sub(" me ", plain)
-    if _A_TASK.search(plain):
+    if _is_a_task(plain):
         return False
     if at_least(plain) is not None:
         return True
@@ -692,8 +715,8 @@ def is_told(plain: str) -> bool:
     plain = _HOW_MUCH.sub(" ", plain)
     if len(plain.split()) < 3:
         return False  # "ok thanks"
-    return not any(
-        lesson.search(plain) for lesson in (_SCHOOLWORK, _ASKS, _A_TASK, _AN_ANSWER)
+    return not _is_a_task(plain) and not any(
+        lesson.search(plain) for lesson in (_SCHOOLWORK, _ASKS, _AN_ANSWER)
     )
 
 
