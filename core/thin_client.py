@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.error import URLError
@@ -104,13 +105,16 @@ class ThinClientManager:
 
         config = manifest.get("config", {})
         for key, value in config.items():
+            attr = self._CONFIG_TO_ATTR.get(key)
+            if attr is None:
+                logger.warning("Ignored a setting that the server may not change")
+                continue
             str_value = str(value)
             if os.getenv(key) not in (None, _applied.get(key)):
                 continue  # set on this computer
             os.environ[key] = _applied[key] = str_value
 
             # Also update the live singleton so frozen defaults are overridden
-            attr = self._CONFIG_TO_ATTR.get(key, key)
             if hasattr(system_config, attr):
                 expected_type = type(getattr(system_config, attr))
                 try:
@@ -150,8 +154,14 @@ class ThinClientManager:
             Path to the downloaded file, or None on failure.
         """
         url = manifest.get("launcher_url")
-        expected_checksum = manifest.get("launcher_checksum", "")
+        checksum = re.fullmatch(
+            r"sha256:([0-9a-f]{64})",
+            str(manifest.get("launcher_checksum") or "").lower(),
+        )
         if not url:
+            return None
+        if checksum is None:
+            logger.error("Refused an update without a SHA-256 checksum")
             return None
 
         try:
@@ -169,16 +179,14 @@ class ThinClientManager:
                     f.write(chunk)
                     hasher.update(chunk)
 
-            if expected_checksum.startswith("sha256:"):
-                expected_hash = expected_checksum[7:]
-                if hasher.hexdigest() != expected_hash:
-                    logger.error(
-                        "Checksum mismatch: expected %s, got %s",
-                        expected_hash,
-                        hasher.hexdigest(),
-                    )
-                    tmp_dest.unlink(missing_ok=True)
-                    return None
+            if hasher.hexdigest() != checksum[1]:
+                logger.error(
+                    "Checksum mismatch: expected %s, got %s",
+                    checksum[1],
+                    hasher.hexdigest(),
+                )
+                tmp_dest.unlink(missing_ok=True)
+                return None
 
             dest = dest_dir / "launcher_update.zip"
             tmp_dest.rename(dest)

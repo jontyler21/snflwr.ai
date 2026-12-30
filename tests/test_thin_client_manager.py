@@ -203,6 +203,12 @@ class TestApplyConfig:
         finally:
             os.environ.pop("API_PORT", None)
 
+    def test_only_the_four_known_settings_are_applied(self, manager, fake_config):
+        before = dict(os.environ)
+        manager.apply_config({"config": {"VERSION": "x", "SNFLWR_NOT_KNOWN": "x"}})
+        assert dict(os.environ) == before
+        assert fake_config.VERSION == "dev"
+
     def test_empty_config_is_no_op(self, manager, fake_config):
 
         manager.apply_config({"config": {}})
@@ -272,10 +278,22 @@ class TestDownloadUpdate:
         assert result is None
         assert not (data_dir / "launcher_update.zip.tmp").exists()
 
+    @pytest.mark.parametrize("checksum", ["", None, "md5:abc", "sha256:", "sha256:abc"])
+    def test_no_usable_checksum_downloads_nothing(self, manager, data_dir, checksum):
+        manifest = {
+            **SAMPLE_MANIFEST,
+            "launcher_url": "http://mgmt-server/update.zip",
+            "launcher_checksum": checksum,
+        }
+        with _patch_urlopen() as asked:
+            assert manager.download_update(manifest, data_dir) is None
+        asked.assert_not_called()
+
     def test_network_error_returns_none(self, manager, data_dir):
         manifest = {
             **SAMPLE_MANIFEST,
             "launcher_url": "http://mgmt-server/update.zip",
+            "launcher_checksum": "sha256:" + "0" * 64,
         }
 
         with _patch_urlopen(side_effect=URLError("timeout")):
