@@ -222,10 +222,14 @@ def _calculate(
 ) -> Optional[Finding]:
     """What the calculator sees in a reply. A fault in it must not cost a child's turn."""
     try:
-        return check(user_text, reply)
+        finding = check(user_text, reply)
     except Exception as exc:  # noqa: BLE001 -- the model's own check still runs
         logger.warning("checking the numbers in a reply failed: %s", exc)
         return None
+    if finding is not None:
+        # The kind alone: the detail repeats what a child or the tutor wrote.
+        logger.info("calculator: a reply is held back (%s)", finding.kind)
+    return finding
 
 
 def _looks_like_meta_commentary(text: str) -> bool:

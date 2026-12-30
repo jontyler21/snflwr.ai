@@ -239,3 +239,11 @@ def test_the_gate_is_only_asked_when_the_message_leaves_it_open(question, asked,
         )
     )
     assert (len(calls), meta.gate, meta.action) == (asked, used, "no_reveal")
+
+
+def test_the_log_counts_what_was_held_back_and_repeats_no_words(caplog):
+    with caplog.at_level("INFO", logger=ge.logger.name):
+        _enforce(HOMEWORK, WRONG, [GOOD])
+    lines = [r.getMessage() for r in caplog.records if "calculator" in r.getMessage()]
+    assert lines == ["calculator: a reply is held back (wrong_example)"]
+    assert "16" not in caplog.text and "Omar" not in caplog.text
