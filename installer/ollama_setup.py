@@ -158,9 +158,16 @@ def ensure_ollama_running():
 
     # Fall back to starting ollama serve in the background
     try:
-        kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        kwargs = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
         if system == "Windows":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        else:
+            # Else it ends with this terminal.
+            kwargs["start_new_session"] = True
         subprocess.Popen(["ollama", "serve"], **kwargs)
     except FileNotFoundError:
         print_error("Could not start Ollama - binary not found")
@@ -340,6 +347,61 @@ class UnsupportedHardwareError(RuntimeError):
     """
 
 
+def _model_of_the_operator() -> str:
+    """The base model that the environment names, or "" to use the certified tutor's.
+
+    Accepts BASE_MODEL or a legacy OLLAMA_DEFAULT_MODEL with a raw base tag. 'snflwr.ai'
+    and the certified tutor's name are wrappers, not a base. Such a choice wins even on
+    a computer that is too small: the operator asked for it.
+    """
+    from core.serving_plan import is_certified  # noqa: PLC0415
+
+    env_base = os.getenv("BASE_MODEL")
+    if env_base:
+        return env_base
+    env_model = os.getenv("OLLAMA_DEFAULT_MODEL")
+    if env_model and env_model != "snflwr.ai" and not is_certified(env_model):
+        return env_model
+    return ""
+
+
+def refuse_a_computer_that_cannot_tutor() -> None:
+    """Raise UnsupportedHardwareError if no certified tutor fits the graphics card.
+
+    Asked first, before anything is installed. Whether enough of the card is free is
+    asked later, by choose_model.
+    """
+    from core.serving_plan import (  # noqa: PLC0415
+        _certified_for,
+        _detect_vram_gb,
+        hardware_refusal,
+    )
+
+    vram_gb = _detect_vram_gb()
+    if not _model_of_the_operator() and _certified_for("ollama", vram_gb) is None:
+        raise UnsupportedHardwareError(hardware_refusal(vram_gb))
+
+
+def _unload_idle_models() -> None:
+    """Ollama would unload them itself to make room for the tutor."""
+    try:
+        listed = subprocess.run(
+            ["ollama", "ps"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        for line in listed.stdout.splitlines()[1:]:
+            if line.strip():
+                subprocess.run(
+                    ["ollama", "stop", line.split()[0]], capture_output=True, check=False
+                )
+    except OSError:
+        pass  # the check of the free memory says what is wrong
+
+
 def choose_model(total_ram_gb: Optional[float] = None) -> str:
     """The base model the certified tutor is built on, or refuse.
 
@@ -358,20 +420,10 @@ def choose_model(total_ram_gb: Optional[float] = None) -> str:
     The user-facing chat model is always 'snflwr.ai', a wrapper around this base.
     """
 
-    # Allow env var override. Accept either BASE_MODEL or a legacy
-    # OLLAMA_DEFAULT_MODEL pointing at a raw base tag (we ignore 'snflwr.ai' and the
-    # certified tutor's name here — those are wrappers, not a base). An explicit
-    # override wins even on under-spec hardware: the operator asked for it.
-    env_base = os.getenv("BASE_MODEL")
-    if env_base:
-        print_info(f"Using base model from BASE_MODEL: {env_base}")
-        return env_base
-    from core.serving_plan import is_certified  # noqa: PLC0415
-
-    env_model = os.getenv("OLLAMA_DEFAULT_MODEL")
-    if env_model and env_model != "snflwr.ai" and not is_certified(env_model):
-        print_info(f"Using base model from OLLAMA_DEFAULT_MODEL: {env_model}")
-        return env_model
+    chosen = _model_of_the_operator()
+    if chosen:
+        print_info(f"Using the base model that your settings name: {chosen}")
+        return chosen
 
     # THE TUTOR IS ONE MODEL (2026-09-20, owner decision on measured quality).
     # This used to print a MENU of gemma4 variants sized by RAM -- every entry of
@@ -385,12 +437,12 @@ def choose_model(total_ram_gb: Optional[float] = None) -> str:
     # withholding homework answers is not a choice worth presenting for a
     # children's product.
     from core.serving_plan import (  # noqa: PLC0415 - keep installer import-light
-        CERTIFIED_BACKBONES,
         GPU_RESERVE_GB,
         _certified_for,
         _detect_vram_gb,
         detect_free_vram_gb,
         free_vram_refusal,
+        hardware_refusal,
     )
 
     try:
@@ -400,13 +452,9 @@ def choose_model(total_ram_gb: Optional[float] = None) -> str:
 
     entry = _certified_for("ollama", vram_gb)
     if entry is None:
-        needed = min(e.vram_gb for e in CERTIFIED_BACKBONES) + GPU_RESERVE_GB
-        raise UnsupportedHardwareError(
-            f"no certified tutor fits {vram_gb:.1f} GB VRAM (needs {needed:.1f} GB). "
-            "snflwr.ai only tutors with a model that passed its tutoring tests, and "
-            "this one needs a graphics card with more memory. Nothing was installed."
-        )
+        raise UnsupportedHardwareError(hardware_refusal(vram_gb))
 
+    _unload_idle_models()
     free_gb = detect_free_vram_gb()
     if free_gb is not None and not entry.windows_that_fit(free_gb):
         raise UnsupportedHardwareError(free_vram_refusal(entry, free_gb))

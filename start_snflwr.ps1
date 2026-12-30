@@ -1,172 +1,277 @@
-# snflwr.ai Startup Script (Windows)
-# Starts the complete K-12 safe AI learning platform
+# Starts snflwr.ai on this computer (Windows).
 #
-# If you get "running scripts is disabled on this system", run this first:
-#   Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+#   .\start_snflwr.ps1                             start snflwr.ai
+#   .\start_snflwr.ps1 --setup-email               turn on safety alert emails to parents
+#   .\start_snflwr.ps1 --setup-safety-contact      name an adult who is told about harm at home
+#   .\start_snflwr.ps1 --confirm-safety-contact    type the code that this adult got by email
 #
-# Or use START_SNFLWR.bat instead (no execution policy needed).
+# If Windows answers "running scripts is disabled on this system", use START_SNFLWR.bat
+# with the same words. It runs this file.
 
 param(
+    # For the window with the start button, which stops this script itself.
     [switch]$Headless,
-    # --setup-email             turn on safety alert emails to parents
-    # --setup-safety-contact    name an adult who is told about harm at home
-    # --confirm-safety-contact  type the code that this adult got by email
     [Parameter(Position = 0)]
-    [ValidateSet("", "--setup-email", "--setup-safety-contact", "--confirm-safety-contact")]
+    [ValidateSet("", "--setup-email", "--setup-safety-contact", "--confirm-safety-contact",
+        "setup-email", "setup-safety-contact", "confirm-safety-contact")]
     [string]$Setup = ""
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+$Setup = $Setup -replace "^--", ""
 
 # .env, the tutor's instructions and what Python prints are all UTF-8
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }  # no console
 $env:PYTHONUTF8 = "1"
+# Without a byte order mark, which Ollama and Linux read as part of the first word.
+$utf8 = New-Object System.Text.UTF8Encoding $false
 # What the texts of the setup steps and the dashboard tell people to type.
-$env:SNFLWR_SETUP_COMMAND = ".\start_snflwr.ps1"
+if (-not $env:SNFLWR_SETUP_COMMAND) { $env:SNFLWR_SETUP_COMMAND = ".\start_snflwr.ps1" }
 
-# Resolve script directory so paths work regardless of cwd
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
-Set-Location $ScriptDir
+Set-Location -LiteralPath $ScriptDir
 
-Write-Host "==========================================" -ForegroundColor Cyan
-Write-Host "  snflwr.ai - Startup Script (Windows)" -ForegroundColor Cyan
-Write-Host "==========================================" -ForegroundColor Cyan
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
 
-# Check for Python 3.11+
-$pythonCmd = Get-Command python -ErrorAction SilentlyContinue
-if (-not $pythonCmd) {
-    Write-Host "ERROR: Python is not installed" -ForegroundColor Red
-    Write-Host "Run .\setup.bat first, or install Python 3.11+ from https://www.python.org/downloads/"
-    Write-Host "IMPORTANT: Check 'Add Python to PATH' during installation."
+# Run a program without its error output. Windows PowerShell takes the first line that a
+# program writes there for a failure and ends the script, as soon as that output is
+# redirected. Only $LASTEXITCODE says whether it worked.
+function Invoke-Quietly {
+    param([scriptblock]$Command)
+    $ErrorActionPreference = "Continue"
+    & $Command 2>$null
+}
+
+function Stop-WithError {
+    param([string[]]$Lines)
+    Write-Host ""
+    Write-Host "ERROR: $($Lines[0])" -ForegroundColor Red
+    $Lines | Select-Object -Skip 1 | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }
     exit 1
 }
 
-$pyVersionOk = python -c "import sys; exit(0 if sys.version_info >= (3, 11) else 1)" 2>$null
-if ($LASTEXITCODE -ne 0) {
-    $currentVer = python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
-    Write-Host "ERROR: Python 3.11+ is required (found $currentVer)" -ForegroundColor Red
-    Write-Host "Run .\setup.bat to install a supported version."
-    exit 1
+function Test-Address {
+    param([string]$Url)
+    try {
+        $null = Invoke-WebRequest -Uri $Url -TimeoutSec 5 -UseBasicParsing
+        return $true
+    } catch {
+        return $false
+    }
 }
 
-# Create required directories
+function Test-Program {
+    param([string]$Name)
+    return [bool](Get-Command $Name -ErrorAction SilentlyContinue)
+}
+
+# A program that was installed a moment ago is in the PATH of new windows only.
+function Add-NewPrograms {
+    $known = $env:Path -split ";"
+    $new = foreach ($place in "Machine", "User") {
+        [Environment]::GetEnvironmentVariable("Path", $place) -split ";" |
+            Where-Object { $_ -and $_ -notin $known }
+    }
+    if ($new) { $env:Path = (@($env:Path) + $new) -join ";" }
+}
+
+function Test-Python {
+    param([string]$Program)
+    if (-not (Test-Program $Program)) { return $false }
+    $null = Invoke-Quietly { & $Program -c "import sys; sys.exit(sys.version_info < (3, 11))" }
+    return $LASTEXITCODE -eq 0
+}
+
+Write-Host "==========================================" -ForegroundColor Cyan
+Write-Host "  snflwr.ai" -ForegroundColor Cyan
+Write-Host "==========================================" -ForegroundColor Cyan
+
+Add-NewPrograms
 New-Item -ItemType Directory -Force -Path data, logs | Out-Null
 
-# Check if virtual environment exists
-if (-not (Test-Path "venv")) {
-    Write-Host "Creating Python virtual environment..." -ForegroundColor Yellow
-    python -m venv venv
+# ---------------------------------------------------------------------------
+# Python and its packages
+# ---------------------------------------------------------------------------
+
+# The folder is there but doesn't work when the Python that made it was removed.
+$python = Join-Path $ScriptDir "venv\Scripts\python.exe"
+if (-not (Test-Python $python)) {
+    # Without Python, Windows has a "python" that only opens the Microsoft Store.
+    if (-not (Test-Python "python")) {
+        Stop-WithError "Python 3.11 or newer is not installed.",
+            "Run .\setup.bat first. It installs what snflwr.ai needs."
+    }
+    Write-Host "Creating the Python environment..." -ForegroundColor Yellow
+    python -m venv --clear venv
+    if ($LASTEXITCODE -ne 0) { Stop-WithError "The folder venv could not be made." }
 }
 
-# Activate virtual environment
-Write-Host "Activating virtual environment..." -ForegroundColor Green
-& .\venv\Scripts\Activate.ps1
-
-# Check if dependencies are installed
-$depCheck = python -c "import fastapi" 2>&1
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "Installing Python dependencies..." -ForegroundColor Yellow
-    pip install -q -r requirements.txt
-}
-
-# Secrets that this install lacks are made once, before the database is
-python scripts/start_settings.py
+& $python scripts/install_packages.py
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
-# Get database path from config
-$DB_PATH = python -c "from config import system_config; print(system_config.DB_PATH)" 2>$null
-if (-not $DB_PATH) { $DB_PATH = "data\snflwr.db" }
+# ---------------------------------------------------------------------------
+# Settings and database
+# ---------------------------------------------------------------------------
 
-# Check if database exists
-if (-not (Test-Path $DB_PATH)) {
-    Write-Host "Initializing database..." -ForegroundColor Yellow
-    python -m database.init_db
+# Secrets that this install lacks are made once, before the database is
+& $python scripts/start_settings.py
+if ($LASTEXITCODE -ne 0) { exit 1 }
+
+$database = Invoke-Quietly { & $python -c "from config import system_config; print(system_config.DB_PATH)" } |
+    Select-Object -Last 1
+if (-not $database) { Stop-WithError "The settings in the file .env can't be read." }
+if (-not (Test-Path -LiteralPath $database)) {
+    Write-Host "Creating the database..." -ForegroundColor Yellow
+    & $python -m database.init_db
+    if ($LASTEXITCODE -ne 0) { Stop-WithError "The database could not be made." }
 }
 
-# Load .env file if it exists
-if (Test-Path ".env") {
-    Get-Content ".env" -Encoding UTF8 | ForEach-Object {
-        # The email settings can be quoted, and Python reads them from the file itself.
-        if ($_ -and -not $_.StartsWith("#") -and -not $_.StartsWith("SMTP_")) {
-            $parts = $_ -split "=", 2
-            if ($parts.Count -eq 2) {
-                [Environment]::SetEnvironmentVariable($parts[0].Trim(), $parts[1].Trim(), "Process")
-            }
-        }
+Get-Content ".env" -Encoding UTF8 | ForEach-Object {
+    # The email settings can be quoted, and Python reads them from the file itself.
+    if ($_ -match "^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$" -and $Matches[1] -notlike "SMTP_*") {
+        $name, $value = $Matches[1], $Matches[2]
+        if ($value -match "^(['`"])(.*)\1$") { $value = $Matches[2] }
+        [Environment]::SetEnvironmentVariable($name, $value, "Process")
     }
 }
 
 # A step of the setup: do it and stop
 if ($Setup) {
     $homeSetup = "scripts/home_setup.py"
-    if ($Setup -eq "--confirm-safety-contact") {
-        python $homeSetup confirm-contact --api-container=
+    if ($Setup -eq "confirm-safety-contact") {
+        & $python $homeSetup confirm-contact --api-container=
         exit $LASTEXITCODE
     }
-    if ($Setup -eq "--setup-email") {
-        python $homeSetup email --env-file .env --force
+    if ($Setup -eq "setup-email") {
+        & $python $homeSetup email --env-file .env --force
         if ($LASTEXITCODE -ne 0) { exit 1 }
-        python $homeSetup contact --env-file .env --api-container=
+        & $python $homeSetup contact --env-file .env --api-container=
     } else {
-        python $homeSetup contact --env-file .env --api-container= --force
+        & $python $homeSetup contact --env-file .env --api-container= --force
     }
     if ($LASTEXITCODE -ne 0) { exit 1 }
     Write-Host ""
     Write-Host "snflwr.ai reads these settings when it starts. If it is running, press Ctrl+C in"
-    Write-Host "its window first. Then run .\start_snflwr.ps1"
+    Write-Host "its window first. Then run $env:SNFLWR_SETUP_COMMAND"
     exit 0
 }
 
-# Check if Redis is running (if enabled)
 if ($env:REDIS_ENABLED -eq "true") {
-    $redisRunning = $false
-    try {
-        $r = redis-cli ping 2>$null
-        if ($r -eq "PONG") { $redisRunning = $true }
-    } catch {}
-    if (-not $redisRunning) {
-        Write-Host "WARNING: Redis is not running" -ForegroundColor Yellow
-        Write-Host "Redis is recommended for authentication rate limiting and caching."
-        Write-Host "Continuing without Redis (using in-memory fallback)..."
-        [Environment]::SetEnvironmentVariable("REDIS_ENABLED", "false", "Process")
-        Write-Host ""
+    $answer = if (Test-Program "redis-cli") { Invoke-Quietly { redis-cli ping } }
+    if ($answer -ne "PONG") {
+        Write-Host "WARNING: Redis is not running. Continuing without it." -ForegroundColor Yellow
+        $env:REDIS_ENABLED = "false"
     }
+}
+
+# ---------------------------------------------------------------------------
+# What this computer can run. Asked before anything large is downloaded.
+# ---------------------------------------------------------------------------
+
+$vramGB = 0
+if (Test-Program "nvidia-smi") {
+    $vramMB = Invoke-Quietly { nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits } |
+        Select-Object -First 1
+    if ($vramMB -match "^\s*(\d+)") { $vramGB = [math]::Floor([double]$Matches[1] / 1024) }
+}
+
+# The installer writes the certified tutor's own name into .env. That is no choice of
+# another model: the registry still says what the tutor is built from.
+if ($env:OLLAMA_DEFAULT_MODEL) {
+    Invoke-Quietly { & $python scripts/certified_tutor.py --is-certified $env:OLLAMA_DEFAULT_MODEL }
+    if ($LASTEXITCODE -eq 0) { $env:OLLAMA_DEFAULT_MODEL = "" }
+}
+$chatModel = $env:BASE_MODEL
+if (-not $chatModel -and $env:OLLAMA_DEFAULT_MODEL -ne "snflwr.ai") {
+    $chatModel = $env:OLLAMA_DEFAULT_MODEL
+}
+$tutorModel = "snflwr.ai"
+
+# The model for tutoring and its window, from the list of models that passed the tests.
+function Get-CertifiedTutor {
+    param([string[]]$Options)
+    $answer = Invoke-Quietly { & $python scripts/certified_tutor.py --vram-gb $vramGB --format tsv @Options }
+    if ($LASTEXITCODE -eq 0 -and $answer) { return $answer -split "`t" }
+    if ($answer) { Stop-WithError $answer }
+    Stop-WithError "The list of tested tutors could not be read.",
+        "To see why, run: venv\Scripts\python scripts\certified_tutor.py"
+}
+
+if ($chatModel) {
+    Write-Host "The tutor stays off: your settings name the model '$chatModel', and only the" -ForegroundColor Yellow
+    Write-Host "certified tutor may teach. To use it, delete the lines that begin with BASE_MODEL=" -ForegroundColor Yellow
+    Write-Host "and OLLAMA_DEFAULT_MODEL= from .env and start again." -ForegroundColor Yellow
 } else {
-    Write-Host "Redis disabled via REDIS_ENABLED=false" -ForegroundColor Yellow
+    $null = Get-CertifiedTutor
 }
 
-# Check if Ollama is installed
-$ollamaPath = Get-Command ollama -ErrorAction SilentlyContinue
-if (-not $ollamaPath) {
-    Write-Host "Ollama is not installed. Installing via winget..." -ForegroundColor Yellow
-    $wingetPath = Get-Command winget -ErrorAction SilentlyContinue
-    if ($wingetPath) {
-        winget install Ollama.Ollama -e --accept-source-agreements
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "ERROR: Failed to install Ollama" -ForegroundColor Red
-            Write-Host "Please install manually from: https://ollama.com/download/windows"
-            exit 1
+# ---------------------------------------------------------------------------
+# Docker, for the chat page
+# ---------------------------------------------------------------------------
+
+function Test-Docker {
+    $null = Invoke-Quietly { docker info }
+    return $LASTEXITCODE -eq 0
+}
+
+if (-not (Test-Program "docker")) {
+    Stop-WithError "Docker Desktop is not installed. The chat page needs it.",
+        "Run .\setup.bat, or get it from https://www.docker.com/products/docker-desktop/",
+        "Then restart the computer and start snflwr.ai again."
+}
+if (-not (Test-Docker)) {
+    Write-Host "Starting Docker Desktop. This can take a few minutes..." -ForegroundColor Yellow
+    Write-Host "The first time, it asks you to accept its terms in a window of its own."
+    foreach ($folder in "$env:ProgramFiles\Docker\Docker", "$env:LOCALAPPDATA\Docker",
+        "$env:LOCALAPPDATA\Programs\DockerDesktop") {
+        $desktop = Join-Path $folder "Docker Desktop.exe"
+        if (Test-Path -LiteralPath $desktop) {
+            Start-Process -FilePath $desktop
+            break
         }
-        # Refresh PATH so ollama command is available
-        $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
-        Write-Host "Ollama installed successfully" -ForegroundColor Green
-    } else {
-        Write-Host "ERROR: winget not found. Please install Ollama manually:" -ForegroundColor Red
-        Write-Host "  https://ollama.com/download/windows"
-        exit 1
+    }
+    $giveUp = (Get-Date).AddMinutes(4)
+    while (-not (Test-Docker)) {
+        if ((Get-Date) -gt $giveUp) {
+            Stop-WithError "Docker Desktop is not running.",
+                "Open it from the Start menu, wait until it says that the engine is running,",
+                "and start snflwr.ai again. After it was installed, the computer has to be",
+                "restarted once."
+        }
+        Start-Sleep -Seconds 3
+    }
+}
+$null = Invoke-Quietly { docker compose version }
+if ($LASTEXITCODE -ne 0) {
+    Stop-WithError "This Docker has no Compose. Please install the newest Docker Desktop:",
+        "https://www.docker.com/products/docker-desktop/"
+}
+Write-Host "Docker is running" -ForegroundColor Green
+
+# ---------------------------------------------------------------------------
+# Ollama and the models
+# ---------------------------------------------------------------------------
+
+if (-not (Test-Program "ollama")) {
+    if (-not (Test-Program "winget")) {
+        Stop-WithError "Ollama is not installed.",
+            "Get it from https://ollama.com/download/windows and start snflwr.ai again."
+    }
+    Write-Host "Installing Ollama, which runs the AI models..." -ForegroundColor Yellow
+    winget install Ollama.Ollama -e --accept-source-agreements --accept-package-agreements
+    Add-NewPrograms
+    if (-not (Test-Program "ollama")) {
+        Stop-WithError "Ollama could not be installed.",
+            "Get it from https://ollama.com/download/windows and start snflwr.ai again."
     }
 }
 
-# Check if Ollama is running, start if not
-$ollamaRunning = $false
-try {
-    $response = Invoke-WebRequest -Uri "http://localhost:11434/api/tags" -TimeoutSec 3 -ErrorAction SilentlyContinue
-    $ollamaRunning = $true
-} catch {}
-
-if (-not $ollamaRunning) {
-    Write-Host "Ollama is not running. Starting..." -ForegroundColor Yellow
-
+$ollamaTags = "http://127.0.0.1:11434/api/tags"
+if (-not (Test-Address $ollamaTags)) {
+    Write-Host "Starting Ollama..." -ForegroundColor Yellow
     # Room for the tutor on the card and the two safety models on the processor.
     if (-not $env:OLLAMA_MAX_LOADED_MODELS) { $env:OLLAMA_MAX_LOADED_MODELS = "3" }
     if (-not $env:OLLAMA_KEEP_ALIVE) { $env:OLLAMA_KEEP_ALIVE = "30m" }
@@ -174,506 +279,211 @@ if (-not $ollamaRunning) {
     # a 24 GB card next to it.
     if (-not $env:LLAMA_ARG_MMPROJ_OFFLOAD) { $env:LLAMA_ARG_MMPROJ_OFFLOAD = "false" }
 
-    # Try launching the Ollama app (installed via winget/installer)
-    $appExe = Join-Path $env:LOCALAPPDATA "Programs\Ollama\ollama app.exe"
-    if (Test-Path $appExe) {
-        Start-Process -FilePath $appExe -WindowStyle Hidden
+    $ollamaApp = Join-Path $env:LOCALAPPDATA "Programs\Ollama\ollama app.exe"
+    if (Test-Path -LiteralPath $ollamaApp) {
+        Start-Process -FilePath $ollamaApp -WindowStyle Hidden
     } else {
         Start-Process -FilePath "ollama" -ArgumentList "serve" -WindowStyle Hidden
     }
-
-    # Wait for Ollama to be ready
-    Write-Host "Waiting for Ollama to be ready..."
-    $ready = $false
-    for ($i = 0; $i -lt 15; $i++) {
-        Start-Sleep -Seconds 2
-        try {
-            $response = Invoke-WebRequest -Uri "http://localhost:11434/api/tags" -TimeoutSec 3 -ErrorAction SilentlyContinue
-            $ready = $true
-            break
-        } catch {}
-    }
-
-    if (-not $ready) {
-        Write-Host "ERROR: Could not start Ollama" -ForegroundColor Red
-        Write-Host "Please start Ollama manually from the Start Menu or run: ollama serve"
-        exit 1
-    }
-    Write-Host "Ollama is running" -ForegroundColor Green
-}
-
-# Determine the BASE model from env or hardware detection. The user-facing
-# chat model is always 'snflwr.ai', built locally below as a wrapper around
-# this base.
-# Detect VRAM up front so it is in scope for BOTH the ladder below and the
-# num_gpu override at the wrapper build - an explicit BASE_MODEL skips the
-# detection branch, and the tutor still has to be placed on the right device.
-$vramGB = 0
-try {
-    $vramRaw = (& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
-    if ($vramRaw) { $vramGB = [math]::Floor([double]$vramRaw / 1024) }
-} catch { $vramGB = 0 }
-
-# The installer writes the certified tutor's own name into .env. That is no choice of
-# another model: the registry below still says what the tutor is built from.
-if ($env:OLLAMA_DEFAULT_MODEL) {
-    $py = if (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { "python3" }
-    & $py "scripts/certified_tutor.py" "--is-certified" $env:OLLAMA_DEFAULT_MODEL 2>$null
-    if ($LASTEXITCODE -eq 0) { $env:OLLAMA_DEFAULT_MODEL = "" }
-}
-
-if ($env:BASE_MODEL) {
-    $chatModel = $env:BASE_MODEL
-} elseif ($env:OLLAMA_DEFAULT_MODEL -and $env:OLLAMA_DEFAULT_MODEL -ne "snflwr.ai") {
-    # Legacy: env held a raw base-model tag directly
-    $chatModel = $env:OLLAMA_DEFAULT_MODEL
-} else {
-    # Ask resource_detection for the backbone - the SAME ladder deploy.sh and
-    # start_snflwr.sh use. Until 2026-09-10 this file had its own hardcoded
-    # tiers from another model family and never selected gemma4 at all, so
-    # DIFFERENT tutor from every other platform: none of the persona, pedagogy
-    # or S9051B compliance work had been measured against what Windows shipped.
-    $ramBytes = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
-    $ramGB = [math]::Round($ramBytes / 1GB)
-
-    $py = if (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { "python3" }
-    # THE TUTOR IS ONE MODEL (2026-09-20). Only `snflwr.ai-31b` has a sealed
-    # tutoring run and the serving plan refuses anything else, so this asks the
-    # certified registry instead of the hardware ladder. The ladder picks a BASE
-    # variant and the floor then refuses it -- that disagreement is what had
-    # every deploy building an uncertified tutor.
-    #
-    # It also has to fit in the card memory that is free right now. Idle models
-    # left in this Ollama do not count against it: Ollama would evict them to
-    # load the tutor, so unload them before measuring.
-    foreach ($attempt in 1..5) {
-        $loaded = @((ollama ps 2>$null) | Select-Object -Skip 1 | ForEach-Object { ($_ -split '\s+')[0] } | Where-Object { $_ })
-        if ($loaded.Count -eq 0) { break }
-        foreach ($name in $loaded) { ollama stop $name 2>$null | Out-Null }
-        Start-Sleep -Seconds 2
-    }
-    $currentCtx = if ($env:INFERENCE_NUM_CTX -match '^\d+$') { $env:INFERENCE_NUM_CTX } else { 0 }
-    $certified = (& $py "scripts/certified_tutor.py" "--vram-gb" $vramGB "--check-free" "--current-num-ctx" $currentCtx "--format" "tsv" 2>$null)
-    if ($LASTEXITCODE -ne 0 -or -not $certified) {
-        if ($certified) {
-            Write-Host $certified -ForegroundColor Red
-        } else {
-            Write-Host "The certified tutor registry could not be read." -ForegroundColor Red
-            Write-Host "Run 'python scripts/certified_tutor.py' to see why." -ForegroundColor Yellow
+    $giveUp = (Get-Date).AddMinutes(1)
+    while (-not (Test-Address $ollamaTags)) {
+        if ((Get-Date) -gt $giveUp) {
+            Stop-WithError "Ollama doesn't start.", "Open it from the Start menu and start snflwr.ai again."
         }
-        exit 1
+        Start-Sleep -Seconds 1
     }
-    # The API sends INFERENCE_NUM_CTX and the wrapper below is built with it.
-    $tutorModel, $chatModel, $env:INFERENCE_NUM_CTX = $certified -split "`t"
-    $env:OLLAMA_DEFAULT_MODEL = $tutorModel
-    Write-Host "Detected $ramGB GB RAM / $vramGB GB VRAM -> base model $chatModel" -ForegroundColor Green
 }
+Write-Host "Ollama is running" -ForegroundColor Green
 
-# Export so the API server (and Open WebUI) talk to the certified tutor wrapper
-$env:BASE_MODEL = $chatModel
-if (-not $tutorModel) {
-    $tutorModel = if ($env:OLLAMA_DEFAULT_MODEL) { $env:OLLAMA_DEFAULT_MODEL } else { "snflwr.ai" }
+if (-not $chatModel) {
+    # The tutor also has to fit in the card memory that is free right now. Idle models left
+    # in this Ollama don't count against it: Ollama would unload them to load the tutor.
+    foreach ($attempt in 1..5) {
+        $loaded = @(Invoke-Quietly { ollama ps } | Select-Object -Skip 1 |
+                ForEach-Object { ($_ -split "\s+")[0] } | Where-Object { $_ })
+        if (-not $loaded) { break }
+        foreach ($name in $loaded) { $null = Invoke-Quietly { ollama stop $name } }
+        Start-Sleep -Seconds 2
+    }
+    $window = if ($env:INFERENCE_NUM_CTX -match "^\d+$") { $env:INFERENCE_NUM_CTX } else { "0" }
+    # The API sends INFERENCE_NUM_CTX, and the tutor below is built with it.
+    $tutorModel, $chatModel, $env:INFERENCE_NUM_CTX = Get-CertifiedTutor "--check-free", "--current-num-ctx", $window
 }
+$env:BASE_MODEL = $chatModel
 $env:OLLAMA_DEFAULT_MODEL = $tutorModel
 
-# Pull base model if not already available
-$modelNames = (ollama list 2>&1) | ForEach-Object { ($_ -split '\s+')[0] }
-if ($chatModel -notin $modelNames) {
-    Write-Host "Base model '$chatModel' not found. Pulling..." -ForegroundColor Yellow
-    Write-Host "This may take several minutes on the first run..."
-    ollama pull $chatModel
+$installed = @(Invoke-Quietly { ollama list } | ForEach-Object { ($_ -split "\s+")[0] })
+
+# True if the model is here or could be downloaded.
+function Get-Model {
+    param([string]$Name)
+    if ($Name -in $installed) { return $true }
+    Write-Host "Downloading the model $Name. This can take a while..." -ForegroundColor Yellow
+    ollama pull $Name | Out-Host
+    return $LASTEXITCODE -eq 0
+}
+
+if (-not (Get-Model $chatModel)) {
+    Stop-WithError "The tutor's model could not be downloaded.",
+        "Check your connection and disk space, and start snflwr.ai again. It goes on where it stopped."
+}
+
+# Build the tutor again each time, so that an update brings its new instructions.
+Write-Host "Preparing the tutor..." -ForegroundColor Green
+$instructions = Get-Content "models\Snflwr_AI_Kids.modelfile" -Encoding UTF8
+$instructions = $instructions -replace "^FROM .*", "FROM $chatModel"
+if ($env:INFERENCE_NUM_CTX -match "^\d+$") {
+    $instructions = $instructions -replace "^PARAMETER num_ctx .*", "PARAMETER num_ctx $env:INFERENCE_NUM_CTX"
+}
+# gemma4 brings `PARAMETER num_gpu 0` along, which would leave the tutor on the processor,
+# about 20 times slower. Computed, because a card that is too small can't take every layer.
+$layers = Invoke-Quietly {
+    & $python -c "import sys; from resource_detection import recommend_num_gpu; print(recommend_num_gpu(sys.argv[1], vram_gb=float(sys.argv[2])))" $chatModel $vramGB
+} | Select-Object -Last 1
+if ($layers -match "^\d+$") { $instructions += "PARAMETER num_gpu $layers" }
+
+$modelfile = [System.IO.Path]::GetTempFileName()
+try {
+    [System.IO.File]::WriteAllText($modelfile, ($instructions -join "`n") + "`n", $utf8)
+    $null = Invoke-Quietly { ollama create $tutorModel -f $modelfile }
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "ERROR: Failed to pull base model '$chatModel'" -ForegroundColor Red
-        Write-Host "You can retry manually: ollama pull $chatModel"
-        exit 1
+        Stop-WithError "The tutor could not be prepared.",
+            "Start snflwr.ai again. If it happens again, open Ollama and look for an update."
     }
+} finally {
+    Remove-Item -LiteralPath $modelfile -Force -ErrorAction SilentlyContinue
 }
 
-# Build (or rebuild) the certified tutor wrapper from the modelfile, substituting
-# the chosen base. This is what kids see in the Open WebUI dropdown.
-$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$modelfileSrc = Join-Path $scriptDir "models\Snflwr_AI_Kids.modelfile"
-if (Test-Path $modelfileSrc) {
-    Write-Host "Building '$tutorModel' on top of '$chatModel'..." -ForegroundColor Green
-    $tmpModelfile = [System.IO.Path]::GetTempFileName()
-    $modelfile = (Get-Content $modelfileSrc) -replace '^FROM .*', "FROM $chatModel"
-    if ($env:INFERENCE_NUM_CTX -match '^\d+$') {
-        $modelfile = $modelfile -replace '^PARAMETER num_ctx .*', "PARAMETER num_ctx $env:INFERENCE_NUM_CTX"
-    }
-    $modelfile | Set-Content $tmpModelfile
-
-    # gemma4 ships `PARAMETER num_gpu 0` in its OWN manifest and `FROM` inherits
-    # it, so without this the tutor runs on CPU even on a machine with a large
-    # idle GPU - roughly 20x slower, and silent. deploy.sh and start_snflwr.sh
-    # have overridden it since 2026-09-09; this path did NOT, so Windows users
-    # got a CPU-pinned tutor on a perfectly good card. Fixed 2026-09-10.
-    #
-    # COMPUTED, never hardcoded: forcing all layers onto a card too small for
-    # them means the runner will not start, and a slow tutor beats no tutor.
-    $pyBin = if (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { "python3" }
-    $numGpu = (& $pyBin -c @"
-import sys
-from resource_detection import recommend_num_gpu
-print(recommend_num_gpu(sys.argv[1], vram_gb=float(sys.argv[2])))
-"@ $chatModel $vramGB 2>$null)
-    if ($numGpu) {
-        Add-Content -Path $tmpModelfile -Value "`nPARAMETER num_gpu $numGpu"
-        if ($numGpu -eq "0") {
-            Write-Host "Tutor will run on CPU (no GPU detected, or too little VRAM)." -ForegroundColor Yellow
-        } else {
-            Write-Host "Tutor will run on the GPU (overriding the inherited num_gpu 0)." -ForegroundColor Green
-        }
-    }
-
-    ollama create $tutorModel -f $tmpModelfile | Out-Null
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "'$tutorModel' built successfully." -ForegroundColor Green
-    } else {
-        Write-Host "WARNING: Failed to build '$tutorModel' wrapper." -ForegroundColor Yellow
-        Write-Host "Falling back to base model - kids will see '$chatModel' in the dropdown."
-        $env:OLLAMA_DEFAULT_MODEL = $chatModel
-    }
-    Remove-Item $tmpModelfile -Force -ErrorAction SilentlyContinue
-} else {
-    Write-Host "WARNING: Modelfile not found at $modelfileSrc" -ForegroundColor Yellow
-    Write-Host "Falling back to base model - kids will see '$chatModel' in the dropdown."
-    $env:OLLAMA_DEFAULT_MODEL = $chatModel
-}
-
-# Pull child-safety model if enabled
 if ($env:ENABLE_SAFETY_MODEL -eq "true") {
+    # One checks every message, the other notices a child telling us about abuse,
+    # grooming or self-harm.
     $safetyModel = if ($env:SAFETY_MODEL) { $env:SAFETY_MODEL } else { "granite4.1-guardian:8b-q4_K_M" }
-    if ($safetyModel -notin $modelNames) {
-        Write-Host "Pulling child-safety model $safetyModel..." -ForegroundColor Yellow
-        ollama pull $safetyModel
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "WARNING: Failed to pull safety model. Content filtering will use pattern-matching only." -ForegroundColor Yellow
-        } else {
-            Write-Host "Safety model ready." -ForegroundColor Green
-        }
-    }
-
-    # Notices a child telling us about abuse, grooming or self-harm.
     $disclosureModel = if ($env:DISCLOSURE_MODEL) { $env:DISCLOSURE_MODEL } else { "gemma4:e4b" }
     $env:DISCLOSURE_MODEL = $disclosureModel
-    if ($disclosureModel -notin $modelNames) {
-        Write-Host "Pulling disclosure model $disclosureModel..." -ForegroundColor Yellow
-        ollama pull $disclosureModel
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "ERROR: Failed to pull $disclosureModel. Without it, a child telling the" -ForegroundColor Red
-            Write-Host "tutor about abuse or grooming can go unnoticed. Check your connection" -ForegroundColor Red
-            Write-Host "and disk space, then run this again." -ForegroundColor Red
-            exit 1
+    foreach ($model in $safetyModel, $disclosureModel) {
+        if (-not (Get-Model $model)) {
+            Stop-WithError "The safety model $model could not be downloaded.",
+                "Without it, what a child writes can't be checked. Check your connection and disk",
+                "space, and start snflwr.ai again. It goes on where it stopped."
         }
-        Write-Host "Disclosure model ready." -ForegroundColor Green
     }
 }
 
-Write-Host ""
-Write-Host "Prerequisites check complete" -ForegroundColor Green
-Write-Host ""
+# ---------------------------------------------------------------------------
+# The server
+# ---------------------------------------------------------------------------
 
 # End a server that is still running from before, and stop if another program has the port
-python scripts/free_port.py 39150 --stop-earlier-snflwr
+& $python scripts/free_port.py 39150 --stop-earlier-snflwr
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
-# Start snflwr.ai API server in background
-Write-Host "Starting snflwr.ai API server..." -ForegroundColor Green
+Write-Host "Starting the server..." -ForegroundColor Green
 # Nothing else here makes backups or deletes data that is past its retention period.
 $env:MAINTENANCE_IN_API = "true"
 $env:BACKUP_IN_API = "true"
 $env:OWUI_CONTAINER = "open-webui"
-$apiProcess = Start-Process -FilePath "python" -ArgumentList "-m api.server" `
-    -RedirectStandardOutput "logs\api.log" -RedirectStandardError "logs\api-error.log" `
-    -PassThru -WindowStyle Hidden
-$apiPid = $apiProcess.Id
+$apiProcess = Start-Process -FilePath $env:ComSpec -WorkingDirectory $ScriptDir -WindowStyle Hidden -PassThru `
+    -ArgumentList '/d /c "venv\Scripts\python.exe -m api.server > logs\api.log 2>&1"'
+
+$composeFile = "frontend\open-webui\docker-compose.yaml"
+
+# Run docker compose and show what it says. $LASTEXITCODE says whether it worked.
+function Invoke-Compose {
+    param([string[]]$Options)
+    $ErrorActionPreference = "Continue"
+    & docker compose -f $composeFile @Options 2>&1 | ForEach-Object { Write-Host "$_" }
+}
 
 # The server has a process of its own for each worker, and they outlive the first one
-function Stop-Api {
-    try { taskkill /F /T /PID $apiPid 2>&1 | Out-Null } catch {}
-}
-Write-Host "API server PID: $apiPid"
-
-# Wait for API to start
-Write-Host "Waiting for API to be ready..."
-$apiReady = $false
-for ($i = 0; $i -lt 30; $i++) {
-    Start-Sleep -Seconds 1
-    try {
-        $response = Invoke-WebRequest -Uri "http://localhost:39150/health" -TimeoutSec 3 -ErrorAction SilentlyContinue
-        $apiReady = $true
-        Write-Host "API server is running" -ForegroundColor Green
-        break
-    } catch {}
+function Stop-Everything {
+    $null = Invoke-Quietly { taskkill /F /T /PID $apiProcess.Id }
+    Invoke-Compose "down"
 }
 
-if (-not $apiReady) {
-    Write-Host "ERROR: API server failed to start" -ForegroundColor Red
-    Write-Host "Check logs\api.log for details"
-    Stop-Api
-    exit 1
-}
-
-# ---- Docker + Open WebUI ----
-
-$webuiRunning = $false
-$composeFile = Join-Path $ScriptDir "frontend\open-webui\docker-compose.yaml"
-
-# Detect docker compose command
-function Get-ComposeCmd {
-    try {
-        # Try v2 plugin first
-        $null = & docker compose version 2>$null
-        if ($LASTEXITCODE -eq 0) { return "v2" }
-    } catch {}
-
-    # Fall back to v1 standalone
-    $v1 = Get-Command docker-compose -ErrorAction SilentlyContinue
-    if ($v1) { return "v1" }
-
-    return ""
-}
-
-$composeCmd = Get-ComposeCmd
-
-# Helper: run docker compose with proper error handling
-function Invoke-Compose {
-    param([string[]]$ComposeArgs)
-    $savedPref = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        if ($composeCmd -eq "v2") {
-            & docker compose @ComposeArgs 2>&1 | Write-Host
-        } else {
-            & docker-compose @ComposeArgs 2>&1 | Write-Host
-        }
-        return $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $savedPref
-    }
-}
-
-if (-not $composeCmd) {
-    # Docker not found -- try to install via winget
-    Write-Host ""
-    Write-Host "Docker is not installed. The Open WebUI chat interface requires Docker." -ForegroundColor Yellow
-    $wingetPath = Get-Command winget -ErrorAction SilentlyContinue
-    if ($wingetPath) {
-        Write-Host "Installing Docker Desktop via winget (this may take a few minutes)..." -ForegroundColor Yellow
-        winget install Docker.DockerDesktop -e --accept-source-agreements --accept-package-agreements
-        if ($LASTEXITCODE -eq 0) {
-            # Refresh PATH so docker is available in this session
-            $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
-            Write-Host "Docker Desktop installed successfully." -ForegroundColor Green
-            Write-Host ""
-            Write-Host "NOTE: Docker Desktop may require a restart to work properly." -ForegroundColor Yellow
-            Write-Host "If the chat UI does not start, reboot and run this script again."
-            Write-Host ""
-            # Re-detect compose after install
-            $composeCmd = Get-ComposeCmd
-            if (-not $composeCmd) {
-                Write-Host "Docker is installed but not yet on the PATH." -ForegroundColor Yellow
-                Write-Host "Please restart your computer, then run this script again."
-                Write-Host "Continuing without Open WebUI frontend for now."
-                Write-Host ""
-            }
-        } else {
-            Write-Host "WARNING: Failed to install Docker Desktop via winget." -ForegroundColor Yellow
-            Write-Host "Install manually from: https://www.docker.com/products/docker-desktop/"
-            Write-Host "Continuing without Open WebUI frontend."
-            Write-Host ""
-        }
-    } else {
-        Write-Host "winget is not available -- cannot install Docker automatically."
-        Write-Host "Install Docker Desktop manually from: https://www.docker.com/products/docker-desktop/"
-        Write-Host "Continuing without Open WebUI frontend."
-        Write-Host ""
-    }
-}
-
-if ($composeCmd) {
-    # Ensure Docker daemon is running
-    $dockerOk = $false
-    try {
-        docker info 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) { $dockerOk = $true }
-    } catch {}
-
-    if (-not $dockerOk) {
-        Write-Host "Docker daemon is not running. Trying to start Docker Desktop..." -ForegroundColor Yellow
-        # Check both common install locations
-        $dockerDesktop = Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.exe"
-        $dockerDesktopLocal = Join-Path $env:LOCALAPPDATA "Docker\Docker Desktop.exe"
-        if (Test-Path $dockerDesktop) {
-            Start-Process -FilePath $dockerDesktop -WindowStyle Minimized
-        } elseif (Test-Path $dockerDesktopLocal) {
-            Start-Process -FilePath $dockerDesktopLocal -WindowStyle Minimized
-        }
-        Write-Host "Waiting for Docker to start..."
-        for ($i = 0; $i -lt 30; $i++) {
-            Start-Sleep -Seconds 2
-            try {
-                docker info 2>$null | Out-Null
-                if ($LASTEXITCODE -eq 0) { $dockerOk = $true; break }
-            } catch {}
-        }
-    }
-
-    if (-not $dockerOk) {
-        Write-Host "WARNING: Could not start Docker daemon" -ForegroundColor Yellow
-        Write-Host "Continuing without Open WebUI frontend."
-        Write-Host "Start Docker Desktop manually and re-run to get the chat UI."
-        Write-Host ""
-    } elseif (-not (Test-Path $composeFile)) {
-        Write-Host "WARNING: Open WebUI compose file not found at $composeFile" -ForegroundColor Yellow
-        Write-Host "Continuing without Open WebUI frontend."
-        Write-Host ""
-    } else {
-        Write-Host "Docker is running" -ForegroundColor Green
-
-        # Remove stale open-webui container from a previous run
-        docker rm -f open-webui 2>$null | Out-Null
-
-        # Another program may have the chat page's port. It is not ours to stop.
-        python scripts/free_port.py 3000
-        if ($LASTEXITCODE -ne 0) {
-            Stop-Api
-            exit 1
-        }
-
-        # Pull the Open WebUI image first (shows download progress on first run)
-        Write-Host ""
-
-        # Check if image is already cached locally
-        $webuiTag = if ($env:WEBUI_DOCKER_TAG) { $env:WEBUI_DOCKER_TAG } else { "v0.14.3" }
-        $webuiImage = "ghcr.io/open-webui/open-webui:$webuiTag"
-        $imageCached = $false
-        try {
-            docker image inspect $webuiImage 2>$null | Out-Null
-            if ($LASTEXITCODE -eq 0) { $imageCached = $true }
-        } catch {}
-
-        if ($imageCached) {
-            Write-Host "Open WebUI image already cached locally, skipping pull." -ForegroundColor Green
-        } else {
-            Write-Host "Pulling Open WebUI Docker image (this may take a few minutes on first run)..." -ForegroundColor Green
-            $pullRc = Invoke-Compose -ComposeArgs @("-f", $composeFile, "pull")
-            if ($pullRc -ne 0) {
-                Write-Host "WARNING: Failed to pull Open WebUI image" -ForegroundColor Yellow
-                Write-Host "Will try to start with cached image (if available)..."
-            }
-        }
-
-        # Start Open WebUI via Docker Compose (retry once on failure)
-        Write-Host "Starting Open WebUI frontend..." -ForegroundColor Green
-        $composeOk = $false
-        for ($attempt = 1; $attempt -le 2; $attempt++) {
-            $composeRc = Invoke-Compose -ComposeArgs @("-f", $composeFile, "up", "-d")
-            if ($composeRc -eq 0) {
-                $composeOk = $true
-                break
-            }
-            if ($attempt -eq 1) {
-                Write-Host "  Compose attempt 1 failed, retrying..." -ForegroundColor Yellow
-                Start-Sleep -Seconds 3
-            }
-        }
-
-        if (-not $composeOk) {
-            Write-Host "WARNING: Failed to start Open WebUI via Docker" -ForegroundColor Yellow
-            Write-Host "Try running manually: docker compose -f `"$composeFile`" up -d"
-            Write-Host "Continuing with API server only."
-            Write-Host ""
-        } else {
-            # Wait for Open WebUI to be ready (up to ~120 s on first run)
-            Write-Host "Waiting for Open WebUI to be ready..."
-            for ($i = 0; $i -lt 60; $i++) {
-                Start-Sleep -Seconds 2
-                try {
-                    $response = Invoke-WebRequest -Uri "http://localhost:3000" -TimeoutSec 3 -ErrorAction SilentlyContinue
-                    $webuiRunning = $true
-                    Write-Host "Open WebUI is running" -ForegroundColor Green
-                    break
-                } catch {}
-
-                # Check if container exited unexpectedly (at 20s and 60s)
-                if ($i -eq 10 -or $i -eq 30) {
-                    try {
-                        $containerStatus = (docker inspect -f '{{.State.Status}}' open-webui 2>$null)
-                        if ($containerStatus -eq "exited" -or $containerStatus -eq "dead") {
-                            Write-Host "  Container exited - restarting..." -ForegroundColor Yellow
-                            $null = Invoke-Compose -ComposeArgs @("-f", $composeFile, "up", "-d")
-                        }
-                    } catch {}
-                }
-            }
-
-            if (-not $webuiRunning) {
-                Write-Host "Open WebUI is starting up (may take a minute on first run)" -ForegroundColor Yellow
-                $webuiRunning = $true  # Container started, just slow
-            }
-        }
-    }
-}
-
-# The first account on the chat page becomes the owner's, so it is made right away.
-$ownerMissing = $false
-if ($webuiRunning) {
-    python scripts/home_setup.py owner --webui-url http://localhost:3000 `
-        --api-url http://localhost:39150 --no-gateway
-    $ownerMissing = ($LASTEXITCODE -eq 3)
-}
-
-Write-Host ""
-Write-Host "==========================================" -ForegroundColor Cyan
-Write-Host "  snflwr.ai is running!" -ForegroundColor Green
-Write-Host "==========================================" -ForegroundColor Cyan
-Write-Host ""
-
-if ($webuiRunning) {
-    Write-Host "  Chat UI:  http://localhost:3000" -ForegroundColor Green
-} else {
-    Write-Host "  Chat UI:  not available (Docker required)" -ForegroundColor Yellow
-}
-Write-Host "  Parent dashboard: http://localhost:39150/dashboard"
-Write-Host "  Admin dashboard:  http://localhost:39150/admin"
-Write-Host "  Logs:     $ScriptDir\logs\api.log"
-Write-Host ""
-if ($ownerMissing) {
-    Write-Host "Nobody owns this snflwr.ai yet. Create the owner account now, on the chat page or" -ForegroundColor Yellow
-    Write-Host "the parent dashboard. Whoever on your network does it first becomes the owner." -ForegroundColor Yellow
-    Write-Host ""
-}
-if (-not (Select-String -Path ".env" -Pattern "^SMTP_ENABLED=true" -Quiet -ErrorAction SilentlyContinue)) {
-    Write-Host "Email is off, so no alert reaches you and children under 13 can't chat." -ForegroundColor Yellow
-    Write-Host "Turn it on: .\start_snflwr.ps1 --setup-email" -ForegroundColor Yellow
-    Write-Host ""
-}
-Write-Host "To stop:"
-Write-Host "  Press Ctrl+C"
-Write-Host ""
-
-# Open browser -- chat UI if available, otherwise the parent dashboard
-if ($webuiRunning) {
-    Start-Process "http://localhost:3000"
-} else {
-    Start-Process "http://localhost:39150/dashboard"
-}
-
-# Keep script running -- cleanup on exit
+$running = $false
 try {
+    $giveUp = (Get-Date).AddMinutes(3)
+    while (-not (Test-Address "http://127.0.0.1:39150/health")) {
+        if ($apiProcess.HasExited -or (Get-Date) -gt $giveUp) {
+            Get-Content "logs\api.log" -Tail 20 -Encoding UTF8 -ErrorAction SilentlyContinue | Out-Host
+            Stop-WithError "The server doesn't start. Its last messages are above.",
+                "All of them are in $ScriptDir\logs\api.log"
+        }
+        Start-Sleep -Seconds 1
+    }
+    Write-Host "The server is running" -ForegroundColor Green
+
+    # What is left of the chat page if the computer was switched off
+    $null = Invoke-Quietly { docker rm -f open-webui }
+    # Up to 1.6.1 Git gave this script Windows line ends, and an update leaves it like that.
+    # The Linux in the container stops at them.
+    $chatPageStart = Join-Path $ScriptDir "enterprise\open-webui-start.sh"
+    $lines = [System.IO.File]::ReadAllText($chatPageStart)
+    if ($lines.Contains("`r")) {
+        [System.IO.File]::WriteAllText($chatPageStart, $lines.Replace("`r", ""), $utf8)
+    }
+    # Another program may have the chat page's port. It is not ours to stop.
+    & $python scripts/free_port.py 3000
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+
+    Write-Host "Starting the chat page. The first time, it is downloaded..." -ForegroundColor Green
+    foreach ($attempt in 1..3) {
+        Invoke-Compose "up", "-d"
+        if ($LASTEXITCODE -eq 0) { break }
+        if ($attempt -eq 3) {
+            Stop-WithError "The chat page doesn't start. What Docker says is above.",
+                "Check your connection and disk space, and start snflwr.ai again."
+        }
+        Start-Sleep -Seconds 5
+    }
+    $giveUp = (Get-Date).AddMinutes(5)
+    while (-not (Test-Address "http://127.0.0.1:3000/health")) {
+        if ((Get-Date) -gt $giveUp) {
+            Invoke-Compose "logs", "--tail", "20"
+            Stop-WithError "The chat page doesn't answer. Its last messages are above."
+        }
+        Start-Sleep -Seconds 2
+    }
+    Write-Host "The chat page is running" -ForegroundColor Green
+
+    # The first account on the chat page becomes the owner's, so it is made right away.
+    & $python scripts/home_setup.py owner --webui-url http://localhost:3000 `
+        --api-url http://localhost:39150 --no-gateway
+    $ownerMissing = $LASTEXITCODE -eq 3
+    $running = $true
+
+    Write-Host ""
+    Write-Host "==========================================" -ForegroundColor Cyan
+    Write-Host "  snflwr.ai is running!" -ForegroundColor Green
+    Write-Host "==========================================" -ForegroundColor Cyan
+    Write-Host ""
+    Write-Host "  Chat page:        http://localhost:3000" -ForegroundColor Green
+    Write-Host "  Parent dashboard: http://localhost:39150/dashboard"
+    Write-Host "  Admin page:       http://localhost:39150/admin"
+    Write-Host "  Messages:         $ScriptDir\logs\api.log"
+    Write-Host ""
+    if ($ownerMissing) {
+        Write-Host "Nobody owns this snflwr.ai yet. Create the owner account now, on the chat page or" -ForegroundColor Yellow
+        Write-Host "the parent dashboard. Whoever on your network does it first becomes the owner." -ForegroundColor Yellow
+        Write-Host ""
+    }
+    if (-not (Select-String -Path ".env" -Pattern "^SMTP_ENABLED=true" -Quiet)) {
+        Write-Host "Email is off, so no alert reaches you and children under 13 can't chat." -ForegroundColor Yellow
+        Write-Host "Turn it on: $env:SNFLWR_SETUP_COMMAND --setup-email" -ForegroundColor Yellow
+        Write-Host ""
+    }
+
     if ($Headless) {
-        Write-Host "Running in headless mode. PID: $PID"
-        # Wait indefinitely -- GUI launcher will kill this process
-        while ($true) { Start-Sleep -Seconds 3600 }
-    } else {
-        Get-Content "logs\api.log" -Wait
+        Write-Host "Leave this window open. To stop snflwr.ai, use the window with the stop button."
+        $apiProcess.WaitForExit()
+        Stop-WithError "The server ended.", "Its messages are in $ScriptDir\logs\api.log"
     }
+    Write-Host "Leave this window open. Press Ctrl+C to stop snflwr.ai."
+    Write-Host ""
+    try { Start-Process "http://localhost:3000" } catch { }  # no browser
+    Get-Content "logs\api.log" -Wait -Encoding UTF8
 } finally {
-    Write-Host "Stopping services..." -ForegroundColor Yellow
-    Stop-Api
-    if ($webuiRunning) {
-        try { $null = Invoke-Compose -ComposeArgs @("-f", $composeFile, "down") } catch {}
-    }
-    Write-Host "Server stopped." -ForegroundColor Green
+    if ($running) { Write-Host "Stopping snflwr.ai. This takes a few seconds..." -ForegroundColor Yellow }
+    Stop-Everything
+    if ($running) { Write-Host "snflwr.ai is stopped." -ForegroundColor Green }
 }

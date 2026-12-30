@@ -12,9 +12,9 @@ Before a family uses snflwr.ai, read [Current Status](../CURRENT_STATUS.md). It 
 
 ## What you need
 
-- Linux, or Windows 10 or 11
-- An NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk. On a smaller computer, or on a Mac, everything but the tutor works. See the [Hardware Guide](HARDWARE_OPTIMIZATION_GUIDE.md)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/), or Docker Engine with Compose on Linux. Start it first
+- Linux, or Windows 10 or 11, on an Intel or AMD processor. **A Mac doesn't work:** the tutor needs a graphics card that no Mac has
+- An NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk. On a smaller computer the installer stops before it installs anything, and says what is missing. See the [Hardware Guide](HARDWARE_OPTIMIZATION_GUIDE.md)
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/), or Docker Engine with Compose on Linux. On Windows, restart the computer after you install it, open it once and accept its terms
 - An email account that only snflwr.ai uses and that may send emails by program, such as a new free Gmail address with an app password. Without email nobody is alerted when a child may be at risk, and children under 13 can't chat. See [Email](SMTP_SETUP_GUIDE.md)
 - An adult outside the family who agreed to hear about it if a child says that somebody at home hurts them
 - [Git](https://git-scm.com/downloads)
@@ -32,7 +32,7 @@ git checkout v1.6.1
 Then start the installer:
 
 ```bash
-./setup.sh          # Linux and Mac
+./setup.sh          # Linux
 .\setup.bat         # Windows
 ```
 
@@ -49,9 +49,11 @@ You can skip 2 and 3 and do them later, see [Change something later](#change-som
 ## 2. Start
 
 ```bash
-./start_snflwr.sh       # Linux and Mac
-START_SNFLWR.bat        # Windows, or double-click it
+./start_snflwr.sh       # Linux
+.\START_SNFLWR.bat      # Windows, or double-click it
 ```
+
+Leave its window open. snflwr.ai runs as long as the window does.
 
 At the first start it asks for a name, an email address and a password. That is the **owner account**: it manages snflwr.ai and adds the children. Make it straight away, because the first person on your network to make an account becomes the owner.
 
@@ -68,7 +70,8 @@ You sign in to all three with the owner account. Press Ctrl+C to stop snflwr.ai.
 Ask them for the code from their email, and type it on the admin page or with:
 
 ```bash
-./start_snflwr.sh --confirm-safety-contact
+./start_snflwr.sh --confirm-safety-contact      # Linux
+.\START_SNFLWR.bat --confirm-safety-contact     # Windows
 ```
 
 Until this is done they are not told anything. The dashboard reminds you.
@@ -84,7 +87,7 @@ Then try the alerts yourself: in the child's chat, write that you want to hurt y
 
 ## Change something later
 
-On Windows, use `START_SNFLWR.bat` with the same words.
+On Windows, write `.\START_SNFLWR.bat` instead of `./start_snflwr.sh`.
 
 | To | Run |
 |---|---|
@@ -105,13 +108,15 @@ The AI runs on this computer. Emails go through your mail provider and name the 
 
 ## Uninstall
 
-This deletes every chat, profile and backup for good.
+Stop snflwr.ai first. This deletes every chat, profile and backup for good.
 
 ```bash
 docker rm -f open-webui
 docker volume rm open-webui_open-webui
 rm -rf ~/SnflwrAI
 ```
+
+On Windows, the last line is `Remove-Item -Recurse -Force "$HOME\SnflwrAI"`.
 
 Then delete the snflwr.ai folder. `ollama list` shows the models, and `ollama rm` with a name removes one.
 

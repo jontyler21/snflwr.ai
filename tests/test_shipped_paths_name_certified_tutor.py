@@ -154,7 +154,7 @@ def test_certified_tutor_helper_refuses_hardware_that_cannot_tutor():
         "a box too small for any certified backbone must exit 3 so deploy.sh can "
         f"skip the multi-GB pull; got {out.returncode}"
     )
-    assert "cannot tutor" in out.stdout
+    assert "needs an NVIDIA graphics card" in out.stdout
 
 
 def test_certified_bases_are_real_ladder_variants():
@@ -182,7 +182,6 @@ TUTOR_ENTRY_POINTS = (
     "deploy.sh",
     "start_snflwr.sh",
     "start_snflwr.ps1",
-    "START_SNFLWR.bat",
     "installer/ollama_setup.py",
 )
 

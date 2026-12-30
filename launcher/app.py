@@ -2,6 +2,7 @@
 """snflwr.ai Launcher — simple GUI for starting/stopping the platform."""
 
 import os
+import re
 import sys
 import signal
 import platform
@@ -41,6 +42,13 @@ COLOR_BG = "#fefce8"         # warm cream background
 COLOR_HEADER = "#ca8a04"     # snflwr amber
 COLOR_BTN = "#eab308"        # yellow-500
 COLOR_BTN_STOP = "#dc2626"   # red-600
+
+
+def _version() -> str:
+    """The version of this install, without loading the server that knows it."""
+    text = (BASE_DIR / "api" / "__init__.py").read_text(encoding="utf-8")
+    found = re.search(r'^__version__ = "([^"]+)"', text, re.M)
+    return found.group(1) if found else ""
 
 
 class LauncherApp:
@@ -150,7 +158,7 @@ class LauncherApp:
 
         # ── Footer ───────────────────────────────────────────
         tk.Label(
-            self.root, text="snflwr.ai v1.0",
+            self.root, text=f"snflwr.ai {_version()}",
             font=("Helvetica", 9), fg="#a8a29e", bg=COLOR_BG,
         ).pack(side="bottom", pady=10)
 
@@ -188,6 +196,8 @@ class LauncherApp:
     def _update_status(self, results: list):
         """Update the status dots, labels, and browser button (must run on main thread)."""
         self._service_health = list(results)
+        if self._running and self.process and self.process.poll() is not None:
+            self._show_stopped()  # the script ended by itself, its window says why
         for i, ok in enumerate(results):
             canvas, dot = self._dots[i]
             color = COLOR_GREEN if ok else COLOR_RED
@@ -353,6 +363,9 @@ class LauncherApp:
             except (OSError, subprocess.SubprocessError):
                 pass
 
+        self._show_stopped()
+
+    def _show_stopped(self):
         self.process = None
         self._running = False
         self._start_btn.config(

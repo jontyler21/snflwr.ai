@@ -244,6 +244,14 @@ def initialize_database():
         print_success("Database initialized")
         return True
 
+    except ValueError:
+        # storage/encrypted_db_adapter.py: the file is there and the key doesn't open it.
+        print_error("There is data of an earlier install here, and this .env can't open it:")
+        print_info(f"  {os.environ.get('SNFLWR_DATA_DIR', '')}")
+        print_info("To keep that data, copy the .env of the earlier install into this folder")
+        print_info("  and start the installer again.")
+        print_info("To begin without it, give that folder another name and start again.")
+        return False
     except DB_ERRORS as e:
         print_error(f"Database initialization failed: {e}")
         return False

@@ -45,7 +45,7 @@ def test_a_folder_with_a_space_reaches_the_start_script_and_python(written):
 
 
 def test_windows_gets_the_folder_as_it_is(tmp_path, monkeypatch):
-    """START_SNFLWR.bat keeps quotes as part of the value."""
+    """A backslash before a quote would be read as part of the value."""
     monkeypatch.setattr(installer_config.platform, "system", lambda: "Windows")
     folder = r"C:\Users\Pat Martinez\SnflwrAI"
     assert installer_config._path_value(folder) == folder
@@ -143,6 +143,7 @@ def test_a_computer_that_cannot_tutor_ends_the_installer_before_it_sets_up_anyth
     def refuse(**_):
         raise cli.UnsupportedHardwareError("no certified tutor fits 8.0 GB VRAM")
 
+    monkeypatch.setattr(cli, "refuse_a_computer_that_cannot_tutor", lambda: None)
     monkeypatch.setattr(cli, "setup_ollama", refuse)
     for name in ("ensure_venv", "check_system_requirements", "configure_firewall"):
         monkeypatch.setattr(cli, name, lambda: None)

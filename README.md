@@ -220,8 +220,9 @@ All AI inference runs locally via [Ollama](https://ollama.com). The safety pipel
 
 **Prerequisites:** Linux or Windows &middot; an NVIDIA graphics card with 24 GB of memory &middot; 24 GB RAM &middot; 60 GB free disk &middot; Docker &middot; Git
 
-On a smaller machine, or a Mac, the tutor stays off: only one model has passed the
-tutoring tests, and it needs that card. See [AI Models](#ai-models).
+On a smaller machine, or a Mac, the tutor stays off, and this installer stops before it
+installs anything: only one model has passed the tutoring tests, and it needs that card.
+See [AI Models](#ai-models).
 
 ```bash
 # Get the newest version from the releases page, https://github.com/jontyler21/snflwr.ai/releases/latest
@@ -229,7 +230,7 @@ git clone https://github.com/jontyler21/snflwr.ai.git
 cd snflwr.ai
 git checkout v1.6.1
 
-# Linux / macOS
+# Linux
 ./setup.sh
 
 # Windows
@@ -239,8 +240,8 @@ git checkout v1.6.1
 The installer sets up Python, Ollama, Docker and the models, about 35 GB. It writes `.env` with keys of its own, and asks for your email address and for an adult outside the family. Then start:
 
 ```bash
-./start_snflwr.sh          # Linux / macOS
-START_SNFLWR.bat            # Windows (double-click)
+./start_snflwr.sh          # Linux
+.\START_SNFLWR.bat         # Windows (or double-click it)
 ```
 
 At the first start, make the **owner account** it asks for. The chat opens at **http://localhost:3000**, the parent dashboard at **http://localhost:39150/dashboard**. **[Quick Start](docs/guides/QUICKSTART.md)** has every step, up to the first question of a child under 13, who needs a parent's consent by email.
@@ -248,7 +249,7 @@ At the first start, make the **owner account** it asks for. The chat opens at **
 <details>
 <summary><strong>Already have Python and Ollama?</strong></summary>
 
-Run `python install.py` directly, then `./start_snflwr.sh`.
+Run `python install.py` directly, then start snflwr.ai as above.
 
 </details>
 
@@ -263,7 +264,7 @@ snflwr.ai can't run from a stick yet. It can keep its data on one: see [snflwr.a
 <summary><strong>PowerShell script execution disabled?</strong></summary>
 
 Run once: `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`
-Or use `START_SNFLWR.bat` instead.
+Or use `.\START_SNFLWR.bat` instead, which needs no such setting.
 
 </details>
 

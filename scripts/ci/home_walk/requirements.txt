@@ -1,0 +1,7 @@
+# For walk.py and stand_in.py, in an environment of their own
+aiosmtpd==1.4.6
+certifi
+cryptography
+ptyprocess==0.7.0; sys_platform != "win32"
+pywinpty; sys_platform == "win32"
+requests
