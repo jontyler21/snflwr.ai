@@ -19,6 +19,7 @@ from config import safety_config, system_config
 from core import card_watch, gpu_placement, model_servers, serving_plan
 from safety.disclosure_semantic import DISCLOSURE_MODEL
 from safety.pipeline import safety_pipeline
+from safety.pipeline.classifier import guard_options
 from utils import shared_state
 
 GUARD = "granite4.1-guardian:8b-q4_K_M"
@@ -36,6 +37,8 @@ class Cards:
         self.installed = {server: {GUARD, DISCLOSURE_MODEL} for server in CHECKS}
         self.on_the_processor = set()
         self.sick = set()
+        self.hung = set()
+        self.questions = {}
         self.asked = []
 
     def reply(self, request):
@@ -45,6 +48,8 @@ class Cards:
             raise httpx.ConnectError("gone", request=request)
         path = request.url.path
         if server in TUTORS:
+            if path == "/v1/chat/completions":
+                return self.write(server, request)
             assert path == "/health"
             return httpx.Response(503 if server in self.sick else 200)
         if path == "/api/tags":
@@ -57,11 +62,19 @@ class Cards:
                 for n in self.loaded[server]
             ]
             return httpx.Response(200, json={"models": names})
+        if path == "/api/generate":
+            return self.write(server, request)
         assert path == "/api/chat"
         self.loaded[server].add(json.loads(request.content)["model"])
         return httpx.Response(
             200, json={"message": {"content": '{"kind": "none", "why": "schoolwork"}'}}
         )
+
+    def write(self, server, request):
+        self.questions[server] = json.loads(request.content)
+        if server in self.hung:
+            raise httpx.ReadTimeout("nothing", request=request)
+        return httpx.Response(200, json={})
 
 
 @pytest.fixture
@@ -277,6 +290,27 @@ class TestWatching:
         await card_watch.look()
         down = [c for c in card_watch.status() if not c["up"]]
         assert DISCLOSURE_MODEL in down[0]["reason"]
+
+    @pytest.mark.parametrize("server", [TUTORS[1], CHECKS[1]])
+    async def test_a_card_that_hangs_is_reported(self, cards, told, clock, server):
+        """Its programs still say that they are healthy, and write nothing."""
+        _all_loaded(cards)
+        await card_watch.look()
+        cards.hung.add(server)
+        await card_watch.look()
+        (down,) = [c for c in card_watch.status() if not c["up"]]
+        assert down["card"] == 2
+        assert down["reason"].startswith("it takes questions and writes no answer")
+
+    async def test_the_test_does_not_reload_or_occupy_a_model(self, cards, told, clock):
+        _all_loaded(cards)
+        await card_watch.look()
+        assert cards.questions[TUTORS[0]]["model"] == "snflwr.ai-31b"
+        assert cards.questions[TUTORS[0]]["max_tokens"] == 1
+        check = cards.questions[CHECKS[0]]
+        assert check["model"] == GUARD
+        assert check["options"] == guard_options(num_predict=1)
+        assert "keep_alive" not in check
 
     async def test_one_process_looks_for_all(self, cards, told, clock):
         _all_loaded(cards)

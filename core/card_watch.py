@@ -1,6 +1,6 @@
 """Tell the administrator when one of several graphics cards stops working.
 
-The address in front of the cards passes over one that is gone, so students don't
+The address in front of the cards passes over one that is gone or hangs, so students don't
 notice it and neither does anybody else: the server only gets slower, until the last
 card stops too. So one API process looks at every card's servers by themselves
 (CARD_TUTOR_SERVERS and CARD_CHECK_SERVERS), and this module
@@ -28,6 +28,8 @@ logger = get_logger(__name__)
 
 LOOK_EVERY_S = 30.0
 _ANSWER_WITHIN_S = 10.0
+# For one word, also when a full class is writing.
+_WRITE_WITHIN_S = 20.0
 
 # A restart of one card's servers takes a few minutes, most of them for reading the
 # tutor from the disk.
@@ -81,15 +83,22 @@ def _alert(subject: str, description: str) -> None:
     email_service.send_operator_alert(subject=subject, description=description)
 
 
+def _safety_model() -> Optional[str]:
+    """The model that checks messages, when it has been found."""
+    from safety.pipeline import safety_pipeline
+
+    classifier = getattr(safety_pipeline, "_classifier", None)
+    return str(classifier.model) if classifier and classifier.model else None
+
+
 def _layers_on_the_card() -> Dict[str, int]:
     """The models every card's Ollama needs, and how much of each its card holds."""
     from safety.disclosure_semantic import DISCLOSURE_MODEL
-    from safety.pipeline import safety_pipeline
 
     wanted = {DISCLOSURE_MODEL: safety_config.DISCLOSURE_MODEL_NUM_GPU}
-    classifier = getattr(safety_pipeline, "_classifier", None)
-    if classifier is not None and classifier.model:
-        wanted[str(classifier.model)] = safety_config.SAFETY_MODEL_NUM_GPU
+    guard = _safety_model()
+    if guard is not None:
+        wanted[guard] = safety_config.SAFETY_MODEL_NUM_GPU
     return wanted
 
 
@@ -113,6 +122,43 @@ async def _fault_of_the_checks(client: httpx.AsyncClient, url: str) -> Optional[
         # Ollama goes on without its card. The answers are right and far too slow.
         if wanted.get(name) and not model.get("size_vram"):
             return f"{name} runs on the processor and not on the card"
+    guard = _safety_model()
+    if guard is None:
+        return None
+    from safety.pipeline.classifier import guard_options
+
+    # With other options, Ollama would load the model again.
+    question = {
+        "model": guard,
+        "prompt": "Hello",
+        "stream": False,
+        "options": guard_options(num_predict=1),
+    }
+    return await _fault_in_writing(client, f"{url}/api/generate", question)
+
+
+async def _fault_of_the_tutor(client: httpx.AsyncClient, url: str) -> Optional[str]:
+    (await client.get(f"{url}/health")).raise_for_status()
+    question = {
+        "model": system_config.OLLAMA_DEFAULT_MODEL,
+        "messages": [{"role": "user", "content": "Hello"}],
+        "max_tokens": 1,
+    }
+    return await _fault_in_writing(client, f"{url}/v1/chat/completions", question)
+
+
+async def _fault_in_writing(
+    client: httpx.AsyncClient, address: str, question: Dict[str, Any]
+) -> Optional[str]:
+    """Have one word written. A program whose card hangs says that it is healthy."""
+    try:
+        reply = await client.post(address, json=question, timeout=_WRITE_WITHIN_S)
+    except httpx.ReadTimeout:
+        return (
+            "it takes questions and writes no answer within "
+            f"{_WRITE_WITHIN_S:.0f} seconds"
+        )
+    reply.raise_for_status()
     return None
 
 
@@ -123,10 +169,7 @@ async def _fault(server: CardServer) -> Optional[str]:
         async with httpx.AsyncClient(timeout=_ANSWER_WITHIN_S) as client:
             if server.part == CHECKS:
                 return await _fault_of_the_checks(client, url)
-            response = await client.get(f"{url}/health")
-            if response.status_code != 200:
-                return f"it answers with an error ({response.status_code})"
-            return None
+            return await _fault_of_the_tutor(client, url)
     except httpx.HTTPStatusError as exc:
         return f"it answers with an error ({exc.response.status_code})"
     except httpx.TimeoutException:

@@ -3,7 +3,7 @@
 
     python3 scripts/several_cards.py --cards 2
 
-writes docker/compose/cards/docker-compose.cards.yml and nginx.conf for this server.
+writes docker/compose/cards/docker-compose.cards.yml and haproxy.cfg for this server.
 Add the first one to every Compose command, after docker-compose.yml and instead of
 docker-compose.gpu.yml:
 
@@ -12,9 +12,9 @@ docker-compose.gpu.yml:
         -f docker/compose/cards/docker-compose.cards.yml up -d
 
 Each card gets a tutor of its own (vLLM) and an Ollama of its own for the two safety
-models. ``cards``, a small nginx, gives each message to the card with the least to do
-and passes over one that doesn't answer. With --cards 1 the server has one card and
-the same tutor.
+models. ``cards``, a small HAProxy, gives each message to the card with the least to do.
+Every 10 seconds it asks each card a short question, and leaves out one that doesn't
+answer. With --cards 1 the server has one card and the same tutor.
 
 Only 96 GB cards have been tried. Until a tutoring run has certified the tutor on vLLM,
 the app keeps tutoring switched off with this setup (core/serving_plan.py).
@@ -25,11 +25,12 @@ This needs nothing but Python, so that it runs on a server before anything is in
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 FOLDER = Path(__file__).resolve().parents[1] / "docker" / "compose" / "cards"
 
@@ -38,6 +39,11 @@ VLLM_IMAGE = (
     "vllm/vllm-openai@sha256:"
     "befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34"
 )
+# haproxy:3.4.11-alpine, a version with support until 2031.
+HAPROXY_IMAGE = (
+    "haproxy@sha256:3b41d541392187c5cacf411a92e79e91201c250c1b89a501459a13ea0c042f25"
+)
+CONFIG_IN_IMAGE = "/usr/local/etc/haproxy/haproxy.cfg"
 # Gemma 4 31B in 8 bits, Apache 2.0, 31 GB. A certificate belongs to these files.
 WEIGHTS = "RedHatAI/gemma-4-31B-it-FP8-dynamic"
 WEIGHTS_REVISION = "260f2143947c491ee6c2885706df5564d80473b7"
@@ -56,6 +62,28 @@ _TURNS_FOR_EACH_CARD = 64
 
 # The stack's PostgreSQL has room for this many connections from the API.
 _API_CONNECTIONS = 128
+
+
+# The short question for each card. A card whose driver hangs still takes questions and
+# says that it is healthy, but it writes nothing.
+_TEST_OF_THE_TUTOR = {
+    "model": "${TUTOR}",
+    "messages": [{"role": "user", "content": "Hello"}],
+    "max_tokens": 1,
+}
+# With other options than guard_options() in safety/pipeline/classifier.py, Ollama would
+# load the model again each time. A test compares them.
+TEST_OF_THE_CHECKS = {
+    "model": "${SAFETY_MODEL}",
+    "prompt": "Hello",
+    "stream": False,
+    "options": {
+        "temperature": 0.0,
+        "num_predict": 1,
+        "num_ctx": 8192,
+        "num_gpu": 999,
+    },
+}
 
 
 def first(cards: int) -> List[str]:
@@ -84,13 +112,16 @@ services:
 """
 
 _CARDS = """\
-  # Gives each message to the card with the least to do. See nginx.conf.
+  # Gives each message to the card with the least to do. See haproxy.cfg.
   cards:
-    image: nginx:1.30.9-alpine
+    image: {image}
     container_name: snflwr-cards
     restart: unless-stopped
     volumes:
-      - ./cards/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./cards/haproxy.cfg:{config}:ro
+    environment:
+      TUTOR: ${{OLLAMA_DEFAULT_MODEL:?Not set. Pass --env-file .env.production (see enterprise/README.md)}}
+      SAFETY_MODEL: ${{SAFETY_MODEL:-granite4.1-guardian:8b-q4_K_M}}
     networks: [snflwr-ollama-net]
     expose: ["8000", "11434"]
     healthcheck:
@@ -227,7 +258,7 @@ def compose_file(cards: int, devices: List[str]) -> str:
     """The Compose file that is added to docker-compose.yml."""
     parts = [
         _HEAD.format(cards=cards, s="" if cards == 1 else "s"),
-        _CARDS,
+        _CARDS.format(image=HAPROXY_IMAGE, config=CONFIG_IN_IMAGE),
         _WEIGHTS.format(
             image=VLLM_IMAGE, weights=WEIGHTS, revision=WEIGHTS_REVISION
         ),
@@ -260,94 +291,122 @@ def compose_file(cards: int, devices: List[str]) -> str:
     return "\n".join(parts)
 
 
-_NGINX = """\
+_HAPROXY = """\
 # Written by scripts/several_cards.py. Shares the work between the graphics cards.
-worker_processes auto;
-error_log /dev/stderr warn;
+global
+    # Says when a card fails or is back. What children write passes through here, and
+    # nothing of it is kept.
+    log stdout format raw local0 notice
+    maxconn 4096
+    # A question can only be asked again at another card when it fits in here. A longer
+    # one, with a picture, is still passed on.
+    tune.bufsize 131072
 
-events {{
-    worker_connections 8192;
-}}
+defaults
+    mode http
+    log global
+    timeout connect 2s
+    timeout client 330s
+    timeout check 10s
+    # Each word goes to the child as it is written, and a child who stops the answer
+    # frees the card.
+    option http-no-delay
+    option abortonclose
+    balance leastconn
+    # A question changes nothing, so another card may be asked.
+    option http-buffer-request
+    timeout http-request 60s
+    option redispatch 1
+    retries 1
+    # The API knows a closed connection as a server that is down. It would take an error
+    # page for an answer.
+    errorfile 500 /dev/null
+    errorfile 502 /dev/null
+    errorfile 503 /dev/null
+    errorfile 504 /dev/null
+    # A hung card is found within about 40 seconds.
+    default-server inter 10s fastinter 3s downinter 5s fall 3 rise 1 init-addr none resolvers docker resolve-prefer ipv4
 
-http {{
-    # What children write passes through here. Nothing of it is kept.
-    access_log off;
+# Docker's own names. A card that is started again gets a new address.
+resolvers docker
+    nameserver dns 127.0.0.11:53
+    accepted_payload_size 4096
+    hold valid 5s
+    hold nx 5s
+    hold other 5s
 
-    # Docker's own. A card that is started again gets a new address.
-    resolver 127.0.0.11 valid=5s ipv6=off;
+frontend for_tutors
+    bind *:8000
+    # When every card fails its test, they may only have too much to do.
+    use_backend any_tutor if {{ nbsrv(tutors) eq 0 }}
+    default_backend tutors
 
-    # The card with the fewest questions under way gets the next one. One that can't be
-    # reached is left alone for 5 seconds at a time.
-    upstream tutors {{
-        zone tutors 256k;
-        least_conn;
+frontend for_checks
+    bind *:11434
+    use_backend any_checks if {{ nbsrv(checks) eq 0 }}
+    default_backend checks
+
+backend tutors
+    # Longer than the API waits, so that it is the API that gives up. The students of a
+    # hung card are let go as soon as it is found.
+    timeout server 330s
+    default-server on-marked-down shutdown-sessions
+    retry-on conn-failure empty-response 502 503
+    option httpchk
+    http-check send meth POST uri /v1/chat/completions ver HTTP/1.1 hdr Host cards hdr Content-Type application/json body "{test_of_the_tutor}"
+    http-check expect status 200
 {tutors}
-    }}
-    upstream checks {{
-        zone checks 256k;
-        least_conn;
+
+backend checks
+    # A card that works takes a few seconds, also with a full class. The API waits 45, so
+    # there is time to ask another card.
+    timeout server 20s
+    retry-on conn-failure empty-response response-timeout 502 503
+    option httpchk
+    http-check send meth POST uri /api/generate ver HTTP/1.1 hdr Host cards hdr Content-Type application/json body "{test_of_the_checks}"
+    http-check expect status 200
 {checks}
-    }}
 
-    client_max_body_size 32m;
-    client_body_buffer_size 1m;
+backend any_tutor
+    timeout server 330s
+    retry-on conn-failure empty-response 502 503
+{any_tutor}
 
-    proxy_http_version 1.1;
-    proxy_set_header Connection "";
-    proxy_set_header Host $http_host;
-    proxy_connect_timeout 2s;
-    # Longer than the API waits, so that it is the API that gives up.
-    proxy_read_timeout 330s;
-    proxy_send_timeout 60s;
-    # Each word goes to the child as it is written.
-    proxy_buffering off;
+backend any_checks
+    timeout server 330s
+    retry-on conn-failure empty-response 502 503
+{any_checks}
 
-    # Asking another card is safe: a question changes nothing. Only for the first
-    # seconds, so that a question that nobody can answer in time isn't asked twice.
-    proxy_next_upstream error timeout http_502 http_503 non_idempotent;
-    proxy_next_upstream_timeout 10s;
-
-    server {{
-        listen 8000;
-        location / {{
-            proxy_pass http://tutors;
-            error_page 502 504 = @no_card_left;
-        }}
-        # The API knows a closed connection as a server that is down. It would take an
-        # error page for an answer.
-        location @no_card_left {{
-            return 444;
-        }}
-    }}
-
-    server {{
-        listen 11434;
-        location / {{
-            proxy_pass http://checks;
-            error_page 502 504 = @no_card_left;
-        }}
-        location @no_card_left {{
-            return 444;
-        }}
-    }}
-
-    # For Docker: does this nginx itself run?
-    server {{
-        listen 127.0.0.1:8081;
-        return 200;
-    }}
-}}
+# For Docker: does this HAProxy itself run?
+frontend itself
+    bind 127.0.0.1:8081
+    http-request return status 200
 """
 
 
+def _quoted(question: Dict[str, Any]) -> str:
+    """For between double quotes in haproxy.cfg, where ${NAME} is filled in."""
+    return json.dumps(question).replace("\\", "\\\\").replace('"', '\\"')
+
+
 def balancer_config(cards: int) -> str:
-    """nginx.conf for the ``cards`` service."""
-    server = "        server {} resolve max_fails=1 fail_timeout=5s;"
-    return _NGINX.format(
-        tutors="\n".join(server.format(f"tutor-{n}:8000") for n in _numbers(cards)),
-        checks="\n".join(
-            server.format(f"{_ollama(n)}:11434") for n in _numbers(cards)
-        ),
+    """haproxy.cfg for the ``cards`` service."""
+
+    def servers(names: List[str], tested: bool) -> str:
+        return "\n".join(
+            f"    server card-{card} {name}{' check' if tested else ' no-check'}"
+            for card, name in zip(_numbers(cards), names, strict=True)
+        )
+
+    tutors = [f"tutor-{card}:8000" for card in _numbers(cards)]
+    checks = [f"{_ollama(card)}:11434" for card in _numbers(cards)]
+    return _HAPROXY.format(
+        test_of_the_tutor=_quoted(_TEST_OF_THE_TUTOR),
+        test_of_the_checks=_quoted(TEST_OF_THE_CHECKS),
+        tutors=servers(tutors, tested=True),
+        checks=servers(checks, tested=True),
+        any_tutor=servers(tutors, tested=False),
+        any_checks=servers(checks, tested=False),
     )
 
 
@@ -389,7 +448,7 @@ def write(cards: int, devices: List[str], folder: Path = FOLDER) -> List[Path]:
     folder.mkdir(parents=True, exist_ok=True)
     files = {
         folder / "docker-compose.cards.yml": compose_file(cards, devices),
-        folder / "nginx.conf": balancer_config(cards),
+        folder / "haproxy.cfg": balancer_config(cards),
     }
     for path, text in files.items():
         path.write_text(text, encoding="utf-8")

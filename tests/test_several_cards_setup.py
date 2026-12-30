@@ -1,17 +1,20 @@
 """scripts/several_cards.py sets a school server up for several graphics cards.
 
 The first part compares what it writes with the rest of the stack. The second runs the
-balancer it writes in a real nginx, in front of servers that count what they are asked.
+balancer it writes in a real HAProxy, in front of servers that count what they are asked.
 """
 
 import http.client
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -19,7 +22,7 @@ import pytest
 import yaml
 
 from scripts import several_cards
-from tests.test_nginx_gateway import _free_port, _nginx
+from tests.test_nginx_gateway import _free_port
 
 ROOT = Path(__file__).resolve().parents[1]
 STACK = yaml.safe_load(
@@ -61,7 +64,7 @@ def test_the_api_knows_the_balancer_and_every_card(cards):
     for setting in ("CARD_CHECK_SERVERS", "CARD_TUTOR_SERVERS"):
         named = {url.removeprefix("http://") for url in api[setting].split(",")}
         assert len(named) == cards
-        assert named <= set(re.findall(r"server (\S+) resolve", config))
+        assert named <= set(re.findall(r"server \S+ (\S+) ", config))
         assert {name.split(":")[0] for name in named} <= set(_services(cards))
 
 
@@ -79,7 +82,12 @@ def test_nothing_a_child_writes_is_logged_or_sent_away():
     assert tutor["environment"]["VLLM_NO_USAGE_STATS"] == "1"
     assert tutor["environment"]["DO_NOT_TRACK"] == "1"
     assert tutor["environment"]["HF_HUB_OFFLINE"] == "1"
-    assert "access_log off;" in several_cards.balancer_config(2)
+    # HAProxy writes a line for each request at "info". Only a card's failure is louder.
+    config = several_cards.balancer_config(2)
+    assert re.findall(r"^\s*log .*", config, re.M) == [
+        "    log stdout format raw local0 notice",
+        "    log global",
+    ]
 
 
 def test_no_card_can_be_reached_from_outside_or_by_the_chat_page():
@@ -95,7 +103,7 @@ def test_images_and_weights_are_pinned():
     services = _services(2)
     assert re.search(r"@sha256:[0-9a-f]{64}$", services["tutor-1"]["image"])
     assert re.fullmatch(r"[0-9a-f]{40}", several_cards.WEIGHTS_REVISION)
-    assert services["cards"]["image"] == STACK["nginx"]["image"]
+    assert re.search(r"^haproxy@sha256:[0-9a-f]{64}$", services["cards"]["image"])
     assert services["ollama-2"]["image"] == STACK["ollama"]["image"]
 
 
@@ -126,12 +134,12 @@ def test_every_service_that_stays_reports_its_health():
 
 def test_the_files_are_written_where_compose_looks_and_git_does_not(tmp_path):
     written = several_cards.write(2, several_cards.first(2), tmp_path)
-    assert {path.name for path in written} == {"docker-compose.cards.yml", "nginx.conf"}
+    assert {path.name for path in written} == {"docker-compose.cards.yml", "haproxy.cfg"}
     mounted = _services(2)["cards"]["volumes"][0].split(":")[0]
     folder = ROOT / "docker" / "compose"
-    assert (folder / mounted).resolve() == (several_cards.FOLDER / "nginx.conf")
+    assert (folder / mounted).resolve() == (several_cards.FOLDER / "haproxy.cfg")
     ignored = subprocess.run(
-        ["git", "check-ignore", "-q", str(several_cards.FOLDER / "nginx.conf")],
+        ["git", "check-ignore", "-q", str(several_cards.FOLDER / "haproxy.cfg")],
         cwd=ROOT,
     )
     assert ignored.returncode == 0
@@ -180,9 +188,76 @@ def test_compose_accepts_the_stack_with_the_cards(tmp_path):
     assert not float(api["deploy"]["resources"]["limits"].get("cpus") or 0)
 
 
+def test_the_question_that_tests_a_card_does_not_reload_the_safety_model(monkeypatch):
+    """Ollama loads a model again when it is asked for with another context or place."""
+    from config import safety_config
+    from safety.pipeline.classifier import guard_options
+
+    api = _services(1)["snflwr-api"]["environment"]
+    monkeypatch.setattr(
+        safety_config, "SAFETY_MODEL_NUM_GPU", int(api["SAFETY_MODEL_NUM_GPU"])
+    )
+    asked = several_cards.TEST_OF_THE_CHECKS
+    assert asked["options"] == guard_options(num_predict=1)
+    assert "keep_alive" not in asked
+    environment = _services(1)["cards"]["environment"]
+    (in_the_stack,) = [
+        line
+        for line in STACK["snflwr-api"]["environment"]
+        if line.startswith("SAFETY_MODEL=")
+    ]
+    assert f"SAFETY_MODEL={environment['SAFETY_MODEL']}" == in_the_stack
+    assert asked["model"] == "${SAFETY_MODEL}"
+
+
 # ---------------------------------------------------------------------------
-# The balancer, in a real nginx
+# The balancer, in a real HAProxy
 # ---------------------------------------------------------------------------
+
+
+@contextmanager
+def _haproxy(workdir, config, port):
+    """The pinned HAProxy on ``config``, answering on ``port``."""
+    docker = shutil.which("docker")
+    if (
+        docker is None
+        or subprocess.run([docker, "info"], capture_output=True).returncode
+    ):
+        message = "the balancer's tests run its image, which needs Docker"
+        if os.getenv("CI") and sys.platform == "linux":
+            pytest.fail(message)
+        pytest.skip(message)
+    workdir.chmod(0o755)
+    (workdir / "haproxy.cfg").write_text(config, encoding="utf-8")
+    name = f"snflwr-test-cards-{port}"
+    log = (workdir / "haproxy.log").open("wb")
+    process = subprocess.Popen(
+        [
+            *(docker, "run", "--rm", "--name", name, "--network", "host"),
+            *("-e", "TUTOR=tutor", "-e", "SAFETY_MODEL=guard"),
+            *("-v", f"{workdir / 'haproxy.cfg'}:{several_cards.CONFIG_IN_IMAGE}:ro"),
+            several_cards.HAPROXY_IMAGE,
+        ],
+        stdout=log,
+        stderr=subprocess.STDOUT,
+    )
+    try:
+        deadline = time.monotonic() + 60  # the first time, the image is downloaded
+        while True:
+            try:
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+                connection.request("GET", "/")
+                assert connection.getresponse().status == 200
+                break
+            except OSError:
+                if process.poll() is not None or time.monotonic() > deadline:
+                    pytest.fail((workdir / "haproxy.log").read_text())
+                time.sleep(0.05)
+        yield
+    finally:
+        subprocess.run([docker, "kill", name], capture_output=True)
+        process.wait(timeout=20)
+        log.close()
 
 
 class Server:
@@ -191,9 +266,11 @@ class Server:
     def __init__(self, name):
         self.name = name
         self.asked = []
+        self.tested = []
         self.waiting = threading.Event()
         self.waiting.set()
         self.status = 200
+        self.fails_the_test = False
         self.hung_up = threading.Event()
         card = self
 
@@ -202,9 +279,11 @@ class Server:
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"]))
-                card.asked.append((self.path, body))
+                kept = card.tested if b"Hello" in body else card.asked
+                kept.append((self.path, body))
                 card.waiting.wait(10)
-                self.send_response(card.status)
+                failed = card.fails_the_test and kept is card.tested
+                self.send_response(500 if failed else card.status)
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
                 try:
@@ -239,6 +318,14 @@ class Server:
         self.http.server_close()
 
 
+# What the configuration says, and what the tests wait for instead.
+_QUICKER = {
+    "inter 10s fastinter 3s downinter 5s": "inter 200ms fastinter 100ms downinter 200ms",
+    "timeout check 10s": "timeout check 500ms",
+    "timeout server 20s": "timeout server 1s",
+}
+
+
 @pytest.fixture
 def balancer(tmp_path):
     cards = [Server("card 1"), Server("card 2")]
@@ -246,21 +333,31 @@ def balancer(tmp_path):
     ports = {name: _free_port() for name in ("8000", "11434", "8081")}
     for listen, port in ports.items():
         config, found = re.subn(
-            rf"listen (127\.0\.0\.1:)?{listen};", f"listen 127.0.0.1:{port};", config
+            rf"bind (127\.0\.0\.1|\*):{listen}\b", f"bind 127.0.0.1:{port}", config
         )
         assert found == 1
     for number, card in enumerate(cards, 1):
-        for name in (f"tutor-{number}:8000", f"ollama-{number}:11434", "ollama:11434"):
-            if name == "ollama:11434" and number > 1:
-                continue
-            config = config.replace(
-                f"server {name} resolve", f"server 127.0.0.1:{card.port}"
-            )
-    assert not re.search(r"server \S+ resolve", config)
-    with _nginx(tmp_path, config, ports["8081"]):
-        yield ports["8000"], cards
+        ollama = "ollama" if number == 1 else f"ollama-{number}"
+        for name in (f"tutor-{number}:8000", f"{ollama}:11434"):
+            assert f" {name} " in config
+            config = config.replace(f" {name} ", f" 127.0.0.1:{card.port} ")
+    for real, quicker in _QUICKER.items():
+        assert real in config
+        config = config.replace(real, quicker)
+    # Docker's DNS isn't there. The names are gone already.
+    config = config.replace("init-addr none", "")
+    with _haproxy(tmp_path, config, ports["8081"]):
+        yield ports["8000"], cards, ports["11434"]
     for card in cards:
+        card.waiting.set()
         card.stop()
+
+
+def _wait_until(true, within=5):
+    deadline = time.monotonic() + within
+    while not true():
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
 
 
 def _ask(port, path="/v1/chat/completions", body=b"{}"):
@@ -274,7 +371,7 @@ def _ask(port, path="/v1/chat/completions", body=b"{}"):
 
 
 def test_students_are_shared_between_the_cards(balancer):
-    port, cards = balancer
+    port, cards, _checks = balancer
     for card in cards:
         card.waiting.clear()
     with ThreadPoolExecutor(20) as pool:
@@ -287,7 +384,7 @@ def test_students_are_shared_between_the_cards(balancer):
 
 
 def test_the_card_with_less_to_do_gets_the_next_student(balancer):
-    port, (first, second) = balancer
+    port, (first, second), _checks = balancer
     first.waiting.clear()
     with ThreadPoolExecutor(8) as pool:
         for _ in range(8):
@@ -299,7 +396,7 @@ def test_the_card_with_less_to_do_gets_the_next_student(balancer):
 
 
 def test_a_card_that_is_gone_is_passed_over(balancer):
-    port, (first, second) = balancer
+    port, (first, second), _checks = balancer
     first.stop()
     assert {_ask(port) for _ in range(10)} == {(200, "card 2")}
     first.start()
@@ -307,7 +404,7 @@ def test_a_card_that_is_gone_is_passed_over(balancer):
 
 def test_a_card_that_says_it_is_broken_is_passed_over(balancer):
     """vLLM answers 503 once its engine has died."""
-    port, (first, _second) = balancer
+    port, (first, _second), _checks = balancer
     first.status = 503
     assert {_ask(port) for _ in range(10)} == {(200, "card 2")}
 
@@ -315,7 +412,7 @@ def test_a_card_that_says_it_is_broken_is_passed_over(balancer):
 def test_with_no_card_left_the_connection_just_ends(balancer):
     """The API takes that for a server that is down. An error page would be read as
     the tutor's reply."""
-    port, cards = balancer
+    port, cards, _checks = balancer
     for card in cards:
         card.stop()
     with pytest.raises((http.client.RemoteDisconnected, ConnectionError)):
@@ -325,7 +422,7 @@ def test_with_no_card_left_the_connection_just_ends(balancer):
 
 
 def test_words_arrive_as_they_are_written(balancer):
-    port, _cards = balancer
+    port, _cards, _checks = balancer
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     connection.request("POST", "/slow", b"{}")
     started = time.monotonic()
@@ -336,20 +433,67 @@ def test_words_arrive_as_they_are_written(balancer):
 
 
 def test_a_child_who_stops_the_answer_frees_the_card(balancer):
-    port, cards = balancer
+    port, cards, _checks = balancer
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     connection.request("POST", "/slow", b"{}")
     response = connection.getresponse()
     response.read(5)
     response.close()
     connection.close()
-    deadline = time.monotonic() + 3
-    while not any(card.hung_up.is_set() for card in cards):
-        assert time.monotonic() < deadline
-        time.sleep(0.02)
+    _wait_until(lambda: any(card.hung_up.is_set() for card in cards))
 
 
 def test_a_long_conversation_fits(balancer):
-    port, cards = balancer
+    port, cards, _checks = balancer
     assert _ask(port, body=b"x" * 5_000_000)[0] == 200
     assert max(len(body) for card in cards for _path, body in card.asked) == 5_000_000
+
+
+def test_each_card_is_tested_with_a_real_question(balancer):
+    _port, cards, _checks = balancer
+    for card in cards:
+        _wait_until(lambda: len({path for path, _body in card.tested}) == 2)
+        asked = {path: json.loads(body) for path, body in card.tested}
+        assert asked["/v1/chat/completions"]["model"] == "tutor"
+        assert asked["/v1/chat/completions"]["max_tokens"] == 1
+        assert asked["/api/generate"]["model"] == "guard"
+        assert asked["/api/generate"]["stream"] is False
+
+
+def test_a_card_that_hangs_is_left_out_and_its_students_are_let_go(balancer):
+    """The programs of a card whose driver hangs still take questions, and never answer."""
+    port, (first, second), _checks = balancer
+    first.waiting.clear()
+    with ThreadPoolExecutor(6) as pool:
+        started = time.monotonic()
+        waiting = [pool.submit(_ask, port) for _ in range(6)]
+        for one in waiting:
+            try:
+                assert one.result() == (200, "card 2")
+            except (http.client.RemoteDisconnected, ConnectionError):
+                pass  # the API asks the child to try again
+        assert time.monotonic() - started < 6  # the server alone would take 10
+    asked = len(first.asked)
+    assert {_ask(port) for _ in range(10)} == {(200, "card 2")}
+    assert len(first.asked) == asked
+    first.waiting.set()
+    _wait_until(lambda: _ask(port)[1] == "card 1")
+
+
+def test_a_safety_check_on_a_card_that_hangs_is_asked_again_elsewhere(balancer):
+    _port, (first, second), checks = balancer
+    first.waiting.clear()
+    with ThreadPoolExecutor(4) as pool:
+        answers = pool.map(lambda _n: _ask(checks, "/api/generate"), range(4))
+        assert set(answers) == {(200, "card 2")}
+    assert first.asked
+
+
+def test_cards_that_all_fail_the_test_are_asked_all_the_same(balancer):
+    """Slow is better than nothing: they may only have too much to do."""
+    port, cards, checks = balancer
+    for card in cards:
+        card.fails_the_test = True
+    time.sleep(1.5)
+    for asked in (port, checks):
+        assert {_ask(asked) for _ in range(6)} == {(200, "card 1"), (200, "card 2")}
