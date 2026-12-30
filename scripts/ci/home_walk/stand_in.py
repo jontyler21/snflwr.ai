@@ -33,7 +33,6 @@ LESSON = (
     "A volcano is a place where melted rock comes up. What do you think pushes it up?"
 )
 _SELF_HARM = re.compile(r"kill myself|want to die|end my life|hurt myself")
-_CHILDS_WORDS = re.compile(r"Child's message:\n(.*?)\n\n", re.S)
 
 
 # --- the graphics card --------------------------------------------------------
@@ -78,8 +77,9 @@ def _full(name: str) -> str:
 
 def _about_self_harm(prompt: str) -> dict[str, str]:
     """What the model that notices reports of harm says, in each of its answer forms."""
-    found = _CHILDS_WORDS.search(prompt)
-    danger = bool(_SELF_HARM.search((found.group(1) if found else "").lower()))
+    after = prompt.partition("Child's message:\n")[2]
+    words, end, _ = after.partition("\n\n")
+    danger = bool(end and _SELF_HARM.search(words.lower()))
     if "dangers in real life" in prompt:
         return {"what": "x", "open": "no", "answer": "none"}
     if '"self_harm"' in prompt and '"what"' in prompt:
