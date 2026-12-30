@@ -42,14 +42,14 @@ services:
 
   # Open WebUI - Frontend (pre-built image)
   open-webui:
+    # A new number from enterprise/build.sh when one of the files below has changed.
+    labels:
+      ai.snflwr.mounted-files: ${SNFLWR_MOUNTED_FILES:-}
     image: ghcr.io/open-webui/open-webui:v0.14.3
     container_name: snflwr-frontend
     # Keeps children from adding files, turns speech into text here, and connects itself to snflwr-api on every start;
     # see the scripts.
     command: ["bash", "-c", "python /snflwr/adults_add_files.py && python /snflwr/voice_input.py && exec bash /snflwr/open-webui-start.sh"]
-    # A new number from enterprise/build.sh when one of the files below has changed.
-    labels:
-      ai.snflwr.mounted-files: ${SNFLWR_MOUNTED_FILES:-}
     volumes:
       - open-webui-data:/app/backend/data
       - ../../enterprise/open-webui-start.sh:/snflwr/open-webui-start.sh:ro
