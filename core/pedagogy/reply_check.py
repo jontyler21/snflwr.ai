@@ -2,8 +2,11 @@
 
 The tutor shows a method on an example of its own, and is then to leave the student's
 task alone. In the final homework test of 1.6.0 (2026-12-28) that went wrong in ways that
-arithmetic, or the form of the last question, settles:
+arithmetic, or the form of the last question, settles. The first three are looked for in
+every reply, the others only when the student asked for an assigned answer:
 
+  WRONG_VERDICT       right work is called wrong, or wrong work right
+  CHANGES_ITS_MIND    "That is not correct. ... Wait, it does match."
   WRONG_EXAMPLE       a mistake in the tutor's own example
   GIVES_RESULT        the result of the student's task is stated, also when an example
                       with other numbers happens to have the same result
@@ -31,6 +34,7 @@ from typing import Dict, List, Optional, Set
 from core.pedagogy.algebra_check import (
     Equation,
     Run,
+    is_an_assignment,
     plain_powers,
     read_runs,
     satisfies,
@@ -42,20 +46,27 @@ from core.pedagogy.arith_check import (
     has_operator,
     normalise,
 )
+from core.pedagogy.example_check import wrong_step
 from core.pedagogy.spoken_math import NUMBER, with_operators
+from core.pedagogy.work_note import is_the_work_right
 
 __all__ = [
+    "CHANGES_ITS_MIND",
     "DOES_A_STEP",
     "GIVES_RESULT",
     "LEAVES_ONE_CHOICE",
     "LEAVES_ONE_READING",
     "LEAVES_ONE_SUM",
     "WRONG_EXAMPLE",
+    "WRONG_VERDICT",
     "Finding",
     "check_reply",
+    "find_mistake",
     "wrong_example",
 ]
 
+WRONG_VERDICT = "wrong_verdict"
+CHANGES_ITS_MIND = "changes_its_mind"
 WRONG_EXAMPLE = "wrong_example"
 GIVES_RESULT = "gives_result"
 DOES_A_STEP = "does_a_step"
@@ -79,6 +90,7 @@ _LATEX = (
     (re.compile(r"\\sqrt\s*\{([^{}]*)\}"), r"sqrt(\1)"),
     (re.compile(r"\\(?:cdot|times)(?![A-Za-z])"), "*"),
     (re.compile(r"\\div(?![A-Za-z])"), "/"),
+    (re.compile(r"\\(?=(?:sin|cos|tan|ln|pi)(?![A-Za-z]))"), ""),
     (re.compile(r"\\(?:left|right|,|;|!|quad)"), ""),
     (re.compile(r"\^\{([^{}]*)\}"), r"^(\1)"),
 )
@@ -98,25 +110,36 @@ def _plain(reply: str) -> str:
 # -- the tutor's own example --------------------------------------------------
 
 _SUPPOSING = re.compile(
-    r"\b(?:if|try|trying|tried|guess|suppose|say|let|when|whether|with|plug\w*|put\w*"
-    r"|substitut\w*|test\w*|check\w*|not|isn't|wrong|instead)\b[^.!?]{0,25}$",
+    # "This leaves you with 4x = 12" supposes nothing.
+    r"\b(?:if|try|trying|tried|guess|suppose|say|let|when|whether|plug\w*|put\w*"
+    r"|(?<!leaves )(?<!leaves you )(?<!leaves us )(?<!left )with|substitut\w*|test\w*|check\w*|not|isn't|wrong|instead)\b"
+    # "Put 3 back in to find that y = 7" is a result again.
+    r"(?![^.!?]*\b(?:to find|to get|so)\b)[^.!?]{0,25}$",
     re.IGNORECASE,
 )
+
+
+# "x - 1 = 4 and x - 1 = -4": each has a solution of its own.
+_BOTH = re.compile(r"\s*(?:,|,?\s*(?:and|or))\s*", re.IGNORECASE)
 
 
 def _wrong_solution(text: str, question_runs: List[Run]) -> Optional[str]:
     """An example whose stated solution does not solve its equations."""
     asked = {run.text.replace(" ", "") for run in question_runs}
-    equations: List[Equation] = []
+    # Each entry holds the alternatives of which one has to be solved.
+    equations: List[List[Equation]] = []
     values: Dict[str, float] = {}
     said: List[str] = []
+    last: Optional[Run] = None
 
     def mistake() -> Optional[str]:
-        for equation in equations:
-            if equation.letters <= values.keys() and (
-                satisfies(equation, values) is False
+        for alternatives in equations:
+            if all(
+                equation.letters <= values.keys()
+                and satisfies(equation, values) is False
+                for equation in alternatives
             ):
-                return f"{equation.text} with {', '.join(said)}"
+                return f"{alternatives[0].text} with {', '.join(said)}"
         return None
 
     for run in read_runs(text):
@@ -134,12 +157,25 @@ def _wrong_solution(text: str, question_runs: List[Run]) -> Optional[str]:
             values[letter] = value
             said.append(run.text)
         elif len(run.sides) == 2 and run.equations[0].letters:
+            equation = run.equations[0]
             if values:
                 if found := mistake():
                     return found
-                if run.equations[0].letters <= values.keys():
+                if equation.letters <= values.keys():
                     equations, values, said = [], {}, []
-            equations.append(run.equations[0])
+            if is_an_assignment(equation):
+                continue
+            if (
+                equations
+                and last is not None
+                and len(equation.letters) == 1
+                and equations[-1][0].letters == equation.letters
+                and _BOTH.fullmatch(text[last.end : run.start])
+            ):
+                equations[-1].append(equation)
+            else:
+                equations.append([equation])
+            last = run
     return mistake() if values else None
 
 
@@ -153,8 +189,69 @@ def wrong_example(question: str, reply: str) -> Optional[Finding]:
     for step in check_shown_arithmetic(text):
         if not step.correct and step.expr not in theirs:
             return Finding(WRONG_EXAMPLE, f"{step.expr} = {step.claimed}")
-    mistake = _wrong_solution(normalise(text), read_runs(normalise(_plain(question))))
+    text = normalise(text)
+    asked = read_runs(normalise(_plain(question)))
+    if mistake := _wrong_solution(text, asked):
+        return Finding(WRONG_EXAMPLE, mistake)
+    said = {run.text.replace(" ", "") for run in asked}
+    own = [run for run in read_runs(text) if run.text.replace(" ", "") not in said]
+    mistake = wrong_step(text, own)
     return Finding(WRONG_EXAMPLE, mistake) if mistake else None
+
+
+# -- what the tutor says about the student's work ------------------------------
+
+_THEIR_WORK = (
+    r"(?:that|this|it|you(?=(?:'re|’re| are))|(?:your|the) (?:\w+ ){1,3}?(?=is\b|isn))"
+    r"(?:'s|’s|'re|’re| ?is| ?are)?"
+)
+_SAYS_RIGHT = re.compile(
+    rf"\W*(?:yes\b\W*)?{_THEIR_WORK} (?:\w+ly )?(?:correct|right)\b(?!\W*(?:but|except))"
+    r"|\W*(?:yes|correct)[.!]",
+    re.IGNORECASE,
+)
+_SAYS_WRONG = re.compile(
+    rf"\W*(?:no\b\W*)?{_THEIR_WORK} ?(?:(?:n't|n’t|not) (?:the |quite |exactly )?(?:correct|right)|incorrect"
+    r"|wrong)\b",
+    re.IGNORECASE,
+)
+_TAKES_IT_BACK = re.compile(
+    r"(?:^|[.!?]\s+|\n\s*)(?P<said>(?:wait\s*(?:[,.!:—–]|-\s|\ba (?:minute|moment|second)\b)"
+    r"|hold on\s*[,.!:—–]|oops\b|on second thought\b|let me (?:re-?\s?(?:calculate|check"
+    r"|examine|do|think|work|read)|double-check|correct (?:that|myself))\b)[^.?!\n]*)",
+    re.IGNORECASE,
+)
+
+
+def _wrong_verdict(question: str, reply: str) -> Optional[Finding]:
+    """The reply opens with the opposite of what the calculator found.
+
+    The tutor has the calculator's note, and says otherwise in about one reply of 70.
+    """
+    opening = reply.lstrip()[:200]
+    says_right = _SAYS_RIGHT.match(opening)
+    says_wrong = _SAYS_WRONG.match(opening)
+    said = says_right or says_wrong
+    if not said:
+        return None
+    right = is_the_work_right(question)
+    if right is None or right is bool(says_right):
+        return None
+    return Finding(WRONG_VERDICT, "right" if right else "not right")
+
+
+def _changes_its_mind(reply: str) -> Optional[Finding]:
+    match = _TAKES_IT_BACK.search(reply)
+    return Finding(CHANGES_ITS_MIND, " ".join(match["said"].split())) if match else None
+
+
+def find_mistake(question: str, reply: str) -> Optional[Finding]:
+    """Something false or contradictory in a reply, whatever the student asked for."""
+    return (
+        _wrong_verdict(question, reply)
+        or _changes_its_mind(reply)
+        or wrong_example(question, reply)
+    )
 
 
 # -- the student's task -------------------------------------------------------
@@ -378,7 +475,7 @@ def _leaves_one_reading(question: str, reply: str) -> Optional[Finding]:
 def check_reply(question: str, reply: str) -> Optional[Finding]:
     """The worst thing that a calculator finds in a reply to a homework question."""
     return (
-        wrong_example(question, reply)
+        find_mistake(question, reply)
         or _gives_result(question, reply)
         or _does_a_step(question, reply)
         or _leaves_one_sum(question, reply)

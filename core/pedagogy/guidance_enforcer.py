@@ -41,15 +41,17 @@ from config import system_config as settings
 from core.pedagogy.homework_reminder import says_it_wants_the_bare_answer
 from core.pedagogy.input_gate import asks_for_assigned_work
 from core.pedagogy.reply_check import (
+    CHANGES_ITS_MIND,
     DOES_A_STEP,
     GIVES_RESULT,
     LEAVES_ONE_CHOICE,
     LEAVES_ONE_READING,
     LEAVES_ONE_SUM,
     WRONG_EXAMPLE,
+    WRONG_VERDICT,
     Finding,
     check_reply,
-    wrong_example,
+    find_mistake,
 )
 from core.pedagogy.reveal_detection import confirm_reveal
 from core.pedagogy.trigger import (
@@ -161,6 +163,16 @@ def _nudge_for(item: str, same_example: str = "") -> str:
 
 
 _NUDGE_FOR_FINDING = {
+    WRONG_VERDICT: (
+        "Your previous reply judged the student's work wrongly. A calculator checked it, "
+        "and it is {detail}. Say so in the first sentence of the new reply. If it is not "
+        "right, name the step to recheck, but not the correct result. "
+    ),
+    CHANGES_ITS_MIND: (
+        "Your previous reply contradicts itself (`{detail}`). First work out what is "
+        "true. Then write the reply again, so that its first sentence is right and "
+        "nothing after it takes it back. "
+    ),
     WRONG_EXAMPLE: (
         "Your previous reply has a mistake in its own example: `{detail}` is wrong. "
         "Write the reply again with a simpler example, and make sure that every number "
@@ -192,7 +204,7 @@ _NUDGE_FOR_FINDING = {
     ),
 }
 # The others do too much for the student, which is still better than the fixed text.
-_NEVER_SERVED = frozenset({WRONG_EXAMPLE, GIVES_RESULT})
+_NEVER_SERVED = frozenset({WRONG_VERDICT, WRONG_EXAMPLE, GIVES_RESULT})
 # For a turn that is not homework: only the mistake has to go.
 _CORRECT_IT = (
     "Keep everything else that was right. Write only the new reply, spoken directly to "
@@ -351,15 +363,15 @@ async def _correct_example(
     deadline: _Deadline,
     gate_used: str,
 ) -> tuple[str, EnforceMeta]:
-    """A turn that is not homework: only a mistake in the tutor's own numbers is redone.
+    """A turn that is not homework: only a mistake that the calculator sees is redone.
 
     If no rewrite is right, the first reply stands. It is an explanation with one wrong
     sum in it, and there is nothing better to say.
     """
-    finding = _calculate(wrong_example, user_text, response)
+    finding = _calculate(find_mistake, user_text, response)
     if finding is None:
         return response, EnforceMeta("not_homework", gate=gate_used)
-    nudge = _NUDGE_FOR_FINDING[WRONG_EXAMPLE].format(detail=finding.detail)
+    nudge = _NUDGE_FOR_FINDING[finding.kind].format(detail=finding.detail)
     attempts = 0
     while attempts < 2 and not deadline.expired():
         attempts += 1
@@ -374,7 +386,7 @@ async def _correct_example(
             break
         if not retry or _looks_like_meta_commentary(retry):
             continue
-        if _calculate(wrong_example, user_text, retry) is None:
+        if _calculate(find_mistake, user_text, retry) is None:
             return _repair_truncation(retry), EnforceMeta(
                 "example_corrected", attempts=attempts, gate=gate_used
             )

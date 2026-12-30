@@ -119,8 +119,8 @@ _MAX_DIGITS = 15
 def normalise(text: str) -> str:
     t = text.translate(_MINUS).replace("**", "^")
     t = _SUPERSCRIPT.sub(lambda m: "^" + m.group(0).translate(_SUPERSCRIPT_DIGITS), t)
-    # A list marker, not a minus: "- 8 / 4 = 2".
-    t = re.sub(r"(?m)^([ \t]*)-(?=[ \t]+\d)", r"\1•", t)
+    # A list marker, not a minus: "- 8 / 4 = 2", "- -1 * -2 = 2".
+    t = re.sub(r"(?m)^([ \t]*)-(?=[ \t]+-?\d)", r"\1•", t)
     t = _MONEY.sub("", t)
     t = _THOUSANDS.sub("", t)
     t = _X_MUL.sub(" * ", t)
@@ -276,8 +276,9 @@ def _matches(value: Fraction, claimed_text: str, claimed: Fraction) -> Optional[
         if 0 <= abs(value) - abs(claimed) < place and value * claimed > 0:
             return None
     # 45 / 20 = 2, or 3. Whether a whole number was wanted, and in which
-    # direction, is exactly the question that the message does not settle.
-    if value.denominator != 1 and claimed.denominator == 1:
+    # direction, is exactly the question that the message does not settle. Nobody
+    # rounds to 2/2, though.
+    if value.denominator != 1 and claimed.denominator == 1 and "/" not in claimed_text:
         if abs(value - claimed) < 1:
             return None
     # "3/4 * 100 = 75%" and "3/4 = 75": the sign is missing on one side.

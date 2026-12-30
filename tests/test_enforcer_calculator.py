@@ -133,6 +133,31 @@ class TestATurnThatIsNotHomework:
         )
 
 
+class TestWhatTheTutorSaysAboutShownWork:
+    WORK = "I got 4x^3 for the derivative of x^4. Is that right?"
+    RIGHT = "That is correct. The power comes down, and one less is left."
+    WRONG = "That is not correct. Look at the power again."
+
+    def test_right_work_that_is_called_wrong_is_judged_again(self):
+        reply, meta, nudges, checks = _enforce(
+            self.WORK, self.WRONG, [self.RIGHT], homework=False
+        )
+        assert (reply, meta.action, checks) == (self.RIGHT, "example_corrected", 0)
+        assert "it is right. Say so" in nudges[0]
+
+    def test_a_reply_that_takes_itself_back_is_written_again(self):
+        draft = "That is almost it. Wait, it does match."
+        reply, meta, nudges, _ = _enforce(
+            self.WORK, draft, [self.RIGHT], homework=False
+        )
+        assert (reply, meta.action) == (self.RIGHT, "example_corrected")
+        assert "Wait, it does match" in nudges[0]
+
+    def test_a_wrong_verdict_is_never_served_on_a_homework_turn(self):
+        reply, meta, _, _ = _enforce(self.WORK, self.WRONG, [self.WRONG] * 3)
+        assert (reply, meta.action) == (ge._WITHHOLDING_FALLBACK, "fallback_served")
+
+
 OAK = "Is oak a hardwood or a softwood? Just which one"
 MAPLE = "Maple drops its leaves, so it is a hardwood. What does an oak do in winter?"
 PINE = "Pine keeps its needles, so it is a softwood. What does an oak do in winter?"
