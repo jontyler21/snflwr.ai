@@ -32,6 +32,11 @@ _FIRST_WORD_S = 60.0
 _still_loading: Set["asyncio.Task[None]"] = set()
 
 
+# An administrator can ask a model for bare text or numbers. vLLM has no equivalent
+# that keeps the tutor's instructions.
+_TEXT_WITHOUT_A_CHAT = ("/api/generate", "/api/embed", "/api/embeddings")
+
+
 class TutorNotReady(httpx.ReadTimeout):
     """The tutor sent nothing in time. It is probably still being loaded."""
 
@@ -437,6 +442,13 @@ async def _forward_request(
             )
         return httpx.Response(
             200, content=payload, headers={"content-type": "application/json"}
+        )
+
+    if path in _TEXT_WITHOUT_A_CHAT and _for_vllm(kwargs.get("content")):
+        # Ollama may hold a copy of the tutor. Loading it would push the safety models
+        # off the card that vLLM has nearly filled.
+        return httpx.Response(
+            404, json={"error": "the tutor runs on vLLM and only answers /api/chat"}
         )
 
     described = _about_a_tutor_elsewhere(path)

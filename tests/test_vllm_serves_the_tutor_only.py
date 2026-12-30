@@ -10,16 +10,17 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import replace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 from fastapi import Request
 
+from api.routes import chat as chat_route
 from api.routes.ollama_proxy import chat as chat_mod
 from api.routes.ollama_proxy import transport, warm_up
 from config import safety_config, system_config
-from core import serving_plan
+from core import serving_plan, topic_gate
 from core.inference import client as client_mod
 from core.inference import modelfile
 from core.inference import ollama_shape as shape
@@ -31,6 +32,7 @@ from core.inference.base import (
 )
 from core.inference.vllm_driver import VLLMDriver
 from core.pedagogy import classifier_options
+from scripts import postdeploy_smoke as smoke
 
 TUTOR = "snflwr.ai-31b"
 CHECKER = "gemma4:e4b"
@@ -321,3 +323,57 @@ class TestSamplingFromTheModelfile:
         assert "repetition_penalty" not in payload()
         assert "repeat_penalty" not in payload()
         assert payload()["temperature"] == 0.7
+
+
+@pytest.mark.asyncio
+class TestNothingElseLoadsTheTutorBesideVllm:
+    """The image of Ollama holds the tutor too. Loaded there, it would push the safety
+    models off the card that vLLM has nearly filled."""
+
+    @pytest.mark.parametrize("path", ["/api/generate", "/api/embed"])
+    async def test_ollama_is_never_asked_for_the_tutor(self, engines, path):
+        body = json.dumps({"model": TUTOR, "prompt": "Hi"}).encode()
+        response = await transport._forward_request("POST", path, content=body)
+        assert response.status_code == 404
+        assert engines.ollama == []
+
+    async def test_other_models_can_still_be_asked_for_text(self, engines):
+        body = json.dumps({"model": CHECKER, "prompt": "Hi"}).encode()
+        await transport._forward_request("POST", "/api/generate", content=body)
+        assert engines.ollama[0]["model"] == CHECKER
+
+    async def test_the_topic_gate_asks_vllm(self, engines, monkeypatch):
+        monkeypatch.setattr(system_config, "TOPIC_GATE_MODEL", "")
+        assert await topic_gate._default_classifier("Schoolwork?") == "from vllm"
+        assert engines.vllm[0]["max_tokens"] == 4
+
+    async def test_the_second_chat_route_asks_vllm(self, engines):
+        messages = [{"role": "user", "content": "Hi"}]
+        asked = MagicMock(side_effect=AssertionError("Ollama was asked"))
+        ok, said, _ = await chat_route._ask_the_model(TUTOR, messages, {}, asked)
+        assert (ok, said) == (True, "from vllm")
+
+    async def test_the_second_chat_route_reports_a_failure(self, engines):
+        engines.fails = httpx.ConnectError("gone")
+        ok, _said, why = await chat_route._ask_the_model(TUTOR, [], {}, MagicMock())
+        assert not ok and "error" in why
+
+    async def test_the_second_chat_route_asks_ollama_for_other_models(self, engines):
+        asked = MagicMock(return_value=(True, "from ollama", {}))
+        ok, said, _ = await chat_route._ask_the_model(CHECKER, [], {}, asked)
+        assert (ok, said) == (True, "from ollama")
+
+
+class TestTheCheckAfterAnInstall:
+    def test_the_prompt_that_vllm_gets_is_compared(self, engines, monkeypatch, capsys):
+        spec = replace(modelfile.get(), persona="somebody else")
+        assert smoke._check_the_running_prompt_is_the_certified_one() == []
+        monkeypatch.setattr(modelfile, "get", lambda: spec)
+        assert smoke._check_the_running_prompt_is_the_certified_one() == [
+            "tutor prompt does not match the build"
+        ]
+
+    def test_the_check_for_answers_asks_vllm(self, engines, monkeypatch):
+        monkeypatch.setattr(system_config, "GUIDANCE_ENFORCER_CONFIRM_MODEL", "")
+        smoke._check_confirm_actually_detects_a_reveal()
+        assert engines.vllm and engines.ollama == []
