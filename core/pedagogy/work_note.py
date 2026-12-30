@@ -28,7 +28,12 @@ import re
 from fractions import Fraction
 from typing import List, NamedTuple, Optional
 
-from core.pedagogy.algebra_check import Claim, check_claims
+from core.pedagogy.algebra_check import (
+    Claim,
+    check_claims,
+    is_simplest_root,
+    settles_the_task,
+)
 from core.pedagogy.arith_check import (
     Step,
     check_shown_arithmetic,
@@ -38,7 +43,7 @@ from core.pedagogy.arith_check import (
     normalise,
 )
 
-__all__ = ["build_note"]
+__all__ = ["build_note", "is_the_work_right"]
 
 _PLACES = {
     "million": Fraction(1_000_000),
@@ -309,6 +314,8 @@ def _algebra_note(claims: List[Claim]) -> str:
         "solution": "whether there are other solutions",
         "rearranged": "whether it can be simplified or factored further",
     }.get(claim.kind)
+    if is_simplest_root(claim.answer):
+        more = None  # Nothing can be taken out of the root any more.
     answers = " and ".join(f"`{c.answer}`" for c in claims[:_MAX_STEPS_NAMED])
     are = "is" if len(claims) == 1 else "are each"
     return (
@@ -316,6 +323,24 @@ def _algebra_note(claims: List[Claim]) -> str:
         "sentence. Do not call it wrong or ask the student to recheck it."
         + (f" It was not checked {more}." if more else "")
     )
+
+
+def is_the_work_right(text: str) -> Optional[bool]:
+    """Whether the calculator settles the student's answer as a whole.
+
+    True only when nothing is left to judge. Right steps alone are not enough: they may
+    be the wrong steps for the question.
+    """
+    asked = _place_asked(text)
+    steps = check_shown_arithmetic(text, nearest=asked[1] if asked else None)
+    if any(not step.correct for step in steps) or _misrounded_percent(text):
+        return False
+    if claims := check_claims(text):
+        if not all(claim.right for claim in claims):
+            return False
+        return True if all(map(settles_the_task, claims)) else None
+    rounded = _rounding_task(text)
+    return True if rounded and _names_its_task(rounded.task) else None
 
 
 def build_note(text: str, *, first_message: bool = True) -> Optional[str]:

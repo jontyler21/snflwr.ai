@@ -293,3 +293,14 @@ def test_a_long_message_does_not_hold_up_the_turn(text):
     started = time.monotonic()
     check_shown_arithmetic(text)
     assert time.monotonic() - started < 1
+
+
+def test_a_fraction_is_not_a_rounded_whole_number():
+    """5/6 - 1/2 = 4/4 is wrong. "9 / 2 = 4" may only have been cut off."""
+    assert [s.correct for s in check_shown_arithmetic("5/6 - 1/2 = 4/4")] == [False]
+    assert check_shown_arithmetic("9 / 2 = 4") == []
+
+
+def test_a_list_marker_before_a_negative_number_is_no_minus():
+    steps = check_shown_arithmetic("- 2 × -3 = -6\n- -1 × -3 = 3")
+    assert [step.correct for step in steps] == [True, True]
