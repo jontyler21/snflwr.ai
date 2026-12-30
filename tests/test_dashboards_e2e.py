@@ -1596,3 +1596,18 @@ def test_an_emailed_page_starts_at_its_heading(live_stack, browser_instance):
     expect(name).to_be_focused()
     expect(name).to_have_attribute("aria-invalid", "true")
     ctx.close()
+
+
+def test_a_child_can_be_added_as_soon_as_the_button_works(parent_page):
+    """A press while the page still loads must not be lost without a word."""
+    page = parent_page
+    slow = {"profiles": _CHILDREN}
+
+    def answer_late(route):
+        page.wait_for_timeout(400)
+        route.fulfill(json=slow)
+
+    page.route("**/api/profiles/parent/*?include_inactive=true", answer_late)
+    page.evaluate("location.hash = '#/children'")
+    page.click("#add-child-btn")
+    expect(page.locator("#new-name")).to_be_focused()

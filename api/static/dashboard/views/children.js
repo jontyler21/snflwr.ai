@@ -319,6 +319,7 @@ async function loadProfiles(container) {
   const header = el('div', { class: 'page-header' });
   const headerActions = el('div', { class: 'header-actions' });
   const addBtn = el('button', { class: 'btn btn-primary', id: 'add-child-btn', type: 'button', text: '+ Add Child' });
+  addBtn.disabled = true; // until the page is loaded, so that no press is lost
   headerActions.appendChild(addBtn);
   header.appendChild(el('h2', { text: 'Children' }));
   header.appendChild(el('p', { text: "Manage your children's profiles, daily limits, and COPPA consent" }));
@@ -360,6 +361,7 @@ async function loadProfiles(container) {
   addBtn.addEventListener('click', () => {
     showCreateProfileModal(parentId, () => loadProfiles(container));
   });
+  addBtn.disabled = false;
 
   if (loadError) {
     const retryBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Retry' });
