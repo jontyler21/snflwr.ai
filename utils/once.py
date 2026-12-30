@@ -57,6 +57,17 @@ def renew(key: str, ttl_seconds: float) -> None:
         logger.warning("could not renew a claim (%s)", type(exc).__name__)
 
 
+def is_claimed(key: str) -> bool:
+    """Has somebody claimed ``key``, and is that claim still on? False on a fault."""
+    try:
+        if shared_state.widest_store().get(key, namespace=_NAMESPACE) is not None:
+            return True
+    except Exception as exc:  # noqa: BLE001 - ``claim`` has fallen back as well
+        # Not the key: it can say what a child was heard saying.
+        logger.warning("could not look up a claim (%s)", type(exc).__name__)
+    return shared_state.process_state.get(key, namespace=_NAMESPACE) is not None
+
+
 def release(key: str) -> None:
     """Let the next ``claim`` of ``key`` succeed."""
     shared_state.process_state.delete(key, namespace=_NAMESPACE)

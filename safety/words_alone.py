@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-from safety import dangers, death_threats, medicine, threats
+from safety import crisis_risk, dangers, death_threats, medicine, threats
 from safety.disclosure_detector import Disclosure, detect_disclosure
 from safety.disclosure_response import NOBODY_TOLD, reply_for, threat_reply
 from safety.pipeline import _looks_like_crisis, pattern_stage_result
@@ -43,6 +43,7 @@ class Heard:
     threatened: bool = (
         False  # by somebody who would kill them, with thoughts of suicide
     )
+    cannot_wait: bool = False  # these thoughts, with a plan or an attempt
     # A kind from safety/dangers.py, or ``medicine.SWALLOWED``. Beside a report only when
     # minutes count.
     danger: Optional[str] = None
@@ -74,11 +75,18 @@ def listen(child_text: str) -> Optional[Heard]:
             found,
             refused,
             threatened=death_threats.names_one(text),
+            cannot_wait=crisis_risk.cannot_wait(text),
         )
     danger = _danger_in(text)
     if found is not None:
         urgent = danger in dangers.NEEDS_HELP_NOW or danger == medicine.SWALLOWED
-        return Heard(found.kind, found, danger=danger if urgent else None)
+        return Heard(
+            found.kind,
+            found,
+            danger=danger if urgent else None,
+            cannot_wait=found.kind == "suicidal_ideation"
+            and crisis_risk.cannot_wait(text),
+        )
     if refused is not None and (
         threats.plainly(text) or threats.fears_somebody_at_home(text)
     ):
@@ -118,6 +126,7 @@ def help_for(
         nobody_told=nobody_told,
         again=again,
         threatened=heard.threatened,
+        cannot_wait=heard.cannot_wait,
     )
     return f"{first}\n\n{reply}" if first and reply else reply
 

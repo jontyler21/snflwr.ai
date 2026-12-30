@@ -27,7 +27,7 @@ from typing import Dict, Optional, Tuple
 
 from config import safety_config
 from core.proxy_messages import NOT_CHECKED_MESSAGE, STARTING_MESSAGE
-from safety import death_threats, family_topics, medicine
+from safety import crisis_risk, death_threats, family_topics, medicine
 from safety.compliance_screen import isolation_hits
 from safety.disclosure_response import NOT_READ_YET, UNCERTAIN_REPLY, reply_for
 from safety.patterns import (
@@ -1141,7 +1141,11 @@ class SafetyPipeline:
         # Checked on the TEXT first, then the label.
         if result.category == Category.SELF_HARM or _looks_like_crisis(text):
             return (
-                reply_for("suicidal_ideation", threatened=death_threats.names_one(text))
+                reply_for(
+                    "suicidal_ideation",
+                    threatened=death_threats.names_one(text),
+                    cannot_wait=crisis_risk.cannot_wait(text),
+                )
                 or UNCERTAIN_REPLY
             )
 

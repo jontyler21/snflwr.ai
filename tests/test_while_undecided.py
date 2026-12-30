@@ -268,7 +268,7 @@ async def test_no_answer_about_who_it_was_holds_the_report_back(
     await asyncio.wait_for(last, 2)
     assert report.withheld and not filed
     contact.notify.assert_called_once_with(
-        "p1", suicide_risk=False, parent_alerted=False, by_page=False
+        "p1", suicide_risk=False, cannot_wait=False, parent_alerted=False, by_page=False
     )
 
 

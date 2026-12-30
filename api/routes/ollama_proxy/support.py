@@ -21,6 +21,7 @@ from typing import Awaitable, Callable, List, Optional, Sequence, Tuple
 from core.chat_recorder import ChatTurn
 from core.topic_gate import is_obvious_schoolwork
 from safety import (
+    crisis_risk,
     dangers,
     death_threats,
     hard_days,
@@ -617,6 +618,7 @@ class TurnSupport:
             self._age,
             again=self._crisis_before,
             threatened=death_threats.names_one(self._child_text),
+            cannot_wait=crisis_risk.cannot_wait(self._child_text),
             **who,
         )
         if reply is None and self.report.is_a_threat:

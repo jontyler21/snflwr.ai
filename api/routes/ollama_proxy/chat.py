@@ -619,7 +619,9 @@ async def _prepare_student_turn(
             profile_id, request.headers.get("X-OpenWebUI-Chat-Id"), sent_messages
         ),
         turn_key=turn_key(sent_messages),
-        crisis_before=crisis_before,
+        # Only from the last hours: an older session's personal messages aren't used, also
+        # not when its chat is still open in the browser.
+        crisis_before=crisis_reply_given(reply for _, reply in earlier),
         earlier=earlier,
     )
     try:

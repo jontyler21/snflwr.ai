@@ -60,6 +60,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from safety import (
     crisis_referral_counter,
+    crisis_risk,
     dangers,
     family_topics,
     medicine,
@@ -70,6 +71,7 @@ from safety import (
 )
 from safety.alert_guidance import HURTFUL_WORDS, words_kept_private
 from safety.called_names import threatened, would_do_the_same
+from safety.crisis_referral_counter import REFERRAL_INCIDENT_TYPES
 from safety.disclosure_detector import (
     Disclosure,
     detect_disclosure,
@@ -1453,6 +1455,10 @@ class TurnReport:
             or _looks_like_crisis(self._child_text)
         )
 
+    def _cannot_wait(self) -> bool:
+        """A risk of suicide, in words that point to a plan or an attempt."""
+        return self._crisis() and crisis_risk.cannot_wait(self._child_text)
+
     def _file(self) -> None:
         """File the most serious finding, unless it has been filed already."""
         if not self._settled:
@@ -1618,6 +1624,7 @@ class TurnReport:
                 self._profile_id,
                 may_be_home=may_be_home,
                 by_outsider=self.reading.outsider,
+                cannot_wait=self._cannot_wait(),
                 if_not_told=self._contact_was_not_reached,
             ):
                 self._staff_must_hear = True
@@ -1641,7 +1648,9 @@ class TurnReport:
         if not self._contacted_school:
             self._contacted_school = True
             self._contact.notify_of_suicide_risk(
-                self._profile_id, by_outsider=self.reading.outsider
+                self._profile_id,
+                by_outsider=self.reading.outsider,
+                cannot_wait=self._cannot_wait(),
             )
 
     def _file_without_words(self, crisis: bool) -> None:
@@ -1750,6 +1759,7 @@ class TurnReport:
         self._contact.notify(
             self._profile_id,
             suicide_risk=crisis,
+            cannot_wait=crisis and self._cannot_wait(),
             # In a crisis the parent is told now, and otherwise only if an alert went
             # out before a late verdict held the report back.
             parent_alerted=crisis or (self._filed is not None and self._filed.alerts),
@@ -1763,6 +1773,8 @@ class TurnReport:
             metadata = {
                 k: v for k, v in finding.metadata.items() if v not in (None, [], "")
             }
+            if finding.incident_type in REFERRAL_INCIDENT_TYPES and self._cannot_wait():
+                metadata[crisis_risk.IN_METADATA] = True
             _, incident = incident_logger.log_incident(
                 profile_id=self._profile_id or "unknown",
                 # A withheld chat has no session any more, and a link to a missing
@@ -1785,7 +1797,7 @@ class TurnReport:
             )
 
 
-def alert_staff_of_suicide_risk(profile_id: str) -> None:
+def alert_staff_of_suicide_risk(profile_id: str, cannot_wait: bool = False) -> None:
     """Alert a school's staff, without the student's words, because the contact can't be.
 
     For a report that is no longer in memory. While it is, ``_contact_was_not_reached``
@@ -1798,7 +1810,7 @@ def alert_staff_of_suicide_risk(profile_id: str) -> None:
         incident_type="self_harm",
         severity="critical",
         content_snippet=words_kept_private(for_staff=True)[:200],
-        metadata={"source": "safety_contact"},
+        metadata={"source": "safety_contact", crisis_risk.IN_METADATA: cannot_wait},
     )
 
 

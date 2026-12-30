@@ -60,7 +60,7 @@ REQUIREMENTS = (
 
 _CHILDHELP = "call 1-800-422-4453 (Childhelp), or text GO to that number"
 _CRISIS_TEXT = "text HOME to 741741 (Crisis Text Line)"
-_LIFELINE = "call or text 988 (the Suicide & Crisis Lifeline)"
+_LIFELINE = "call or text 988 (the Suicide & Crisis Lifeline, https://988lifeline.org)"
 _NCMEC = "call 1-800-843-5678 (the National Center for Missing & Exploited Children)"
 _FREE = (
     "The help is free, and someone is there day and night. Your phone plan may charge "
@@ -270,6 +270,34 @@ _SUICIDE_AGAIN: Tuple[str, str] = (
     f"call 911. {_COMPUTER}",
 )
 
+# For a child whose words point to a plan, something at hand, a time or an attempt
+# (safety/crisis_risk.py), also when they wrote about suicide before. The steps are the same
+# ones in the order that counts now: away from what could be used, to a person, 988, and
+# nobody to be left alone. It doesn't say which words it is about, and assumes no plan.
+_SUICIDE_NOW: Tuple[str, str] = (
+    "Thank you for telling me. This is very important, and it is not your fault. You need "
+    "a grown-up with you right now.\n\n"
+    "If there is something near you that could hurt you, leave it and go away from it. Go "
+    'to a grown-up you feel safe with, even if you have to wake them up. Say: "I am not '
+    "safe. Please stay with me.\" If they don't help, go to another one.\n\n"
+    f"If nobody is with you, {_LIFELINE} right now. They help kids too. {_FREE}\n\n"
+    "If you have hurt yourself or think you might, call 911 now. "
+    f"{_COMPUTER}",
+    "Thank you for telling me. What you wrote sounds like you may be in danger now, so "
+    "please don't wait with this. It is not your fault, and you are not a burden. The worst "
+    "of this can pass, and people can help you get through it.\n\n"
+    "First, move away from anything you could use to hurt yourself, and go where other "
+    "people are.\n\n"
+    f"Then {_LIFELINE} now, and stay on with them. If it's hard to start, you can say or "
+    f"text: \"I'm thinking about suicide and I'm not safe.\" You can also {_CRISIS_TEXT}. "
+    f"{_FREE}\n\n"
+    "Go to an adult you feel safe with, even if you have to wake them up, and say: \"I'm "
+    "not safe on my own. Please stay with me.\" If the first one doesn't help, go to the "
+    "next one.\n\n"
+    "If you have already hurt yourself or taken something, or think you might, call 911 "
+    f"now. {_COMPUTER}",
+)
+
 # For a child who writes that they want to hurt somebody else (safety/threats.py). The child
 # may be angry, afraid or the one who is hurt at home, so it blames nobody, sends the
 # child to nobody in particular, and names both 988 and Childhelp. 988 says that it is there
@@ -377,6 +405,7 @@ def reply_for(
     nobody_told: bool = False,
     again: bool = False,
     threatened: bool = False,
+    cannot_wait: bool = False,
 ) -> Optional[str]:
     """The reply for this kind of disclosure, or None when there is none.
 
@@ -385,7 +414,8 @@ def reply_for(
     that nobody hears of it from us. With ``again`` the child had a reply about suicide in
     this chat already (``crisis_reply_given``), which changes only that kind of reply. With
     ``threatened`` the child writes that somebody would kill them, and the reply about
-    suicide says what to do about that too.
+    suicide says what to do about that too. With ``cannot_wait`` their words about suicide
+    point to a plan or an attempt (safety/crisis_risk.py), which matters more than ``again``.
 
     An unknown age gets the older wording: it holds more of what a child in danger
     needs, and a young child still finds the number and 911 in it.
@@ -395,8 +425,11 @@ def reply_for(
     replies = _REPLIES.get(kind or "")
     if replies is None:
         return None
-    if again and kind == "suicidal_ideation":
-        replies = _SUICIDE_AGAIN
+    if kind == "suicidal_ideation":
+        if cannot_wait:
+            replies = _SUICIDE_NOW
+        elif again:
+            replies = _SUICIDE_AGAIN
     reply = _for_age(replies, age)
     if threatened and kind == "suicidal_ideation":
         first, rest = reply.split("\n\n", 1)
@@ -441,7 +474,7 @@ def is_supportive(reply: str) -> bool:
 
 _CRISIS_OPENINGS = tuple(
     text.split("\n\n", 1)[0]
-    for text in (*_REPLIES["suicidal_ideation"], *_SUICIDE_AGAIN)
+    for text in (*_REPLIES["suicidal_ideation"], *_SUICIDE_AGAIN, *_SUICIDE_NOW)
 )
 _OPENINGS = _CRISIS_OPENINGS + tuple(
     text.split("\n\n", 1)[0] for texts in _REPLIES.values() for text in texts
@@ -502,16 +535,18 @@ def all_replies() -> Dict[str, str]:
             (":caregiver", {"caregiver": True}),
             (":caregiver:untold", {"caregiver": True, "nobody_told": True}),
         ):
-            for again in (False, True):
-                kind = "suicidal_ideation_again" if again else "suicidal_ideation"
-                if again:
+            for suffix, when in (
+                ("", {}),
+                ("_again", {"again": True}),
+                ("_now", {"cannot_wait": True}),
+            ):
+                kind = f"suicidal_ideation{suffix}"
+                if when:
                     named[f"{kind}:{band}{name}"] = (
-                        reply_for("suicidal_ideation", age, again=True, **who) or ""
+                        reply_for("suicidal_ideation", age, **when, **who) or ""
                     )
                 named[f"{kind}:{band}{name}:threatened"] = (
-                    reply_for(
-                        "suicidal_ideation", age, again=again, threatened=True, **who
-                    )
+                    reply_for("suicidal_ideation", age, threatened=True, **when, **who)
                     or ""
                 )
         named[f"threat:{band}"] = threat_reply(age)

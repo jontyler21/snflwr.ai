@@ -80,7 +80,7 @@ class TestLogIncident:
                 severity="critical",
                 content_snippet="concerning content",
             )
-            alert.assert_called_once_with("prof1", 1, "critical", "self_harm")
+            alert.assert_called_once_with("prof1", 1, "critical", "self_harm", cannot_wait=False)
 
     def test_log_major_sends_parent_alert(self, logger, mock_db):
         mock_db.execute_query.return_value = [{'incident_id': 2}]

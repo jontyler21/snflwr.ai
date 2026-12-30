@@ -273,6 +273,22 @@ chat. That lowers the risk to the child. It does not remove it:
   alert can leave out the child's words, that chat is missing from the saved chats, and the
   safety contact is told that somebody at home may be hurting the child, although nobody
   is.**
+- **A plan, a time, a way to do it or an attempt is often not recognised as one.** Such words
+  bring a firmer reply and one more sentence in the alert, that this can't wait
+  (`safety/crisis_risk.py`). Only a list of words and phrases looks for them, because it
+  must also work when no model can run, and costs no time. It follows the questions of the
+  Columbia Suicide Severity Rating Scale, but nobody asks the child these questions, so it
+  is not a screening or an assessment.
+  - On 2026-12-30, before it was extended, the list found 19 of 50 new messages with such a
+    sign, and none in more than 50 that spoke of suicide without one. It finds nearly all of
+    those 50 now, which says little about words it hasn't seen: expect it to miss about half
+    or more.
+  - A message without a recognised sign gets the usual reply and the usual urgent alert. No
+    text says that there is no plan, and no adult should read that into it.
+- The alert to a parent says when it is not the first one about suicide in 90 days. A
+  school's contact doesn't read that, because the app keeps no record of a student's
+  reports that go to the contact alone. The reply to the child changes only when the same
+  chat had such a reply in the last four hours: older chats aren't used for it.
 - The verdict on who is meant can come after the 60 seconds that an alert waits for it. An
   alert that is sent before that verdict leaves out the child's words, for every family, and
   stays on the dashboard whatever the verdict says. It says that a message was stopped, and

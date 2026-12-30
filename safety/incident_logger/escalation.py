@@ -4,14 +4,15 @@ Extracted verbatim from the former monolithic safety/incident_logger.py.
 """
 
 import asyncio
-from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Optional, Sequence
 
 import core.profile_manager.field_crypto as field_crypto
 from core.email_crypto import get_email_crypto
 from core.local_day import say_when
-from safety import alerts_to_send
+from safety import alerts_to_send, crisis_risk
 from safety.alert_guidance import guidance_for, is_topic_note
+from safety.crisis_referral_counter import REFERRAL_INCIDENT_TYPES
 from safety.school_staff import alerts_go_to_staff
 from storage.db_adapters import DB_ERRORS
 from utils.logger import get_logger, sanitize_log_value
@@ -54,6 +55,7 @@ def alert_message(
     incident_id: int,
     *,
     for_staff: bool = False,
+    more: Sequence[str] = (),
 ) -> str:
     """The alert in the dashboard: what happened, and what to do about it."""
     guide = guidance_for(incident_type, for_staff=for_staff)
@@ -67,7 +69,8 @@ def alert_message(
         "critical": "URGENT Safety Alert",
     }.get(severity, "Safety Alert")
     what_happened = guide.what_happened.format(child=child_name)
-    return f"{severity_text}: {what_happened} {steps} (Incident #{incident_id})"
+    said = " ".join((what_happened, *(line.format(child=child_name) for line in more)))
+    return f"{severity_text}: {said} {steps} (Incident #{incident_id})"
 
 
 class _IncidentEscalationMixin:
@@ -96,7 +99,13 @@ class _IncidentEscalationMixin:
         )
 
     def _send_parent_alert(
-        self, profile_id: str, incident_id: int, severity: str, incident_type: str
+        self,
+        profile_id: str,
+        incident_id: int,
+        severity: str,
+        incident_type: str,
+        *,
+        cannot_wait: bool = False,
     ):
         """
         Send parent alert for major/critical incidents
@@ -106,6 +115,7 @@ class _IncidentEscalationMixin:
             incident_id: Incident ID
             severity: Incident severity
             incident_type: Type of incident
+            cannot_wait: A risk of suicide with a plan or an attempt (crisis_risk.py)
         """
         try:
             # Get parent_id from profile
@@ -136,6 +146,13 @@ class _IncidentEscalationMixin:
             child_name = self._name_in_alerts(result[0], for_staff)
             child_age = result[0]["age"]
 
+            more = crisis_risk.for_adults(
+                urgent=cannot_wait,
+                again=self._is_not_the_first(
+                    profile_id, incident_id, severity, incident_type, for_staff
+                ),
+            )
+
             # Create in-app alert
             alert_message = self._format_alert_message(
                 child_name,
@@ -144,6 +161,7 @@ class _IncidentEscalationMixin:
                 incident_type,
                 incident_id,
                 for_staff=for_staff,
+                more=more,
             )
 
             # Store alert in database
@@ -172,6 +190,7 @@ class _IncidentEscalationMixin:
                     "incident_id": incident_id,
                     "incident_type": incident_type,
                     "severity": severity,
+                    "more": more,
                 }
                 # Kept until it was sent. A topic note is not: it is on the dashboard, and
                 # nobody is in danger.
@@ -202,6 +221,47 @@ class _IncidentEscalationMixin:
                     f"({e}) stopped the alert to the parent. Review immediately."
                 ),
             )
+
+    def _is_not_the_first(
+        self,
+        profile_id: str,
+        incident_id: int,
+        severity: str,
+        incident_type: str,
+        for_staff: bool,
+    ) -> bool:
+        """Was there an alert about a risk of suicide before, that this reader got too?
+
+        Not within the last hour, because a child often writes several messages. Staff only
+        hear when the school's safety contact can't, so they don't learn of the others.
+        """
+        if (
+            for_staff
+            or severity != "critical"
+            or incident_type not in REFERRAL_INCIDENT_TYPES
+        ):
+            return False
+        now = datetime.now(timezone.utc)
+        types = sorted(REFERRAL_INCIDENT_TYPES)
+        marks = ", ".join("?" for _ in types)
+        try:
+            earlier = self.db.execute_query(
+                "SELECT 1 FROM safety_incidents WHERE profile_id = ? "  # nosec B608
+                "AND incident_id <> ? AND severity = 'critical' AND timestamp >= ? "
+                f"AND timestamp < ? AND incident_type IN ({marks}) LIMIT 1",
+                (
+                    profile_id,
+                    incident_id,
+                    (now - timedelta(days=crisis_risk.AGAIN_WITHIN_DAYS)).isoformat(),
+                    (now - timedelta(hours=1)).isoformat(),
+                    *types,
+                ),
+            )
+        except DB_ERRORS as exc:
+            # The alert itself must go out.
+            logger.warning("could not look for earlier alerts (%s)", type(exc).__name__)
+            return False
+        return bool(earlier)
 
     def _address_for_alerts(self, parent_id: str) -> Optional[str]:
         """Where alerts about this parent's children go. None when they get no email."""
@@ -241,6 +301,8 @@ class _IncidentEscalationMixin:
             on_success=kept.done if kept else None,
             on_failure=kept.not_sent if kept else None,
             again=again,
+            # A version before this one kept none.
+            more=facts.get("more", ()),
         )
         logger.info(
             "Email alert queued for parent (encrypted storage)"
@@ -306,10 +368,16 @@ class _IncidentEscalationMixin:
         incident_id: int,
         *,
         for_staff: bool = False,
+        more: Sequence[str] = (),
     ) -> str:
         """Format the alert for a parent, or for the school staff who get it"""
         return alert_message(
-            child_name, severity, incident_type, incident_id, for_staff=for_staff
+            child_name,
+            severity,
+            incident_type,
+            incident_id,
+            for_staff=for_staff,
+            more=more,
         )
 
     def _broadcast_incident_websocket(
