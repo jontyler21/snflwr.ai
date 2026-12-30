@@ -520,6 +520,25 @@ def _certified_for(engine: str, vram_gb: float) -> Optional[CertifiedBackbone]:
     return max(candidates, key=lambda e: e.vram_gb) if candidates else None
 
 
+def _certified_on_vllm(vram_gb: float, configured: str) -> Optional[CertifiedBackbone]:
+    """The certified backbone this vLLM serves, or None.
+
+    A card that isn't visible (0) says nothing about its size: the API container
+    never sees the cards. vLLM itself refuses to start when the weights don't
+    fit, so there the configured name decides, as it does for Ollama.
+    """
+    if vram_gb <= 0 and not configured:
+        return None
+    candidates = [
+        entry
+        for entry in CERTIFIED_BACKBONES
+        if entry.engine == "vllm"
+        and configured in ("", entry.model)
+        and (vram_gb <= 0 or vram_gb >= entry.vram_gb + GPU_RESERVE_GB)
+    ]
+    return max(candidates, key=lambda e: e.vram_gb) if candidates else None
+
+
 def _vllm_slots(vram_gb: float) -> int:
     free = vram_gb - _VLLM_WEIGHTS_GB - _VLLM_RUNTIME_GB
     if free <= 0:
@@ -841,10 +860,13 @@ def compute_plan() -> ServingPlan:
         )
 
     # vLLM path
-    certified = _certified_for("vllm", vram_gb)
+    configured = _configured_tutor_model()
+    certified = _certified_on_vllm(vram_gb, configured)
+    seen = "" if vram_gb > 0 else "; GPU not visible from this container"
     slots = _env_int("INFERENCE_MAX_CONCURRENT") or _vllm_slots(vram_gb)
     num_ctx = certified.num_ctx if certified else CERTIFIED_BACKBONES[0].num_ctx
-    model = certified.model if certified else os.getenv("VLLM_MODEL", "snflwr-31b")
+    # The name turns ask for, not VLLM_MODEL: that names the weights vLLM loads.
+    model = configured or os.getenv("VLLM_MODEL") or "snflwr-31b"
     engine_args = {
         "--max-model-len": num_ctx,
         "--max-num-seqs": slots,
@@ -858,7 +880,10 @@ def compute_plan() -> ServingPlan:
             tutoring_enabled=True,
             num_ctx=num_ctx,
             max_concurrent_requests=slots,
-            reason=f"{engine_reason}; {certified.model} certified {certified.sealed_on}",
+            reason=(
+                f"{engine_reason}; {certified.model} certified "
+                f"{certified.sealed_on}{seen}"
+            ),
             engine_args=engine_args,
             vram_gb=vram_gb,
             memory_gb=memory_gb,

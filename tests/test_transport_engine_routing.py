@@ -66,7 +66,15 @@ def _fake_client(text="Four-ish. What do you think?"):
     return InferenceClient(plan=_plan("vllm"), driver=_FakeDriver(text))
 
 
+@pytest.fixture
+def the_tutor_is_set(monkeypatch):
+    from config import system_config
+
+    monkeypatch.setattr(system_config, "OLLAMA_DEFAULT_MODEL", "snflwr.ai-31b")
+
+
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("the_tutor_is_set")
 class TestVLLMRouting:
     async def test_buffered_turn_is_served_by_the_engine_and_shaped_for_the_proxy(self):
         with (
@@ -93,14 +101,14 @@ class TestVLLMRouting:
         assert json.loads(lines[-1])["done"] is True
 
     async def test_non_chat_paths_still_go_to_ollama(self):
-        """/api/tags, /api/show and friends have no OpenAI equivalent."""
+        """/api/version and friends have no OpenAI equivalent."""
         with (
             patch("core.serving_plan.get_plan", return_value=_plan("vllm")),
             patch("core.inference.client.get_client", return_value=_fake_client()),
             patch("httpx.AsyncClient.request",
                   new=AsyncMock(return_value=MagicMock(status_code=200))) as sent,
         ):
-            await transport._forward_request("GET", "/api/tags")
+            await transport._forward_request("GET", "/api/version")
         sent.assert_awaited()
 
 

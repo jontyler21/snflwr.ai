@@ -31,7 +31,7 @@ Combine with the home or production stack using multiple `-f` flags:
 | `docker-compose.gpu.yml` | NVIDIA GPU passthrough for Ollama |
 | `docker-compose.redis-sentinel.yml` | Redis HA with 3 Sentinel nodes for automatic failover |
 | `docker-compose.monitoring.yml` | Prometheus, Alertmanager and Grafana for the production stack: [Monitoring Guide](../../docs/deployment/MONITORING_GUIDE.md) |
-| `docker-compose.ollama-cluster.yml` | Several graphics cards behind one address. Unfinished: the API isn't connected to it, see the [Scaling Guide](../../docs/deployment/SCALING_GUIDE.md#more-graphics-cards) |
+| `cards/docker-compose.cards.yml` | Several 96 GB graphics cards that share the students. `scripts/several_cards.py` writes it. Not ready for students yet, see the [Scaling Guide](../../docs/deployment/SCALING_GUIDE.md#more-graphics-cards) |
 
 Example — Home stack + Tier 1 + Tier 2 monitoring (add `--profile library` / `--profile search` for Kiwix / allowlisted SearXNG):
 

@@ -12,6 +12,8 @@ Measured facts these encode:
     sealed result does NOT transfer to it until the parity re-run passes.
 """
 
+from dataclasses import replace
+
 import pytest
 
 from core import serving_plan
@@ -149,6 +151,43 @@ class TestGpuInvisibleFromTheApiContainer:
         monkeypatch.setattr(serving_plan, "_detect_memory_gb", lambda: 62.0)
         plan = serving_plan.compute_plan()
         assert plan.engine == "vllm"
+
+
+class TestAVllmTutorFromTheApiContainer:
+    """In Compose the API never sees the cards. The plan has to judge what the
+    installation is set up to serve, as it does for Ollama."""
+
+    @pytest.fixture
+    def certified(self, monkeypatch):
+        entry = replace(serving_plan.CERTIFIED_BACKBONES[0], engine="vllm", vram_gb=70.0)
+        monkeypatch.setattr(
+            serving_plan, "CERTIFIED_BACKBONES", (*serving_plan.CERTIFIED_BACKBONES, entry)
+        )
+        return entry
+
+    def test_a_certified_tutor_is_served_on_a_card_nobody_can_see(
+        self, monkeypatch, certified
+    ):
+        plan = _plan(monkeypatch, vram=0.0, engine_env="vllm", configured=certified.model)
+        assert plan.quality_tier == "certified"
+        assert plan.tutoring_enabled is True
+        assert plan.tutor_model == certified.model
+        assert "not visible" in plan.reason
+
+    def test_another_model_stays_unverified(self, monkeypatch, certified):
+        plan = _plan(monkeypatch, vram=0.0, engine_env="vllm", configured="snflwr.ai-12b")
+        assert plan.quality_tier == "unverified"
+        assert plan.tutoring_enabled is False
+
+    def test_a_card_that_is_seen_and_too_small_is_refused(self, monkeypatch, certified):
+        plan = _plan(monkeypatch, vram=48.0, engine_env="vllm", configured=certified.model)
+        assert plan.tutoring_enabled is False
+
+    def test_the_plan_names_the_tutor_and_not_its_weights(self, monkeypatch):
+        """VLLM_MODEL says which files vLLM loads. Turns ask for the tutor."""
+        monkeypatch.setenv("VLLM_MODEL", "somebody/weights-on-disk")
+        plan = _plan(monkeypatch, vram=0.0, engine_env="vllm", configured="snflwr.ai-31b")
+        assert plan.tutor_model == "snflwr.ai-31b"
 
 
 class TestContextAndConcurrency:

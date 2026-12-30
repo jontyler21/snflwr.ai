@@ -165,4 +165,12 @@ class TestDriverSelection:
         """vLLM batches internally, so the app gate must not serialize it."""
         monkeypatch.setattr(client_mod, "get_plan", lambda refresh=False: _plan("vllm", slots=8))
         built = client_mod.build_client(refresh=True)
-        assert built.admission.stats()["max_concurrent"] in (0, 8)
+        assert built.admission.stats()["max_concurrent"] == 0
+
+    def test_an_operator_can_still_cap_the_turns_on_vllm(self, monkeypatch):
+        """Past what the cards can do, a student has to hear "busy". Otherwise
+        the checks run out of time in the queue and good answers are withheld."""
+        monkeypatch.setenv("INFERENCE_MAX_CONCURRENT", "64")
+        monkeypatch.setattr(client_mod, "get_plan", lambda refresh=False: _plan("vllm", slots=64))
+        built = client_mod.build_client(refresh=True)
+        assert built.admission.stats()["max_concurrent"] == 64

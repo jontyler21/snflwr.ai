@@ -41,6 +41,9 @@ class ChatRequest:
     stream: bool = False
     options: dict = field(default_factory=dict)
     think: Optional[bool] = False
+    # Instructions to use instead of the tutor's, for our own checks that run on
+    # the tutor's weights. Never filled from what a chat page sent.
+    system: Optional[str] = None
 
 
 @dataclass(frozen=True)

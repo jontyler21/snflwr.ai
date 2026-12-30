@@ -75,6 +75,7 @@ docker start snflwr-ollama
 | ServerDown | The API can't be read for 3 minutes |
 | SafetyModelDown, HarmCheckDown | One of the two safety checks doesn't answer for 10 minutes |
 | TutorDown | The tutor doesn't answer for 10 minutes |
+| GraphicsCardDown | With [several graphics cards](SCALING_GUIDE.md#more-graphics-cards): one of them does not answer for 15 minutes |
 | EmailDown | snflwr.ai can't send emails for 30 minutes |
 | ServerRestartsOften | More than two restarts in 30 minutes |
 | DiskAlmostFull, DiskFull | Over 85% and over 95% |
@@ -113,6 +114,7 @@ answers nobody. An administrator who is signed in can read the same numbers at `
 | Name | Meaning |
 |------|---------|
 | `snflwr_service_up{service="..."}` | 1 if the part works, 0 if not: `tutor`, `safety_model`, `harm_check`, and `email` if email is switched on |
+| `snflwr_card_up{card="...",part="..."}` | With several graphics cards: 1 if the `tutor` or the `safety models` of this card work, 0 if not |
 | `snflwr_uptime_seconds` | How long the API has been running |
 | `snflwr_cpu_usage_percent`, `snflwr_cpu_count` | Processor |
 | `snflwr_memory_usage_percent`, `snflwr_memory_used_bytes`, `snflwr_memory_total_bytes` | Memory |

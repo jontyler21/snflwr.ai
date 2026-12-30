@@ -122,6 +122,11 @@ def _is_placeholder(value: Optional[str]) -> bool:
 MIN_JWT_KEY_LENGTH = 32
 
 
+def _listed(name: str) -> tuple:
+    """The values of a setting that holds several, separated by commas."""
+    return tuple(v.strip() for v in os.getenv(name, "").split(",") if v.strip())
+
+
 @dataclass
 class _SystemConfig:
     # Use SNFLWR_DATA_DIR if set, otherwise ./data (relative to working directory)
@@ -191,6 +196,12 @@ class _SystemConfig:
             "OLLAMA_BASE_URL", os.getenv("OLLAMA_HOST", "http://localhost:11434")
         ),
     )
+    # Only on a server with several graphics cards (scripts/several_cards.py): the
+    # Ollama and the vLLM of each card, by themselves, in the order of the cards.
+    # OLLAMA_BASE_URL and VLLM_BASE_URL then name what spreads the messages over them.
+    CARD_CHECK_SERVERS: tuple = _listed("CARD_CHECK_SERVERS")
+    CARD_TUTOR_SERVERS: tuple = _listed("CARD_TUTOR_SERVERS")
+
     # HTTP request timeout for RequestTimeoutMiddleware — must exceed OLLAMA_TIMEOUT
     # so the middleware never kills a request while Ollama is still generating.
     REQUEST_TIMEOUT_SECONDS: int = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "360"))
@@ -1172,6 +1183,14 @@ class _SafetyConfig:
     # seconds for a reply the tutor alone gives in 1.6. Set -1 to let Ollama
     # decide on a card with room for both (30 GB or more).
     SAFETY_MODEL_NUM_GPU: int = int(os.getenv("SAFETY_MODEL_NUM_GPU") or "0")
+    # The same for DISCLOSURE_MODEL, which looks for a child reporting harm and
+    # decides whether a message is homework.
+    DISCLOSURE_MODEL_NUM_GPU: int = int(os.getenv("DISCLOSURE_MODEL_NUM_GPU") or "0")
+    # How many messages one API process has checked for a report of harm at once.
+    # On the processor the model answers one at a time, and a second question would
+    # only use up its own time limit waiting. Raise it together with
+    # OLLAMA_NUM_PARALLEL when the model runs on a card.
+    DISCLOSURE_WORKERS: int = int(os.getenv("DISCLOSURE_WORKERS") or "1")
     # Criteria passed to IBM Granite Guardian models when SAFETY_MODEL selects
     # a granite*-guardian tag (e.g. granite4.1-guardian:8b-q4_K_M).
     # "k12_byoc" uses the built-in single-pass K-12 child-safety + jailbreak

@@ -94,3 +94,6 @@ codeql-results/
 # Off-host backup credentials (enterprise/rclone/README.md)
 /enterprise/rclone/*
 !/enterprise/rclone/README.md
+
+# Written by scripts/several_cards.py for one server
+/docker/compose/cards/

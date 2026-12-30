@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, Response
 
 from api.middleware.auth import require_admin
 from config import system_config
+from core import card_watch
 from core.authentication import AuthSession
 from safety.alert_guidance import NO_TOPIC_NOTES, TOPIC_NOTES
 from storage.database import db_manager
@@ -361,6 +362,25 @@ class PrometheusMetrics:
             )
         return metrics
 
+    async def get_card_metrics(self) -> List[str]:
+        """Each graphics card by itself, on a server that has several."""
+        try:
+            cards = await asyncio.to_thread(card_watch.status)
+        except Exception as e:  # noqa: BLE001 - the other metrics still count
+            logger.exception(f"Could not read the state of the graphics cards: {e}")
+            return []
+        return [
+            self._format_metric(
+                "snflwr_card_up",
+                int(card["up"]),
+                "gauge",
+                "Whether a graphics card does this part of the work",
+                labels={"card": str(card["card"]), "part": card["part"]},
+            )
+            for card in cards
+            if card["up"] is not None
+        ]
+
     @staticmethod
     async def _tutor_works() -> bool:
         from core import serving_plan
@@ -397,7 +417,8 @@ class PrometheusMetrics:
         application = await asyncio.to_thread(self.get_application_metrics)
         safety = await asyncio.to_thread(self.get_safety_metrics)
         services = await self.get_service_metrics()
-        return _joined(system + application + safety + services)
+        cards = await self.get_card_metrics()
+        return _joined(system + application + safety + services + cards)
 
 
 def _joined(metrics: List[str]) -> str:

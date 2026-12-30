@@ -433,7 +433,7 @@ async def test_a_shared_card_is_not_taken_while_nobody_waits(ollama, monkeypatch
     [
         ({"tutoring_enabled": False}, []),
         ({"engine": "remote"}, [GUARD]),
-        ({"engine": "vllm"}, [GUARD]),
+        ({"engine": "vllm"}, [GUARD, DISCLOSURE_MODEL]),
     ],
 )
 async def test_only_what_this_machine_serves_is_loaded(ollama, plan, changes, expected):
@@ -539,7 +539,7 @@ async def test_a_fault_does_not_end_the_task(ollama, monkeypatch):
 
 
 def test_opening_the_chat_page_is_harmless_when_the_task_is_not_running(monkeypatch):
-    monkeypatch.setattr(warm_up, "_opened", None)
+    monkeypatch.setattr(warm_up, "_opened", set())
     warm_up.chat_opened()
 
 

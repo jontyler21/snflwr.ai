@@ -98,7 +98,14 @@ Three models serve one tutoring turn, and only the tutor fits on a 24 GB card:
 With the safety classifier on the card, each message unloaded the tutor and
 loaded it again: a child waited 30 to 50 seconds, against 1.6 for the tutor
 alone. `SAFETY_MODEL_NUM_GPU=-1` lets Ollama place it on a card with room for
-both (30 GB or more). `OLLAMA_MAX_LOADED_MODELS` has to be at least 3.
+both (30 GB or more). `DISCLOSURE_MODEL_NUM_GPU` does the same for the
+disclosure check. `OLLAMA_MAX_LOADED_MODELS` has to be at least 3.
+
+With vLLM, only the tutor's requests go there. It holds no other model, so
+Ollama keeps running beside it for both safety models. A check that runs on the
+tutor's own weights brings its own instructions. The chat page lists the tutor under
+the name that students' requests use, and nothing loads the copy of the tutor that the
+Ollama image holds, because it would push the safety models off the card.
 
 On a processor, a safety check spends nearly all its time reading its prompt.
 The criteria therefore come first and stay the same, so that the model reads
@@ -188,8 +195,8 @@ operator hears of.
   tries again after 30 seconds, then less and less often, up to every 10 minutes.
 - With `SNFLWR_GPU_ARBITER_URL` set, the tutor waits for the first message, because
   loading it would take the card from the other program.
-- With several Ollama servers behind one address, only the one that answers is
-  loaded ahead.
+- With several graphics cards, `CARD_CHECK_SERVERS` names the Ollama of each one, and
+  the safety models are loaded on every card.
 
 At runtime the serving plan serves that window **capped at the largest window a
 tutoring run has validated** for the backbone
@@ -205,7 +212,8 @@ comparing it to the certified baseline.
 |---|---|---|
 | `INFERENCE_ENGINE` | `auto` | `auto`, `ollama` or `vllm` |
 | `VLLM_BASE_URL` | `http://vllm:8000` | where the vLLM server listens |
-| `INFERENCE_MAX_CONCURRENT` | from the plan | cap on simultaneous turns |
+| `CARD_TUTOR_SERVERS`, `CARD_CHECK_SERVERS` | unset | with several cards: the vLLM and the Ollama of each one, separated by commas and in the same order |
+| `INFERENCE_MAX_CONCURRENT` | from the plan | cap on simultaneous turns. With vLLM there is none until it is set |
 | `INFERENCE_QUEUE_WAIT_S` | `20` | how long a turn may wait for a slot |
 | `INFERENCE_MAX_QUEUE` | `64` | queued turns before rejecting immediately |
 | `INFERENCE_NUM_CTX` | probed at install | context window, capped at the validated maximum |
@@ -309,16 +317,18 @@ again in a moment" busy message.
 ## Running vLLM
 
 ```bash
+python3 scripts/several_cards.py --cards 1
 docker compose --env-file .env.production -f docker/compose/docker-compose.yml \
-               -f docker/compose/docker-compose.vllm.yml up -d
+               -f docker/compose/cards/docker-compose.cards.yml up -d
 ```
 
-The compose file passes the plan's engine arguments (`--max-model-len`,
-`--max-num-seqs`, `--gpu-memory-utilization`) and pins `--no-enable-log-requests`,
-because a request body is a child's question: request logging must never be left
-to an upstream default.
+The script writes the Compose file for one or more 96 GB cards, the only size that was
+tried. The [Scaling Guide](../deployment/SCALING_GUIDE.md#more-graphics-cards) says what
+it sets up. It pins the version of vLLM and the tutor's files, because a certificate
+belongs to both. Request logging is switched off by name, because a request body is a
+child's question: that must never be left to an upstream default.
 
-vLLM needs roughly 32 GB of GPU memory for this backbone. Measured 2026-09-17,
+A 24 GB card is too small for vLLM and this backbone. Measured 2026-09-17,
 every 4-bit build of the 31b model is 19-21 GB, because the model is multimodal
 and parts stay unquantised, so a 24 GB card runs out of memory while loading.
 Those boxes stay on Ollama, and the plan says so in its reason.
