@@ -113,7 +113,20 @@ def test_the_checks_run_on_the_card_and_stay_there():
     assert api["SAFETY_MODEL_NUM_GPU"] == api["DISCLOSURE_MODEL_NUM_GPU"] == "999"
     for name in ("ollama", "ollama-2"):
         assert services[name]["environment"]["OLLAMA_KEEP_ALIVE"] == "-1"
-        assert services[name]["environment"]["OLLAMA_NUM_PARALLEL"] == "8"
+        assert services[name]["environment"]["OLLAMA_NUM_PARALLEL"] == "4"
+
+
+def test_neither_safety_model_pushes_the_other_off_the_card():
+    """Before Ollama loads a second model, it guesses its size from the whole window of
+    every slot, and takes the first one off the card if the guess is more than 80% of
+    what is free. The guess is too high: on a real 96 GB card (2026-12-30) both fitted,
+    but with eight slots they took turns, and nearly every check waited for a load."""
+    card, taken_beside_the_tutor = 95.0, 2.0  # GiB
+    free = card * (1 - several_cards._TUTORS_SHARE) - taken_beside_the_tutor
+    # With four slots: what each one takes, and Ollama's guess (its log, 0.40.26).
+    classifier, disclosure = (10.0, 10.0), (6.5, 12.4)
+    for (first, _), (_, guess) in ((classifier, disclosure), (disclosure, classifier)):
+        assert guess < (free - first) * 0.8
 
 
 @pytest.mark.parametrize("cards", range(1, 9))

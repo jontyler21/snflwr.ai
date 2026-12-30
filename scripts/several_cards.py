@@ -51,9 +51,9 @@ WEIGHTS_REVISION = "260f2143947c491ee6c2885706df5564d80473b7"
 # What nvidia-smi says for a "96 GB" card is 97,887 MiB.
 _CARD_MIB = 90_000
 
-# How much of a card vLLM takes. The rest is for the two safety models, which need
-# about 20 GB with eight questions at a time.
-_TUTORS_SHARE = 0.72
+# How much of a card vLLM takes. The rest is for the two safety models. They need about
+# 17 GB, but Ollama wants more than that free before it keeps both (see the test).
+_TUTORS_SHARE = 0.70
 
 # Turns that one card takes at once. 240 students who each write every 75 seconds had
 # about 60 under way on one card, and waited 18 seconds. Beyond that a student is asked
@@ -202,8 +202,9 @@ _TUTOR = """\
 _CHECKS = """\
   {name}:
 {own}    environment:
-      # Both safety models stay on the card and read eight messages at a time.
-      OLLAMA_NUM_PARALLEL: "8"
+      # Both safety models stay on the card and read four messages at a time. Eight are
+      # no quicker, and need so much memory that the models push each other out.
+      OLLAMA_NUM_PARALLEL: "4"
       OLLAMA_KEEP_ALIVE: "-1"
 {gpu}"""
 
