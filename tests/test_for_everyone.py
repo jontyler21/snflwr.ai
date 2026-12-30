@@ -2,7 +2,6 @@
 runs it. tests/test_for_everyone_e2e.py tries its lines in a browser.
 """
 
-import asyncio
 import importlib.util
 from pathlib import Path
 
@@ -16,12 +15,6 @@ for_everyone = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(for_everyone)
 
 PAGE = "<!doctype html>\n<html><head><title>x</title></head><body></body></html>\n"
-ANSWERS = """import asyncio
-
-
-async def has_upcoming_reply(chat_id: str, message_id: str) -> bool:
-    return False
-"""
 PROGRAM = "message-listitem response-content-container chat-user katex-html"
 
 
@@ -34,8 +27,6 @@ def test_our_lines_come_before_everything_that_the_page_draws():
 def test_running_it_again_changes_nothing():
     page = for_everyone.with_page_lines(PAGE)
     assert for_everyone.with_page_lines(page) == page
-    answers = for_everyone.without_boxes(ANSWERS)
-    assert for_everyone.without_boxes(answers) == answers
 
 
 def test_newer_lines_take_the_place_of_older_ones():
@@ -50,39 +41,28 @@ def test_another_page_is_refused(page):
         for_everyone.with_page_lines(page)
 
 
-def test_no_box_with_an_answer_is_shown():
-    names = {}
-    exec(for_everyone.without_boxes(ANSWERS), names)  # noqa: S102 - our own text
-    assert asyncio.run(names["has_upcoming_reply"]("chat", "message")) is True
-    with pytest.raises(ValueError):
-        for_everyone.without_boxes("async def something_else(): ...\n")
-
-
 def _open_webui(tmp_path, program=PROGRAM):
-    backend, build = tmp_path / "backend", tmp_path / "build"
-    (backend / "utils").mkdir(parents=True)
-    (backend / "utils/subagents.py").write_text(ANSWERS, "utf-8")
+    build = tmp_path / "build"
     (build / "_app/immutable").mkdir(parents=True)
     (build / "index.html").write_text(PAGE, "utf-8")
     first, _, rest = program.partition(" ")
     (build / "_app/immutable/one.js").write_text(first, "utf-8")
     (build / "_app/immutable/two.js").write_text(rest, "utf-8")
-    return backend, build
+    return build
 
 
-def test_both_files_are_changed(tmp_path):
-    backend, build = _open_webui(tmp_path)
-    for_everyone.put_in_place(backend, build)
+def test_the_page_is_changed(tmp_path):
+    build = _open_webui(tmp_path)
+    for_everyone.put_in_place(build)
     assert "snflwr-said" in (build / "index.html").read_text("utf-8")
-    assert "return True" in (backend / "utils/subagents.py").read_text("utf-8")
 
 
 @pytest.mark.parametrize("gone", PROGRAM.split())
 def test_a_page_built_differently_stops_the_start(tmp_path, gone):
     """Better no chat page than answers that nobody hears. Nothing is half changed."""
-    backend, build = _open_webui(tmp_path, PROGRAM.replace(gone, "other"))
+    build = _open_webui(tmp_path, PROGRAM.replace(gone, "other"))
     with pytest.raises(ValueError, match=gone):
-        for_everyone.put_in_place(backend, build)
+        for_everyone.put_in_place(build)
     assert (build / "index.html").read_text("utf-8") == PAGE
 
 
