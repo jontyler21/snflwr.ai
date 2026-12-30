@@ -653,7 +653,11 @@ async def _instead_of_tutor(ctx: _StudentTurn) -> Optional[str]:
     if ctx.support is None:
         return None
     with ctx.tracer.stage("disclosure_wait"):
-        return await ctx.support.before_first_words()
+        reply = await ctx.support.before_first_words()
+    if reply is not None and ctx.messages:
+        # A stream sends it without ``_fixed_reply``.
+        history_ledger.record_heard(ctx.profile_id, ctx.messages[-1])
+    return reply
 
 
 def _with_help(ctx: _StudentTurn, answer: str) -> str:

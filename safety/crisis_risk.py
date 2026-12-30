@@ -11,7 +11,7 @@ and something that was done already. A method at hand and a time are parts of a 
 * **Words only.** The scale is made for asking, and the tutor doesn't question a child about
   suicide. So this works when no model can run, costs no time, and misses what a child
   leaves out.
-* **About the child.** A friend who has a plan is safety/trouble.py's.
+* **About the child.** A friend who has a plan, and only a friend, is safety/trouble.py's.
 """
 
 from __future__ import annotations
