@@ -171,6 +171,7 @@ New since 1.6.0:
 
 - **A child can speak to the tutor instead of typing**, once a parent or the school allows it. It is off until then. The [guide](VOICE_INPUT.md) says what happens to the recording and what a safety check can miss.
 - An answer with help lines, such as 988, is no longer read aloud by itself.
+- A student who writes `my settings` can set a shorter time limit, earlier breaks, and whether the tutor uses what was written before. The [guide](STUDENT_SETTINGS.md) says what stays with the parent or the school.
 
 New since 1.5.1, so only if you come from there or from an older version:
 

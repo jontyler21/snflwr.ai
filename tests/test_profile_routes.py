@@ -53,6 +53,7 @@ def mock_deps(mock_db):
     """Patch all external dependencies for profile routes."""
     with patch("api.routes.profiles.auth_manager") as auth_mgr, \
          patch("api.routes.profiles.audit_log") as audit, \
+         patch("api.routes.profiles.student_settings.for_export", return_value={}), \
          patch("api.routes.profiles.rate_limiter") as rl:
         auth_mgr.db = mock_db
         rl.check_rate_limit.return_value = (True, {"remaining": 19})

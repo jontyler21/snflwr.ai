@@ -846,12 +846,10 @@ class TestDailyTimeLimitEdgeCases:
         from core.session_manager import SessionManager
 
         mock_db = MagicMock()
-        call_count = [0]
-        def side_effect(*args, **kwargs):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                return [{"total": 0}]
-            raise sqlite3.Error("can't read profiles")
+        def side_effect(query, *args, **kwargs):
+            if "child_profiles" in query:
+                raise sqlite3.Error("can't read profiles")
+            return [{"total": 0}]
         mock_db.execute_query.side_effect = side_effect
 
         sm = SessionManager(mock_db)
@@ -868,10 +866,11 @@ class TestDailyTimeLimitDictRow:
         from core.session_manager import SessionManager
 
         mock_db = MagicMock()
-        mock_db.execute_query.side_effect = [
-            [{"total": 0}],
-            [{"daily_time_limit_minutes": 45}],  # dict row
-        ]
+        mock_db.execute_query.side_effect = lambda query, *args: (
+            [{"daily_time_limit_minutes": 45}]  # dict row
+            if "child_profiles" in query
+            else [{"total": 0}]
+        )
 
         sm = SessionManager(mock_db)
         can_start, remaining = sm.check_daily_time_limit("p1")

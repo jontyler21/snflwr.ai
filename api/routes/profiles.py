@@ -24,6 +24,7 @@ from api.middleware.auth import (
     get_current_session,
     is_genuine_admin,
 )
+from core import student_settings
 from core.age_verification import (
     AgeVerificationError,
     AgeVerificationManager,
@@ -709,6 +710,10 @@ def export_profile_data(
             # Study Vault academic notes
             "study_vault_notes": vault_notes_data,
             "total_vault_notes": len(vault_notes_data),
+            # What the child has set for themselves, {} when they changed nothing
+            "student_settings": student_settings.for_export(
+                auth_manager.db, profile_id
+            ),
             # Usage statistics
             "usage_statistics": stats,
             # Export metadata
@@ -721,6 +726,7 @@ def export_profile_data(
                     "conversations",
                     "safety_incidents",
                     "study_vault_notes",
+                    "student_settings",
                     "usage_statistics",
                 ],
             },

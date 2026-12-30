@@ -11,6 +11,7 @@ Setup and configuration guides.
 - [Using snflwr.ai from Other Devices at Home](HOME_NETWORK_ACCESS.md)
 - [Admin Bootstrap](ADMIN_BOOTSTRAP.md)
 - [Speaking to the Tutor](VOICE_INPUT.md)
+- [Students' Own Settings](STUDENT_SETTINGS.md)
 - [Upgrading](UPGRADING.md)
 - [Keys and Passwords](SECRETS_MANAGEMENT_GUIDE.md)
 - [Database Guide](DATABASE_GUIDE.md)

@@ -106,6 +106,8 @@ one, add it to `.env.home` and run `./deploy.sh` again:
 SNFLWR_TIMEZONE=America/New_York
 ```
 
+A child can set a shorter limit for themselves in the chat: [Students' Own Settings](STUDENT_SETTINGS.md).
+
 ## Email alerts
 
 Without email, nobody is told when a child writes something that needs attention,

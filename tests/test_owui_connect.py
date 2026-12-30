@@ -840,6 +840,24 @@ class TestPromptSuggestions:
         assert _kv(db_path)["ui.prompt_suggestions"] == owui_connect._PROMPT_SUGGESTIONS
         assert owui_connect.main() == 2
 
+    def test_an_update_adds_the_students_settings(
+        self, owui_connect, tmp_path, monkeypatch
+    ):
+        older = owui_connect._OLDER_SUGGESTIONS
+        assert older[-1]["title"] == ["Help me write", "a story of my own"]
+        db_path = _make_kv_db(tmp_path, {"ui.prompt_suggestions": older})
+        monkeypatch.setattr(owui_connect, "DB_PATH", str(db_path))
+
+        assert owui_connect.main() == 0
+        assert _kv(db_path)["ui.prompt_suggestions"][-1]["content"] == "my settings"
+
+    def test_the_settings_are_offered_in_words_that_work(self, owui_connect):
+        from core.student_settings import Command, command_in
+
+        words = owui_connect._PROMPT_SUGGESTIONS[-1]["content"]
+        assert command_in(words) == Command("show")
+        assert f"write: {words}." in owui_connect._DISCLOSURE_BANNER_CONTENT
+
     def test_a_family_keeps_its_own(self, owui_connect, tmp_path, monkeypatch):
         own = {"title": ["Practice", "piano notes"], "content": "Quiz me on notes"}
         db_path = _make_kv_db(tmp_path, {"ui.prompt_suggestions": [own]})

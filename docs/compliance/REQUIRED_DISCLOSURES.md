@@ -78,6 +78,10 @@ to meet them regardless.
 
 *(California §22604. Part of the chat banner and the dashboard supervision notice.)*
 
+> To see or change your own settings, write: my settings.
+
+*(The end of the chat banner. What a student can set: `docs/guides/STUDENT_SETTINGS.md`.)*
+
 > Sex, dating and puberty are topics for a parent or another adult you trust: the tutor
 > doesn't teach them, and your parent may get a short note that the topic came up, without
 > what you wrote. If someone hurts or pressures you, you can write it here or tell an adult
