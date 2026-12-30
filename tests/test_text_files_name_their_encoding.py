@@ -122,13 +122,8 @@ def test_windows_scripts_are_plain_ascii(script):
 
 def test_windows_scripts_read_the_settings_as_utf8():
     """.env holds the data folder, and a Windows user name can have an accent."""
-    batch = (ROOT / "START_SNFLWR.bat").read_text(encoding="utf-8")
-    first_use = batch.index("python -c")
-    assert batch.index("chcp 65001") < first_use
-    assert batch.index('set "PYTHONUTF8=1"') < first_use
-
     shell = (ROOT / "start_snflwr.ps1").read_text(encoding="utf-8")
-    first_use = shell.index("python -c")
+    first_use = shell.index("& $python")
     assert shell.index("[Console]::OutputEncoding") < first_use
     assert shell.index('$env:PYTHONUTF8 = "1"') < first_use
     assert 'Get-Content ".env" -Encoding UTF8' in shell

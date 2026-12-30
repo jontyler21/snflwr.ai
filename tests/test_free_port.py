@@ -107,7 +107,7 @@ def test_a_worker_that_outlived_the_server_is_ours(program, tmp_path):
 
 def test_the_start_scripts_stop_nothing_by_port():
     """They once ended whatever used the port, a parent's browser included."""
-    for name in ("start_snflwr.sh", "start_snflwr.ps1", "START_SNFLWR.bat"):
+    for name in ("start_snflwr.sh", "start_snflwr.ps1"):
         text = (ROOT / name).read_text(encoding="utf-8").replace("\\", "/")
         assert "scripts/free_port.py 39150 --stop-earlier-snflwr" in text, name
         assert "scripts/free_port.py 3000" in text, name

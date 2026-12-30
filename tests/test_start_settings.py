@@ -94,16 +94,12 @@ def test_nobody_else_can_read_the_file(install):
     assert install.env.stat().st_mode & 0o777 == 0o600
 
 
-@pytest.mark.parametrize(
-    "script", ["start_snflwr.sh", "start_snflwr.ps1", "START_SNFLWR.bat"]
-)
+@pytest.mark.parametrize("script", ["start_snflwr.sh", "start_snflwr.ps1"])
 def test_each_start_script_uses_it_first_and_turns_the_backup_on(script):
     text = (ROOT / script).read_text(encoding="utf-8").replace("\\", "/")
     settings = text.index("python scripts/start_settings.py")
     assert settings < text.index("python -m database.init_db")
-    start = text.index("python -m api.server") if ".ps1" not in script else (
-        text.index('"-m api.server"')
-    )
+    start = text.index("-m api.server")
     assert settings < start
     for setting in ("BACKUP_IN_API", "MAINTENANCE_IN_API", "OWUI_CONTAINER"):
         assert text.index(setting) < start

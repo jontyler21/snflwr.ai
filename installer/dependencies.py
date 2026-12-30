@@ -5,12 +5,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .ui import ask_yes_no, print_error, print_info, print_success, print_warning
+from .ui import print_error, print_info, print_success
 
 
 def check_dependencies():
-    """Check if required packages are installed"""
+    """Install the Python packages, and see that the ones it can't do without are there."""
     print_info("Checking dependencies...")
+    script = Path(__file__).resolve().parent.parent / "scripts" / "install_packages.py"
+    if subprocess.run([sys.executable, str(script)], check=False).returncode != 0:
+        return False
 
     required = [
         "fastapi",
@@ -46,38 +49,8 @@ def check_dependencies():
             missing.append(package)
 
     if missing:
-        print_warning(f"Missing packages: {', '.join(missing)}")
-        # Install everything from requirements.txt to ensure all deps are present
-        # (not just the subset we check — other modules need structlog, etc.)
-        req_file = Path("requirements.txt")
-        if ask_yes_no("Install all dependencies from requirements.txt?", default=True):
-            try:
-                if req_file.exists():
-                    subprocess.run(
-                        [
-                            sys.executable,
-                            "-m",
-                            "pip",
-                            "install",
-                            "-q",
-                            "-r",
-                            str(req_file),
-                        ],
-                        check=True,
-                    )
-                else:
-                    subprocess.run(
-                        [sys.executable, "-m", "pip", "install"] + missing,
-                        check=True,
-                    )
-                print_success("Dependencies installed")
-                return True
-            except subprocess.CalledProcessError:
-                print_error("Failed to install dependencies")
-                return False
-        else:
-            print_error("Cannot continue without dependencies")
-            return False
+        print_error(f"Missing packages: {', '.join(missing)}")
+        return False
 
     print_success("All dependencies installed")
     return True

@@ -112,7 +112,7 @@ def _windows_start_cmd():
     """Return the recommended start command for the user's current shell."""
     if _is_powershell():
         return ".\\start_snflwr.ps1"
-    return "START_SNFLWR.bat"
+    return ".\\START_SNFLWR.bat"
 
 
 def start_command():

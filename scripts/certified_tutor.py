@@ -56,12 +56,11 @@ if __name__ == "__main__":  # importing this file must not silence its caller
     logging.disable(logging.CRITICAL)
 with contextlib.redirect_stdout(io.StringIO()):
     from core.serving_plan import (  # noqa: E402 - after sys.path
-        CERTIFIED_BACKBONES,
-        GPU_RESERVE_GB,
         _certified_for,
         _detect_vram_gb,
         detect_free_vram_gb,
         free_vram_refusal,
+        hardware_refusal,
         is_certified,
     )
 
@@ -116,13 +115,7 @@ def main(argv: list | None = None) -> int:
 
     entry = _certified_for(args.engine, vram_gb)
     if entry is None:
-        needed = min(e.vram_gb for e in CERTIFIED_BACKBONES) + GPU_RESERVE_GB
-        print(
-            f"no certified backbone fits {vram_gb:.1f} GB VRAM on {args.engine} "
-            f"(needs {needed:.1f} GB). This box cannot tutor: the serving plan "
-            "would disable tutoring rather than serve an uncertified model.",
-            file=sys.stdout,
-        )
+        print(hardware_refusal(vram_gb))
         return 3
 
     num_ctx = entry.num_ctx

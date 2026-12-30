@@ -1,5 +1,6 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# Unix line ends everywhere, also on Windows: the containers read scripts from this
+# folder, and a Linux shell stops at a script with Windows line ends.
+* text=auto eol=lf
 
 # cmd can miss the label of a goto in a file with Unix line ends
 *.bat text eol=crlf

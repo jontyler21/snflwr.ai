@@ -155,9 +155,9 @@ if ! "$PYTHON_CMD" -c "import venv" &>/dev/null; then
     fi
 fi
 
-# Ensure tkinter is available (required for the GUI launcher)
-if ! "$PYTHON_CMD" -c "import tkinter" &>/dev/null; then
-    echo -e "${YELLOW}Installing python3-tk (required for GUI launcher)...${NC}"
+# The window with the start button needs tkinter. Everything works without it, so a failure
+# here must not end the setup.
+install_tkinter() {
     if command -v apt-get &>/dev/null; then
         sudo apt-get install -y python3-tk
     elif command -v dnf &>/dev/null; then
@@ -170,9 +170,18 @@ if ! "$PYTHON_CMD" -c "import tkinter" &>/dev/null; then
         sudo zypper install -y python3-tk
     elif command -v apk &>/dev/null; then
         sudo apk add py3-tkinter
+    elif [ "$(uname -s)" = "Darwin" ] && command -v brew &>/dev/null; then
+        # Homebrew has one for each version of Python.
+        brew install "python-tk@$("$PYTHON_CMD" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
     else
-        echo -e "${YELLOW}Could not install tkinter automatically. GUI launcher will fall back to terminal mode.${NC}"
-        echo "  Install manually: sudo apt install python3-tk"
+        return 1
+    fi
+}
+
+if ! "$PYTHON_CMD" -c "import tkinter" &>/dev/null; then
+    echo -e "${YELLOW}Installing tkinter, for the window with the start button...${NC}"
+    if ! install_tkinter || ! "$PYTHON_CMD" -c "import tkinter" &>/dev/null; then
+        echo -e "${YELLOW}That didn't work. Without it, snflwr.ai starts in a terminal instead.${NC}"
     fi
 fi
 

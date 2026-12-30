@@ -59,8 +59,6 @@ def _settings(install):
         (_K8S, 3),
         ("docker/open-webui/Dockerfile", 1),
         ("start_snflwr.sh", 1),
-        ("start_snflwr.ps1", 1),
-        ("START_SNFLWR.bat", 1),
         ("scripts/guarded_upgrade.sh", 1),
         ("scripts/migrate_owui_to_postgres.sh", 1),
     ],

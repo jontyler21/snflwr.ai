@@ -426,6 +426,23 @@ def detect_free_vram_gb() -> Optional[float]:
     return _query_nvidia_smi_gb("memory.free")
 
 
+def hardware_refusal(vram_gb: float) -> str:
+    """What to tell a family or an operator when no certified tutor fits the card."""
+    needed = min(e.vram_gb for e in CERTIFIED_BACKBONES) + GPU_RESERVE_GB
+    if platform.system() == "Darwin":
+        found = "and a Mac has no such card"
+    elif vram_gb:
+        found = f"and this computer's card has {vram_gb:.0f} GB"
+    else:
+        found = "and this computer has none, or its driver is missing"
+    return (
+        f"The tutor needs an NVIDIA graphics card with at least {needed:.0f} GB of "
+        f"memory, such as one sold with 24 GB, {found}. No smaller tutor passed the "
+        "tests for teaching children, so the tutor stays off here. "
+        "docs/guides/HARDWARE_OPTIMIZATION_GUIDE.md says what a computer needs."
+    )
+
+
 def free_vram_refusal(entry: "CertifiedBackbone", free_vram_gb: float) -> str:
     """What to tell the operator when the card is big enough but too full."""
     needed = entry.vram_gb + FREE_VRAM_HEADROOM_GB

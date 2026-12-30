@@ -62,10 +62,11 @@ Open WebUI's search index is not saved. After a restore, rebuild it under Admin 
 
 - The backups are in `backups` in the data folder, on the same disk. **A broken disk takes both.** Set `BACKUP_PATH` in `.env` to a folder on another disk, or copy them somewhere else now and then.
 - The first start of a version that does this adds `MASTER_KEY_PASSPHRASE` and `WEBUI_SECRET_KEY` to `.env`, if they are missing. Everybody signs in to the chat page again once. **Keep a copy of `.env` in a safe place, not together with the backups.** On another computer the backup opens only with it.
-- To make one now, for example before an upgrade, run this in the snflwr.ai folder with its Python environment active, while snflwr.ai is running:
+- To make one now, for example before an upgrade, open a second terminal (on Windows, PowerShell) in the snflwr.ai folder while snflwr.ai is running:
 
   ```bash
-  python scripts/backup_database.py backup --chat-container open-webui
+  venv/bin/python scripts/backup_database.py backup --chat-container open-webui       # Linux
+  venv\Scripts\python scripts\backup_database.py backup --chat-container open-webui   # Windows
   ```
 
 - `BACKUP_ENABLED=false` in `.env` turns them off.
@@ -237,15 +238,15 @@ It stops at the first file that fails, and says why. To put back one thing only,
 
 **To undo a restore**, for example of the wrong file: chats, notes and uploads that were replaced are in `snflwr_replaced_<kind>_<TIMESTAMP>.tar.gz.sealed`. Restore that file with `--file`. The replaced main database is `snflwr.db.pre-restore`, next to the live one. A replaced encryption key is kept as `.encryption_key.replaced-<TIMESTAMP>`. The first two expire like backups.
 
-**Installs that start with `start_snflwr`:** stop snflwr.ai. On a new computer install the same version first, and put your copy of `.env` in its folder. Then run this in the snflwr.ai folder with its Python environment active. The first command makes the chat page's container without starting it.
+**Installs that start with `start_snflwr`:** stop snflwr.ai. On a new computer install the same version first, and put your copy of `.env` in its folder. Copy the backup files to `BACKUP_PATH`, or to `backups` in the data folder (`SnflwrAI` in your home folder) when that isn't set. Then run this in the snflwr.ai folder. On Windows, write `venv\Scripts\python` instead of `venv/bin/python`. The first command makes the chat page's container without starting it. `TIME` is the time in the file names, for example 20260131_030000.
 
 ```bash
 docker compose --env-file .env -f frontend/open-webui/docker-compose.yaml create
-python scripts/backup_database.py list
-python scripts/backup_database.py restore --run <TIMESTAMP> --chat-container open-webui
+venv/bin/python scripts/backup_database.py list
+venv/bin/python scripts/backup_database.py restore --run TIME --chat-container open-webui
 ```
 
-The backup files have to be in `BACKUP_PATH`, or in `backups` in the data folder when that isn't set.
+Then start snflwr.ai as before.
 
 If the restore succeeds but the app cannot read the DB on startup, the most likely cause is encryption key mismatch — see `ENCRYPTION_KEY_RECOVERY.md`.
 
