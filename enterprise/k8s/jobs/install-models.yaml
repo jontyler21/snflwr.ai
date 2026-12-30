@@ -79,7 +79,7 @@ spec:
           mountPath: /tmp
       containers:
       - name: install
-        image: ollama/ollama:0.30.9   # the same version as ollama-deployment.yaml
+        image: ollama/ollama:0.40.26   # the same version as ollama-deployment.yaml
         command:
         - sh
         - -c

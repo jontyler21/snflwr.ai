@@ -135,7 +135,8 @@ were read again from the top for every message.
 
 `api/routes/ollama_proxy/read_questions.py` sends each page once by itself, cut off where
 the message begins. The server marks that place, and from then on reads only the message
-and the lines after it. No word of a question changes. Measured with Ollama 0.30.9 and
+and the lines after it. No word of a question changes. It works the same way with Ollama
+0.40.26. Measured with Ollama 0.30.9 and
 `gemma4:e4b` on 4 cloud processor cores, one question at a time:
 
 | Question | Read with each message | Read ahead |

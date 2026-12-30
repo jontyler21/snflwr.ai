@@ -31,7 +31,7 @@ spec:
         effect: NoSchedule
       containers:
       - name: ollama
-        image: ollama/ollama:0.30.9  # pinned (matches deploy.sh); never :latest — non-reproducible deploys
+        image: ollama/ollama:0.40.26  # pinned (matches deploy.sh); never :latest — non-reproducible deploys
         # On recent Intel Xeon machines this library crashes every model that runs on
         # the CPU, which the safety classifier does. Without it, Ollama uses the next
         # best one. https://github.com/ollama/ollama/issues/17249

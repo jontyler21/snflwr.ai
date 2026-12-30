@@ -18,7 +18,7 @@
 # Examples:
 #   scripts/guarded_upgrade.sh owui                 # OWU -> latest stable, guarded
 #   scripts/guarded_upgrade.sh owui v0.11.3         # OWU -> back to an older version
-#   scripts/guarded_upgrade.sh ollama 0.30.10       # Ollama -> a specific tag
+#   scripts/guarded_upgrade.sh ollama 0.40.26       # Ollama -> a specific tag
 #   scripts/guarded_upgrade.sh model gemma4:e4b     # rebuild tutor model on a new base
 #   scripts/guarded_upgrade.sh owui --dry-run       # show target, change nothing
 #
@@ -407,7 +407,7 @@ owui_restore() {
 # Component: ollama  (inference engine image)
 # =============================================================================
 ollama_label() { echo "Ollama"; }
-ollama_current() { get_env_var OLLAMA_IMAGE_TAG "0.30.9"; }
+ollama_current() { get_env_var OLLAMA_IMAGE_TAG "0.40.26"; }
 ollama_resolve_target() {
     local t
     if [[ -n "${1:-}" ]]; then t="$1"; else
