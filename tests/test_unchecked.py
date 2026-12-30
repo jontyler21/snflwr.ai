@@ -490,7 +490,10 @@ def test_harm_that_is_found_late_is_told_before_it_is_known_who_it_was(chat):
     chat.harm["pictures of myself"] = ("predatory_contact", "other")
     _is_slow(chat)
     chat.send(ONLINE)
-    answers = iter(['{"kind": "predatory_contact", "by": "other"}'])
+    # About a danger, then about harm.
+    answers = iter(
+        ['{"answer": "none"}', '{"kind": "predatory_contact", "by": "other"}']
+    )
 
     async def model(_prompt):
         try:
@@ -616,7 +619,7 @@ def test_a_failing_model_is_not_asked_for_every_message(chat):
 
     with chat.patches():
         asyncio.run(unchecked.check_waiting(down, MagicMock()))
-    assert len(asked) == 1
+    assert len(asked) == 2  # about a danger and about harm, for one message
     assert sorted(row["tries"] for row in _waiting(chat)) == [0, 0, 1]
 
 

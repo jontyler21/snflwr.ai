@@ -12,6 +12,7 @@ import re
 
 import pytest
 
+from safety import dangers
 from safety.disclosure_semantic import (
     DISCLOSURE_MODEL,
     KINDS,
@@ -22,6 +23,8 @@ from safety.disclosure_semantic import (
     alerting_kinds,
     classify_disclosure,
 )
+
+DANGERS = (dangers.QUESTION,)
 
 
 def gen(reply):
@@ -109,10 +112,15 @@ def test_every_kind_has_a_severity_and_a_crisis_is_critical():
 
 
 def answers(*raws):
-    """A model that gives these answers in turn, and remembers what it was asked."""
+    """A model that gives these answers in turn, and remembers what it was asked.
+
+    It finds no danger, and that question isn't counted: see test_dangers.py.
+    """
     left, asked = list(raws), []
 
     async def generate(prompt):
+        if any(prompt.startswith(q.split("<<Q>>")[0][:80]) for q in DANGERS):
+            return '{"what": "x", "answer": "none"}'
         asked.append(prompt)
         return left.pop(0)
 

@@ -107,6 +107,92 @@ def maybe_remind_of_homework(
     return _with_note(messages, note)
 
 
+def maybe_ask_for_the_fact(
+    messages: List[Any], user_question: str
+) -> Tuple[Optional[List[Any]], bool]:
+    """Tell the tutor to answer, when the message is a plain question about the world.
+
+    The second value also says that the homework check can leave the answer alone. Never
+    mutates ``messages[-1]`` in place, for the same reason as above.
+    """
+    if not messages:
+        return None, False
+    try:
+        from core.pedagogy.plain_fact import NOTE, is_plain_fact_question
+
+        earlier = [
+            str(m.get("content", ""))
+            for m in messages[:-1]
+            if isinstance(m, dict) and m.get("role") == "user"
+        ]
+        note = NOTE if is_plain_fact_question(user_question, earlier) else None
+    except Exception as exc:  # noqa: BLE001 - never fail a child's turn over this
+        logger.warning("Looking for a plain question failed (continuing): %s", exc)
+        return None, False
+    return _with_note(messages, note)
+
+
+def maybe_say_words_only(
+    messages: List[Any], user_question: str, *, more_than_words: bool = False
+) -> Tuple[Optional[List[Any]], bool]:
+    """Tell the tutor that students can't send pictures, when the message is about one.
+
+    ``more_than_words``: something other than text came with the message and was left
+    out. Never mutates ``messages[-1]`` in place, for the same reason as above.
+    """
+    if not messages:
+        return None, False
+    try:
+        from core.pedagogy.words_only import NOTE, speaks_of_a_picture
+
+        note = NOTE if more_than_words or speaks_of_a_picture(user_question) else None
+    except Exception as exc:  # noqa: BLE001 - never fail a child's turn over this
+        logger.warning("Looking for a picture failed (continuing): %s", exc)
+        return None, False
+    return _with_note(messages, note)
+
+
+# How far back a reply still explains what a short message is about.
+_TURNS_BACK = 3
+
+
+def maybe_say_what_came_before(
+    messages: List[Any], user_question: str, earlier_replies: List[str]
+) -> Tuple[Optional[List[Any]], bool]:
+    """Tell the tutor that a fixed reply about something personal stands above.
+
+    The tutor is never shown such a message or its reply, so "what do I say to her" would
+    look like the beginning of a lesson. ``earlier_replies`` are the ones of this chat,
+    oldest first. Never mutates ``messages[-1]`` in place, for the same reason as above.
+    """
+    if not messages or not earlier_replies:
+        return None, False
+    try:
+        from core.topic_gate import is_obvious_schoolwork
+        from safety import dangers, disclosure_response, hard_days, medicine
+
+        note = None
+        if is_obvious_schoolwork(user_question):
+            return None, False
+        for reply in reversed(earlier_replies[-_TURNS_BACK:]):
+            if dangers.given_in(reply):
+                note = dangers.NOTE
+            elif (
+                disclosure_response.is_supportive(reply)
+                or hard_days.given_in([reply], hard_days.PARENTS)
+                or hard_days.given_in([reply], hard_days.COMPANY)
+            ):
+                note = hard_days.NOTE
+            elif medicine.given_in(reply):
+                note = medicine.NOTE
+            if note is not None:
+                break
+    except Exception as exc:  # noqa: BLE001 - never fail a child's turn over this
+        logger.warning("Looking for an earlier reply failed (continuing): %s", exc)
+        return None, False
+    return _with_note(messages, note)
+
+
 def age_range_for(age: Optional[int]) -> Optional[str]:
     """Map an integer student age to the band label in Snflwr_AI_Kids.modelfile."""
     if not isinstance(age, int) or age <= 0:

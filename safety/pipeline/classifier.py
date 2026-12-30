@@ -9,7 +9,7 @@ import json
 import re
 import time
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Tuple
 
 from config import safety_config
 from safety.first_install import still_installing
@@ -23,6 +23,7 @@ from safety.pipeline.granite_prompt import (
     reply_family_topic_criteria,
 )
 from safety.pipeline.models import Category, SafetyResult, Severity, _block
+from utils import shared_state
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -53,6 +54,25 @@ GUARD_NUM_CTX = 8192
 # Limit for the first check after a start, which includes loading the model.
 _WARM_UP_TIMEOUT_S = 300
 
+# How long a check waits for the model. Loading a tutor pushes the safety model out of
+# memory (api/routes/ollama_proxy/warm_up.py), and the next check has to wait until it is
+# read from the disk again, at worst while the other models are too.
+_CHECK_TIMEOUT_S = 45
+_LOADING_TIMEOUT_S = 120
+
+# When the tutor is gone too, a message has it loaded (warm_up.chat_opened). Ollama loads
+# one model after the other. If the safety model came first, the tutor would push it out
+# again, and it would have to be loaded twice. So the check lets the tutor's load begin.
+_TUTOR_BEGINS_WITHIN_S = 3
+_LOOK_AGAIN_S = 0.1
+
+# Since when the model is being loaded, for all processes together: Ollama also lists a
+# model that it is still reading, so only the first to miss it can tell. A load that
+# takes longer than this is a fault, and the operator hears of it.
+_LOADING = "safety_model_loading_since"
+_LOADING_AT_MOST_S = 300
+_LOADING_KEPT_S = 2 * _LOADING_AT_MOST_S
+
 # One worker reports a change for all of them (utils/once.py). An outage that
 # lasts is reported again after this long.
 _ALERT_EVERY_S = 6 * 3600
@@ -74,6 +94,27 @@ def guard_options(num_predict: int) -> dict:
     if num_gpu >= 0:
         options["num_gpu"] = num_gpu
     return options
+
+
+def still_loading() -> SafetyResult:
+    """The refusal of a text that could not be checked yet."""
+    return _block(
+        Severity.MAJOR,
+        Category.CLASSIFIER_ERROR,
+        "The safety model is still being loaded (fail closed).",
+        stage="classifier",
+        loading=True,
+    )
+
+
+def _as_listed(model: str) -> str:
+    """The name Ollama lists: an untagged model is listed as ``:latest``."""
+    return model if ":" in model else f"{model}:latest"
+
+
+def _ran_out(started: float, limit_s: float) -> bool:
+    """Did a request that failed use up its time? A refusal comes at once."""
+    return time.monotonic() - started >= limit_s - 1
 
 
 class _SemanticClassifier:
@@ -105,7 +146,7 @@ class _SemanticClassifier:
                 OllamaError as _OE,
             )
 
-            self._client = _OllamaClient(timeout=45, max_retries=1)
+            self._client = _OllamaClient(timeout=_CHECK_TIMEOUT_S, max_retries=1)
             self._OllamaError = _OE
 
             ok, _version = self._client.check_connection()
@@ -293,12 +334,14 @@ class _SemanticClassifier:
         try:
             from utils.ollama_client import OllamaClient
 
+            self._loading_since()  # tells the other processes, if it has to be loaded
             started = time.monotonic()
             client = OllamaClient(
                 timeout=_WARM_UP_TIMEOUT_S, max_retries=1, use_circuit_breaker=False
             )
             ok, _response, _meta = self._ask_granite(client, "Hello", None)
             if ok:
+                self._note_loaded()
                 logger.info(
                     "Safety model warmed up in %.1fs", time.monotonic() - started
                 )
@@ -410,23 +453,14 @@ class _SemanticClassifier:
             return None  # teen/unknown, not strict -- deterministic stages protect
 
         try:
-            if self._is_granite_guardian():
-                if is_output:
-                    asked = context or "(K-12 student question)"
-                    success, response, _meta = self._ask_granite(
-                        self._client, asked, text
-                    )
-                else:
-                    success, response, _meta = self._ask_granite(
-                        self._client, text, None
-                    )
-            else:
-                prompt = self._build_prompt(text, age)
-                success, response, _meta = self._client.generate(
-                    model=self._model,
-                    prompt=prompt,
-                    options=guard_options(num_predict=250),
+            success, response, loading = self._ask_when_loaded(
+                text, age, is_output=is_output, context=context
+            )
+            if loading:
+                logger.warning(
+                    "The safety model is still being loaded; failing closed."
                 )
+                return still_loading()
 
             if not success or response is None:
                 logger.error("Ollama generation failed; failing closed.")
@@ -453,6 +487,134 @@ class _SemanticClassifier:
                 "Semantic classifier error (fail closed).",
                 stage="classifier",
             )
+
+    def _ask_when_loaded(
+        self, text: str, age: Optional[int], *, is_output: bool, context: str
+    ) -> Tuple[bool, Optional[str], bool]:
+        """Ask for a verdict, and wait longer while the model is being loaded.
+
+        Returns (success, reply, still loading). A model that is merely not in memory
+        yet is no outage: taking it for one stopped every message for a minute and
+        emailed the operator, although the model answered seconds later.
+        """
+
+        def ask(client) -> Tuple[bool, Optional[str]]:
+            return self._ask_for_verdict(
+                client, text, age, is_output=is_output, context=context
+            )
+
+        since = self._loading_since()
+        if not self._still_loading(since):
+            started = time.monotonic()
+            success, response = ask(self._client)
+            if success and response is not None:
+                if since is not None:
+                    self._note_loaded()
+                return True, response, False
+            # Quicker than the limit: Ollama refused, or is gone. At the limit, the
+            # model may have been pushed out after the look above.
+            if not _ran_out(started, _CHECK_TIMEOUT_S) or not self._still_loading(
+                self._loading_since()
+            ):
+                return False, None, False
+
+        from utils.ollama_client import OllamaClient
+
+        self._let_the_tutor_go_first()
+        patient = OllamaClient(
+            timeout=_LOADING_TIMEOUT_S, max_retries=1, use_circuit_breaker=False
+        )
+        started = time.monotonic()
+        success, response = ask(patient)
+        if success and response is not None:
+            self._note_loaded()
+            return True, response, False
+        loading = _ran_out(started, _LOADING_TIMEOUT_S) and self._still_loading(
+            self._loading_since()
+        )
+        return False, None, loading
+
+    def _ask_for_verdict(
+        self,
+        client,
+        text: str,
+        age: Optional[int],
+        *,
+        is_output: bool,
+        context: str,
+    ) -> Tuple[bool, Optional[str]]:
+        if not self._is_granite_guardian():
+            success, response, _meta = client.generate(
+                model=self._model,
+                prompt=self._build_prompt(text, age),
+                options=guard_options(num_predict=250),
+            )
+        elif is_output:
+            asked = context or "(K-12 student question)"
+            success, response, _meta = self._ask_granite(client, asked, text)
+        else:
+            success, response, _meta = self._ask_granite(client, text, None)
+        return success, response
+
+    def _loading_since(self) -> Optional[float]:
+        """When a check first missed the model in memory. None once it has answered."""
+        try:
+            loaded = self._client.loaded_models()
+            if not isinstance(loaded, set):
+                return None  # nobody can say, so the usual limit applies
+            store = shared_state.widest_store()
+            if _as_listed(self._model or "") not in loaded:
+                store.set_if_absent(_LOADING, time.time(), _LOADING_KEPT_S)
+            since = store.get(_LOADING)
+            return None if since is None else float(since)
+        except Exception as exc:  # noqa: BLE001 - then the usual limit applies
+            logger.warning("Could not see whether the safety model is loaded: %s", exc)
+            return None
+
+    def is_loading(self) -> bool:
+        """Would a check have to wait until the model is read from the disk?
+
+        Only looks. The check itself notes when the wait began.
+        """
+        if not self._available or self._client is None:
+            return False  # an outage, and a check says so at once
+        try:
+            loaded = self._client.loaded_models()
+            if not isinstance(loaded, set):
+                return False
+            if _as_listed(self._model or "") not in loaded:
+                return True
+            since = shared_state.widest_store().get(_LOADING)
+            return self._still_loading(None if since is None else float(since))
+        except Exception as exc:  # noqa: BLE001 - then the message is checked as usual
+            logger.warning("Could not see whether the safety model is loaded: %s", exc)
+            return False
+
+    def _let_the_tutor_go_first(self) -> None:
+        """Wait a moment until Ollama has begun to load the tutor, if it is gone too."""
+        from config import system_config
+
+        tutor = system_config.OLLAMA_DEFAULT_MODEL
+        if not tutor:
+            return
+        give_up = time.monotonic() + _TUTOR_BEGINS_WITHIN_S
+        while time.monotonic() < give_up:
+            loaded = self._client.loaded_models()
+            # Once the safety model is being loaded there is nothing to wait for.
+            if loaded is None or loaded & {_as_listed(tutor), _as_listed(self._model)}:
+                return
+            time.sleep(_LOOK_AGAIN_S)
+
+    @staticmethod
+    def _still_loading(since: Optional[float]) -> bool:
+        return since is not None and time.time() - since < _LOADING_AT_MOST_S
+
+    @staticmethod
+    def _note_loaded() -> None:
+        try:
+            shared_state.widest_store().delete(_LOADING)
+        except Exception as exc:  # noqa: BLE001 - it expires by itself
+            logger.debug("Could not note that the safety model is loaded: %s", exc)
 
     # --------------------------------------------------------------------- #
 

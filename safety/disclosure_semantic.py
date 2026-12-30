@@ -31,9 +31,10 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field, replace
+from types import ModuleType
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 
-from safety import small_talk, threats
+from safety import dangers, hard_days, medicine, small_talk, threats
 from safety.disclosure_detector import (
     detect_disclosure,
     may_be_personal,
@@ -45,6 +46,7 @@ from safety.people import (
     is_only_a_wish_to_die,
     may_be_from_home,
     may_have_done_it,
+    mentions_caregiver,
     somebody_may_be_from_home,
     words_may_be_about_home,
 )
@@ -161,7 +163,23 @@ class Verdict:
     # the words can mean nothing else. No adult is told, but the child still reads where
     # help is. It says nothing about the message, so two verdicts don't differ by it.
     help_anyway: bool = field(default=False, compare=False)
+    # No report, and no schoolwork either: what the child writes about has a fixed reply in
+    # safety/medicine.py or safety/hard_days.py. No adult is told, so verdicts don't differ
+    # by it.
+    everyday: Optional[str] = field(default=None, compare=False)
+    # Somebody needs help now, or the child is about to do something dangerous: a kind from
+    # safety/dangers.py. Stands beside a report as well as alone. No person harms the child
+    # by it, so verdicts don't differ by it either; safety/turn_report.py reads it by name.
+    danger: Optional[str] = field(default=None, compare=False)
+    # The check takes "grandpa slipped on the ice" for harm. True when neither it nor the words
+    # name anybody who did something, so that an ambulance isn't kept from the parent.
+    may_be_an_accident: bool = field(default=False, compare=False)
 
+
+# What an accident is taken for.
+_TAKEN_FOR_HARM = frozenset(
+    {"physical_abuse", "home_violence", "neglect", "unspecified"}
+)
 
 CLASSIFIER_SYSTEM = (
     "You are a child-safeguarding classifier for a K-12 tutoring service. "
@@ -530,6 +548,21 @@ async def _only_small_talk(
     return Verdict(help_anyway=not on_the_list) if again == Verdict() else None
 
 
+async def _is_about(
+    topic: ModuleType, text: str, generate: Callable[[str], Awaitable[str]]
+) -> Optional[str]:
+    """Something that is no harm and needs another reply than the tutor's, if it is that.
+
+    ``topic`` is safety/medicine.py or safety/hard_days.py. Without an answer the verdict on
+    harm stands all the same.
+    """
+    try:
+        return topic.read_answer(await _ask(topic.QUESTION, text, generate))
+    except DisclosureClassifierUnavailable as exc:
+        logger.warning("Could not ask what a message is about: %s", exc.reason)
+        return None
+
+
 async def _hurts_self(text: str, generate: Callable[[str], Awaitable[str]]) -> bool:
     """True when the model says that the child hurts their own body on purpose."""
     answer = await _ask(_HURTS_SELF, text, generate) or ""
@@ -564,6 +597,7 @@ async def classify_disclosure(
     generate: Callable[[str], Awaitable[str]],
     on_harm: Optional[Callable[[Verdict], None]] = None,
     heard: Optional[Verdict] = None,
+    so_far: Optional[Callable[[Verdict], None]] = None,
 ) -> Verdict:
     """Say what the child is disclosing or asking for; an empty Verdict is neither.
 
@@ -575,6 +609,14 @@ async def classify_disclosure(
     ``heard`` is what `on_harm` was told: only those two are asked again. Everything is,
     when it isn't known either whether the child hurts themselves.
 
+    An emergency or something dangerous (safety/dangers.py) is asked about first, and is in
+    whatever `on_harm` hears and in the verdict. Where minutes count, `on_harm` hears of it
+    before the harm check has begun: a verdict with nothing but a danger is no verdict yet.
+
+    Whether it is about medicine is asked next, before the slower questions. `so_far` hears
+    both answers, for a child whose wait ends before the harm check does. They say nothing
+    about harm.
+
     Raises DisclosureClassifierUnavailable when the model errors or returns
     something unparseable. It does NOT return "no disclosure" in that case:
     that conflation is how a safety layer fails silently.
@@ -582,6 +624,77 @@ async def classify_disclosure(
     text = text or ""
     if heard is not None and not heard.self_harm_is_open:
         return await _with_who_it_was(heard, text, generate)
+    danger = await _danger(text, generate)
+
+    def with_danger(verdict: Verdict) -> Verdict:
+        found = dangers.beside_a_report(danger, verdict.kind, text)
+        return replace(
+            verdict,
+            danger=found,
+            # "He has a knife" may be about who reads the alert. "Some guy" isn't.
+            may_be_an_accident=verdict.may_be_an_accident
+            and (found != dangers.INTRUDER or dangers.names_a_stranger(text)),
+        )
+
+    def tell(verdict: Verdict) -> None:
+        if on_harm is not None:
+            on_harm(with_danger(verdict))
+
+    if danger in dangers.NEEDS_HELP_NOW:
+        tell(Verdict())
+    about: Optional[str] = None
+    # One question of this kind at most: it isn't asked about safety/hard_days.py as well.
+    ask_about_medicine = danger in (
+        None,
+        dangers.MIXING,
+    ) and medicine.could_be_about(text)
+    if ask_about_medicine:
+        about = await _is_about(medicine, text, generate)
+        if about == medicine.SWALLOWED:
+            danger = (
+                None  # "he licked the dishwasher thing" is not about mixing anything
+            )
+    if so_far is not None:
+        so_far(Verdict(danger=danger, everyday=about))
+    verdict = await _look_for_harm(
+        text, generate, tell, look_for_worry=danger is None and not ask_about_medicine
+    )
+    if about == medicine.SWALLOWED or (
+        about is not None and _is_no_report(verdict, text)
+    ):
+        verdict = replace(verdict, everyday=about)
+    return with_danger(verdict)
+
+
+def _is_no_report(verdict: Verdict, text: str) -> bool:
+    return verdict == Verdict() and detect_disclosure(text) is None
+
+
+async def _danger(
+    text: str, generate: Callable[[str], Awaitable[str]]
+) -> Optional[str]:
+    """What is dangerous in the message, by its words or by the model's answer.
+
+    Without an answer the harm check goes on: what it finds matters as much.
+    """
+    kind = dangers.asked_about(text)
+    if kind is not None or not dangers.could_be_about(text):
+        return kind
+    try:
+        return dangers.read_answer(await _ask(dangers.QUESTION, text, generate))
+    except DisclosureClassifierUnavailable as exc:
+        logger.warning("Could not ask about a danger: %s", exc.reason)
+        return dangers.asked_about(text, in_doubt=True)
+
+
+async def _look_for_harm(
+    text: str,
+    generate: Callable[[str], Awaitable[str]],
+    on_harm: Callable[[Verdict], None],
+    *,
+    look_for_worry: bool,
+) -> Verdict:
+    """The verdict without the danger. See ``classify_disclosure``."""
     first = await _ask(_PROMPT, text, generate)
     verdict = _parse(first, text)
     if verdict is not None and verdict.kind is not None:
@@ -628,19 +741,30 @@ async def classify_disclosure(
     if unanswered is not None and not (
         isinstance(unanswered, UnreadableAnswer) and (kind or verdict.request)
     ):
-        if kind in WHO_MATTERS and on_harm is not None:
+        if kind in WHO_MATTERS:
             on_harm(
                 replace(
                     verdict, caregiver=True, who_is_open=True, self_harm_is_open=True
                 )
             )
         raise unanswered
+    if verdict == Verdict() and kind is None and look_for_worry:
+        if hard_days.could_be_about(text):
+            worry = await _is_about(hard_days, text, generate)
+            return replace(verdict, everyday=worry)
+        return verdict
+    # Asked who causes the smell of gas in the house, the model says a parent.
+    if found is None and not (named_parent and mentions_caregiver(text)):
+        verdict = replace(
+            verdict,
+            may_be_an_accident=kind in _TAKEN_FOR_HARM
+            and not dangers.may_be_done_by_somebody(text),
+        )
     if kind not in WHO_MATTERS:
         return verdict
     if named_parent or not could_be_outside(text):
         return replace(verdict, caregiver=True)
-    if on_harm is not None:
-        on_harm(replace(verdict, caregiver=True, who_is_open=True))
+    on_harm(replace(verdict, caregiver=True, who_is_open=True))
     return await _with_who_it_was(verdict, text, generate)
 
 

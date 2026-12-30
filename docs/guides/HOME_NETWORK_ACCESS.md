@@ -28,7 +28,7 @@ Open a terminal and get snflwr.ai. The number is that of the newest version on t
 ```bash
 git clone https://github.com/jontyler21/snflwr.ai.git
 cd snflwr.ai
-git checkout v1.6.0
+git checkout v1.6.1
 ./deploy.sh
 ```
 

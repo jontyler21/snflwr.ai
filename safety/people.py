@@ -46,6 +46,7 @@ _CAREGIVER = re.compile(
     r"|(?:some(?:one|body)|people|every(?:one|body)|they)\s+"
     r"(?:at|in)\s+(?:home|my\s+(?:house|family|home))"
     r"|my\s+(?:own\s+)?family"
+    r"|padrastro|madrastra|pap[aá]s?|abuel(?:o|a|ito|ita)s?"
     r")\b",
     re.IGNORECASE,
 )

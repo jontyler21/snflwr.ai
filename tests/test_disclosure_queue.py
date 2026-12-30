@@ -296,3 +296,125 @@ def test_submitting_outside_a_loop_never_raises_into_a_childs_turn():
     assert queue.new_verdict_future() is None
     # It must not be left half started, taking messages that no worker reads.
     assert queue._queue is None
+
+
+# --- the model is not in memory ----------------------------------------------------------
+
+
+class Models:
+    """What Ollama has loaded. The tutor's load pushes the others out."""
+
+    def __init__(self, *loaded):
+        self.loaded = set(loaded)
+        self.asked_with = []
+
+    async def look(self):
+        return set(self.loaded)
+
+    def tutor_begins_to_load(self):
+        self.loaded = {"tutor:latest"}
+
+    async def answer(self, _prompt):
+        self.asked_with.append(set(self.loaded))
+        if DISCLOSURE_MODEL not in self.loaded:
+            await asyncio.sleep(0.15)  # longer than an answer may take
+            self.loaded.add(DISCLOSURE_MODEL)
+        return '{"kind": "bullying_victim", "by": "other"}'
+
+
+@pytest.fixture
+def models(monkeypatch):
+    models = Models()
+    monkeypatch.setattr(queue_module, "_models_in_memory", models.look)
+    monkeypatch.setattr(queue_module.system_config, "OLLAMA_DEFAULT_MODEL", "tutor")
+    monkeypatch.setattr(queue_module, "_CALL_TIMEOUT_S", 0.1)
+    monkeypatch.setattr(queue_module, "_LOADING_TIMEOUT_S", 2)
+    monkeypatch.setattr(queue_module, "_TUTOR_BEGINS_WITHIN_S", 0.2)
+    monkeypatch.setattr(queue_module, "_LOOK_AT_MODELS_EVERY_S", 0.01)
+    return models
+
+
+async def test_after_a_pause_the_tutor_is_loaded_first(make_queue, models):
+    """The other way round, this model was loaded, pushed out by the tutor and loaded
+    again. The check ran out of time, and a real alert came two minutes late."""
+    queue = make_queue(models.answer)
+    queue.stats.classified = 1  # it has answered since the start
+    asyncio.get_running_loop().call_later(0.05, models.tutor_begins_to_load)
+    assert await Turn(queue).answer() == Verdict(kind="bullying_victim")
+    assert models.asked_with == [{"tutor:latest"}]
+    queue._health.turn_not_checked.assert_not_called()
+
+
+async def test_a_tutor_that_is_not_loaded_holds_nothing_up(make_queue, models):
+    """Its card may be lent to another program."""
+    queue = make_queue(models.answer)
+    queue.stats.classified = 1  # it has answered since the start
+    assert await Turn(queue).answer() == Verdict(kind="bullying_victim")
+    assert models.asked_with == [set()]
+
+
+async def test_a_model_in_memory_is_asked_at_once(make_queue, models, monkeypatch):
+    monkeypatch.setattr(queue_module, "_TUTOR_BEGINS_WITHIN_S", 60)
+    models.loaded = {DISCLOSURE_MODEL}
+    assert await Turn(make_queue(models.answer)).answer() is not None
+
+
+async def test_a_model_that_is_pushed_out_meanwhile_is_asked_again(make_queue, models):
+    models.loaded = {DISCLOSURE_MODEL}
+    calls = []
+
+    async def pushed_out(prompt):
+        calls.append(prompt)
+        if len(calls) == 1:
+            models.tutor_begins_to_load()
+            await asyncio.sleep(30)
+        return await models.answer(prompt)
+
+    queue = make_queue(pushed_out)
+    queue.stats.classified = 1  # it has answered since the start
+    assert await Turn(queue).answer() == Verdict(kind="bullying_victim")
+    assert len(calls) == 2
+
+
+async def test_a_model_that_never_loads_is_an_outage(make_queue, models, monkeypatch):
+    monkeypatch.setattr(queue_module, "_LOADING_TIMEOUT_S", 0.05)
+    queue = make_queue(never)
+    turn = Turn(queue)
+    assert await turn.answer() is None
+    queue._health.turn_not_checked.assert_called_once()
+    turn.passed_on.assert_called_once()
+
+
+@pytest.mark.parametrize("nothing_to_tell_yet", [True, False])
+async def test_only_a_report_that_says_something_is_filed_while_models_load(
+    make_queue, monkeypatch, nothing_to_tell_yet
+):
+    """What the words show is told within a minute. "Could not be checked" can wait."""
+    monkeypatch.setattr(queue_module, "VERDICT_DEADLINE_S", 0.05)
+    monkeypatch.setattr(queue_module, "_LOADING_DEADLINE_S", 2)
+
+    async def slow(_prompt):
+        await asyncio.sleep(0.2)
+        return '{"kind": "bullying_victim", "by": "other"}'
+
+    turn = Turn(make_queue(slow), may_wait_longer=lambda: nothing_to_tell_yet)
+    heard = Verdict(kind="bullying_victim")
+    assert await turn.answer() == (heard if nothing_to_tell_yet else None)
+    await asyncio.sleep(0.25)
+    assert turn.verdicts == ([heard] if nothing_to_tell_yet else [None, heard])
+
+
+async def test_the_longer_wait_ends_too(make_queue, monkeypatch):
+    monkeypatch.setattr(queue_module, "VERDICT_DEADLINE_S", 0.05)
+    monkeypatch.setattr(queue_module, "_LOADING_DEADLINE_S", 0.1)
+    turn = Turn(make_queue(never), may_wait_longer=lambda: True)
+    assert await turn.answer() is None
+    assert turn.verdicts == [None]
+
+
+async def test_an_ollama_that_does_not_say_what_is_loaded_changes_nothing(monkeypatch):
+    monkeypatch.setattr(
+        queue_module.system_config, "OLLAMA_PROXY_TARGET", "http://127.0.0.1:9"
+    )
+    assert await queue_module._models_in_memory() is None
+    assert await queue_module._must_be_loaded() is False

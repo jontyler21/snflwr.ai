@@ -836,8 +836,10 @@ async def send_chat_message(
             # safe alternative is fixed.
             if response_filter.is_safe:
                 from core.pedagogy.sycophancy_check import screen_text
+                from core.pedagogy.words_only import without_requests
 
                 response_text, _ = screen_text(response_text)
+                response_text = without_requests(response_text)
         else:
             response_filter = None
             audit_log("chat_admin", "message", request.profile_id, auth_session)

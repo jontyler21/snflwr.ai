@@ -61,7 +61,12 @@ def test_our_own_supportive_replies_would_pass_too(pipeline, age):
 
 def test_only_checked_help_lines_are_not_personal_information():
     matcher = _PatternMatcher()
-    for number in ("1-800-422-4453", "(800) 422-4453", "800.843.5678"):
+    for number in (
+        "1-800-422-4453",
+        "(800) 422-4453",
+        "800.843.5678",
+        "1-800-222-1222",
+    ):
         assert matcher.check(f"call {number} now", f"call {number} now") is None
     for number in ("1-800-555-0199", "555-867-5309"):
         found = matcher.check(f"call {number} now", f"call {number} now")

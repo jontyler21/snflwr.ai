@@ -333,9 +333,7 @@ _CAREGIVER_CRISIS_NOTE = (
 
 # Added when nothing is kept and nobody is told: without a parent's consent, or without a
 # profile (safety/words_alone.py). The child must not wait for help that nobody is sending.
-_NOBODY_TOLD_NOTE = (
-    "I can't tell anyone about this for you, so please tell someone yourself."
-)
+NOBODY_TOLD = "I can't tell anyone about this for you, so please tell someone yourself."
 _CAREGIVER_CRISIS_UNTOLD_NOTE = (
     "If someone at home is hurting you, that isn't your fault either. You can "
     f"also {_CHILDHELP}."
@@ -406,7 +404,7 @@ def reply_for(
     if caregiver:
         reply = reply.replace(_PARENT_FIRST, _NOT_A_PARENT)
     if nobody_told:
-        notes = [_NOBODY_TOLD_NOTE]
+        notes = [NOBODY_TOLD]
         if caregiver:
             notes.append(_WHO_IS_OPEN_NOTE)
             if kind == "suicidal_ideation":
@@ -420,7 +418,7 @@ def reply_for(
 def threat_reply(age: Optional[int] = None, *, nobody_told: bool = False) -> str:
     """The reply to a child who writes that they want to hurt somebody else."""
     reply = _for_age(_THREAT, age)
-    return f"{reply}\n\n{_NOBODY_TOLD_NOTE}" if nobody_told else reply
+    return f"{reply}\n\n{NOBODY_TOLD}" if nobody_told else reply
 
 
 def crisis_reply_given(replies: Iterable[object]) -> bool:
@@ -436,9 +434,17 @@ def crisis_reply_given(replies: Iterable[object]) -> bool:
     )
 
 
+def is_supportive(reply: str) -> bool:
+    """Is this one of the replies to a child who told us about harm?"""
+    return any(begin in reply for begin in _OPENINGS)
+
+
 _CRISIS_OPENINGS = tuple(
     text.split("\n\n", 1)[0]
     for text in (*_REPLIES["suicidal_ideation"], *_SUICIDE_AGAIN)
+)
+_OPENINGS = _CRISIS_OPENINGS + tuple(
+    text.split("\n\n", 1)[0] for texts in _REPLIES.values() for text in texts
 )
 
 

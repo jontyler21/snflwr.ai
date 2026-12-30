@@ -122,7 +122,7 @@ minute, and the first answer ends it. Nobody has to write for `/health` to recov
 
 Loading all three models takes over a minute on a 24 GB card. The API therefore
 loads them when it starts, when Ollama comes back after a restart (within about a
-second), and when somebody opens the chat page
+second), and when somebody opens the chat page or writes there
 (`api/routes/ollama_proxy/warm_up.py`). It sends the requests that a child's
 message would send, so the tutor needs no more graphics memory than it does in use.
 
@@ -137,13 +137,20 @@ While a model is loading, a child who writes waits at most a minute for the tuto
 first word. Then the reply says that the tutor is still waking up, and the load goes
 on, so the next try is quick.
 
+A safety check waits for its model too: 45 seconds when it is loaded, 2 minutes while
+it is being loaded. After that the message or the answer is held back, and the child
+reads that the tutor is waking up. When the words alone show that a
+child needs help, the reply doesn't wait for the model. Only a loaded model that doesn't answer, one that
+Ollama can't load, or a load of more than 5 minutes counts as an outage, which the
+operator hears of.
+
 - **Never send `keep_alive` with a request.** `OLLAMA_KEEP_ALIVE` on the server says
   how long a model stays loaded. When Ollama waits for a busy model to go idle so
   that it can unload it, a request with its own `keep_alive` cancels the unload but
   not the wait. No other model can load from then on. The proxy drops `keep_alive`
   from the chat page's requests for the same reason.
 - The tutor still gives the card back after `OLLAMA_KEEP_ALIVE` (30 minutes)
-  without a message. Opening the chat page loads it again.
+  without a message. Opening the chat page or writing there loads it again.
 - If the card is too full, the tutor is not put on the processor instead. The API
   tries again after 30 seconds, then less and less often, up to every 10 minutes.
 - With `SNFLWR_GPU_ARBITER_URL` set, the tutor waits for the first message, because

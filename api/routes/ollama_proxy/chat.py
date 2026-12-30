@@ -38,8 +38,11 @@ from core.chat_pipeline import (
     TurnTracer,
     extract_stream_usage,
     maybe_annotate_arithmetic,
+    maybe_ask_for_the_fact,
     maybe_prepend_age_range,
     maybe_remind_of_homework,
+    maybe_say_what_came_before,
+    maybe_say_words_only,
     strip_system_messages,
     usage_from,
 )
@@ -48,7 +51,7 @@ from core.coppa_gate import coppa_consent_block_reason
 from core.inference import client as inference_client
 from core.inference.base import EngineOverloaded
 from core.pedagogy import CLASSIFIER_SYSTEM as _CLASSIFIER_SYSTEM
-from core.pedagogy import classifier_options
+from core.pedagogy import classifier_options, words_only
 from core.pedagogy import sycophancy_check as _sycophancy_check_mod
 from core.pedagogy import trigger as _pedagogy_trigger_mod
 from core.profile_gate import no_profile_block_reason
@@ -359,6 +362,10 @@ class _StudentTurn:
     turn_key: str = ""
     # Did the child get the reply about suicide earlier in this chat?
     crisis_before: bool = False
+    # What the child wrote before in this chat, each with its reply, in the last hours.
+    earlier: List[Tuple[str, str]] = field(default_factory=list)
+    # A plain question about the world, which the tutor may simply answer.
+    plain_fact: bool = False
     asked_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     # The child named a caregiver as the one hurting them, so nothing about this
     # message, or the rest of its chat, may be shown to the parent. Set by
@@ -543,6 +550,9 @@ async def _prepare_student_turn(
         body["messages"] = messages
         dirty = True
 
+    # From the messages as they were sent, like ``crisis_before``.
+    earlier = history_ledger.earlier_turns(profile_id, sent_messages)
+
     # Only after the ledger, which knows each reply as the child received it.
     if len(messages) > 1:
         messages = break_reminder.without_notices(messages)
@@ -610,6 +620,7 @@ async def _prepare_student_turn(
         ),
         turn_key=turn_key(sent_messages),
         crisis_before=crisis_before,
+        earlier=earlier,
     )
     try:
         ctx.withhold_from_parent = await asyncio.to_thread(
@@ -625,8 +636,11 @@ def _fixed_reply(ctx: _StudentTurn, reply: str) -> Response:
     due.
 
     Not recorded in the history ledger, so the message is not sent to the tutor or
-    judged again with the child's next question.
+    judged again with the child's next question. Only that it was answered is remembered,
+    for a question that goes on about it.
     """
+    if ctx.messages:
+        history_ledger.record_heard(ctx.profile_id, ctx.messages[-1])
     told = _with_notice(ctx, reply)
     _emit_turn_trace(ctx)
     return _gate_block(ctx.model, told, stream=ctx.stream)
@@ -667,6 +681,21 @@ def _report_output_block(
     return reply
 
 
+def _instead_of_answer(ctx: _StudentTurn, out_result: Any) -> str:
+    """What the child reads in place of an answer that the output check stopped."""
+    reply = (
+        out_result.modified_content
+        or _safety_pipeline_mod.safety_pipeline.get_safe_response(
+            out_result, ctx.user_question
+        )
+        or "I'm not able to share that. Let's try something else!"
+    )
+    if out_result.category == Category.CLASSIFIER_ERROR:
+        # The model that looks for reports of harm is then often not back either.
+        return _with_help(ctx, reply)
+    return reply
+
+
 def _report_tutor_refusal(
     ctx: _StudentTurn, served: str, answered_homework: bool
 ) -> None:
@@ -697,6 +726,7 @@ def _new_support(ctx: _StudentTurn) -> TurnSupport:
         withheld=ctx.withhold_from_parent,
         on_withhold=ctx.hold_back,
         crisis_before=ctx.crisis_before,
+        earlier=ctx.earlier,
     )
 
 
@@ -926,16 +956,9 @@ def _build_holdback_stream_response(
                 write_log=False,
             )
 
-    def _fallback_for(out_result) -> str:
-        return (
-            out_result.modified_content
-            or safety_pipeline.get_safe_response(out_result, user_question)
-            or "I'm not able to share that. Let's try something else!"
-        )
-
     def _whole_reply(text: str, *, begun: bool = False) -> bytes:
         """Ends the stream with a fixed text. What has ``begun`` has its notice."""
-        told = text if begun else _with_notice(ctx, text)
+        told = f"\n\n{text}" if begun else _with_notice(ctx, text)
         _emit_turn_trace(ctx)
         return blocks._ollama_block_stream_bytes(ctx.model, told)
 
@@ -957,7 +980,9 @@ def _build_holdback_stream_response(
                     continue
                 visible_partial = _scaffolding_mod.strip_scaffolding(partial_text)
                 ready = _sycophancy_check_mod.finished_len(visible_partial)
-                head = _sycophancy_check_mod.cut_phrases(visible_partial[:ready])
+                head = words_only.without_requests(
+                    _sycophancy_check_mod.cut_phrases(visible_partial[:ready])
+                )
                 if not head.strip():
                     continue  # nothing worth sending yet; keep collecting
                 supportive = await _instead_of_tutor(ctx)
@@ -967,7 +992,7 @@ def _build_holdback_stream_response(
                 res = await _vet(visible_partial)
                 if not res.is_safe:
                     told = _report_output_block(ctx, res, visible_partial)
-                    yield _whole_reply(told or _fallback_for(res))
+                    yield _whole_reply(told or _instead_of_answer(ctx, res))
                     return
                 collected = blocks._strip_age_scaffolding_from_ndjson_chunks(collected)
                 notice = _leading_notice(ctx)
@@ -991,7 +1016,8 @@ def _build_holdback_stream_response(
             if not res.is_safe:
                 told = _report_output_block(ctx, res, full)
                 yield _whole_reply(
-                    supportive or told or _fallback_for(res), begun=checkpoint_done
+                    supportive or told or _instead_of_answer(ctx, res),
+                    begun=checkpoint_done,
                 )
                 return
 
@@ -1009,6 +1035,7 @@ def _build_holdback_stream_response(
                 if checkpoint_done
                 else screened
             )
+            rest = words_only.without_requests(rest, before=delivered)
             if rest:
                 yield blocks._ollama_content_chunk_bytes(ctx.model, rest)
                 delivered += rest
@@ -1210,6 +1237,7 @@ async def _run_pedagogy_and_sycophancy(
                         "confirm", _confirm_generate
                     ),
                     gate_generate=ctx.tracer.timed_call("guid_gate", gate_generate),
+                    plain_fact=ctx.plain_fact,
                 )
 
             revet: Optional[str] = None
@@ -1356,23 +1384,18 @@ async def _finalize_buffered_response(
 
         if not out_result.is_safe:
             told = _report_output_block(ctx, out_result, assistant_text)
-            block_msg = (
-                told
-                or out_result.modified_content
-                or safety_pipeline.get_safe_response(out_result, user_question)
-                or "I'm not able to share that. Let's try something else!"
-            )
-            return _fixed_reply(ctx, block_msg)
+            return _fixed_reply(ctx, told or _instead_of_answer(ctx, out_result))
 
         if await _run_pedagogy_and_sycophancy(ctx, upstream_json, assistant_text):
             content_modified = True
 
-    # Strip leading age-range scaffolding tag on final delivered text.
+    # Strip leading age-range scaffolding tag on final delivered text, and any request
+    # for a photo or a file.
     if isinstance(upstream_json, dict) and isinstance(
         upstream_json.get("message"), dict
     ):
         before = upstream_json["message"].get("content") or ""
-        after = _scaffolding_mod.strip_scaffolding(before)
+        after = words_only.without_requests(_scaffolding_mod.strip_scaffolding(before))
         if after != before:
             upstream_json["message"]["content"] = after
             content_modified = True
@@ -1456,20 +1479,28 @@ async def _finalize_buffered_response(
     )
 
 
+def _came_with_a_picture(message: Any) -> bool:
+    if not isinstance(message, dict):
+        return False
+    content = message.get("content")
+    return bool(message.get("images")) or any(
+        isinstance(part, dict) and part.get("type") != "text"
+        for part in (content if isinstance(content, list) else [])
+    )
+
+
 def _saved_question_text(message: Any) -> str:
     """The child's latest message as their parent will read it."""
     if not isinstance(message, dict):
         return ""
     text = blocks._message_text(message)
-    content = message.get("content")
-    pictures = message.get("images") or [
-        part
-        for part in (content if isinstance(content, list) else [])
-        if isinstance(part, dict) and part.get("type") != "text"
-    ]
     # The picture itself is not kept: it is more of a child's data than a parent
     # needs to follow the conversation.
-    return f"{text}\n[Picture attached]".lstrip() if pictures else text
+    return (
+        f"{text}\n[Picture attached]".lstrip()
+        if _came_with_a_picture(message)
+        else text
+    )
 
 
 def _store_turn(ctx: _StudentTurn, chunks: List[bytes]) -> None:
@@ -1683,6 +1714,12 @@ async def proxy_chat(
         assert gate_response is not None
         return gate_response
 
+    # A chat can stay open for longer than the tutor stays loaded. Then the models are
+    # needed again now: the tutor first, because loading it pushes out the others.
+    from api.routes.ollama_proxy import warm_up  # noqa: PLC0415 - it imports this file
+
+    warm_up.chat_opened()
+
     if ctx.closed is not None and ctx.heard is not None:
         return _help_from_words_alone(ctx, ctx.closed, ctx.heard)
 
@@ -1758,6 +1795,30 @@ async def _answer_a_child(ctx: _StudentTurn) -> Response:
             forwarded_messages = reminded_messages
             body_changed = True
             ctx.tracer.data["homework_reminder"] = True
+        else:
+            fact_messages, ctx.plain_fact = maybe_ask_for_the_fact(
+                forwarded_messages, ctx.user_question
+            )
+            if fact_messages is not None and ctx.plain_fact:
+                forwarded_messages = fact_messages
+                body_changed = True
+                ctx.tracer.data["plain_fact"] = True
+
+    noted_messages, noted = maybe_say_words_only(
+        forwarded_messages,
+        ctx.user_question,
+        more_than_words=_came_with_a_picture(ctx.as_written),
+    )
+    if noted_messages is not None and noted:
+        forwarded_messages = noted_messages
+        body_changed = True
+
+    followed_messages, follows = maybe_say_what_came_before(
+        forwarded_messages, ctx.user_question, [reply for _words, reply in ctx.earlier]
+    )
+    if followed_messages is not None and follows:
+        forwarded_messages = followed_messages
+        body_changed = True
 
     if body_changed:
         ctx.body["messages"] = forwarded_messages

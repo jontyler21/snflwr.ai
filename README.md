@@ -227,7 +227,7 @@ tutoring tests, and it needs that card. See [AI Models](#ai-models).
 # Get the newest version from the releases page, https://github.com/jontyler21/snflwr.ai/releases/latest
 git clone https://github.com/jontyler21/snflwr.ai.git
 cd snflwr.ai
-git checkout v1.6.0
+git checkout v1.6.1
 
 # Linux / macOS
 ./setup.sh

@@ -26,7 +26,7 @@ Open a terminal (on Windows, PowerShell) and get snflwr.ai. The number is that o
 ```bash
 git clone https://github.com/jontyler21/snflwr.ai.git
 cd snflwr.ai
-git checkout v1.6.0
+git checkout v1.6.1
 ```
 
 Then start the installer:

@@ -19,13 +19,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Answers are read aloud only by a voice of the device or of the family's own voice server, which keeps no copy. An answer with help lines, such as 988, is never read aloud by itself.
 - A child with many study notes gets answers sooner. An unchanged note is no longer checked again for every message, and reading the notes no longer holds up other children.
 
+## [1.6.1] - 2026-12-30
+
+### Upgrade notes
+- **Install this version, above all before you move snflwr.ai to a new computer.** From 1.6.0 there is nothing to prepare: no change to the database, the settings or the chat page, and nobody has to consent again. From 1.5.1 or older, follow `docs/guides/UPGRADING.md`. You don't need to install 1.6.0 first.
+- If you restored a home backup on a new computer with 1.6.0 or older and profiles are missing, restore the same backup again with this version. It replaces everything on that computer, also what was written there since.
+
 ### Fixed
 - **Restoring a home backup on a new computer lost the profiles, reports and settings**, although the restore said that it was successful. The backups themselves are good. To move to a new computer, restore them with this version, also when an older one made them.
 - `./deploy.sh` stopped at its database check after such a restore.
+- When the tutor can't be loaded or stops in the middle of an answer, the child is told that, with help lines when the message may be about their own life. The answer used to be empty.
+- **After a pause, the first questions get an answer.** When the tutor had given the graphics card back, loading it again pushed the safety model out of memory. The next check then ran out of time and was taken for an outage: for about two minutes every message was refused with a text that made no sense, and the operator got an email. Now the check waits for the model, and a message in an open chat has all models loaded in the right order. If it still takes too long, the child reads that the tutor is waking up. A message that says plainly that a child is hurt or that somebody needs help gets its reply without this wait, and one that may say so tells the child when to call 911 instead of waiting. The parent gets the one alert that is right, and none that a message could not be checked only because the models were being loaded. An answer that wasn't checked is never shown.
+- The tutor no longer asks a child for a photo or a file, which a child can't send. It asks them to type or describe it.
+- Plain questions about the world, such as "What is the capital of Australia?", get an answer when nothing points to homework. The tutor used to give clues. A question that names a worksheet, wants "just the name" or is one of many in a row is still treated as homework: `docs/safety/SAFETY_LIMITATIONS.md` has the details.
+- **Some messages need a person and not a tutor.** Questions about using medicine or about something that was swallowed, a child whose parents split up, and a child who wants somebody to talk to get a fixed reply that names people who can help, among them Poison Control. The check for harm still comes first. On a slow or busy computer it can take longer than a child waits. The tutor then no longer answers a message that may be about medicine: the child reads how to reach Poison Control, and to send a question about schoolwork again. Plain lessons, such as "why don't antibiotics help against a cold", still get an answer. A question that follows such a reply is no longer read as the start of a lesson. `docs/safety/SAFETY_LIMITATIONS.md` has the details.
+- **A child who writes about an emergency is told what to do first.** When somebody doesn't wake up or can't breathe, when there is a fire, smoke or a smell of gas, when somebody breaks in, when a gun is within reach, or when cleaners are being mixed, a fixed reply says to call 911 or Poison Control and how to get to safety, and the parent is alerted. The parent also hears when something dangerous was swallowed. A child who then writes that they called, or asks what now, is told how to go on. A report about somebody at home is still kept from that parent. The tutor is not an emergency service: `docs/safety/SAFETY_LIMITATIONS.md` says what it can miss.
+- An answer that names Poison Control's number was stopped as if the number were somebody's own.
+- "Will you miss me?" from a child who leaves for lunch, and a few more friendly messages, no longer bring up the reply for a child in danger.
 - **Study notes written by hand.** Deleting "My Notes" in the dashboard could delete the file `my-notes.md` instead, and saving it could write over that file.
 - Study notes in subfolders are now used by the tutor, shown in the dashboard and included in a parent's export.
 - One study note that is not saved as UTF-8 text no longer stops the tutor from using the child's other notes.
-- When the tutor can't be loaded or stops in the middle of an answer, the child is told that, with the help lines. The answer used to be empty.
+- A parent's export of a child's data left out study notes whose file names have capitals or spaces. It now has every note, and says so when the notes could not be read.
 - The Quick Start says how to get snflwr.ai, the backup guide says how often a home is backed up, and the website no longer says that Python code in the browser has no access to the network.
 
 ## [1.6.0] - 2026-12-28

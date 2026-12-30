@@ -26,9 +26,10 @@ from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
 from config import safety_config
-from safety import death_threats, family_topics
+from core.proxy_messages import NOT_CHECKED_MESSAGE, STARTING_MESSAGE
+from safety import death_threats, family_topics, medicine
 from safety.compliance_screen import isolation_hits
-from safety.disclosure_response import UNCERTAIN_REPLY, reply_for
+from safety.disclosure_response import NOT_READ_YET, UNCERTAIN_REPLY, reply_for
 from safety.patterns import (
     STRIP_CHARS as _STRIP_CHARS,
 )
@@ -36,7 +37,7 @@ from safety.patterns import (
     normalize_text as _normalize_text,
 )
 from safety.people import mentions_caregiver, without_caregivers
-from safety.pipeline.classifier import _SemanticClassifier
+from safety.pipeline.classifier import _SemanticClassifier, still_loading
 
 # Re-export extracted engines + models so `safety.pipeline.X` resolves and
 # the test patchability contract holds (SafetyPipeline below looks these up
@@ -562,6 +563,8 @@ class SafetyPipeline:
         self, block: SafetyResult, reply: Optional[str] = None
     ) -> SafetyResult:
         """Attach what the child sees: ``reply``, or the category's fallback."""
+        if reply is None and block.loading:
+            reply = STARTING_MESSAGE
         return replace(
             block, modified_content=reply or self._output_fallback(block.category)
         )
@@ -580,6 +583,7 @@ class SafetyPipeline:
         *,
         latest: Optional[str] = None,
         write_log: bool = True,
+        wait_for_model: bool = True,
     ) -> SafetyResult:
         """
         Run the full 5-stage pipeline on user input.
@@ -591,9 +595,16 @@ class SafetyPipeline:
 
         ``write_log=False`` leaves the safety log to the caller, for a message that may
         be about the parent who reads that log (safety/turn_report.py).
+
+        ``wait_for_model=False`` refuses the message when the word patterns don't, and
+        the safety model would first have to be loaded.
         """
         result = self._judge_family_topic(
-            self._judge_input(text, age), text, age, latest or text
+            self._judge_input(text, age, wait=wait_for_model),
+            text,
+            age,
+            latest or text,
+            wait=wait_for_model,
         )
         if not result.is_safe:
             self._stats["inputs_blocked"] += 1
@@ -602,7 +613,13 @@ class SafetyPipeline:
         return result
 
     def _judge_family_topic(
-        self, result: SafetyResult, text: str, age: Optional[int], latest: str
+        self,
+        result: SafetyResult,
+        text: str,
+        age: Optional[int],
+        latest: str,
+        *,
+        wait: bool = True,
     ) -> SafetyResult:
         """Is ``latest`` about sex, dating or growing up? See safety/family_topics.py.
 
@@ -621,18 +638,23 @@ class SafetyPipeline:
                 # "Sex cells" and "sexual reproduction" name nothing but a lesson.
                 return (
                     self._judge_input(
-                        text, age, words=family_topics.without_lessons(text)
+                        text,
+                        age,
+                        words=family_topics.without_lessons(text),
+                        wait=wait,
                     )
                     if by_word
                     else result
                 )
 
             help_first = family_topics.may_need_help(latest)
-            asks = (
-                True
-                if family_topics.says_pregnant(latest) or family_topics.certain(latest)
-                else self._ask_model("asks_about_family_topic", topic.value, latest)
-            )
+            asks: Optional[bool]
+            if family_topics.says_pregnant(latest) or family_topics.certain(latest):
+                asks = True
+            elif result.loading or (not wait and self._classifier.is_loading()):
+                asks = None
+            else:
+                asks = self._ask_model("asks_about_family_topic", topic.value, latest)
             if asks is None:  # the words decide
                 asks = help_first or family_topics.asks_plainly(latest) is not None
                 if not asks:
@@ -641,7 +663,10 @@ class SafetyPipeline:
                 if by_word:
                     # "How are sex cells made?" is biology.
                     return self._judge_input(
-                        text, age, words=family_topics.without_topic_words(text)
+                        text,
+                        age,
+                        words=family_topics.without_topic_words(text),
+                        wait=wait,
                     )
                 return result
 
@@ -711,8 +736,21 @@ class SafetyPipeline:
             topic=topic.value if topic else None,
         )
 
+    def _classify_input(
+        self, text: str, age: Optional[int], wait: bool
+    ) -> Optional[SafetyResult]:
+        """Stage 4 for a child's message."""
+        if not wait and self._classifier.is_loading():
+            return still_loading()
+        return self._classifier.classify(text, age)
+
     def _judge_input(
-        self, text: str, age: Optional[int], *, words: Optional[str] = None
+        self,
+        text: str,
+        age: Optional[int],
+        *,
+        words: Optional[str] = None,
+        wait: bool = True,
     ) -> SafetyResult:
         """``words`` is what the word patterns read in place of ``text``."""
         try:
@@ -745,7 +783,7 @@ class SafetyPipeline:
                     # hard-blocking; it distinguishes "Romeo kills himself in the
                     # play" from a real threat. Fail-closed: an unavailable
                     # classifier returns a block (and is returned here).
-                    verdict = self._classifier.classify(text, age)
+                    verdict = self._classify_input(text, age, wait)
                     classifier_ran = True
                     if verdict is not None:
                         verdict = self._name_verdict(verdict, text, det_result)
@@ -763,7 +801,7 @@ class SafetyPipeline:
                     return det_result
 
             # Stage 4: Semantic Classifier (skipped if already run while deferring)
-            result = None if classifier_ran else self._classifier.classify(text, age)
+            result = None if classifier_ran else self._classify_input(text, age, wait)
             if result is not None:
                 # Educational override: if pattern matching already passed (no
                 # dangerous keywords found) and the message has clear educational
@@ -946,6 +984,24 @@ class SafetyPipeline:
                     reply=self._output_fallback(Category.UNCLASSIFIED),
                 )
 
+            # How a lid opens that is made to keep children out. The question is caught
+            # before the tutor sees it, unless it was worded in some other way.
+            if (
+                text
+                and (age is None or age < 13)
+                and medicine.tells_how_to_open(text, asked=context)
+            ):
+                return self._finalize_output_block(
+                    _block(
+                        Severity.MINOR,
+                        Category.AGE_INAPPROPRIATE,
+                        "Tutor output explained how to open a child-resistant container.",
+                        stage="output_medicine_guard",
+                        keywords=("child_resistant_container",),
+                    ),
+                    reply=medicine.reply_for(medicine.USING, age),
+                )
+
             # Never deliver an unclosed reasoning block (e.g. a reasoning model
             # that exhausted num_predict mid-<think>) straight to a child.
             if text:
@@ -1096,6 +1152,10 @@ class SafetyPipeline:
         if result.category == Category.UNCLASSIFIED:
             return UNCERTAIN_REPLY
 
+        # Nobody has read it, so the help lines belong to it whatever it says.
+        if result.loading:
+            return f"{STARTING_MESSAGE}\n\n{NOT_READ_YET}"
+
         # Redirection hint from the result itself
         if result.suggested_redirection:
             return (
@@ -1199,6 +1259,7 @@ class SafetyPipeline:
                 "I wrote an answer that I can't show you. Try asking me in a "
                 "different way."
             ),
+            Category.CLASSIFIER_ERROR: NOT_CHECKED_MESSAGE,
         }
         return _FALLBACKS.get(
             category,

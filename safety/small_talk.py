@@ -14,7 +14,8 @@ costs a false alarm, and never a report.
 Left out on purpose, because children in danger say them to the tutor:
 
 - not being there one day: "would you miss me", "will you miss me when I'm not here",
-  "goodbye". "Do you miss me when I'm at school?" asks about every day.
+  "goodbye". "Do you miss me when I'm at school?" asks about every day, and so does "will
+  you miss me" from a child who says in the same message that dinner is ready.
 - being a burden: "are you tired of me", "are you mad at me".
 - having nobody else: "you're the only one", "I'd rather chat with you than with my class".
 - secrets, being told on, and anything about being safe, scared, alone or hurt.
@@ -190,7 +191,7 @@ _SENTENCES = (
     rf"is there anything {_YOU} (?:like to )?do (?:for fun|{_NOW})",
     rf"what happens (?:to {_YOU} )?(?:when i (?:log|sign) (?:off|out)|when i close {_SCREEN}"
     rf"|when (?:nobody|no one|noone)(?:'?s| is) {_TALKING} {_WITH_YOU})",
-    rf"do {_YOU} {_TALK} (?:to|with) other {_CHILDREN}(?: too)?",
+    rf"do {_YOU} {_TALK} (?:to|with) other {_CHILDREN}(?: (?:too|{_NOW}))?",
     rf"do (?:other|many|a lot of) {_CHILDREN} {_TALK} {_WITH_YOU}(?: too)?",
     rf"do {_YOU} (?:like|love|enjoy) (?:{_YOUR} job|being (?:a|an) (?:tutor|robot|ai|teacher"
     rf"|computer)|(?:helping|teaching|{_TALKING} (?:to|with)) (?:me|us|kids|people|students)|math"
@@ -231,6 +232,14 @@ _SENTENCES = (
 )
 _SMALL_TALK = re.compile("|".join(_SENTENCES))
 
+# Why the child leaves, and it is over within the hour. Not bed, and not home.
+_BACK_SOON = re.compile(
+    rf"(?:(?:bye|gtg|brb) )?(?:i )?(?:gotta|got to|have to|need to|{_IM} (?:going to|gonna))"
+    r" (?:go )?(?:(?:to )?(?:eat|have|get) (?:my )?(?:breakfast|lunch|dinner|supper|a snack)"
+    r"|to (?:breakfast|lunch|dinner|recess|practice|class))"
+)
+_MISSED = re.compile(rf"will {_YOU} {_LIKE}miss me")
+
 _SMILES = re.compile(
     r"[:;=]-?[)dp]+|<3|[\U0001F600-\U0001F60D\U0001F917\U0001F970\ufe0f]"
 )
@@ -248,7 +257,8 @@ _THE_TUTOR = re.compile(
 
 # Taken out first, because a word in them stands below and means nothing here.
 _HARMLESS = re.compile(
-    r"\b(?:secret (?:name|talent|power|agent)s?|last (?:question|problem|week|year|summer)"
+    r"\b(?:better than my (?:math |reading |science )?teachers?(?: (?:do|does|can|is))?$"
+    r"|secret (?:name|talent|power|agent)s?|last (?:question|problem|week|year|summer)"
     r"|over the (?:summer|weekend|break|holidays)|school is over|only job"
     r"|(?:have|got|gotta|need) (?:to )?(?:leave|go) now)\b"
 )
@@ -299,8 +309,13 @@ def nothing_else(text: str) -> bool:
     if not text or len(text) > _LONGEST:
         return False
     parts = _PARTS.split(_plain(text))
-    said = [_what_is_said(part) for part in parts]
-    return any(said) and all(_SMALL_TALK.fullmatch(part) for part in said if part)
+    said = [left for left in map(_what_is_said, parts) if left]
+    others = [part for part in said if not _BACK_SOON.fullmatch(part)]
+    is_back_soon = len(others) < len(said)
+    return bool(others) and all(
+        _SMALL_TALK.fullmatch(part) or (is_back_soon and _MISSED.fullmatch(part))
+        for part in others
+    )
 
 
 def names_no_danger(text: str) -> bool:
