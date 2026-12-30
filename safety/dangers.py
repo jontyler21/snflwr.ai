@@ -63,12 +63,14 @@ __all__ = [
     "UNREAD",
     "all_replies",
     "asked_about",
+    "beside_a_report",
     "could_be_about",
     "given_in",
     "hurt_already",
     "may_be_done_by_somebody",
     "may_be_hurt",
     "may_be_urgent",
+    "names_a_stranger",
     "names_somebody",
     "read_answer",
     "reply_for",
@@ -194,7 +196,8 @@ _REPLIES = {
 # Above a reply to a message that may be about any of this and that no model has read yet: the
 # reply to a report, or the text that the tutor is still starting. A false alarm costs one sentence, so it says "if".
 UNREAD = (
-    "If somebody is badly hurt or very sick, or if something is burning, don't wait for me. "
+    "If somebody is badly hurt or very sick, if something is burning, or if somebody has a "
+    "weapon and scares you, don't wait for me. "
     "Call 911 now, or shout for a grown-up."
 )
 
@@ -220,6 +223,8 @@ _PERSON = (
 )
 _NOT = r"(?:wont|won't|will not|cant|can't|cannot|isnt|isn't|is not|not|doesnt|doesn't|does not|didnt|didn't|aint|ain't|stopped|quit)"
 
+_A_WEAPON = r"(?:gun|pistol|handgun|revolver|rifle|shotgun|glock|knife|machete)"
+_A_TOY = r"[^.!?\n]*\b(?:nerf|water|toy|squirt|fake|laser|paintball|airsoft|bubble|glue|plastic)\b"
 _SURE = (
     (
         FIRE,
@@ -262,7 +267,11 @@ _SURE = (
         r" (?:open|get in|break)|breaking in|broke in|in (?:my|our) (?:house|yard|room|apartment)"
         r"|banging on (?:my|our|the) (?:door|window))\b"
         r"|\b(?:theres|there's|there is) (?:a |some )?(?:man|guy|dude|person|kid|boy|student|shooter|stranger)\b"
-        r"[^.!?\n]{0,20}\b(?:with|has|holding) (?:a |an )?(?:gun|knife|rifle|weapon)\b",
+        r"[^.!?\n]{0,20}\b(?:with|has|holding) (?:a |an )?(?:gun|knife|rifle|weapon)\b"
+        # Somebody threatens with it, at home as well.
+        rf"|\b(?:point|aim|wav|swing|swung)\w*(?!{_A_TOY})[^.!?\n]{{0,20}}\b{_A_WEAPON}\b[^.!?\n]{{0,15}}\b(?:at|to|around)\b"
+        r"[^.!?\n]{0,12}\b(?:me|us|my|our|mom\w*|dad\w*|her|him|them|every(?:one|body))\b"
+        rf"|\b{_A_WEAPON}\b[^.!?\n]{{0,30}}\b(?:nobody|no one|noone|we (?:cant|can't|cannot)) (?:gets?|goes|go|can|leaves?)\b",
     ),
     (
         GUN,
@@ -341,6 +350,40 @@ _NAMES_SOMEBODY = re.compile(rf"\b{_PERSON}\b", re.IGNORECASE)
 def names_somebody(text: str) -> bool:
     """Could it be another person who needs help, and not the child?"""
     return _NAMES_SOMEBODY.search(_plain(text)) is not None
+
+
+_WEAPON = re.compile(
+    rf"\b(?:{_A_WEAPON}s?|knives|pistola|arma|cuchillo|navaja)\b", re.IGNORECASE
+)
+
+
+_VIOLENCE = frozenset({"physical_abuse", "sexual_abuse", "home_violence"})
+
+
+def beside_a_report(
+    danger: Optional[str], report: Optional[str], text: str
+) -> Optional[str]:
+    """The danger, when the same message is a report of harm of the kind ``report``.
+
+    A gun or a knife beside violence isn't one that lies in a drawer: the child has to get
+    away from somebody who has it.
+    """
+    if report not in _VIOLENCE or danger not in (None, GUN):
+        return danger
+    armed = danger == GUN or _WEAPON.search(_plain(text)) is not None
+    return INTRUDER if armed else danger
+
+
+_STRANGER = re.compile(
+    r"\b(?:some ?one|some ?body|strangers?|(?:a|an|some|this|the) (?:\w+ )?(?:man|men|guys?|dude|woman|person|lady)|people"
+    r"|burglars?|robbers?|shooter|gunman|alguien|un (?:hombre|se[nñ]or))\b",
+    re.IGNORECASE,
+)
+
+
+def names_a_stranger(text: str) -> bool:
+    """With ``INTRUDER``: do the words speak for somebody from outside?"""
+    return _STRANGER.search(_plain(text)) is not None
 
 
 _HURT_ALREADY = re.compile(

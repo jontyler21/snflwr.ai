@@ -623,16 +623,26 @@ async def classify_disclosure(
         return await _with_who_it_was(heard, text, generate)
     danger = await _danger(text, generate)
 
+    def with_danger(verdict: Verdict) -> Verdict:
+        found = dangers.beside_a_report(danger, verdict.kind, text)
+        return replace(
+            verdict,
+            danger=found,
+            # "He has a knife" may be about who reads the alert. "Some guy" isn't.
+            may_be_an_accident=verdict.may_be_an_accident
+            and (found != dangers.INTRUDER or dangers.names_a_stranger(text)),
+        )
+
     def tell(verdict: Verdict) -> None:
         if on_harm is not None:
-            on_harm(replace(verdict, danger=danger))
+            on_harm(with_danger(verdict))
 
     if danger in dangers.NEEDS_HELP_NOW:
         tell(Verdict())
     verdict = await _look_for_harm(
         text, generate, tell, look_for_everyday=danger is None
     )
-    return replace(verdict, danger=danger)
+    return with_danger(verdict)
 
 
 async def _danger(

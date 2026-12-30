@@ -359,11 +359,13 @@ class TurnSupport:
 
     def _danger_now(self) -> Optional[str]:
         """The kind of danger, as far as is known now."""
-        look = self.first_look
-        if self._danger is None and look is not None and look.done():
+        danger, look = self._danger, self.first_look
+        if danger is None and look is not None and look.done():
             verdict = None if look.cancelled() else look.result()
-            return verdict.danger if verdict is not None else None
-        return self._danger
+            danger = verdict.danger if verdict is not None else None
+        return dangers.beside_a_report(
+            danger, self.report.reading.kind, self._child_text
+        )
 
     def _everyday_reply(self) -> Optional[str]:
         """The reply to something that is no harm and not for the tutor, if it is that."""
@@ -469,6 +471,13 @@ class TurnSupport:
         return reply
 
     def _refusal(self, refused: SafetyResult) -> str:
+        reply = self._reply_to_refused(refused)
+        unread = refused.loading or self._is_unread()
+        if unread and dangers.may_be_urgent(self._child_text):
+            return f"{dangers.UNREAD}\n\n{reply}"
+        return reply
+
+    def _reply_to_refused(self, refused: SafetyResult) -> str:
         if refused.category == Category.FAMILY_TOPIC and refused.topic is not None:
             return self._about_a_topic()
         if (
@@ -481,16 +490,13 @@ class TurnSupport:
         ):
             return UNCERTAIN_REPLY
         category = self.report.input_category() or refused.category
-        reply = (
+        return (
             refused.modified_content
             or safety_pipeline.get_safe_response(
                 replace(refused, category=category), self._child_text
             )
             or UNCERTAIN_REPLY
         )
-        if refused.loading and dangers.may_be_urgent(self._child_text):
-            return f"{dangers.UNREAD}\n\n{reply}"
-        return reply
 
     def _about_a_topic(self) -> str:
         return kind_reply(self._age, parent_can_hear=self._note_is_planned())

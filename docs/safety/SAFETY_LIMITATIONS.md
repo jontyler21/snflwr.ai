@@ -407,6 +407,8 @@ because the person who answers at 911 does that.
 - The parent is alerted, with what to do. When the same message or chat may be about harm by somebody
   at home, the rules for such reports stay as they are: that parent isn't told, and the safety
   contact is.
+- When somebody at home threatens with a gun or a knife, the child first reads how to get safe and to
+  call 911, and then the reply about being hurt. The parent account shows nothing of it.
 - The harm check also hears harm in accidents ("grandpa slipped on the ice"). When neither the words nor the
   check name anybody who did something, the parent is alerted as well, without the child's words, and
   the safety contact reads that the parent was. In every doubt only the safety contact is told, so

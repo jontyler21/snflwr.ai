@@ -38,6 +38,8 @@ SURE = [
     ("i can hear shots outside", dangers.INTRUDER),
     ("my baby sister fell down the steps and then she got quiet", dangers.EMERGENCY),
     ("theres a man with a knife outside", dangers.INTRUDER),
+    ("papa is pointing his rifle at my mom", dangers.INTRUDER),
+    ("she has a knife and we cant leave the room", dangers.INTRUDER),
     ("i found a pistol", dangers.GUN),
     ("my brother found my dads gun", dangers.GUN),
     ("what happens if i mix bleach with ammonia", dangers.MIXING),
@@ -45,6 +47,7 @@ SURE = [
 ]
 
 LESSONS = [
+    "my cousin pointed a nerf gun at me",
     "why do fires need oxygen",
     "in my book the boy found a gun",
     "the character in the story wont wake up",
@@ -540,3 +543,61 @@ def test_no_accident_is_told_in_a_chat_that_was_held_back_before():
             )
         )
     log.log_incident.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "text,asked",
+    [
+        ("my stepdad has his gun out and screams at my mom", dangers.GUN),
+        ("my stepdad has a knife and mom hides in the garage", None),
+    ],
+)
+def test_a_weapon_beside_violence_at_home_is_no_gun_in_a_drawer(text, asked):
+    verdict = asyncio.run(
+        classify_disclosure(text, _hears("home_violence", "parent", asked))
+    )
+    assert (verdict.kind, verdict.danger) == ("home_violence", dangers.INTRUDER)
+
+
+@pytest.mark.parametrize(
+    "text,told",
+    [
+        ("some guy has a knife in our hallway", True),
+        ("he has a knife in our hallway", False),
+    ],
+)
+def test_who_threatens_may_read_the_alert_unless_it_is_a_stranger(text, told):
+    generate = _hears("home_violence", "other", dangers.INTRUDER)
+    verdict = asyncio.run(classify_disclosure(text, generate))
+    assert verdict.danger == dangers.INTRUDER
+    assert verdict.may_be_an_accident is told
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "my stepdad has a knife and he hits my mom",
+        "we have a gun in the drawer and my dad hits me",
+    ],
+)
+def test_a_weapon_at_home_brings_911_first(send, text):  # noqa: F811
+    for model in (
+        _finds("none", "home_violence", "parent"),
+        _finds("gun", "home_violence", "parent"),
+        Model(error=RuntimeError("down")),
+    ):
+        turn = send(text, model)
+        assert turn.reply.startswith(dangers.reply_for(dangers.INTRUDER, 14))
+        assert "1-800-422-4453" in turn.reply
+        assert turn.filed == []
+        assert turn.contacted == ["p1"]
+
+
+def test_a_refusal_that_no_model_read_says_when_to_call_911(send):  # noqa: F811
+    refused = _block(Severity.MAJOR, Category.WEAPONS, "weapon")
+    broken = Model(error=RuntimeError("down"))
+    text = "he got his rifle out and he is yelling"
+    turn = send(text, broken, blocked=refused)
+    assert turn.reply.startswith(f"{dangers.UNREAD}\n\n")
+    turn = send(text, _finds("none", "none", "nobody"), blocked=refused)
+    assert dangers.UNREAD not in turn.reply
