@@ -11,7 +11,8 @@ Two rules are load-bearing:
 1. **The persona is ours, never the client's.** Ollama applies the Modelfile
    SYSTEM block; vLLM applies nothing. The driver therefore prepends the persona
    and DROPS any system message that arrived in the request body, matching the
-   proxy's own student-path behaviour.
+   proxy's own student-path behaviour. Only our own checks may replace it
+   (``own_system``): told to be a tutor, they answer with nothing readable.
 2. **Thinking stays off.** gemma4 with thinking enabled can return an empty
    ``content`` and spend its budget on ``thinking``, which the proxy strips —
    the child would see an empty bubble (measured 2026-09-13, 2 of 4 prompts).
@@ -25,13 +26,18 @@ from typing import Optional
 from core.inference.base import ChatChunk, ChatRequest, ChatResult, usage_from_openai
 
 # Options that mean something to Ollama but are not OpenAI request fields.
-_NON_SAMPLING_OPTIONS = frozenset({"num_ctx", "num_predict", "num_gpu", "think"})
+#
+# repeat_penalty has a namesake in vLLM that does something else. Ollama lowers
+# the chance of words from the last 256 tokens; vLLM lowers that of every word in
+# the prompt too, which holds our 9,000 tokens of instructions.
+_NOT_FOR_OPENAI = frozenset(
+    {"num_ctx", "num_predict", "num_gpu", "think", "repeat_penalty"}
+)
 
 _OPTION_TO_OPENAI = {
     "temperature": "temperature",
     "top_p": "top_p",
     "top_k": "top_k",
-    "repeat_penalty": "repetition_penalty",
     "stop": "stop",
     "seed": "seed",
     "presence_penalty": "presence_penalty",
@@ -39,15 +45,26 @@ _OPTION_TO_OPENAI = {
 }
 
 
-def request_from_ollama(body: dict) -> ChatRequest:
-    """Parse an Ollama ``/api/chat`` body into the engine-neutral request."""
+def request_from_ollama(body: dict, *, own_system: bool = False) -> ChatRequest:
+    """Parse an Ollama ``/api/chat`` body into the engine-neutral request.
+
+    ``own_system``: this server wrote the body itself, so its system message
+    replaces the tutor's instructions, as Ollama does it.
+    """
     options = body.get("options")
+    messages = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
+    system = None
+    if own_system:
+        system = next(
+            (m.get("content") for m in messages if m.get("role") == "system"), None
+        )
     return ChatRequest(
         model=str(body.get("model") or ""),
-        messages=[m for m in (body.get("messages") or []) if isinstance(m, dict)],
+        messages=messages,
         stream=bool(body.get("stream", False)),
         options=dict(options) if isinstance(options, dict) else {},
         think=body.get("think", False),
+        system=system,
     )
 
 
@@ -55,24 +72,27 @@ def request_to_openai(req: ChatRequest, *, persona: str, sampling: dict) -> dict
     """Build an OpenAI ``/v1/chat/completions`` payload.
 
     ``sampling`` carries the Modelfile's PARAMETER block (temperature, top_p,
-    top_k, repeat_penalty, stop). Ollama reads those from the model itself; vLLM
+    top_k, stop, max_tokens). Ollama reads those from the model itself; vLLM
     only ever sees what we put in the request, so leaving them out would serve a
     different tutor than the one that was measured.
     """
     messages = [m for m in req.messages if m.get("role") != "system"]
     payload: dict = {
         "model": req.model,
-        "messages": [{"role": "system", "content": persona}] + messages,
+        "messages": [{"role": "system", "content": req.system or persona}] + messages,
         "stream": bool(req.stream),
-        # gemma4 is a reasoning model; the proxy never shows chain-of-thought.
-        "chat_template_kwargs": {"thinking": bool(req.think)},
+        # The proxy never shows a model's thoughts. This is the name that the
+        # templates of Gemma 4 and Nemotron read, and Nemotron thinks without it.
+        "chat_template_kwargs": {"enable_thinking": bool(req.think)},
     }
 
     for key, value in (sampling or {}).items():
+        if key in _NOT_FOR_OPENAI:
+            continue
         payload[_OPTION_TO_OPENAI.get(key, key)] = value
 
     for key, value in (req.options or {}).items():
-        if key in _NON_SAMPLING_OPTIONS:
+        if key in _NOT_FOR_OPENAI:
             continue
         payload[_OPTION_TO_OPENAI.get(key, key)] = value
 

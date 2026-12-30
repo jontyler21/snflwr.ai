@@ -76,7 +76,7 @@ def test_the_selftest_and_production_cannot_drift():
     assert PEDAGOGY_CLASSIFIER_OPTIONS["temperature"] == 0
 
     for mod, name in (
-        (chat_mod, "_pedagogy_oneshot"),
+        (chat_mod, "oneshot_body"),
         (smoke, "_check_confirm_actually_detects_a_reveal"),
     ):
         src = inspect.getsource(getattr(mod, name))
@@ -84,6 +84,8 @@ def test_the_selftest_and_production_cannot_drift():
             f"{name} builds classifier options by hand instead of using the "
             "shared derivation; it will drift from production"
         )
+
+    assert "oneshot_body(" in inspect.getsource(chat_mod._pedagogy_oneshot)
 
     # The pin is no longer unconditional, so "both read the same constant" is no
     # longer enough: they must agree on the CONDITION too. The confirm running on

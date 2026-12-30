@@ -19,7 +19,7 @@ See [compose/README.md](compose/README.md) for usage.
 | `docker-compose.yml` | Full production stack (all services) |
 | `docker-compose.redis-sentinel.yml` | Redis HA add-on |
 | `docker-compose.monitoring.yml` | Prometheus, Alertmanager and Grafana add-on for the school stack |
-| `docker-compose.ollama-cluster.yml` | Several graphics cards: unfinished, see the [Scaling Guide](../docs/deployment/SCALING_GUIDE.md#more-graphics-cards) |
+| `cards/docker-compose.cards.yml` | Several 96 GB graphics cards that share the students. `scripts/several_cards.py` writes it. Not ready for students yet, see the [Scaling Guide](../docs/deployment/SCALING_GUIDE.md#more-graphics-cards) |
 
 ## Building Images
 

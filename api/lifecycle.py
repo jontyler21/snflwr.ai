@@ -322,6 +322,17 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("Could not start loading the models: %s", exc)
 
+    # With several graphics cards, nobody else would notice that one is gone.
+    try:
+        from core import card_watch
+
+        if card_watch.servers():
+            background["Watching the graphics cards"] = asyncio.create_task(
+                card_watch.keep_watching()
+            )
+    except Exception as exc:
+        logger.warning("Could not start watching the graphics cards: %s", exc)
+
     # Start email alert worker thread
     try:
         from utils.email_alerts import email_alert_system

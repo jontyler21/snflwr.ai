@@ -39,6 +39,14 @@ logger = logging.getLogger(__name__)
 _OVERLOAD_STATUS = frozenset({429, 503})
 _NOT_AVAILABLE_STATUS = frozenset({404})
 
+# An answer may take minutes. A server that is switched off never sends one, and a
+# child would wait all that time.
+_CONNECT_TIMEOUT_S = 5.0
+
+
+def _patience(timeout_s: float) -> httpx.Timeout:
+    return httpx.Timeout(timeout_s, connect=min(timeout_s, _CONNECT_TIMEOUT_S))
+
 
 class VLLMDriver:
     """Talks OpenAI `/v1/chat/completions` to a vLLM server."""
@@ -83,8 +91,12 @@ class VLLMDriver:
         payload.pop("stream_options", None)
         try:
             resp = await self._client.post(
-                f"{self._base_url}/v1/chat/completions", json=payload, timeout=timeout_s
+                f"{self._base_url}/v1/chat/completions",
+                json=payload,
+                timeout=_patience(timeout_s),
             )
+        except httpx.ConnectTimeout as exc:
+            raise EngineUnreachable(str(exc)) from exc
         except httpx.TimeoutException as exc:
             raise EngineTimeout(str(exc)) from exc
         except httpx.TransportError as exc:
@@ -104,7 +116,7 @@ class VLLMDriver:
                 "POST",
                 f"{self._base_url}/v1/chat/completions",
                 json=payload,
-                timeout=timeout_s,
+                timeout=_patience(timeout_s),
             ) as resp:
                 if resp.status_code >= 400:
                     await resp.aread()  # a streamed body is not there to quote yet
@@ -118,8 +130,14 @@ class VLLMDriver:
                     if chunk.done:
                         # Collapse vLLM's usage frame and [DONE] into ONE final
                         # chunk, so the shape matches Ollama's last NDJSON line.
+                        # The frame with finish_reason can still carry text: the
+                        # letters held back while a stop word was possible.
+                        if chunk.text:
+                            yield ChatChunk(text=chunk.text, done=False)
                         continue
                     yield chunk
+        except httpx.ConnectTimeout as exc:
+            raise EngineUnreachable(str(exc)) from exc
         except httpx.TimeoutException as exc:
             raise EngineTimeout(str(exc)) from exc
         except httpx.TransportError as exc:

@@ -544,7 +544,7 @@ _SOMEBODY_IS_THERE = re.compile(
 )
 
 
-# "Fix this for me: he dont like dogs", "what is 6 plus 7 for my sheet": a task, whoever is in it.
+# "Fix this for me: he dont like dogs", "what is 9 plus 4 for my worksheet": a task, whoever is in it.
 _A_TASK = re.compile(
     r"\b(?:(?:is|was) (?:that|it|this) (?:\w+ ){0,2}(?:right|correct|good)|correct\?|(?:correct|change|rewrite|proofread) (?:this|my|the)|fix (?:this|these|(?:my|the) (?:\w+ )?(?:sentences?|grammar|mistakes?|paragraph|essay|answers?|code|errors?|spelling|verbs?|punctuation|commas?|parallelism|modifier))"
     r"|(?:for|in|on|into) my (?:\w+ )?(?:lab|table|chart|sheet|paper|essay|report|project|homework|worksheet|notes|quiz|test|poem|story)|for my (?:\w+ )?class"

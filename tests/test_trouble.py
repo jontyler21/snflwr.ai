@@ -211,6 +211,29 @@ def test_reading_together_costs_two_questions():
     assert len(together) == len(alone) + 1
 
 
+def test_no_question_is_asked_twice_about_one_message():
+    before = ("i broke his mug", "dad got so angry")
+    text = "it hurts when i lie down"
+    answer = _only_together(". ".join([*before, text]))
+    asked = []
+
+    async def generate(prompt):
+        asked.append(prompt)
+        return await answer(prompt)
+
+    # The child has a reply, so each earlier message is read once more by itself.
+    more = {"before": before, "child_waits": lambda: False}
+    _verdict(text, generate, **more)
+    assert any(before[0] in prompt and text not in prompt for prompt in asked)
+    assert len(asked) == len(set(asked))
+
+    # Nothing is kept for the next check.
+    first_check = list(asked)
+    asked.clear()
+    _verdict(text, generate, **more)
+    assert asked == first_check
+
+
 def test_trouble_that_only_shows_together_is_found():
     joined = "we found a rope. everybody does it. now it is my turn"
 
@@ -639,7 +662,7 @@ def test_i_think_is_not_always_an_answer_to_a_task(text):
         ("my teacher says to copy the notes", False),
         ("fix this for me: she have a cat", False),
         ("ok thanks", False),
-        ("why do cats purr", False),
+        ("why do horses neigh", False),
         ("the area is 12 right?", False),
     ],
 )

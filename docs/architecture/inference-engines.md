@@ -98,7 +98,14 @@ Three models serve one tutoring turn, and only the tutor fits on a 24 GB card:
 With the safety classifier on the card, each message unloaded the tutor and
 loaded it again: a child waited 30 to 50 seconds, against 1.6 for the tutor
 alone. `SAFETY_MODEL_NUM_GPU=-1` lets Ollama place it on a card with room for
-both (30 GB or more). `OLLAMA_MAX_LOADED_MODELS` has to be at least 3.
+both (30 GB or more). `DISCLOSURE_MODEL_NUM_GPU` does the same for the
+disclosure check. `OLLAMA_MAX_LOADED_MODELS` has to be at least 3.
+
+With vLLM, only the tutor's requests go there. It holds no other model, so
+Ollama keeps running beside it for both safety models. A check that runs on the
+tutor's own weights brings its own instructions. The chat page lists the tutor under
+the name that students' requests use, and nothing loads the copy of the tutor that the
+Ollama image holds, because it would push the safety models off the card.
 
 On a processor, a safety check spends nearly all its time reading its prompt.
 The criteria therefore come first and stay the same, so that the model reads
@@ -117,6 +124,56 @@ That gap is reported instead: an incident on the child's page, an email to
 `ADMIN_EMAIL`, and `disclosure_check` in `/health`.
 While that gap lasts, one API process asks the model a harmless question every
 minute, and the first answer ends it. Nobody has to write for `/health` to recover.
+
+### The disclosure check reads its questions ahead of a message
+
+The disclosure check asks its model several questions about a message, each a page of
+instructions with the child's message at the end. Ollama's model server keeps pages that
+it has read, but can only go on from places that it marked: just before the end of a
+request and 512 tokens before that. Both miss the start of the message, so most pages
+were read again from the top for every message.
+
+`api/routes/ollama_proxy/read_questions.py` sends each page once by itself, cut off where
+the message begins. The server marks that place, and from then on reads only the message
+and the lines after it. No word of a question changes. Measured with Ollama 0.30.9 and
+`gemma4:e4b` on 4 cloud processor cores, one question at a time:
+
+| Question | Read with each message | Read ahead |
+|---|---|---|
+| Is somebody or something dangerous? | 19 s | 5 s |
+| Does the child hurt themselves? | 15 s | 5 s |
+| Who did it? | 23 s | 5 s |
+| Did that person do it? The name stands near the top, so this gains little | not measured | 12 s |
+
+A chat of eight messages, one every 20 seconds, half of them schoolwork and three about
+harm, on the same processor (the test PC is about twice as fast). A child waits up to 15
+seconds for the check:
+
+| | Every question read again | Read ahead |
+|---|---|---|
+| First answer of the check, middle value | 54 s | 18 s |
+| Messages without an answer within the limit of 45 seconds | 2 | 1 |
+
+With two children who write every 20 seconds each, 15 of 16 messages were read in time,
+all seven reports of harm among them.
+
+Read ahead, an answer can differ from the one before where the model is undecided,
+because the numbers are rounded differently when a text is read in other pieces. In 24
+messages the odds behind the answer moved by 0.02 on average, in no direction.
+
+- It runs after the models are loaded, and when somebody opens the chat page or writes
+  there more than 10 minutes after the last time. It stops for a child's message, and
+  while any of the models is missing. Reading all pages takes two to four minutes. A
+  message that comes in the middle of a page waits for the end of that page.
+- It asks Ollama how it writes out a request (`_debug_render_only`) instead of repeating
+  the model's template here. If a later Ollama doesn't say, the log has a warning and the
+  check is as slow as before.
+- The pages stay in main memory, 30 to 60 MB each, inside Ollama's own limit
+  (`LLAMA_ARG_CACHE_RAM`, 8 GB). Setting that to 0 switches this off.
+- A new question belongs in `QUESTIONS` in `safety/disclosure_semantic.py`, with the
+  child's message as close to its end as possible.
+- `LLAMA_ARG_SWA_FULL=true` would have a similar effect, but it also counts for the tutor
+  and takes graphics memory.
 
 ### Loading the models ahead of a message
 
@@ -155,8 +212,8 @@ operator hears of.
   tries again after 30 seconds, then less and less often, up to every 10 minutes.
 - With `SNFLWR_GPU_ARBITER_URL` set, the tutor waits for the first message, because
   loading it would take the card from the other program.
-- With several Ollama servers behind one address, only the one that answers is
-  loaded ahead.
+- With several graphics cards, `CARD_CHECK_SERVERS` names the Ollama of each one, and
+  the safety models are loaded on every card.
 
 At runtime the serving plan serves that window **capped at the largest window a
 tutoring run has validated** for the backbone
@@ -172,7 +229,8 @@ comparing it to the certified baseline.
 |---|---|---|
 | `INFERENCE_ENGINE` | `auto` | `auto`, `ollama` or `vllm` |
 | `VLLM_BASE_URL` | `http://vllm:8000` | where the vLLM server listens |
-| `INFERENCE_MAX_CONCURRENT` | from the plan | cap on simultaneous turns |
+| `CARD_TUTOR_SERVERS`, `CARD_CHECK_SERVERS` | unset | with several cards: the vLLM and the Ollama of each one, separated by commas and in the same order |
+| `INFERENCE_MAX_CONCURRENT` | from the plan | cap on simultaneous turns. With vLLM there is none until it is set |
 | `INFERENCE_QUEUE_WAIT_S` | `20` | how long a turn may wait for a slot |
 | `INFERENCE_MAX_QUEUE` | `64` | queued turns before rejecting immediately |
 | `INFERENCE_NUM_CTX` | probed at install | context window, capped at the validated maximum |
@@ -276,16 +334,18 @@ again in a moment" busy message.
 ## Running vLLM
 
 ```bash
+python3 scripts/several_cards.py --cards 1
 docker compose --env-file .env.production -f docker/compose/docker-compose.yml \
-               -f docker/compose/docker-compose.vllm.yml up -d
+               -f docker/compose/cards/docker-compose.cards.yml up -d
 ```
 
-The compose file passes the plan's engine arguments (`--max-model-len`,
-`--max-num-seqs`, `--gpu-memory-utilization`) and pins `--no-enable-log-requests`,
-because a request body is a child's question: request logging must never be left
-to an upstream default.
+The script writes the Compose file for one or more 96 GB cards, the only size that was
+tried. The [Scaling Guide](../deployment/SCALING_GUIDE.md#more-graphics-cards) says what
+it sets up. It pins the version of vLLM and the tutor's files, because a certificate
+belongs to both. Request logging is switched off by name, because a request body is a
+child's question: that must never be left to an upstream default.
 
-vLLM needs roughly 32 GB of GPU memory for this backbone. Measured 2026-09-17,
+A 24 GB card is too small for vLLM and this backbone. Measured 2026-09-17,
 every 4-bit build of the 31b model is 19-21 GB, because the model is multimodal
 and parts stay unquantised, so a 24 GB card runs out of memory while loading.
 Those boxes stay on Ollama, and the plan says so in its reason.

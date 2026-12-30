@@ -91,6 +91,7 @@ guaranteed statutory safe harbour.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from typing import Awaitable, Callable, List, Optional
 
@@ -309,14 +310,26 @@ async def _default_classifier(prompt: str) -> str:
     """
     import httpx
 
+    from core import serving_plan
+    from core.inference import client as inference_client
+
+    model = system_config.TOPIC_GATE_MODEL or system_config.OLLAMA_DEFAULT_MODEL
     payload = {
-        "model": system_config.TOPIC_GATE_MODEL or system_config.OLLAMA_DEFAULT_MODEL,
+        "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "stream": False,
         "think": False,
         "options": {"temperature": 0, "num_predict": 4},
     }
     timeout = system_config.TOPIC_GATE_TIMEOUT_S
+    if (
+        model == system_config.OLLAMA_DEFAULT_MODEL
+        and serving_plan.get_plan().engine == "vllm"
+    ):
+        reply = await inference_client.get_client().chat_ollama_bytes(
+            json.dumps(payload).encode(), timeout_s=timeout
+        )
+        return json.loads(reply).get("message", {}).get("content", "")
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.post(
             f"{system_config.OLLAMA_PROXY_TARGET.rstrip('/')}/api/chat", json=payload

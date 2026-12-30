@@ -120,6 +120,9 @@ It also pulls the nginx, Open WebUI, PostgreSQL, Redis and study vault images.
 | Setting | Default | What it does |
 |---|---|---|
 | `SAFETY_MODEL_NUM_GPU` | `0` | Layers of the safety classifier to put on the GPU |
+| `DISCLOSURE_MODEL_NUM_GPU` | `0` | The same for the disclosure model. `999` puts all of it there |
+| `DISCLOSURE_WORKERS` | `1` | Messages that each API process checks for a disclosure at once |
+| `OLLAMA_NUM_PARALLEL` | `1` | Questions that each Ollama model answers at once |
 | `OLLAMA_MAX_LOADED_MODELS` | `3` | Models that Ollama keeps loaded at once |
 | `OLLAMA_KEEP_ALIVE` | `30m` | How long an unused model stays loaded |
 | `LLAMA_ARG_MMPROJ_OFFLOAD` | `false` | Puts the tutor's image reader on the GPU. On a 24 GB card this runs out of memory |
@@ -302,7 +305,7 @@ For a cluster of several servers, follow [enterprise/k8s/README.md](k8s/README.m
 
 - **Children at once:** one graphics card answers one child at a time. With 4 messages at the same moment, some children were told to try again. See the [Scaling Guide](../docs/deployment/SCALING_GUIDE.md#how-many-children-at-once) before you buy hardware. More API servers don't change this.
 - **More API processes:** Set `API_WORKERS` in `.env.production` (4 by default). Each one opens up to 8 database connections, and the stack's PostgreSQL has room for 16 processes.
-- **More graphics cards:** not possible yet with this stack, see [More graphics cards](../docs/deployment/SCALING_GUIDE.md#more-graphics-cards)
+- **Larger and more graphics cards:** `scripts/several_cards.py` sets them up, but the tutor isn't certified for it yet, so it isn't ready for students. See [More graphics cards](../docs/deployment/SCALING_GUIDE.md#more-graphics-cards)
 
 See [docs/deployment/SCALING_GUIDE.md](../docs/deployment/SCALING_GUIDE.md) for details.
 
