@@ -34,6 +34,7 @@ from . import (
     pause,
     profiles,
     safety_contact,
+    support_report,
     updates,
 )
 
@@ -96,5 +97,6 @@ router.include_router(safety_contact.router)
 router.include_router(pause.router)
 router.include_router(activity.router)
 router.include_router(families.router)
+router.include_router(support_report.router)
 router.include_router(updates.router)
 router.include_router(misc.router)

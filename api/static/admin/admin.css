@@ -1407,3 +1407,11 @@ tbody tr:last-child td { border-bottom: none; }
         line-height: 1.5;
     }
 }
+
+/* The support report: lines as they are, in one box */
+.report-text {
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+}

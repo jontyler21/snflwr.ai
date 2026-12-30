@@ -25,3 +25,4 @@ Setup and configuration guides.
 - [Email Setup Guide](SMTP_SETUP_GUIDE.md)
 - [Hardware Optimization Guide](HARDWARE_OPTIMIZATION_GUIDE.md)
 - [Troubleshooting Guide](TROUBLESHOOTING_GUIDE.md)
+- [Making a Support Report](SUPPORT_REPORT.md)

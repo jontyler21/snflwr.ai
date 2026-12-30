@@ -4,6 +4,7 @@ import { apiJson } from '../core/api.js';
 import { clear, el, loadingEl } from '../core/dom.js';
 import { pauseCard } from '../components/pauseCard.js';
 import { safetyContactBanner } from '../components/safetyContactBanner.js';
+import { openSupportReport } from '../components/supportReport.js';
 import { toast } from '../components/toast.js';
 import { updateBanner } from '../components/updateBanner.js';
 
@@ -159,6 +160,11 @@ export async function renderOverview(main, { navigate, onStatsLoaded }) {
       bg: 'blue', icon: '🔒', title: 'System Audit Log',
       sub: 'Inspect administrative and security events',
       onClick: () => navigate('audit'),
+    }),
+    quickLink({
+      bg: 'amber', icon: '🛟', title: 'Make a Support Report',
+      sub: 'Read it first, then send it yourself',
+      onClick: openSupportReport,
     }),
   ]);
 
