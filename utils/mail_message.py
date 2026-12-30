@@ -100,23 +100,18 @@ def _for_a_screen_reader(html_body: str, subject: str) -> str:
     Without the language, a screen reader reads English with whatever voice the reader uses
     for the rest of the day.
     """
-    page = re.compile(r"<html(?P<attributes>[^>]*)>", re.IGNORECASE)
-    start = page.search(html_body)
-    if start is None:
+    # Our own templates. What people wrote is escaped in them, so it adds no tag.
+    before, found, after = html_body.partition("<html>")
+    if not found:
         return html_body
-    attributes = start["attributes"]
-    if not re.search(r"\blang\s*=", attributes, re.IGNORECASE):
-        attributes += ' lang="en"'
-    before = html_body[: start.start()].strip() or "<!DOCTYPE html>"
-    after = html_body[start.end() :]
-    if not re.search(r"<title\b", after, re.IGNORECASE):
+    if "<title>" not in after:
         title = f"<title>{html.escape(subject)}</title>"
-        head = re.search(r"<head\b[^>]*>", after, re.IGNORECASE)
+        start, head, rest = after.partition("<head>")
         if head:
-            after = f"{after[:head.end()]}\n{title}{after[head.end():]}"
+            after = f"{start}<head>\n{title}{rest}"
         else:
             after = f'\n<head>\n<meta charset="UTF-8">\n{title}\n</head>{after}'
-    return f"{before}\n<html{attributes}>{after}"
+    return f'{before.strip() or "<!DOCTYPE html>"}\n<html lang="en">{after}'
 
 
 def build_message(
