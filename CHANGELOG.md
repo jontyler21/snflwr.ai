@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - This version changes the database (migrations 0018 and 0019). Older releases still work with it.
 - **Schools** that keep their own copy of `nginx.conf` need `microphone=(self)` in its `Permissions-Policy`, or no student can speak.
 - **Schools** that keep their own copy of the Kubernetes file `open-webui-deployment.yaml` need the new script in its ConfigMap `open-webui-scripts`, the new command and the higher limits. On Kubernetes the speech program is copied by hand: `docs/guides/VOICE_INPUT.md`.
+- **Ollama moves from 0.30 to 0.40.26.** Homes with `deploy.sh`, schools and Kubernetes get it with the upgrade, a download of about 4 GB. The models stay as they are and aren't downloaded again. A home that chose another version keeps it if it is newer. **One-computer install:** update the Ollama on that computer yourself, as `docs/guides/UPGRADING.md` says.
 - **One-computer install:** the Ollama that snflwr.ai starts is only reachable from the computer itself. If other programs on your network use it, set `OLLAMA_HOST` yourself.
 
 ### Added
@@ -24,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **The check for harm keeps up when a child writes quickly or two children write at once**, so the right reply and the alert come sooner. This was the known limit of 1.6.1.
 - When a message says little by itself, the check for harm also reads what the child wrote just before it in the same chat.
+- Ollama, the program that runs the models, is updated to 0.40.26 with its security fixes. The safety model got all 54 of its test questions right with it, as before.
 - Answers are read aloud only by a voice of the device or of the family's own voice server, which keeps no copy. An answer with help lines, such as 988, is never read aloud by itself.
 - A child with many study notes gets answers sooner. An unchanged note is no longer checked again for every message, and reading the notes no longer holds up other children.
 

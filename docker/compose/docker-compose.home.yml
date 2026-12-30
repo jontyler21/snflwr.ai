@@ -21,7 +21,7 @@ services:
     # or the /api/tags format the proxy depends on). The guarded upgrader
     # (./deploy.sh --upgrade ollama) bumps OLLAMA_IMAGE_TAG, smoke-tests it, and
     # rolls back on failure.
-    image: ollama/ollama:${OLLAMA_IMAGE_TAG:-0.30.9}
+    image: ollama/ollama:${OLLAMA_IMAGE_TAG:-0.40.26}
     container_name: snflwr-ollama
     volumes:
       - ollama-data:/root/.ollama

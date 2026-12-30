@@ -34,7 +34,7 @@ one through this upgrade by itself. A newer version that you chose yourself stay
 
 ```bash
 ./deploy.sh --upgrade owui                 # Open WebUI → latest stable, guarded
-./deploy.sh --upgrade ollama 0.30.10       # Ollama → a specific tag
+./deploy.sh --upgrade ollama 0.40.26       # Ollama → a specific tag
 ./deploy.sh --upgrade model gemma4:e4b     # rebuild the tutor wrapper on a base
 ./deploy.sh --upgrade owui --dry-run       # show target, change nothing
 ```

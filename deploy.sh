@@ -42,6 +42,8 @@ cd "$SCRIPT_DIR"
 ENV_FILE=".env.home"
 # The version of the chat page (Open WebUI) that this release was tested with.
 OWU_RELEASE="v0.14.3"
+# The same for Ollama, which runs the models.
+OLLAMA_RELEASE="0.40.26"
 COMPOSE_BASE="docker/compose/docker-compose.home.yml"
 COMPOSE_GPU="docker/compose/docker-compose.gpu.yml"
 API_HEALTH_URL="http://localhost:39150/health"
@@ -610,7 +612,7 @@ WEBUI_BIND=127.0.0.1
 # and safety review. The guarded upgrader (./deploy.sh --upgrade <component>)
 # bumps these, smoke-tests the new version, and rolls back on failure.
 OWU_IMAGE_TAG=${OWU_RELEASE}
-OLLAMA_IMAGE_TAG=0.30.9
+OLLAMA_IMAGE_TAG=${OLLAMA_RELEASE}
 
 # Security keys (auto-generated — do not share these)
 JWT_SECRET_KEY=$(_gen_secret)
@@ -752,6 +754,27 @@ if ! grep -Eq '^OWU_IMAGE_TAG=.' "$ENV_FILE"; then
     RUNNING_OWU=$(docker inspect snflwr-frontend --format '{{.Config.Image}}' 2>/dev/null || true)
     [[ "$RUNNING_OWU" == *open-webui:v* ]] || RUNNING_OWU=":$OWU_RELEASE"
     printf '\nOWU_IMAGE_TAG=%s\n' "${RUNNING_OWU##*:}" >> "$ENV_FILE"
+fi
+
+# --- Newer Ollama ------------------------------------------------------------
+# $ENV_FILE keeps the version of Ollama that is installed. An older one than this release
+# was tested with is replaced. It keeps the models as they are, so there is nothing to go
+# back to but the version, and a newer one that the family chose stays.
+INSTALLED_OLLAMA=$(grep '^OLLAMA_IMAGE_TAG=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)
+if [[ -z "$INSTALLED_OLLAMA" ]]; then
+    printf '\nOLLAMA_IMAGE_TAG=%s\n' "$OLLAMA_RELEASE" >> "$ENV_FILE"
+elif [[ "$INSTALLED_OLLAMA" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$INSTALLED_OLLAMA" != "$OLLAMA_RELEASE" \
+        && "$(printf '%s\n' "$INSTALLED_OLLAMA" "$OLLAMA_RELEASE" | sort -V | head -1)" == "$INSTALLED_OLLAMA" ]]; then
+    section "Updating Ollama"
+    info "Downloading Ollama $OLLAMA_RELEASE, about 4 GB..."
+    # Fetched before anything changes: without it the tutor would not start again.
+    if docker pull "ollama/ollama:$OLLAMA_RELEASE"; then
+        sed -i.bak "s|^OLLAMA_IMAGE_TAG=.*|OLLAMA_IMAGE_TAG=$OLLAMA_RELEASE|" "$ENV_FILE" && rm -f "$ENV_FILE.bak"
+        info "Ollama will be $OLLAMA_RELEASE from the next start on, which follows now."
+    else
+        warn "Ollama $OLLAMA_RELEASE could not be downloaded, so $INSTALLED_OLLAMA stays for now."
+        warn "Run ./deploy.sh again to try once more."
+    fi
 fi
 
 # The chat page keeps its own copy of every chat, in a database with its own key.

@@ -198,7 +198,7 @@ class OllamaServer(BaseHTTPRequestHandler):
         if path == "/":
             self._send(b"Ollama is running", kind="text/plain")
         elif path == "/api/version":
-            self._send({"version": "0.30.9"})
+            self._send({"version": "0.40.26"})
         elif path in ("/api/tags", "/api/ps"):
             self._send(self._listing())
         elif path == "/api/show":
@@ -229,7 +229,7 @@ def ollama(args: list[str]) -> int:
         (HOME / "bound").write_text(address, encoding="utf-8")
         ThreadingHTTPServer((address, 11434), OllamaServer).serve_forever()
     if command == "--version":
-        print("ollama version is 0.30.9")
+        print("ollama version is 0.40.26")
         return 0
     if not _is_running():
         # The real command says so on stderr too, and that has ended scripts.
