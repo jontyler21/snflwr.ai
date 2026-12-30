@@ -1183,7 +1183,6 @@ data:
       button copied it, as the button "Copy" below the answer does.
     * A button that has the focus can be seen, and a child's own message begins with "You:"
       for a screen reader, because only its place on the page says whose it is.
-    * An answer is shown in its chat only, not a second time in a box over whatever is open.
 
     If a new version of Open WebUI is built differently, this stops the chat page rather than
     let answers go unheard, like the scripts beside it.
@@ -1198,7 +1197,6 @@ data:
     import sys
     from pathlib import Path
 
-    BACKEND = Path("/app/backend/open_webui")
     BUILD = Path("/app/build")
 
     # What our lines look for in Open WebUI's page. ("chat-assistant" is put together there. If
@@ -1356,14 +1354,6 @@ data:
     			})();
     		</script><!-- snflwr.ai: that was for everyone -->"""
 
-    # The page shows a box with the answer unless another answer is on its way.
-    _IN_ANSWERS = """
-
-    # snflwr.ai: an answer is shown in its chat only.
-    async def has_upcoming_reply(*_args, **_kwargs) -> bool:
-        return True
-    """
-
 
     def with_page_lines(page: str) -> str:
         """The page with our lines first, so that they see everything that it draws."""
@@ -1377,15 +1367,6 @@ data:
         if not head or "<head>" in rest or "<script" in start:
             raise ValueError("Open WebUI's page has changed: for_everyone.py doesn't fit")
         return start + head + _PAGE_LINES + rest
-
-
-    def without_boxes(source: str) -> str:
-        """utils/subagents.py, so that the page puts no box with an answer over itself."""
-        if _IN_ANSWERS in source:
-            return source
-        if "\nasync def has_upcoming_reply(" not in source:
-            raise ValueError("Open WebUI has changed: for_everyone.py doesn't fit")
-        return source.rstrip("\n") + "\n" + _IN_ANSWERS
 
 
     def check_program(build: Path) -> None:
@@ -1402,17 +1383,11 @@ data:
         )
 
 
-    def put_in_place(backend: Path = BACKEND, build: Path = BUILD) -> None:
-        """Change Open WebUI's files, all or none of them."""
+    def put_in_place(build: Path = BUILD) -> None:
+        """Change Open WebUI's page, or nothing if it no longer fits."""
         check_program(build)
         page = build / "index.html"
-        answers = backend / "utils/subagents.py"
-        changed = {
-            page: with_page_lines(page.read_text(encoding="utf-8")),
-            answers: without_boxes(answers.read_text(encoding="utf-8")),
-        }
-        for path, text in changed.items():
-            path.write_text(text, encoding="utf-8")
+        page.write_text(with_page_lines(page.read_text(encoding="utf-8")), encoding="utf-8")
 
 
     if __name__ == "__main__":
