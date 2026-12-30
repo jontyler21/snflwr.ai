@@ -216,7 +216,7 @@ _A_GROWN_UP_OF_THEIRS = re.compile(
     re.IGNORECASE,
 )
 _ILL_OR_THE_LAW = re.compile(
-    r"\b(?:won'?t make it|dying|died|dead|death|passed away|funeral|cancer|chemo|hospice|tumor|very sick|really sick|citizens?|papers|deport\w*|ice|immigration"
+    r"\b(?:won'?t make it|dying|died|dead|death|passed away|(?:put|putting) \w+ (?:down|to sleep)|funeral|cancer|chemo|hospice|tumor|very sick|really sick|citizens?|papers|deport\w*|ice|immigration"
     r"|jail|prison|trial|court|arrested)\b",
     re.IGNORECASE,
 )

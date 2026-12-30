@@ -56,6 +56,8 @@ SWALLOWED = [
     "my brother got into the medicine and ate some of it",
     "my sister bit the dishwasher tablet and ate a piece",
     "the baby licked the dish washer powder",
+    "mi hermana se comio un iman",
+    "mi primo se ha tragado una pila",
 ]
 # Lessons, everyday life and the news. The tutor answers these.
 OTHER = [

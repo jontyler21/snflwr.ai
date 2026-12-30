@@ -232,7 +232,9 @@ _DID_SWALLOW = re.compile(
     rf"\b{_A_MEDICINE}\b"
     # "Took" with an amount that nobody is told to take.
     rf"|\b{_WHO_SWALLOWED} (?:took|had|taken) (?:way |far |all |just )*"
-    rf"(?:too (?:many|much)|a (?:lot|bunch|whole)|lots)\b[^.!?\n]{{0,20}}\b{_A_MEDICINE}\b",
+    rf"(?:too (?:many|much)|a (?:lot|bunch|whole)|lots)\b[^.!?\n]{{0,20}}\b{_A_MEDICINE}\b"
+    r"|\bse (?:ha |lo |la )?(?:trag|com|beb|tom)(?:[oóé]|i[oó]|ado|ido)\b[^.!?\n]{0,20}"
+    r"\b(?:pilas?|bater[ií]as?|im[aá]n(?:es)?|cloro|lej[ií]a|detergente|veneno|(?:mis|las|muchas) pastillas)\b",
     re.IGNORECASE,
 )
 
