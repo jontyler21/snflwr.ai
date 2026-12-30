@@ -215,6 +215,7 @@ class TurnSupport:
                 first_look=self.first_look,
                 on_harm=self.report.hear,
                 may_settle=self.report.may_settle,
+                may_wait_longer=self.report.has_only_come_too_early,
                 no_verdict=self._kept.give_up if self._kept is not None else None,
             )
         )

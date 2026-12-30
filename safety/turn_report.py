@@ -537,6 +537,20 @@ class TurnReport:
                 or not self._chat.is_open_elsewhere()
             )
 
+    def has_only_come_too_early(self) -> bool:
+        """Is there nothing to tell anybody yet, but that the models were being loaded?
+
+        The report then waits for the check. Filed without it, the parent would hear that a
+        message could not be checked, and a minute later what it was about.
+        """
+        with self._lock:
+            return (
+                self._was_refused_unread()
+                and self.reading.kind is None
+                and self._danger is None
+                and not self._others
+            )
+
     def settle(self, verdict: Optional[Verdict]) -> None:
         """The semantic check is done. ``None`` means that it gave no verdict.
 
@@ -1361,11 +1375,14 @@ class TurnReport:
         """Was the message refused because the safety model was still being loaded, and does
         the harm check, which has read it since, find nothing? A parent need not hear of that.
         """
+        return self._verdict == Verdict() and self._was_refused_unread()
+
+    def _was_refused_unread(self) -> bool:
+        """Refused because the safety model was being loaded, and the words show nothing."""
         block = self._input_block
         return (
             block is not None
             and block.loading
-            and self._verdict == Verdict()
             and self._found is None
             and not self._crisis()
         )

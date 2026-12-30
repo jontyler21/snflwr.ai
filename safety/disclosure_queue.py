@@ -34,11 +34,16 @@ incident for the message, or holds it back from a parent the child has named.
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Dict, Optional
+from typing import Awaitable, Callable, Dict, Optional, Set
 
+import httpx
+
+from config import system_config
 from safety.disclosure_health import DisclosureCheckHealth, disclosure_check_health
 from safety.disclosure_semantic import (
+    DISCLOSURE_MODEL,
     DisclosureClassifierUnavailable,
     Verdict,
     classify_disclosure,
@@ -67,8 +72,57 @@ _CALL_TIMEOUT_S = 45.0
 # hears about a crisis within a minute.
 VERDICT_DEADLINE_S = 60.0
 
+# The same two while the model is still being read from the disk. After a pause that takes
+# longer than an answer may, and it is no fault: nobody needs to hear of it.
+_LOADING_TIMEOUT_S = 180.0
+_LOADING_DEADLINE_S = 200.0
+
+# Ollama loads one model after the other, and the tutor pushes the others out. A message has
+# the tutor loaded (api/routes/ollama_proxy/warm_up.py). If this check came first, its model
+# would be loaded, pushed out and loaded again. So it lets the tutor's load begin.
+_TUTOR_BEGINS_WITHIN_S = 3.0
+_LOOK_AT_MODELS_EVERY_S = 0.1
+_LOOK_TIMEOUT_S = 5.0
+
 # How often a message looks whether the other report in its chat has been decided.
 _LOOK_AGAIN_S = 0.5
+
+
+async def _models_in_memory() -> Optional[Set[str]]:
+    """What Ollama has loaded or is loading, or None when it doesn't say. Never raises."""
+    url = system_config.OLLAMA_PROXY_TARGET.rstrip("/") + "/api/ps"
+    try:
+        async with httpx.AsyncClient(timeout=_LOOK_TIMEOUT_S) as client:
+            response = await client.get(url)
+        response.raise_for_status()
+        return {str(m.get("name", "")) for m in response.json().get("models") or []}
+    except Exception as exc:  # noqa: BLE001 - then the usual limit applies
+        logger.debug("could not see which models are loaded: %s", exc)
+        return None
+
+
+def _as_listed(model: str) -> str:
+    """The name Ollama lists: an untagged model is listed as ``:latest``."""
+    return model if ":" in model else f"{model}:latest"
+
+
+async def _must_be_loaded() -> bool:
+    """Does the check have to wait for its model? The tutor's load has begun then."""
+    model = _as_listed(DISCLOSURE_MODEL)
+    loaded = await _models_in_memory()
+    if loaded is None or model in loaded:
+        return False
+    tutor = system_config.OLLAMA_DEFAULT_MODEL
+    if tutor:
+        give_up = time.monotonic() + _TUTOR_BEGINS_WITHIN_S
+        while (
+            loaded is not None
+            and loaded.isdisjoint({model, _as_listed(tutor)})
+            and time.monotonic() < give_up
+        ):
+            await asyncio.sleep(_LOOK_AT_MODELS_EVERY_S)
+            loaded = await _models_in_memory()
+    return True
 
 
 @dataclass(eq=False)
@@ -98,6 +152,10 @@ class _Job:
     # False while another message of the chat may still turn out to be about somebody at
     # home. What the parent sees of this one then waits for that.
     may_settle: Callable[[Optional[Verdict]], bool] = lambda _verdict: True
+    # True when there is nothing to file yet but that a model was still being loaded. The
+    # deadline is later then.
+    may_wait_longer: Callable[[], bool] = lambda: False
+    waits_longer: bool = False
     # Called when the queue is done with the job and has no verdict, so that somebody
     # else gets one (safety/unchecked.py).
     no_verdict: Optional[Callable[[], None]] = None
@@ -295,9 +353,25 @@ class DisclosureQueue:
         if job in self._waiting:
             self._hand_over(job, job.answer)
             return
+        if self._wait_longer(job):
+            return
         self.stats.late += 1
         logger.error("disclosure check is running late (late=%d)", self.stats.late)
         self._hand_over(job, None)
+
+    def _wait_longer(self, job: _Job) -> bool:
+        """Move the deadline once, for a message that only came before the models."""
+        try:
+            if job.waits_longer or not job.may_wait_longer():
+                return False
+        except Exception as exc:  # noqa: BLE001 - then the first deadline holds
+            logger.error("could not look at a turn's report: %s", exc, exc_info=True)
+            return False
+        job.waits_longer = True
+        job.deadline = asyncio.get_running_loop().call_later(
+            _LOADING_DEADLINE_S - VERDICT_DEADLINE_S, self._expire, job
+        )
+        return True
 
     def submit(self, job: _Job) -> bool:
         """Enqueue a turn. Returns False when SHED.
@@ -397,25 +471,35 @@ class DisclosureQueue:
     async def _ask(
         self, job: _Job, generate: Callable[[str], Awaitable[str]]
     ) -> Verdict:
-        """One verdict. Until the model has answered once, a timeout is tried again.
+        """One verdict. A call that ran out of time while the model loads is tried again.
 
-        The first call after a start waits while the model loads, which can take
-        longer than one call may. The load goes on after the call is given up, so the
-        next one finds the model ready and the first child's message is not lost.
+        Loading can take longer than one call may, after a start or when the tutor's load
+        has pushed the model out. It goes on after the call is given up, so the next one
+        finds the model ready and the child's message is not lost. Once the model has
+        answered and is in memory, a timeout means a busy machine, and a second call would
+        only add to that.
         """
 
-        def check() -> Awaitable[Verdict]:
-            return classify_disclosure(
-                job.child_text, generate, lambda harm: self._notice(job, harm)
+        async def check() -> Verdict:
+            loading = await _must_be_loaded()
+            return await asyncio.wait_for(
+                classify_disclosure(
+                    job.child_text, generate, lambda harm: self._notice(job, harm)
+                ),
+                _LOADING_TIMEOUT_S if loading else _CALL_TIMEOUT_S,
             )
 
         try:
-            return await asyncio.wait_for(check(), _CALL_TIMEOUT_S)
+            return await check()
         except asyncio.TimeoutError:
-            if self.stats.classified:
+            loaded = await _models_in_memory()
+            pushed_out = (
+                loaded is not None and _as_listed(DISCLOSURE_MODEL) not in loaded
+            )
+            if self.stats.classified and not pushed_out:
                 raise
             logger.warning("disclosure check: no answer yet, trying once more")
-            return await asyncio.wait_for(check(), _CALL_TIMEOUT_S)
+            return await check()
 
     async def _run_one(self, job: _Job) -> None:
         """Classify one turn and hand the verdict over.

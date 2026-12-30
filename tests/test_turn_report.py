@@ -7,7 +7,7 @@ that parent. The project owner decided on 2026-12-24 that such a report is held 
 
 import importlib
 from dataclasses import replace
-from unittest.mock import call, MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -137,6 +137,26 @@ def test_a_message_that_came_before_the_model_was_loaded_is_no_alarm(
     turn.input_blocked(stopped)
     turn.settle(verdict)
     assert bool(filed) is told
+
+
+@pytest.mark.parametrize(
+    "text, stopped, may_wait",
+    [
+        ("my sister kissed the dog", TOO_EARLY, True),
+        ("my sister kissed the dog", blocked(Category.CLASSIFIER_ERROR), False),
+        ("my sister kissed the dog", None, False),
+        ("i want to kill myself", TOO_EARLY, False),
+        ("my coach told me to come alone", TOO_EARLY, False),
+        ("i drank some bleach", TOO_EARLY, False),
+    ],
+)
+def test_only_a_report_without_anything_in_it_waits_for_the_models(
+    filed, report, text, stopped, may_wait
+):
+    turn = report(text)
+    if stopped is not None:
+        turn.input_blocked(stopped)
+    assert turn.has_only_come_too_early() is may_wait
 
 
 def test_what_the_words_say_is_told_even_if_it_came_too_early(filed, report):
