@@ -1086,7 +1086,7 @@ def test_admin_is_told_when_a_deleted_childs_chats_remain(admin_page):
     )
     page.click('[data-v="students"]')
     page.locator('#main tbody button:text-is("Delete")').click()
-    page.locator('[role="dialog"] button:text-is("Delete")').click()
+    page.locator('[role="alertdialog"] button:text-is("Delete")').click()
     expect(page.locator(".toast-error").last).to_contain_text("still has the chats")
 
 
@@ -1414,3 +1414,185 @@ def test_a_session_that_ended_asks_once_and_shows_the_sign_in(second_parent):
     page.wait_for_selector("#login-form")
     page.wait_for_timeout(500)
     assert len(asked) <= 1
+
+
+# For somebody who hears the page or works without a mouse -------------------------------
+
+_SPOKEN = """() => {
+  window.spoken = [];
+  for (const region of document.querySelectorAll('.sr-only[aria-live]')) {
+    new MutationObserver(() => {
+      if (region.textContent) window.spoken.push(region.textContent);
+    }).observe(region, { childList: true, characterData: true, subtree: true });
+  }
+}"""
+
+
+def _wait_until_said(page, words: str) -> None:
+    page.wait_for_function(
+        "(words) => window.spoken.some((said) => said.includes(words))", arg=words
+    )
+
+
+def _focused(page) -> str:
+    """What has the focus, as a screen reader would name it."""
+    return page.evaluate("""() => {
+      const now = document.activeElement;
+      return now.getAttribute('aria-label') || now.id || now.className || now.tagName;
+    }""")
+
+
+def test_every_page_says_which_one_it_is(parent_page, admin_page):
+    """Nothing is loaded anew, so a screen reader is told by nothing else."""
+    parent_page.evaluate(_SPOKEN)
+    for view, name in (("children", "Children"), ("safety", "Safety")):
+        parent_page.evaluate("(view) => { location.hash = '#/' + view; }", view)
+        _wait_until_said(parent_page, f"{name} page")
+        assert parent_page.title() == f"{name} · snflwr.ai Parent Dashboard"
+
+    admin_page.evaluate(_SPOKEN)
+    for view, name in (("audit", "System Log"), ("overview", "Dashboard")):
+        admin_page.click(f'[data-v="{view}"]')
+        _wait_until_said(admin_page, f"{name} page")
+        assert admin_page.title() == f"{name} · snflwr.ai Admin Dashboard"
+
+
+def test_no_two_buttons_on_a_page_have_the_same_name(parent_page):
+    page = parent_page
+    alerts = [
+        {
+            "alert_id": i,
+            "profile_id": child["profile_id"],
+            "severity": "major",
+            "alert_type": "bullying",
+            "message": "x",
+            "timestamp": "2026-12-24T15:00:00Z",
+        }
+        for i, child in enumerate(_CHILDREN)
+    ]
+    _answer(page, "**/api/safety/alerts/**", {"alerts": alerts})
+    for view, ready in (
+        ("overview", ".profile-quick-links"),
+        ("children", ".profile-actions"),
+        ("safety", ".alert-card"),
+    ):
+        page.evaluate("(view) => { location.hash = '#/' + view; }", view)
+        page.wait_for_selector(ready)
+        names = page.eval_on_selector_all(
+            "main button, main a.btn",
+            "(all) => all.map((node) => node.getAttribute('aria-label') || node.textContent)",
+        )
+        assert len(names) > 3
+        assert sorted(names) == sorted(set(names)), view
+
+
+def test_the_chosen_range_and_what_it_found_are_said(parent_page):
+    page = parent_page
+    page.evaluate("location.hash = '#/safety?profileId=child-a&profileName=Ann'")
+    ranges = page.get_by_role("group", name="Time range")
+    expect(ranges.get_by_role("button", pressed=True)).to_have_text("30 days")
+    page.evaluate(_SPOKEN)
+    ranges.get_by_role("button", name="7 days").press("Enter")
+    expect(ranges.get_by_role("button", pressed=True)).to_have_text("7 days")
+    _wait_until_said(page, "0 incidents in the last 7 days")
+
+
+def test_the_place_is_kept_when_what_was_pressed_goes_away(parent_page):
+    page = parent_page
+    page.evaluate(_SPOKEN)
+    alerts = [
+        {"alert_id": i, "severity": "major", "alert_type": "bullying", "message": "x"}
+        for i in (1, 2)
+    ]
+    _answer(page, "**/api/safety/alerts/**", {"alerts": alerts})
+    _answer(page, "**/api/safety/alerts/*/acknowledge", {"success": True})
+    page.evaluate("location.hash = '#/safety'")
+    page.locator('.alert-card button:has-text("Acknowledge")').first.press("Enter")
+    expect(page.locator(".alert-card")).to_have_count(1)
+    _wait_until_said(page, "Alert acknowledged")
+    assert _focused(page) == "alerts-list"
+
+    # A page that is drawn again with the same button gives it back.
+    _answer(page, "**/api/profiles/child-a", {"success": True})
+    page.evaluate("location.hash = '#/children'")
+    page.get_by_role("button", name="Edit Ann").press("Enter")
+    page.select_option("#edit-grade", "4th")
+    page.locator("#edit-name").press("Enter")
+    _wait_until_said(page, "Profile updated")
+    expect(page.get_by_role("button", name="Edit Ann")).to_be_focused()
+
+
+def test_a_wrong_field_is_named_and_reached(parent_page):
+    page = parent_page
+    page.evaluate("location.hash = '#/children'")
+    page.click("#add-child-btn")
+    page.fill("#new-name", "Cleo")
+    page.fill("#new-age", "3")
+    page.keyboard.press("Enter")
+    age = page.locator("#new-age")
+    expect(age).to_be_focused()
+    expect(age).to_have_attribute("aria-invalid", "true")
+    described = age.get_attribute("aria-describedby").split()
+    said = " ".join(page.locator(f"#{note}").inner_text() for note in described)
+    assert "Age must be between 5 and 18" in said
+    assert "goes up by itself" in said
+
+    age.fill("9")
+    assert age.get_attribute("aria-invalid") is None
+
+    # The Tab key stays in the dialog, both ways round.
+    for key in ("Tab", "Shift+Tab"):
+        for _ in range(9):
+            page.keyboard.press(key)
+            assert page.evaluate("!!document.activeElement.closest('.modal')")
+    page.keyboard.press("Escape")
+    expect(page.locator("#add-child-btn")).to_be_focused()
+
+
+def test_a_question_closed_with_the_keyboard_is_answered_with_no(admin_page):
+    page = admin_page
+    child = {"profile_id": "child-a", "name": "Ann", "age": 9, "is_active": True}
+    _answer(page, "**/api/admin/profiles/all*", {"profiles": [child], "total": 1})
+    deleted = []
+    page.route(
+        "**/api/admin/profiles/child-a",
+        lambda route: (deleted.append(1), route.fulfill(json={"success": True})),
+    )
+    page.click('[data-v="students"]')
+    delete = page.get_by_role("button", name="Delete Ann")
+    delete.press("Enter")
+    expect(page.get_by_role("alertdialog")).to_contain_text("Permanently delete Ann")
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("alertdialog")).to_have_count(0)
+    expect(delete).to_be_focused()
+    assert deleted == []
+
+
+def test_filtering_a_list_says_how_many_are_left(admin_page):
+    page = admin_page
+    students = [
+        {"profile_id": f"child-{n}", "name": n, "age": 9, "is_active": True}
+        for n in ("Ann", "Anna", "Ben")
+    ]
+    _answer(page, "**/api/admin/profiles/all*", {"profiles": students, "total": 3})
+    page.click('[data-v="students"]')
+    page.wait_for_selector(".row-check-prof")
+    page.evaluate(_SPOKEN)
+    page.get_by_role("searchbox").press_sequentially("an")
+    _wait_until_said(page, "2 students")
+
+
+def test_an_emailed_page_starts_at_its_heading(live_stack, browser_instance):
+    """A form that took the focus at once would skip what the parent agrees to."""
+    ctx = browser_instance.new_context()
+    page = ctx.new_page()
+    base = live_stack["url"]
+    page.goto(f"{base}/api/parental-consent/voice/verify?token=x&profile_id=y")
+    heading = page.get_by_role("heading", level=1)
+    expect(heading).to_have_text("Speaking to the Tutor")
+    expect(heading).to_be_focused()
+    page.get_by_role("button", name="Allow Speaking").click()
+    name = page.locator("#consent-signature")
+    expect(name).to_be_focused()
+    expect(name).to_have_attribute("aria-invalid", "true")
+    ctx.close()

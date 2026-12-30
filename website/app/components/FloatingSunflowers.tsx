@@ -1,6 +1,7 @@
 'use client'
 
-import { motion, useReducedMotion } from 'framer-motion'
+import { motion } from 'framer-motion'
+import { useStill } from './Motion'
 import SunflowerLogo from './SunflowerLogo'
 
 const flowers = [
@@ -11,7 +12,7 @@ const flowers = [
 ]
 
 export default function FloatingSunflowers() {
-  const prefersReducedMotion = useReducedMotion()
+  const still = useStill()
 
   return (
     <div className="fixed inset-0 pointer-events-none z-0" aria-hidden="true">
@@ -21,8 +22,8 @@ export default function FloatingSunflowers() {
           className="absolute select-none"
           style={{ left: f.x, top: f.y, opacity: f.opacity }}
           animate={
-            prefersReducedMotion
-              ? {}
+            still
+              ? { x: 0, y: 0, rotate: 0 }
               : {
                   x: f.dx,
                   y: f.dy,
@@ -30,8 +31,8 @@ export default function FloatingSunflowers() {
                 }
           }
           transition={
-            prefersReducedMotion
-              ? {}
+            still
+              ? { duration: 0 }
               : {
                   duration: f.dur,
                   repeat: Infinity,

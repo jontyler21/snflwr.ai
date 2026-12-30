@@ -86,7 +86,7 @@ export default function Footer(): JSX.Element {
 
         {/* Nav columns */}
         <nav
-          className="grid grid-cols-3 gap-6"
+          className="grid grid-cols-2 sm:grid-cols-3 gap-6"
           aria-label="Footer navigation"
         >
           {navLinks.map((col) => (

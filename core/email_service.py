@@ -105,8 +105,8 @@ class EmailTemplate:
         .content {{ background-color: #f8f9fa; padding: 20px; border: 1px solid #dee2e6; }}
         .alert-box {{ background-color: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin: 15px 0; }}
         .snippet {{ background-color: #e9ecef; padding: 10px; margin: 10px 0; font-family: monospace; font-size: 12px; border-radius: 3px; }}
-        .action {{ background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block; margin: 15px 0; }}
-        .footer {{ background-color: #f8f9fa; padding: 15px; text-align: center; font-size: 12px; color: #6c757d; border-radius: 0 0 5px 5px; }}
+        .action {{ background-color: #0062cc; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block; margin: 15px 0; }}
+        .footer {{ background-color: #f8f9fa; padding: 15px; text-align: center; font-size: 12px; color: #595f64; border-radius: 0 0 5px 5px; }}
     </style>
 </head>
 <body>
@@ -195,8 +195,8 @@ class EmailTemplate:
         .header {{ background-color: #ffc107; color: #333; padding: 20px; border-radius: 5px 5px 0 0; }}
         .content {{ background-color: #f8f9fa; padding: 20px; border: 1px solid #dee2e6; }}
         .info-box {{ background-color: #d1ecf1; border-left: 4px solid #0c5460; padding: 15px; margin: 15px 0; }}
-        .action {{ background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block; margin: 15px 0; }}
-        .footer {{ background-color: #f8f9fa; padding: 15px; text-align: center; font-size: 12px; color: #6c757d; border-radius: 0 0 5px 5px; }}
+        .action {{ background-color: #0062cc; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block; margin: 15px 0; }}
+        .footer {{ background-color: #f8f9fa; padding: 15px; text-align: center; font-size: 12px; color: #595f64; border-radius: 0 0 5px 5px; }}
     </style>
 </head>
 <body>
@@ -268,11 +268,11 @@ class EmailTemplate:
     <style>
         body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
         .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-        .header {{ background-color: #28a745; color: white; padding: 20px; border-radius: 5px 5px 0 0; }}
+        .header {{ background-color: #1f7a35; color: white; padding: 20px; border-radius: 5px 5px 0 0; }}
         .content {{ background-color: #f8f9fa; padding: 20px; border: 1px solid #dee2e6; }}
         .info-box {{ background-color: #d1ecf1; border-left: 4px solid #0c5460; padding: 15px; margin: 15px 0; }}
-        .action {{ background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block; margin: 15px 0; }}
-        .footer {{ background-color: #f8f9fa; padding: 15px; text-align: center; font-size: 12px; color: #6c757d; border-radius: 0 0 5px 5px; }}
+        .action {{ background-color: #0062cc; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block; margin: 15px 0; }}
+        .footer {{ background-color: #f8f9fa; padding: 15px; text-align: center; font-size: 12px; color: #595f64; border-radius: 0 0 5px 5px; }}
         .code {{ background-color: #e9ecef; padding: 2px 6px; border-radius: 3px; font-family: monospace; }}
     </style>
 </head>
@@ -379,8 +379,8 @@ class EmailTemplate:
         .content {{ background-color: #f8f9fa; padding: 20px; border: 1px solid #dee2e6; }}
         .warning-box {{ background-color: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin: 15px 0; }}
         .security-box {{ background-color: #f8d7da; border-left: 4px solid #dc3545; padding: 15px; margin: 15px 0; }}
-        .action {{ background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block; margin: 15px 0; }}
-        .footer {{ background-color: #f8f9fa; padding: 15px; text-align: center; font-size: 12px; color: #6c757d; border-radius: 0 0 5px 5px; }}
+        .action {{ background-color: #0062cc; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block; margin: 15px 0; }}
+        .footer {{ background-color: #f8f9fa; padding: 15px; text-align: center; font-size: 12px; color: #595f64; border-radius: 0 0 5px 5px; }}
         .code {{ background-color: #e9ecef; padding: 2px 6px; border-radius: 3px; font-family: monospace; }}
     </style>
 </head>
@@ -796,7 +796,7 @@ class EmailService:
     <title>{title}</title>
 </head>
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
-    <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; text-align: center; border-radius: 10px 10px 0 0;">
+    <div style="background-color: #764ba2; background-image: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; text-align: center; border-radius: 10px 10px 0 0;">
         <h1 style="color: white; margin: 0; font-size: 28px;">{title}</h1>
     </div>
 
@@ -908,7 +908,7 @@ class EmailService:
 
         <div style="text-align: center; margin: 30px 0;">
             <a href="{_safe_url(consent_url)}"
-               style="display: inline-block; background: #28a745; color: white; padding: 15px 40px;
+               style="display: inline-block; background: #1f7a35; color: white; padding: 15px 40px;
                       text-decoration: none; border-radius: 5px; font-size: 16px; font-weight: bold;">
                 Verify Parental Consent
             </a>
@@ -934,7 +934,7 @@ class EmailService:
 
         <hr style="border: none; border-top: 1px solid #dee2e6; margin: 30px 0;">
 
-        <p style="font-size: 12px; color: #999; text-align: center;">
+        <p style="font-size: 12px; color: #595959; text-align: center;">
             snflwr.ai - K-12 AI tutor
         </p>
     </div>

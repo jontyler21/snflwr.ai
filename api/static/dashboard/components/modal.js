@@ -1,5 +1,7 @@
 // components/modal.js
 
+import { trapTab } from '../core/a11y.js';
+
 const openModals = new Set();
 
 /**
@@ -38,21 +40,7 @@ export function attachModalA11y(overlay, modal, onClose, { keepOnOutsideClick = 
       close();
       return;
     }
-    if (e.key === 'Tab') {
-      const focusables = Array.from(
-        modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    }
+    trapTab(e, modal);
   }
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay && !keepOnOutsideClick) close();

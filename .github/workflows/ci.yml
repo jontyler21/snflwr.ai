@@ -442,6 +442,7 @@ jobs:
       run: |
         mkdir -p data/logs
         pytest tests/test_dashboards_e2e.py tests/test_billing_ui_e2e.py \
+          tests/test_for_everyone_e2e.py \
           -m e2e --override-ini="addopts=" --no-cov -v
 
   # Job 7: Real PostgreSQL + Redis Full-Stack Integration Tests

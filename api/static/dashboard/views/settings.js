@@ -2,6 +2,7 @@
 // Account info, notification-email management, password change, billing, logout, deletion.
 
 import { getEmail, getParentId } from '../core/session.js';
+import { describeField, pointToField } from '../core/a11y.js';
 import { apiRequest } from '../core/api.js';
 import { el } from '../core/dom.js';
 import { card } from '../components/card.js';
@@ -20,17 +21,25 @@ function field({ id, label, type = 'text', autocomplete, hint, value }) {
   if (autocomplete) input.autocomplete = autocomplete;
   if (value) input.value = value;
   group.appendChild(input);
-  if (hint) group.appendChild(el('p', { class: 'settings-hint', text: hint }));
+  if (hint) {
+    const note = el('p', { class: 'settings-hint', text: hint });
+    group.appendChild(note);
+    describeField(input, note);
+  }
   return { group, input };
 }
 
-function statusLine() {
-  return el('p', { class: 'settings-hint', 'aria-live': 'polite', text: '' });
+function statusLine(id) {
+  return el('p', { id, class: 'settings-hint', 'aria-live': 'polite', text: '' });
 }
 function setStatus(node, text, kind) {
   node.classList.remove('is-error', 'is-success');
   node.textContent = text;
   if (kind) node.classList.add(kind);
+}
+function rejectField(node, text, input) {
+  setStatus(node, text, 'is-error');
+  pointToField(input, node);
 }
 
 export async function render(container) {
@@ -102,13 +111,8 @@ export async function render(container) {
     type: 'email',
     autocomplete: 'email',
     value: currentNotif,
+    hint: 'We send a code to a new address. It is used only after you type the code here.',
   });
-  emailFld.group.appendChild(
-    el('p', {
-      class: 'settings-hint',
-      text: 'We send a code to a new address. It is used only after you type the code here.',
-    })
-  );
   const emailPassFld = field({
     id: 'settings-email-pass',
     label: 'Your password',
@@ -116,7 +120,7 @@ export async function render(container) {
     autocomplete: 'current-password',
     hint: 'The one you sign in with here.',
   });
-  const emailMsg = statusLine();
+  const emailMsg = statusLine('settings-email-status');
   const emailBtn = el('button', {
     class: 'btn btn-primary',
     type: 'submit',
@@ -130,16 +134,16 @@ export async function render(container) {
     e.preventDefault();
     const next = emailFld.input.value.trim();
     if (!EMAIL_RE.test(next)) {
-      setStatus(emailMsg, 'Please enter a valid email address.', 'is-error');
+      rejectField(emailMsg, 'Please enter a valid email address.', emailFld.input);
       return;
     }
     if (next === currentNotif) {
-      setStatus(emailMsg, 'That is already your notification email.', 'is-error');
+      rejectField(emailMsg, 'That is already your notification email.', emailFld.input);
       return;
     }
     const password = emailPassFld.input.value;
     if (!password) {
-      setStatus(emailMsg, 'Please enter your password.', 'is-error');
+      rejectField(emailMsg, 'Please enter your password.', emailPassFld.input);
       return;
     }
     emailBtn.disabled = true;
@@ -179,7 +183,7 @@ export async function render(container) {
   codeFld.input.placeholder = 'ABCD-2345';
   codeFld.input.setAttribute('autocapitalize', 'characters');
   codeFld.input.spellcheck = false;
-  const codeMsg = statusLine();
+  const codeMsg = statusLine('settings-code-status');
   const codeBtn = el('button', { class: 'btn btn-primary', type: 'submit', text: 'Confirm address' });
   codeForm.appendChild(codeFld.group);
   codeForm.appendChild(codeBtn);
@@ -188,7 +192,7 @@ export async function render(container) {
     e.preventDefault();
     const code = codeFld.input.value.trim();
     if (!code) {
-      setStatus(codeMsg, 'Please type the code from the email.', 'is-error');
+      rejectField(codeMsg, 'Please type the code from the email.', codeFld.input);
       return;
     }
     codeBtn.disabled = true;
@@ -239,7 +243,7 @@ export async function render(container) {
     type: 'password',
     autocomplete: 'new-password',
   });
-  const passMsg = statusLine();
+  const passMsg = statusLine('settings-pass-status');
   const passBtn = el('button', {
     class: 'btn btn-primary',
     type: 'submit',
@@ -256,11 +260,12 @@ export async function render(container) {
     const nw = newFld.input.value;
     const cf = confFld.input.value;
     if (!cur || !nw || !cf) {
-      setStatus(passMsg, 'Please fill in all three fields.', 'is-error');
+      const empty = [curFld, newFld, confFld].find((fld) => !fld.input.value);
+      rejectField(passMsg, 'Please fill in all three fields.', empty.input);
       return;
     }
     if (nw !== cf) {
-      setStatus(passMsg, 'New passwords do not match.', 'is-error');
+      rejectField(passMsg, 'New passwords do not match.', confFld.input);
       return;
     }
     passBtn.disabled = true;

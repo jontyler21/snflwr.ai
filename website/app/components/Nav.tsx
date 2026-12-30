@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import SunflowerLogo from './SunflowerLogo'
 
@@ -13,6 +13,7 @@ const links = [
 export default function Nav() {
   const [scrolled, setScrolled] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const menuButton = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     const handler = () => setScrolled(window.scrollY > 24)
@@ -23,11 +24,13 @@ export default function Nav() {
 
   const closeMenu = useCallback(() => setMenuOpen(false), [])
 
-  // Close on Escape
+  // Close on Escape, and go back to the button that opened it
   useEffect(() => {
     if (!menuOpen) return
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeMenu()
+      if (e.key !== 'Escape') return
+      closeMenu()
+      menuButton.current?.focus()
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
@@ -65,19 +68,32 @@ export default function Nav() {
           {/* Logo — always links home */}
           <a
             href="/"
-            className="flex items-center gap-2 text-white font-bold text-lg tracking-tight hover:opacity-80 transition-opacity"
+            className="relative z-10 flex items-center gap-2 text-white font-bold text-lg tracking-tight hover:opacity-80 transition-opacity"
             aria-label="snflwr.ai home"
           >
             <SunflowerLogo />
             <span>snflwr.ai</span>
           </a>
 
+          {/* Desktop nav links — centered on content area */}
+          <div className="hidden md:flex items-center gap-8 absolute inset-0 justify-center pointer-events-none">
+            {links.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                className="pointer-events-auto text-sm text-white/75 hover:text-white transition-colors font-medium"
+              >
+                {link.label}
+              </a>
+            ))}
+          </div>
+
           {/* Desktop GitHub CTA */}
           <a
             href="https://github.com/jontyler21/snflwr.ai"
             target="_blank"
             rel="noopener noreferrer"
-            className="hidden md:inline-flex items-center gap-2 text-xs font-bold bg-amber-500 hover:bg-amber-400 text-black px-4 py-2 rounded-full transition-all duration-200 hover:shadow-[0_0_20px_rgba(251,191,36,0.35)]"
+            className="relative hidden md:inline-flex items-center gap-2 text-xs font-bold bg-amber-500 hover:bg-amber-400 text-black px-4 py-2 rounded-full transition-all duration-200 hover:shadow-[0_0_20px_rgba(251,191,36,0.35)]"
           >
             <svg
               width="14"
@@ -93,6 +109,7 @@ export default function Nav() {
 
           {/* Dedicated mobile menu toggle button */}
           <button
+            ref={menuButton}
             type="button"
             className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-colors"
             onClick={() => setMenuOpen((v) => !v)}
@@ -116,30 +133,18 @@ export default function Nav() {
           </button>
 
         </nav>
-
-        {/* Desktop nav links — centered on content area */}
-        <div className="hidden md:flex items-center gap-8 absolute inset-0 justify-center pointer-events-none">
-          {links.map((link) => (
-            <a
-              key={link.href}
-              href={link.href}
-              className="pointer-events-auto text-sm text-white/75 hover:text-white transition-colors font-medium"
-            >
-              {link.label}
-            </a>
-          ))}
-        </div>
       </motion.header>
 
       {/* Mobile dropdown */}
       <AnimatePresence>
         {menuOpen && (
-          <motion.div
+          <motion.nav
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.2 }}
-            className="fixed inset-x-0 top-16 z-40 bg-[#070708]/95 backdrop-blur-md border-b border-white/[0.06]"
+            aria-label="Menu"
+            className="fixed inset-x-0 top-16 z-40 max-h-[calc(100dvh-4rem)] overflow-y-auto bg-[#070708]/95 backdrop-blur-md border-b border-white/[0.06]"
           >
             <div className="max-w-6xl mx-auto px-6 py-6 flex flex-col gap-4">
               {links.map((link) => (
@@ -171,7 +176,7 @@ export default function Nav() {
                 GitHub
               </a>
             </div>
-          </motion.div>
+          </motion.nav>
         )}
       </AnimatePresence>
     </>

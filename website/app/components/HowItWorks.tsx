@@ -35,7 +35,7 @@ export default function HowItWorks() {
   return (
     <section
       id="how-it-works"
-      className="relative py-32 overflow-hidden scroll-mt-16"
+      className="relative py-32 overflow-hidden"
       aria-labelledby="how-heading"
     >
       {/* Subtle right-side glow */}

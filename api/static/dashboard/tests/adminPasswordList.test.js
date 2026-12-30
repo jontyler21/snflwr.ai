@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inGroups, notesFor, passwordCsv, whoCanGetPasswords } from '../../admin/components/passwordList.js';
+import './adminModules.js';
+
+const { inGroups, notesFor, passwordCsv, whoCanGetPasswords } = await import(
+  '../../admin/components/passwordList.js'
+);
 
 const names = (...list) => list.map((name) => ({ name }));
 const answer = (group) => ({

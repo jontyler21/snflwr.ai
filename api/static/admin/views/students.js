@@ -1,7 +1,8 @@
 // views/students.js — Student Profiles, Parent Assignment, Bulk Import, and Incidents.
 
 import { apiJson, session } from '../core/api.js';
-import { clear, el, emptyStateEl, fmtTime, formatGrade, loadingEl, timeAgo } from '../core/dom.js';
+import { clear, el, emptyStateEl, fmtTime, formatGrade, loadingEl, tableArea, timeAgo, withIcon } from '../core/dom.js';
+import { announceWhenSettled } from '/dashboard/static/core/a11y.js';
 import { confirmDialog, mkGradeSelect, mkInput, openModal, paginationBar, showErr } from '../components/modal.js';
 import { GROUP_SIZE, inGroups, showPasswordList, whoCanGetPasswords } from '../components/passwordList.js';
 import { toast, toastDeleted } from '../components/toast.js';
@@ -34,7 +35,10 @@ export function showIncidentsModal(profileId, childName) {
             const isResolved = Boolean(inc.resolved || inc.is_resolved || inc.resolved_at);
             const tdAction = el('td');
             if (!isResolved && inc.incident_id != null) {
-              const resBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Resolve' });
+              const resBtn = el('button', {
+                class: 'btn btn-sm btn-outline', type: 'button', text: 'Resolve',
+                'aria-label': `Resolve: ${formatIncidentTypeLabel(inc.incident_type || inc.type)}, ${fmtTime(inc.created_at || inc.timestamp)}`,
+              });
               resBtn.addEventListener('click', async () => {
                 resBtn.disabled = true;
                 try {
@@ -65,7 +69,7 @@ export function showIncidentsModal(profileId, childName) {
           });
 
           body.appendChild(
-            el('div', { class: 'table-wrap' }, [
+            tableArea('Safety incidents',
               el('table', {}, [
                 el('thead', {}, [
                   el('tr', {}, [
@@ -77,12 +81,12 @@ export function showIncidentsModal(profileId, childName) {
                   ]),
                 ]),
                 tbody,
-              ]),
-            ])
+              ])
+            )
           );
         } catch (err) {
           clear(body);
-          body.appendChild(el('div', { class: 'msg msg-error', text: 'Failed to load incidents: ' + err.message }));
+          body.appendChild(el('div', { class: 'msg msg-error', role: 'alert', text: 'Failed to load incidents: ' + err.message }));
         }
       }
 
@@ -132,8 +136,8 @@ async function showAddStudentModal(onCreated) {
       const limitGroup = mkInput('Daily Time Limit (minutes)', 'number', 'add-st-limit', '120', {
         min: '0',
         max: '1440',
+        hint: '0 = unlimited. Default is 120 minutes.',
       });
-      limitGroup.appendChild(el('div', { class: 'hint', text: '0 = unlimited. Default is 120 minutes.' }));
 
       const form = el('form', { id: 'add-student-form', novalidate: true }, [
         el('div', { class: 'modal-body' }, [
@@ -171,16 +175,20 @@ async function showAddStudentModal(onCreated) {
         const email = document.getElementById('add-st-email').value.trim();
         const password = document.getElementById('add-st-pass').value;
 
-        if (!name) { showErr(errBox, 'Student name is required.'); return; }
-        if (!parent_id) { showErr(errBox, 'Please select a parent or admin owner.'); return; }
-        if (isNaN(age) || age < 5 || age > 18) { showErr(errBox, 'Age must be between 5 and 18 (K-12).'); return; }
-        if (!grade_level) { showErr(errBox, 'Please select a grade.'); return; }
+        if (!name) { showErr(errBox, 'Student name is required.', document.getElementById('add-st-name')); return; }
+        if (!parent_id) { showErr(errBox, 'Please select a parent or admin owner.', parentSelect); return; }
+        if (isNaN(age) || age < 5 || age > 18) { showErr(errBox, 'Age must be between 5 and 18 (K-12).', document.getElementById('add-st-age')); return; }
+        if (!grade_level) { showErr(errBox, 'Please select a grade.', document.getElementById('add-st-grade')); return; }
         if ((email && !password) || (!email && password)) {
-          showErr(errBox, 'Provide both chat email and password, or leave both blank.');
+          showErr(
+            errBox,
+            'Provide both chat email and password, or leave both blank.',
+            document.getElementById(email ? 'add-st-pass' : 'add-st-email')
+          );
           return;
         }
         if (password && password.length < 8) {
-          showErr(errBox, 'Chat password must be at least 8 characters.');
+          showErr(errBox, 'Chat password must be at least 8 characters.', document.getElementById('add-st-pass'));
           return;
         }
 
@@ -261,8 +269,7 @@ function schoolConsentFields(prefix, hidden, savedWith = 'each student under 13'
     missing: (errBox) => {
       const empty = [school, signer].find((input) => !input.value.trim());
       if (!empty) return false;
-      showErr(errBox, 'Enter the name of the school and who consents for it.');
-      empty.focus();
+      showErr(errBox, 'Enter the name of the school and who consents for it.', empty);
       return true;
     },
   };
@@ -272,6 +279,7 @@ function showConsentRenewalModal(renewal, onRenewed) {
   const errBox = el('div');
   openModal({
     title: 'Consent again for the school',
+    startAtTop: true,
     buildBody: ({ close }) => {
       const check = el('input', { type: 'checkbox', id: 'renew-coppa-check' });
       const signature = schoolConsentFields('renew', false);
@@ -292,8 +300,7 @@ function showConsentRenewalModal(renewal, onRenewed) {
         e.preventDefault();
         clear(errBox);
         if (!check.checked) {
-          showErr(errBox, 'Check the box to consent.');
-          check.focus();
+          showErr(errBox, 'Check the box to consent.', check);
           return;
         }
         if (signature.missing(errBox)) return;
@@ -358,6 +365,7 @@ async function showSpeakingModal(profileIds, onChanged) {
   const who = profileIds.length === 1 ? '1 student' : `${profileIds.length} students`;
   openModal({
     title: `Speaking to the tutor: ${who}`,
+    startAtTop: true,
     buildBody: ({ close }) => {
       const check = el('input', { type: 'checkbox', id: 'speaking-check' });
       const signature = schoolConsentFields('speaking', false, 'each student');
@@ -406,8 +414,7 @@ async function showSpeakingModal(profileIds, onChanged) {
         e.preventDefault();
         clear(errBox);
         if (!check.checked) {
-          showErr(errBox, 'Check the box to allow it.');
-          check.focus();
+          showErr(errBox, 'Check the box to allow it.', check);
           return;
         }
         if (signature.missing(errBox)) return;
@@ -476,19 +483,19 @@ function showBulkImportModal(onImported) {
           if (line.toLowerCase().startsWith('name,')) continue;
           const parts = line.split(',').map((p) => p.trim());
           if (parts.length < 4) {
-            showErr(errBox, `Invalid CSV row (expected 4 columns): ${line}`);
+            showErr(errBox, `Invalid CSV row (expected 4 columns): ${line}`, csvArea);
             return;
           }
           const age = parseInt(parts[2], 10);
           if (isNaN(age) || age < 5 || age > 18) {
-            showErr(errBox, `Invalid age in row: ${line}`);
+            showErr(errBox, `Invalid age in row: ${line}`, csvArea);
             return;
           }
           students.push({ name: parts[0], email: parts[1], age, grade_level: parts[3] });
         }
 
         if (students.length === 0) {
-          showErr(errBox, 'Add at least one student row.');
+          showErr(errBox, 'Add at least one student row.', csvArea);
           return;
         }
 
@@ -663,8 +670,8 @@ function showEditStudentModal(profile, onSaved) {
       const limitGroup = mkInput('Daily Time Limit (minutes)', 'number', 'edit-st-limit', String(currentLimit), {
         min: '0',
         max: '1440',
+        hint: '0 = unlimited, max 1440.',
       });
-      limitGroup.appendChild(el('div', { class: 'hint', text: '0 = unlimited, max 1440.' }));
 
       const form = el('form', { id: 'edit-student-form', novalidate: true }, [
         el('div', { class: 'modal-body' }, [
@@ -691,9 +698,9 @@ function showEditStudentModal(profile, onSaved) {
         const grade_level = document.getElementById('edit-st-grade').value;
         const limit = parseInt(document.getElementById('edit-st-limit').value, 10);
 
-        if (!name) { showErr(errBox, 'Name is required.'); return; }
-        if (isNaN(age) || age < 5 || age > 18) { showErr(errBox, 'Age must be between 5 and 18.'); return; }
-        if (isNaN(limit) || limit < 0 || limit > 1440) { showErr(errBox, 'Daily time limit must be 0–1440.'); return; }
+        if (!name) { showErr(errBox, 'Name is required.', document.getElementById('edit-st-name')); return; }
+        if (isNaN(age) || age < 5 || age > 18) { showErr(errBox, 'Age must be between 5 and 18.', document.getElementById('edit-st-age')); return; }
+        if (isNaN(limit) || limit < 0 || limit > 1440) { showErr(errBox, 'Daily time limit must be 0–1440.', document.getElementById('edit-st-limit')); return; }
 
         const btn = document.getElementById('save-edit-st-btn');
         btn.disabled = true;
@@ -770,16 +777,16 @@ export async function renderStudents(main) {
   function draw() {
     clear(main);
 
-    const importBtn = el('button', { class: 'btn btn-outline', type: 'button', text: '📥 Bulk Import' });
+    const importBtn = el('button', { class: 'btn btn-outline', type: 'button' }, withIcon('📥', 'Bulk Import'));
     importBtn.addEventListener('click', () => showBulkImportModal(loadPage));
 
     const addBtn = el('button', { class: 'btn btn-primary', type: 'button', text: '+ Add Student' });
     addBtn.addEventListener('click', () => showAddStudentModal(loadPage));
 
-    const passwordsBtn = el('button', { class: 'btn btn-outline', type: 'button', text: '🔑 New Passwords' });
+    const passwordsBtn = el('button', { class: 'btn btn-outline', type: 'button' }, withIcon('🔑', 'New Passwords'));
     passwordsBtn.addEventListener('click', () => showNewPasswordsModal(checkedIds(), loadPage));
 
-    const speakingBtn = el('button', { class: 'btn btn-outline', type: 'button', text: '🎤 Speaking' });
+    const speakingBtn = el('button', { class: 'btn btn-outline', type: 'button' }, withIcon('🎤', 'Speaking'));
     speakingBtn.addEventListener('click', () => showSpeakingModal(checkedIds(), loadPage));
 
     const batchDelBtn = el('button', {
@@ -843,7 +850,7 @@ export async function renderStudents(main) {
           ])
         );
         syncBatchBtn();
-        return;
+        return 0;
       }
 
       filtered.forEach((p) => {
@@ -882,13 +889,14 @@ export async function renderStudents(main) {
           );
         }
 
-        const editBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Edit' });
+        const editBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Edit', 'aria-label': 'Edit ' + p.name });
         editBtn.addEventListener('click', () => showEditStudentModal(p, loadPage));
 
         const loginBtn = el('button', {
           class: 'btn btn-sm btn-outline',
           type: 'button',
           text: p.owui_user_id ? 'New Password' : 'Create Login',
+          'aria-label': (p.owui_user_id ? 'New Password for ' : 'Create Login for ') + p.name,
         });
         loginBtn.addEventListener('click', async () => {
           const ok = !p.owui_user_id || await confirmDialog({
@@ -899,10 +907,10 @@ export async function renderStudents(main) {
           if (ok) showChatLoginModal(p, loadPage);
         });
 
-        const incBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Incidents' });
+        const incBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Incidents', 'aria-label': 'Incidents of ' + p.name });
         incBtn.addEventListener('click', () => showIncidentsModal(p.profile_id, p.name));
 
-        const delBtn = el('button', { class: 'btn btn-sm btn-danger', type: 'button', text: 'Delete' });
+        const delBtn = el('button', { class: 'btn btn-sm btn-danger', type: 'button', text: 'Delete', 'aria-label': 'Delete ' + p.name });
         delBtn.addEventListener('click', async () => {
           const ok = await confirmDialog({
             title: 'Delete student profile?',
@@ -946,6 +954,7 @@ export async function renderStudents(main) {
         );
       });
       syncBatchBtn();
+      return filtered.length;
     }
 
     selectAll.addEventListener('change', () => {
@@ -955,7 +964,8 @@ export async function renderStudents(main) {
 
     searchInput.addEventListener('input', () => {
       searchQuery = searchInput.value;
-      renderRows();
+      const shown = renderRows();
+      announceWhenSettled(shown === 1 ? '1 student' : shown + ' students');
     });
 
     batchDelBtn.addEventListener('click', async () => {
@@ -996,7 +1006,7 @@ export async function renderStudents(main) {
 
     const cardChildren = [
       el('div', { class: 'search-bar search-bar-top' }, [searchInput]),
-      el('div', { class: 'card-body compact' }, [el('div', { class: 'table-wrap' }, [table])]),
+      el('div', { class: 'card-body compact' }, [tableArea('Students', table)]),
     ];
     const pager = paginationBar({
       total,

@@ -2,11 +2,13 @@
 // Lets parents inspect, create, test working-memory retrieval, delete individual notes,
 // open the bundled SilverBullet (MIT) Markdown vault, or wipe a child's vault (COPPA).
 
+import { announce } from '../core/a11y.js';
 import { apiRequest } from '../core/api.js';
 import { getParentId, getToken } from '../core/session.js';
 import { el, freshPane } from '../core/dom.js';
 import { opensHere } from '../core/format.js';
 import { card } from '../components/card.js';
+import { confirmDialog } from '../components/confirm.js';
 import { saveFile } from '../components/saveFile.js';
 import { showToast } from '../components/toast.js';
 
@@ -163,9 +165,10 @@ export async function render(container, params = {}) {
   selectorGroup.appendChild(selectEl);
 
   const notesListContainer = el('div', { class: 'vault-notes-list' });
-  const searchResultsContainer = el('div', { class: 'vault-search-results' });
+  const searchResultsContainer = el('div', { class: 'vault-search-results', 'aria-live': 'polite' });
 
-  async function refreshNotes() {
+  /** `spoken`: the parent picked another child and has to hear that the list changed. */
+  async function refreshNotes({ spoken = false } = {}) {
     // Fixed for this load: the parent may pick another child before it ends.
     const profileId = activeProfileId;
     const pane = freshPane(notesListContainer);
@@ -174,6 +177,7 @@ export async function render(container, params = {}) {
       const data = await apiRequest('GET', `/api/vault/${encodeURIComponent(profileId)}/notes`);
       const notes = data?.notes || [];
       pane.textContent = '';
+      if (spoken) announce(countText(notes.length, 'note'));
 
       if (!notes.length) {
         pane.appendChild(
@@ -198,6 +202,7 @@ export async function render(container, params = {}) {
           type: 'button',
           class: 'btn btn-danger btn-sm',
           text: 'Delete',
+          'aria-label': 'Delete note: ' + note.title,
         });
         delBtn.addEventListener('click', async () => {
           try {
@@ -214,7 +219,7 @@ export async function render(container, params = {}) {
 
         const itemChildren = [
           el('div', { class: 'settings-row' }, [
-            el('strong', { text: note.title }),
+            el('h4', { text: note.title }),
             delBtn,
           ]),
           el('p', { class: 'settings-hint', text: metaText }),
@@ -279,7 +284,13 @@ export async function render(container, params = {}) {
         text: 'Clear All Notes for This Child (COPPA Delete)',
       });
       wipeBtn.addEventListener('click', async () => {
-        if (!window.confirm('Permanently delete every Study Vault note for this child?')) return;
+        const sure = await confirmDialog({
+          title: 'Clear all notes?',
+          message: 'Permanently delete every Study Vault note for this child?',
+          confirmText: 'Delete permanently',
+          danger: true,
+        });
+        if (!sure) return;
         try {
           await apiRequest('DELETE', `/api/vault/${encodeURIComponent(profileId)}`);
           showToast('Child Study Vault cleared', 'success');
@@ -301,6 +312,7 @@ export async function render(container, params = {}) {
       pane.appendChild(
         el('div', {
           class: 'msg-error',
+          role: 'alert',
           text: 'Failed to load notes: ' + (err.message || String(err)),
         })
       );
@@ -310,7 +322,7 @@ export async function render(container, params = {}) {
   selectEl.addEventListener('change', async () => {
     activeProfileId = selectEl.value;
     searchResultsContainer.textContent = '';
-    await refreshNotes();
+    await refreshNotes({ spoken: true });
   });
 
   // --- Add Study Note Form ---

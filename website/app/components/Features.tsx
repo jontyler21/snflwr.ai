@@ -125,7 +125,7 @@ export default function Features() {
   return (
     <section
       id="features"
-      className="relative py-32 overflow-hidden scroll-mt-16"
+      className="relative py-32 overflow-hidden"
       aria-labelledby="features-heading"
     >
       {/* Subtle background glow */}

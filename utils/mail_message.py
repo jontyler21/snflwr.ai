@@ -94,6 +94,31 @@ def _with_link_note(html_body: str) -> str:
     )
 
 
+def _for_a_screen_reader(html_body: str, subject: str) -> str:
+    """The page with its language and a title, which every page has to name.
+
+    Without the language, a screen reader reads English with whatever voice the reader uses
+    for the rest of the day.
+    """
+    page = re.compile(r"<html(?P<attributes>[^>]*)>", re.IGNORECASE)
+    start = page.search(html_body)
+    if start is None:
+        return html_body
+    attributes = start["attributes"]
+    if not re.search(r"\blang\s*=", attributes, re.IGNORECASE):
+        attributes += ' lang="en"'
+    before = html_body[: start.start()].strip() or "<!DOCTYPE html>"
+    after = html_body[start.end() :]
+    if not re.search(r"<title\b", after, re.IGNORECASE):
+        title = f"<title>{html.escape(subject)}</title>"
+        head = re.search(r"<head\b[^>]*>", after, re.IGNORECASE)
+        if head:
+            after = f"{after[:head.end()]}\n{title}{after[head.end():]}"
+        else:
+            after = f'\n<head>\n<meta charset="UTF-8">\n{title}\n</head>{after}'
+    return f"{before}\n<html{attributes}>{after}"
+
+
 def build_message(
     *,
     from_name: str,
@@ -121,7 +146,7 @@ def build_message(
     if reply_to:
         message["Reply-To"] = reply_to
     if html_body is not None:
-        html_body = _with_link_note(html_body)
+        html_body = _for_a_screen_reader(_with_link_note(html_body), subject)
     if text_body is None and html_body is not None:
         text_body = text_of(html_body)
     # The preferred part comes last.

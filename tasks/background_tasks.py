@@ -189,13 +189,13 @@ def send_safety_alert(
         safe_incident_type = html_escape(incident_type)
         safe_timestamp = html_escape(timestamp)
         safe_details = html_escape(details)
-        severity_color = '#d63031' if severity == 'CRITICAL' else '#e17055' if severity == 'MAJOR' else '#fdcb6e'
+        severity_color = '#d63031' if severity == 'CRITICAL' else '#b5400f' if severity == 'MAJOR' else '#7a5200'
 
         html_content = f"""
         <html>
         <body style="font-family: Arial, sans-serif; line-height: 1.6;">
-            <div style="max-width: 600px; margin: 0 auto; padding: 20px; border: 2px solid #ff6b6b; border-radius: 8px;">
-                <h2 style="color: #ff6b6b;">Safety Incident Alert</h2>
+            <div style="max-width: 600px; margin: 0 auto; padding: 20px; border: 2px solid #c92a2a; border-radius: 8px;">
+                <h1 style="color: #c92a2a; font-size: 24px;">Safety Incident Alert</h1>
 
                 <p><strong>Child:</strong> {safe_child_name}</p>
                 <p><strong>Severity:</strong> <span style="color: {severity_color};">{safe_severity}</span></p>
@@ -203,13 +203,13 @@ def send_safety_alert(
                 <p><strong>Time:</strong> {safe_timestamp}</p>
 
                 <div style="background: #f8f9fa; padding: 15px; border-radius: 5px; margin: 15px 0;">
-                    <h3>Details:</h3>
+                    <h2 style="font-size: 18px;">Details:</h2>
                     <p>{safe_details}</p>
                 </div>
 
                 <p style="margin-top: 20px;">
                     <a href="{system_config.BASE_URL}/dashboard#/safety"
-                       style="background: #0984e3; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">
+                       style="background: #0062cc; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">
                         View in Dashboard
                     </a>
                 </p>
@@ -330,7 +330,7 @@ def _send_parent_digest(parent: Any, since: str, queue: bool) -> bool:
     html_content = f"""
     <html>
     <body style="font-family: Arial, sans-serif;">
-        <h2>Daily Safety Digest</h2>
+        <h1 style="font-size: 24px;">Daily Safety Digest</h1>
         <p>{count} from the last 24 hours that nobody has marked as reviewed:</p>
         {incidents_html}
         <p><a href="{system_config.BASE_URL}/dashboard#/safety">Review them on the dashboard</a></p>

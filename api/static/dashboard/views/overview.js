@@ -172,13 +172,14 @@ export async function render(container) {
         type: 'button',
         text: 'Complete COPPA Consent',
       });
+      verifyBtn.setAttribute('aria-label', 'Complete COPPA Consent for ' + p.name);
       verifyBtn.addEventListener('click', () => {
         showSafetySetup({ profile: p, onDone: () => render(container) });
       });
       pendingActions.push(
         el('div', { class: 'alert-card severity-high' }, [
           el('div', { class: 'alert-content' }, [
-            el('div', { class: 'alert-type', text: 'COPPA Consent Required' }),
+            el('h3', { class: 'alert-type', text: 'COPPA Consent Required' }),
             el('div', { class: 'alert-detail', text: askedAgainText(p) || p.name + ' is under 13 and requires verified parental consent before chatting.' }),
           ]),
           verifyBtn,
@@ -214,9 +215,9 @@ export async function render(container) {
         badges.push(el('span', { class: 'badge badge-severity-major coppa-badge', text: 'COPPA Pending' }));
       }
 
-      const avatar = el('div', { class: 'profile-avatar', text: initial });
+      const avatar = el('div', { class: 'profile-avatar', 'aria-hidden': 'true', text: initial });
       const nameEl = el('div', { class: 'profile-name' }, [
-        document.createTextNode(p.name + (badges.length ? ' ' : '')),
+        el('h3', { text: p.name }),
         ...badges,
       ]);
       const metaEl = el('div', {
@@ -240,16 +241,18 @@ export async function render(container) {
       const lastActiveEl = el('div', { class: 'profile-last-active', text: 'Last active: ' + lastActive });
 
       const quickLinks = el('div', { class: 'profile-quick-links' }, [
-        el('a', { class: 'btn btn-sm btn-outline', href: '#/children', text: 'Manage' }),
+        el('a', { class: 'btn btn-sm btn-outline', href: '#/children', text: 'Manage', 'aria-label': 'Manage ' + p.name }),
         el('a', {
           class: 'btn btn-sm btn-outline',
           href: '#/activity?profileId=' + encodeURIComponent(p.profile_id),
           text: 'Activity',
+          'aria-label': 'Activity of ' + p.name,
         }),
         el('a', {
           class: 'btn btn-sm btn-outline',
           href: '#/safety?profileId=' + encodeURIComponent(p.profile_id) + '&profileName=' + encodeURIComponent(p.name),
           text: 'Incidents',
+          'aria-label': 'Incidents of ' + p.name,
         }),
       ]);
 

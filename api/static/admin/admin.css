@@ -71,6 +71,7 @@
     --text-muted: var(--stone-600);
     --text-on-dark: var(--stone-200);
     --border: var(--stone-200);
+    --border-field: var(--stone-500); /* the edge of a field stands out 3:1 */
     --border-light: var(--stone-100);
 
     /* Spacing & Shape */
@@ -200,7 +201,7 @@ h1, h2, h3, h4 {
 .form-group textarea {
     width: 100%;
     padding: 0.625rem 0.875rem;
-    border: 1.5px solid var(--border);
+    border: 1.5px solid var(--border-field);
     border-radius: var(--radius);
     font-family: 'DM Sans', sans-serif;
     font-size: 0.9375rem;
@@ -212,10 +213,12 @@ h1, h2, h3, h4 {
 .form-group input:focus,
 .form-group select:focus,
 .form-group textarea:focus {
-    outline: none;
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
     border-color: var(--primary);
-    box-shadow: 0 0 0 3px rgba(217,119,6,0.12);
 }
+
+.form-group [aria-invalid="true"] { border: 2px solid var(--red-700); }
 
 .form-group input::placeholder { color: var(--stone-500); }
 
@@ -649,7 +652,7 @@ h1, h2, h3, h4 {
 .search-bar input {
     flex: 1;
     padding: 0.5rem 0.75rem;
-    border: 1.5px solid var(--border);
+    border: 1.5px solid var(--border-field);
     border-radius: var(--radius);
     font-family: 'DM Sans', sans-serif;
     font-size: 0.8125rem;
@@ -658,7 +661,8 @@ h1, h2, h3, h4 {
 }
 
 .search-bar input:focus {
-    outline: none;
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
     border-color: var(--primary);
     background: #fff;
 }
@@ -924,7 +928,7 @@ tbody tr:last-child td { border-bottom: none; }
     font-size: 0.8125rem;
     font-weight: 500;
     box-shadow: var(--shadow-lg);
-    animation: toastIn 0.25s ease, toastOut 0.25s ease 3.5s forwards;
+    animation: toastIn 0.25s ease;
     max-width: 360px;
 }
 
@@ -934,11 +938,6 @@ tbody tr:last-child td { border-bottom: none; }
 @keyframes toastIn {
     from { opacity: 0; transform: translateX(20px); }
     to { opacity: 1; transform: translateX(0); }
-}
-
-@keyframes toastOut {
-    from { opacity: 1; }
-    to { opacity: 0; }
 }
 
 /* --- Empty State --- */
@@ -1066,12 +1065,21 @@ tbody tr:last-child td { border-bottom: none; }
     .sidebar {
         width: 64px;
     }
-    .sidebar .brand-name,
     .sidebar .brand-badge,
-    .sidebar .nav-text,
     .sidebar .nav-section-label,
     .sidebar-user .user-email {
         display: none;
+    }
+    /* Not seen, but still read aloud: the pictures alone have no name. */
+    .sidebar .brand-name,
+    .sidebar .nav-text,
+    .sidebar .logout-text {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
     }
     .nav-item { justify-content: center; padding: 0.625rem; }
     .nav-item .nav-icon { width: auto; }
@@ -1369,7 +1377,6 @@ tbody tr:last-child td { border-bottom: none; }
 }
 
 @media (max-width: 900px) {
-    .sidebar .logout-text { display: none; }
     .sidebar .btn-logout {
         display: flex;
         align-items: center;
@@ -1389,6 +1396,37 @@ tbody tr:last-child td { border-bottom: none; }
     }
     .table-wrap {
         max-width: 100%;
+    }
+}
+
+/* --- For screen readers, high contrast and people who get dizzy from motion --- */
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+/* The page and its parts take the focus only when it would be lost. They aren't
+   controls, so they get no ring. */
+[tabindex="-1"]:focus { outline: none; }
+
+.alert-title h3 { display: inline; font: inherit; }
+
+@media (forced-colors: active) {
+    .btn, .card, .stat-card, .modal, .toast, .badge, .nav-badge, .quick-link { border: 1px solid CanvasText; }
+    .nav-item.active { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
     }
 }
 

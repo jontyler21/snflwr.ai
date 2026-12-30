@@ -42,9 +42,9 @@ export function renderLogin(root, { onAuthenticated }) {
     submitBtn,
   ]);
 
-  const card = el('div', { class: 'login-card' }, [
+  const card = el('main', { class: 'login-card' }, [
     el('div', { class: 'login-brand' }, [
-      el('img', { class: 'icon', src: '/admin/static/icon.png', alt: 'snflwr.ai' }),
+      el('img', { class: 'icon', src: '/admin/static/icon.png', alt: '' }),
       el('h1', { text: 'snflwr.ai' }),
       el('div', { class: 'subtitle', text: 'Admin Dashboard' }),
     ]),
@@ -63,7 +63,7 @@ export function renderLogin(root, { onAuthenticated }) {
     const email = emailInput.value.trim();
     const password = passInput.value;
     if (!email || !password) {
-      showErr(errBox, 'Please enter both email and password.');
+      showErr(errBox, 'Please enter both email and password.', email ? passInput : emailInput);
       return;
     }
 
