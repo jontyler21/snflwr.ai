@@ -101,14 +101,14 @@ class TestVLLMRouting:
         assert json.loads(lines[-1])["done"] is True
 
     async def test_non_chat_paths_still_go_to_ollama(self):
-        """/api/tags, /api/show and friends have no OpenAI equivalent."""
+        """/api/version and friends have no OpenAI equivalent."""
         with (
             patch("core.serving_plan.get_plan", return_value=_plan("vllm")),
             patch("core.inference.client.get_client", return_value=_fake_client()),
             patch("httpx.AsyncClient.request",
                   new=AsyncMock(return_value=MagicMock(status_code=200))) as sent,
         ):
-            await transport._forward_request("GET", "/api/tags")
+            await transport._forward_request("GET", "/api/version")
         sent.assert_awaited()
 
 

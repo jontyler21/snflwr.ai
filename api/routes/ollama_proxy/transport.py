@@ -376,17 +376,21 @@ def _refuse_an_error_line(line: bytes) -> None:
         raise httpx.ConnectError("the tutor's answer broke off")
 
 
-def _about_the_remote_tutor(path: str) -> Optional[httpx.Response]:
-    """What Ollama would say about the tutor, had it been installed here.
+def _about_a_tutor_elsewhere(path: str) -> Optional[httpx.Response]:
+    """What Ollama would say about the tutor, had it been installed there.
 
     The chat page asks for the models and their details before it lets anybody
-    write. The tutor runs on another server, which doesn't list its models.
+    write. A tutor on another server or on vLLM is not in Ollama's list.
     """
     if path not in ("/api/tags", "/api/show"):
         return None
-    if _remote_plan() is None:
+    if _remote_plan() is not None:
+        _upstream()  # raises when that server doesn't serve the tutor
+    elif not _engine_is_vllm():
         return None
-    _upstream()  # raises when that server doesn't serve the tutor
+    elif not serving_plan.get_plan().tutoring_enabled:
+        # A vLLM that is down is no reason: then the child gets a reply that says so.
+        raise httpx.ConnectError("tutoring is switched off on this server")
     details = {"format": "gguf", "family": "", "families": []}
     if path == "/api/show":
         return httpx.Response(
@@ -425,8 +429,7 @@ async def _forward_request(
     records success and each transport error records failure, so the breaker
     actually reflects backend health (and self-heals via its half-open probe).
     """
-    # /api/chat is the only path with an OpenAI equivalent; /api/tags, /api/show
-    # and the rest stay on Ollama, which is also where model metadata lives.
+    # /api/chat is the only path with an OpenAI equivalent.
     turn = _for_vllm(kwargs.get("content")) if path == "/api/chat" else None
     if turn is not None:
         with _as_httpx_errors():
@@ -437,7 +440,7 @@ async def _forward_request(
             200, content=payload, headers={"content-type": "application/json"}
         )
 
-    described = _about_the_remote_tutor(path)
+    described = _about_a_tutor_elsewhere(path)
     if described is not None:
         return described
 
@@ -504,7 +507,7 @@ async def _proxy_to_ollama(request: Request, path: str) -> Response:
                 if k.lower() not in ("host", "content-length")
             },
         )
-    except httpx.ConnectError:
+    except httpx.TransportError:
         return JSONResponse(
             status_code=503,
             content={"detail": "Ollama backend unreachable"},

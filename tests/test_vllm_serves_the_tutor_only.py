@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from fastapi import Request
 
 from api.routes.ollama_proxy import chat as chat_mod
 from api.routes.ollama_proxy import transport, warm_up
@@ -210,6 +212,65 @@ class TestVllmDown:
         with pytest.raises(seen_as):
             with transport._as_httpx_errors():
                 raise raised
+
+
+@pytest.mark.asyncio
+class TestTheChatPage:
+    """It asks for the models before it lets anybody write. Ollama has only the
+    safety models there, so its own answer would leave a child without a tutor."""
+
+    async def test_it_finds_the_tutor_and_no_safety_model(self, engines):
+        response = await transport._forward_request("GET", "/api/tags")
+        assert [m["name"] for m in response.json()["models"]] == [f"{TUTOR}:latest"]
+        assert engines.ollama == []
+
+    async def test_it_gets_details_without_the_tutors_instructions(self, engines):
+        response = await transport._forward_request("POST", "/api/show", content=b"{}")
+        assert response.json()["capabilities"] == ["completion"]
+        assert PERSONA not in response.text
+
+    async def test_no_tutor_is_listed_while_tutoring_is_off(self, engines, monkeypatch):
+        off = replace(PLAN, tutoring_enabled=False)
+        monkeypatch.setattr(serving_plan, "get_plan", lambda refresh=False: off)
+        with pytest.raises(httpx.ConnectError):
+            await transport._forward_request("GET", "/api/tags")
+
+
+class TestAServerThatIsGone:
+    """The gateway in front of several cards closes the connection when none answers."""
+
+    @pytest.mark.asyncio
+    async def test_a_closed_connection_is_an_unreachable_server(self, monkeypatch):
+        async def closed(self, method, url, **more):
+            raise httpx.RemoteProtocolError("Server disconnected")
+
+        monkeypatch.setattr(httpx.AsyncClient, "request", closed)
+        request = Request(
+            {"type": "http", "method": "GET", "headers": [], "query_string": b""},
+            receive=AsyncMock(return_value={"type": "http.request", "body": b""}),
+        )
+        with patch.object(transport, "ollama_circuit"):
+            response = await transport._proxy_to_ollama(request, "/api/version")
+        assert response.status_code == 503
+
+    @pytest.mark.asyncio
+    async def test_vllm_is_given_up_on_soon_when_nobody_answers_there(self):
+        """The time for an answer is minutes. A card without power never answers."""
+        waits = {}
+
+        def answer(request):
+            waits.update(request.extensions["timeout"])
+            return httpx.Response(200, json={"choices": []})
+
+        driver = VLLMDriver(
+            base_url="http://vllm:8000",
+            persona=PERSONA,
+            sampling={},
+            client=httpx.AsyncClient(transport=httpx.MockTransport(answer)),
+        )
+        await driver.chat(shape.request_from_ollama({"model": TUTOR}), timeout_s=300)
+        assert waits["read"] == 300
+        assert waits["connect"] <= 10
 
 
 class TestChecksOnTheCard:
