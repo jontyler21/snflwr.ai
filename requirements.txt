@@ -10,7 +10,7 @@ python-dotenv==1.2.5          # Environment configuration
 psycopg2-binary==2.9.13       # PostgreSQL adapter for production deployments
 
 # Cryptography & Security
-cryptography==50.0.2          # Encryption utilities (CVE fixes through 50.0.0)
+cryptography==51.0.1          # Encryption utilities (CVE fixes through 50.0.0)
 argon2-cffi==25.1.0           # Password hashing (Argon2)
 pynacl==1.6.2                 # Additional cryptographic primitives
 
