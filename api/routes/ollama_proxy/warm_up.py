@@ -498,7 +498,9 @@ async def _keep_ready() -> None:
             try:
                 await keeper.look()
             except Exception as exc:  # noqa: BLE001 - the task must keep running
-                logger.warning("Could not check that the models are loaded: %s", exc)
+                # One card of several is reported by core/card_watch.py, once.
+                say = logger.debug if model_servers.asked() else logger.warning
+                say("Could not check that the models are loaded: %s", exc)
             done, waiting = await asyncio.wait(
                 waiting, timeout=_LOOK_EVERY_S, return_when=asyncio.FIRST_COMPLETED
             )

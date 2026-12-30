@@ -23,7 +23,7 @@ These are small tests of three rounds each, with the check for homework answers 
 
 **With 8 messages at the same moment,** the check for a child reporting harm also comes close to its time limit, because its model answers one message at a time, on the processor. A message that wasn't checked in time is checked again, so an adult may hear later. Don't plan for more than that on one server.
 
-More children need more cards. Nobody has tested snflwr.ai with more than one card, or in a school with many students at once. [Measure your own server](#measure-your-own-server) before a class uses it.
+More children need a larger card, or more of them. Nobody has used snflwr.ai in a school with many students at once. [Measure your own server](#measure-your-own-server) before a class uses it.
 
 ---
 
@@ -43,16 +43,50 @@ More children need more cards. Nobody has tested snflwr.ai with more than one ca
 
 ## More Graphics Cards
 
-The Docker Compose stack uses one card. `docker/compose/docker-compose.ollama-cluster.yml` is an
-unfinished start for several cards. The API isn't connected to it, so don't use it for students.
+What works today for more children: **several servers**, each with one card and its own students.
+They share nothing, so each has its own accounts, alerts and backups.
 
-What works today for more children:
+### Larger cards that share the students
 
-- **Several servers**, each with one card and its own students. They share nothing, so each has its
-  own accounts, alerts and backups.
-- **One larger card with vLLM**, which answers several children at once instead of one after the other.
-  See [Inference Engines](../architecture/inference-engines.md). The tutor has to be certified for it
-  first, and until then tutoring stays off there.
+> **Not ready for students.** This setup runs the tutor with vLLM, and the tutor has to be certified
+> for it first. Until then snflwr.ai keeps tutoring switched off there.
+
+A 96 GB card with vLLM answers many children at the same time instead of one after the other. One
+server can have several, and they share its students:
+
+```bash
+python3 scripts/several_cards.py --cards 2
+docker compose --env-file .env.production \
+  -f docker/compose/docker-compose.yml \
+  -f docker/compose/cards/docker-compose.cards.yml up -d
+```
+
+Use both files in every later command, and leave out `docker-compose.gpu.yml`. To change the number
+of cards, run the script again and then the second command with `--remove-orphans`.
+
+- **What each card runs:** a tutor of its own and both safety models. All of it is on the card, so
+  the processor only has to carry the web pages and the API. The first start downloads the tutor,
+  about 31 GB.
+- **Who gets which card:** `cards`, a small HAProxy, gives each message to the card with the least to do.
+- **When a card fails:** the others go on. Every 10 seconds `cards` has each card write one word, and
+  it leaves out a card that doesn't. A hung card is found within about 40 seconds. Until then some
+  students are told to try again, and a safety check that hangs is asked again at another card after
+  20 seconds. `ADMIN_EMAIL` gets an email when a card has been away for 10 minutes, and another when
+  it is back.
+- **How many turns at once:** 64 for each card. Beyond that, students are told to try again in a moment.
+
+**What was measured, on one rented 96 GB card** (RTX PRO 6000, December 2026), with made-up students
+who each asked something every 70 to 80 seconds, and without the chat page:
+
+| Students | Half of the answers were complete after |
+|---|---|
+| 60 | 5.8 s |
+| 120 | 8.9 s |
+| 240 | 18.1 s |
+
+Two cards have only been tried with programs that stand in for the models and take as long. With 240
+students, each email to an adult about a report of harm left within 15 seconds. With a card that hung in
+the middle of it, each one left within 35 seconds.
 
 On [Kubernetes](../../enterprise/k8s/README.md) the API runs on several machines, so one of them can
 fail. The tutor still runs once, on one card. Don't raise the `replicas` of `ollama`: its volume

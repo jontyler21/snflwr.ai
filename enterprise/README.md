@@ -305,7 +305,7 @@ For a cluster of several servers, follow [enterprise/k8s/README.md](k8s/README.m
 
 - **Children at once:** one graphics card answers one child at a time. With 4 messages at the same moment, some children were told to try again. See the [Scaling Guide](../docs/deployment/SCALING_GUIDE.md#how-many-children-at-once) before you buy hardware. More API servers don't change this.
 - **More API processes:** Set `API_WORKERS` in `.env.production` (4 by default). Each one opens up to 8 database connections, and the stack's PostgreSQL has room for 16 processes.
-- **More graphics cards:** not possible yet with this stack, see [More graphics cards](../docs/deployment/SCALING_GUIDE.md#more-graphics-cards)
+- **Larger and more graphics cards:** `scripts/several_cards.py` sets them up, but the tutor isn't certified for it yet, so it isn't ready for students. See [More graphics cards](../docs/deployment/SCALING_GUIDE.md#more-graphics-cards)
 
 See [docs/deployment/SCALING_GUIDE.md](../docs/deployment/SCALING_GUIDE.md) for details.
 

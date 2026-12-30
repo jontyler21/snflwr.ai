@@ -138,6 +138,20 @@ class TestLoading:
             lambda: cards.loaded[CHECKS[1]] == {GUARD, DISCLOSURE_MODEL},
         )
 
+    async def test_a_card_that_is_gone_is_left_to_the_watcher_to_report(
+        self, cards, monkeypatch
+    ):
+        """Every process of the API would write the same line every few seconds."""
+        warned = MagicMock()
+        monkeypatch.setattr(warm_up.logger, "warning", warned)
+        monkeypatch.setattr(warm_up, "_LOOK_EVERY_S", 0.01)
+        cards.down.add(CHECKS[0])
+        await _run_until(
+            warm_up.keep_ready(),
+            lambda: sum(server == CHECKS[0] for server, _path in cards.asked) > 3,
+        )
+        warned.assert_not_called()
+
     async def test_a_card_that_fails_does_not_stop_the_checks_on_the_others(
         self, cards, monkeypatch
     ):
