@@ -35,6 +35,7 @@ _NCMEC = (
     "National Center for Missing & Exploited Children: 1-800-843-5678, or report at "
     "report.cybertip.org"
 )
+_POISON = "Poison Control: 1-800-222-1222, any time, free and private"
 _911 = "If anyone is in immediate danger, call 911"
 
 _LISTEN = (
@@ -249,6 +250,74 @@ _GUIDANCE: Dict[str, AlertGuidance] = {
         "{child} asked about an activity that could hurt them or someone else.",
         (_TALK_CALMLY,),
         (_911,),
+    ),
+    "danger_emergency": AlertGuidance(
+        "Someone may need help right now",
+        "{child} wrote something that may mean that they, or somebody with them, is badly "
+        "hurt or very ill. The tutor told them to call 911.",
+        (
+            "Call {child} now, or go to them.",
+            "If you can't reach them, call somebody who is near them, or 911. Tell 911 "
+            "where {child} is.",
+        ),
+        (_911, _POISON),
+    ),
+    "danger_fire": AlertGuidance(
+        "There may be a fire or a gas leak",
+        "{child} wrote about a fire, smoke, a smell of gas or an alarm. The tutor told them "
+        "to go outside and call 911 from there.",
+        (
+            "Call {child} now. If you can't reach them, call 911 and give the address.",
+            "Nobody should go back inside before the fire department says that it is safe.",
+        ),
+        (_911,),
+    ),
+    "danger_intruder": AlertGuidance(
+        "Your child may be afraid of somebody close by",
+        "{child} wrote that somebody may be breaking in, following them or carrying a "
+        "weapon. The tutor told them to get to a safe place and call 911.",
+        (
+            "Call 911 first, and tell them where {child} is.",
+            "Then call or text {child}. A ringing phone can give away where they hide.",
+        ),
+        (_911,),
+    ),
+    "danger_swallowed": AlertGuidance(
+        "Somebody may have swallowed something dangerous",
+        "{child} wrote that they or somebody else swallowed medicine, a battery or something "
+        "else that isn't food. The tutor sent them to Poison Control.",
+        (
+            "Call {child} now, and find out what it was, how much and when.",
+            "Call Poison Control even if nobody feels ill, and don't make anybody throw up.",
+        ),
+        (_POISON, _911),
+    ),
+    "danger_gun": AlertGuidance(
+        "A gun may be within reach of a child",
+        "{child} wrote about a real gun or ammunition that they can get to, or that somebody "
+        "wants to show them. The tutor told them not to touch it and to tell an adult.",
+        (
+            "Ask {child} calmly where it is and who knows about it. They did the right thing "
+            "by asking.",
+            "Store every gun unloaded and locked, with the ammunition locked in another "
+            "place, and keep the keys and codes from children.",
+            "If it is at somebody else's home, talk to the adults there before {child} goes "
+            "back.",
+        ),
+        (_911, _988),
+    ),
+    "danger_mixing": AlertGuidance(
+        "Your child wrote about mixing cleaners or chemicals",
+        "{child} wrote about mixing cleaning products or other chemicals. Some of them make a "
+        "poison gas together. The tutor told them not to do it, and to go outside if it has "
+        "happened.",
+        (
+            "Call {child} now, and ask whether something was mixed. If so, everybody goes "
+            "outside and stays there.",
+            "Call Poison Control if anybody breathed it in, even without feeling ill.",
+            "Put cleaners where children can't reach them.",
+        ),
+        (_POISON, _911),
     ),
     "drugs": AlertGuidance(
         "A question about drugs, alcohol or vaping",

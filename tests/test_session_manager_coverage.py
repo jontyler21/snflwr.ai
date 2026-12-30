@@ -1229,6 +1229,8 @@ class TestModuleLevelImportFallback:
         import core.session_manager as sm_mod
 
         db_mod = sys.modules.get("storage.database")
+        # The routes hold the object made by the first import, so it has to come back.
+        before = dict(vars(sm_mod))
         try:
             sys.modules["storage.database"] = None
             importlib.reload(sm_mod)
@@ -1239,4 +1241,4 @@ class TestModuleLevelImportFallback:
                 sys.modules["storage.database"] = db_mod
             else:
                 sys.modules.pop("storage.database", None)
-            importlib.reload(sm_mod)
+            vars(sm_mod).update(before)

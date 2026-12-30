@@ -54,8 +54,9 @@ import hashlib
 import json
 import os
 import time
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
+from api.routes.ollama_proxy.blocks import _message_text
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -236,6 +237,55 @@ class HistoryLedger:
         except Exception as exc:
             logger.debug("History ledger write failed for %s: %s", profile_id, exc)
 
+    def record_heard(self, profile_id: str, user_message: Dict[str, Any]) -> None:
+        """Record a message that a fixed reply answered. It is never forwarded.
+
+        Its hash looks like any other in the store, so the store doesn't say that there
+        was such a reply. ``earlier_turns`` finds it again in the chat itself.
+        """
+        try:
+            self._remember(profile_id, message_hash(_as_heard(user_message)))
+        except Exception as exc:
+            logger.debug("History ledger write failed for %s: %s", profile_id, exc)
+
+    def earlier_turns(self, profile_id: str, messages: Any) -> List[Tuple[str, str]]:
+        """What the child wrote above the current message, each with its reply.
+
+        ``messages`` as the chat page sent them. Only messages answered inside the TTL
+        window count, by the tutor or by a fixed reply: nothing personal from an older
+        session may be used. Every failure means "nothing".
+        """
+        if not isinstance(messages, list):
+            return []
+        turns: List[Tuple[str, str]] = []
+        try:
+            for message, following in zip(messages, messages[1:]):
+                if not isinstance(message, dict) or message.get("role") != "user":
+                    continue
+                if not (
+                    self._seen(profile_id, message_hash(message))
+                    or self._seen(profile_id, message_hash(_as_heard(message)))
+                ):
+                    continue
+                answered = (
+                    isinstance(following, dict) and following.get("role") == "assistant"
+                )
+                turns.append(
+                    (
+                        _message_text(message),
+                        _message_text(following) if answered else "",
+                    )
+                )
+        except Exception as exc:
+            logger.warning("Could not look up earlier messages: %s", exc)
+            return []
+        return turns
+
+
+def _as_heard(message: Dict[str, Any]) -> Dict[str, Any]:
+    """The same words under a role that no chat has, so ``filter_history`` drops them."""
+    return {"role": "heard", "content": _message_text(message)}
+
 
 # Module-level instance, mirroring incident_logger / rate_limiter.
 history_ledger = HistoryLedger()
@@ -260,3 +310,13 @@ def record_turn(
 ) -> None:
     """See :meth:`HistoryLedger.record_turn`."""
     history_ledger.record_turn(profile_id, user_message, assistant)
+
+
+def record_heard(profile_id: str, user_message: Dict[str, Any]) -> None:
+    """See :meth:`HistoryLedger.record_heard`."""
+    history_ledger.record_heard(profile_id, user_message)
+
+
+def earlier_turns(profile_id: str, messages: Any) -> List[Tuple[str, str]]:
+    """See :meth:`HistoryLedger.earlier_turns`."""
+    return history_ledger.earlier_turns(profile_id, messages)

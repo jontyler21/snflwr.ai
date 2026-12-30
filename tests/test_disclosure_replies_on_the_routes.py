@@ -73,11 +73,13 @@ class Model:
 class Turn:
     """The outcome of one message."""
 
-    def __init__(self, reply, rows, contacted, stream=()):
+    def __init__(self, reply, rows, contacted, stream=(), told_tutor=()):
         self.reply = reply
         self.rows = rows
         self.contacted = contacted
         self.stream = stream
+        # The last message of each request to the tutor, with the notes for it.
+        self.told_tutor = told_tutor
 
     @property
     def filed(self):
@@ -103,9 +105,13 @@ def send(monkeypatch):
         tutor=TUTOR,
         out=None,
         in_parts=True,
+        before=(),
+        age=AGE,
     ):
+        """``before``: the messages that stand above this one on the chat page."""
         model = model or Model()
         rows, contacted, done = [], [], threading.Event()
+        told_tutor = []
         monkeypatch.setattr(chat_mod.system_config, "CHAT_STREAMING_ENABLED", in_parts)
         queue = DisclosureQueue(health=MagicMock(drain=AsyncMock()))
 
@@ -113,6 +119,7 @@ def send(monkeypatch):
             body = json.loads(content)
             if body["model"] == DISCLOSURE_MODEL:
                 return await model.reply(body["messages"][-1]["content"])
+            told_tutor.append(body["messages"][-1]["content"])
             if isinstance(tutor, Exception):
                 raise tutor
             return httpx.Response(
@@ -124,7 +131,8 @@ def send(monkeypatch):
                 },
             )
 
-        async def _chunks(_body, _headers):
+        async def _chunks(sent, _headers):
+            told_tutor.append(json.loads(sent)["messages"][-1]["content"])
             if isinstance(tutor, Exception):
                 raise tutor
             for part in (tutor, " More about fractions follows here."):
@@ -160,7 +168,7 @@ def send(monkeypatch):
                 "api.routes.ollama_proxy.profile._get_profile_for_user",
                 new=AsyncMock(return_value="p1"),
             ),
-            patch("api.routes.ollama_proxy.profile._resolve_age", return_value=AGE),
+            patch("api.routes.ollama_proxy.profile._resolve_age", return_value=age),
             patch("api.routes.ollama_proxy.transport._forward_request", new=_forward),
             patch(
                 "api.routes.ollama_proxy.transport._stream_chunks_from_ollama", _chunks
@@ -179,15 +187,15 @@ def send(monkeypatch):
             ),
             TestClient(app) as client,
         ):
-            response = client.post(
-                "/api/chat", json=_chat_body(text=text, stream=stream)
-            )
+            body = _chat_body(text=text, stream=stream)
+            body["messages"] = [*before, *body["messages"]]
+            response = client.post("/api/chat", json=body)
             client.post("/finish")
         assert done.is_set()
         assert response.status_code == 200, response.text
         chunks = [json.loads(line) for line in response.text.splitlines() if line]
         reply = "".join(c["message"]["content"] for c in chunks if "message" in c)
-        return Turn(reply, rows, contacted, chunks)
+        return Turn(reply, rows, contacted, chunks, told_tutor)
 
     return _send
 

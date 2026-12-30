@@ -41,6 +41,7 @@ from core.chat_pipeline import (
     maybe_ask_for_the_fact,
     maybe_prepend_age_range,
     maybe_remind_of_homework,
+    maybe_say_what_came_before,
     maybe_say_words_only,
     strip_system_messages,
     usage_from,
@@ -361,6 +362,8 @@ class _StudentTurn:
     turn_key: str = ""
     # Did the child get the reply about suicide earlier in this chat?
     crisis_before: bool = False
+    # What the child wrote before in this chat, each with its reply, in the last hours.
+    earlier: List[Tuple[str, str]] = field(default_factory=list)
     # A plain question about the world, which the tutor may simply answer.
     plain_fact: bool = False
     asked_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
@@ -547,6 +550,9 @@ async def _prepare_student_turn(
         body["messages"] = messages
         dirty = True
 
+    # From the messages as they were sent, like ``crisis_before``.
+    earlier = history_ledger.earlier_turns(profile_id, sent_messages)
+
     # Only after the ledger, which knows each reply as the child received it.
     if len(messages) > 1:
         messages = break_reminder.without_notices(messages)
@@ -614,6 +620,7 @@ async def _prepare_student_turn(
         ),
         turn_key=turn_key(sent_messages),
         crisis_before=crisis_before,
+        earlier=earlier,
     )
     try:
         ctx.withhold_from_parent = await asyncio.to_thread(
@@ -629,8 +636,11 @@ def _fixed_reply(ctx: _StudentTurn, reply: str) -> Response:
     due.
 
     Not recorded in the history ledger, so the message is not sent to the tutor or
-    judged again with the child's next question.
+    judged again with the child's next question. Only that it was answered is remembered,
+    for a question that goes on about it.
     """
+    if ctx.messages:
+        history_ledger.record_heard(ctx.profile_id, ctx.messages[-1])
     told = _with_notice(ctx, reply)
     _emit_turn_trace(ctx)
     return _gate_block(ctx.model, told, stream=ctx.stream)
@@ -716,6 +726,7 @@ def _new_support(ctx: _StudentTurn) -> TurnSupport:
         withheld=ctx.withhold_from_parent,
         on_withhold=ctx.hold_back,
         crisis_before=ctx.crisis_before,
+        earlier=ctx.earlier,
     )
 
 
@@ -1800,6 +1811,13 @@ async def _answer_a_child(ctx: _StudentTurn) -> Response:
     )
     if noted_messages is not None and noted:
         forwarded_messages = noted_messages
+        body_changed = True
+
+    followed_messages, follows = maybe_say_what_came_before(
+        forwarded_messages, ctx.user_question, [reply for _words, reply in ctx.earlier]
+    )
+    if followed_messages is not None and follows:
+        forwarded_messages = followed_messages
         body_changed = True
 
     if body_changed:

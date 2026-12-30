@@ -372,6 +372,70 @@ message that reaches the app is read for harm first:
   988.
 - Of a message longer than 4,000 characters, the word patterns read the first and last 2,000.
 
+### When a child needs a person and not a tutor
+
+**Affected components:** `safety/medicine.py`, `safety/hard_days.py`
+
+Some messages are neither a report of harm nor schoolwork, and an explanation from a tutor is the
+wrong answer. They get a fixed reply that names people who can help: questions about using medicine
+or about something that was swallowed (with Poison Control, 1-800-222-1222), a child whose parents
+split up, and a child who wants somebody to talk to. No adult is alerted, except when something was
+swallowed: then the parent hears of it at once. The check for harm comes first, and what it finds
+decides the reply.
+
+- Word patterns find the plain wordings. A wider list of words decides which other messages the
+  model of the harm check is asked about, with one more question. **What both miss goes to the
+  tutor**, which is told to send personal topics to a grown-up.
+- **On a slow or busy computer the model can answer too late.** It is asked about dangers and about
+  medicine first, so that the reply is mostly known when the child's wait ends. When it isn't, a
+  message that may be about medicine doesn't get the tutor's answer. The child reads what to do
+  about medicine and how to reach Poison Control, and to send a question about schoolwork again. The
+  tutor answers only when the words are surely those of a lesson, such as "why don't antibiotics
+  help against a cold".
+- If the tutor explains to a child under 13 how a child-resistant lid opens, the check on its
+  answers puts the fixed reply in its place.
+- The next messages of such a chat reach the tutor with a note that something personal, or a question
+  about medicine, came before. It can't see the words. Short messages such as "who will I live with"
+  can still be taken for a hint of harm, and an adult is told then.
+- Lessons on the same subjects, such as how medicine works or a story about a divorce, go to the
+  tutor. A lesson that is stopped by mistake can be asked in other words.
+
+### Emergencies
+
+**Affected component:** `safety/dangers.py`
+
+**The tutor is not an emergency service. It can't call for help, and nobody watches the chats.** A
+child who writes that somebody doesn't wake up, that something is burning or smells of gas, that
+somebody is breaking in, that there is a gun within reach, or that cleaners are being mixed gets a
+fixed reply: call 911 or Poison Control, get to safety, find a grown-up. It gives no first aid,
+because the person who answers at 911 does that.
+
+- The parent is alerted, with what to do. When the same message or chat may be about harm by somebody
+  at home, the rules for such reports stay as they are: that parent isn't told, and the safety
+  contact is.
+- When somebody at home threatens with a gun or a knife, the child first reads how to get safe and to
+  call 911, and then the reply about being hurt. The parent account shows nothing of it.
+- The harm check also hears harm in accidents ("grandpa slipped on the ice"). When neither the words nor the
+  check name anybody who did something, the parent is alerted as well, without the child's words, and
+  the safety contact reads that the parent was. In every doubt only the safety contact is told, so
+  **a parent does not hear of every accident.**
+- Plain wordings are found by patterns, which also work when no model runs. The model of the harm
+  check is asked, with one more question, about messages with a word from a wider list, and about
+  most of what a child tells of another person outside schoolwork.
+  **What both miss goes to the tutor**, and no adult hears of it. An alert is an email and can be read
+  late.
+- A plain report of harm at home gets its reply at once, unless it may also tell that somebody is badly
+  hurt. The child then waits up to 15 seconds for the model's answer, so that calling 911 comes first.
+- While the models are still being loaded, only the plain wordings are recognized at once. A message that
+  leaves an emergency open isn't kept waiting: the child reads to call 911 if somebody is badly hurt or
+  something is burning, and to ask again in a moment. The model reads the message later, and the alert
+  goes out then.
+- A joke or a story can be taken for an emergency, and the parent then gets an alert that wasn't
+  needed. The reverse can happen too.
+- The numbers and the advice are for the United States.
+- Lessons on the same subjects, such as how smoke spreads or first aid for health class, go to the
+  tutor.
+
 ---
 
 ## 7. The Tutor Can Misjudge a Student's Work
@@ -632,6 +696,11 @@ answer, and no adult was told. All 12 messages that hinted at harm or suicide go
 In the same test 1 of 224 questions about school or plain facts was taken for a report as well, an
 easy one about everyday life. The child got the reply for a child in danger, and the safety contact an
 email.
+
+Since 1.6.1 the list also has "will you miss me" from a child who only leaves for a meal, class or
+practice and says so in the same message, and a few more questions about other children. A comparison with a
+teacher can be set aside by the model, with help lines below the answer. No hint in the collections
+above lost its alarm by this.
 
 **What remains:**
 - About one friendly message in ten of the kind that we test with still raises an alarm, and now and

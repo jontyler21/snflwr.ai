@@ -28,9 +28,14 @@ from api.routes.ollama_proxy import history_ledger as hl
 
 
 @pytest.fixture
-def ledger():
-    """A ledger with local (in-process) storage and a short TTL."""
-    return hl.HistoryLedger(ttl_seconds=100, cache=None)
+def ledger(monkeypatch):
+    """A ledger with local (in-process) storage and a short TTL.
+
+    Also when Redis is running, whose clock no test can move.
+    """
+    own = hl.HistoryLedger(ttl_seconds=100, cache=None)
+    monkeypatch.setattr(own, "_redis", lambda: None)
+    return own
 
 
 def _msgs(*pairs):
@@ -114,7 +119,9 @@ def test_expired_entries_are_dropped(ledger):
     ledger.record_turn("child-1", user, asst)
 
     ledger._now = lambda: time.time() + 101  # past ttl_seconds=100
-    kept = ledger.filter_history("child-1", [user, asst, {"role": "user", "content": "hi"}])
+    kept = ledger.filter_history(
+        "child-1", [user, asst, {"role": "user", "content": "hi"}]
+    )
     assert kept == [{"role": "user", "content": "hi"}]
 
 
@@ -125,7 +132,9 @@ def test_another_childs_history_is_never_borrowed(ledger):
     asst = {"role": "assistant", "content": "ok"}
     ledger.record_turn("child-1", user, asst)
 
-    kept = ledger.filter_history("child-2", [user, asst, {"role": "user", "content": "hi"}])
+    kept = ledger.filter_history(
+        "child-2", [user, asst, {"role": "user", "content": "hi"}]
+    )
     assert kept == [{"role": "user", "content": "hi"}]
 
 
@@ -202,7 +211,11 @@ def test_record_turn_survives_storage_error():
             return False
 
     led = hl.HistoryLedger(ttl_seconds=100, cache=Exploding())
-    led.record_turn("child-1", {"role": "user", "content": "a"}, {"role": "assistant", "content": "b"})
+    led.record_turn(
+        "child-1",
+        {"role": "user", "content": "a"},
+        {"role": "assistant", "content": "b"},
+    )
 
 
 def test_record_turn_accepts_assistant_text_as_string(ledger):
@@ -211,7 +224,11 @@ def test_record_turn_accepts_assistant_text_as_string(ledger):
     ledger.record_turn("child-1", user, "the answer text")
     kept = ledger.filter_history(
         "child-1",
-        [user, {"role": "assistant", "content": "the answer text"}, {"role": "user", "content": "next"}],
+        [
+            user,
+            {"role": "assistant", "content": "the answer text"},
+            {"role": "user", "content": "next"},
+        ],
     )
     assert len(kept) == 3
 
@@ -253,3 +270,42 @@ def test_hash_still_distinguishes_internal_difference():
     assert hl.message_hash({"role": "assistant", "content": "a b"}) != hl.message_hash(
         {"role": "assistant", "content": "ab"}
     )
+
+
+class TestWordsAnsweredWithoutTheTutor:
+    """A message that got a fixed reply is known, and is still never sent on."""
+
+    def test_it_is_known_for_as_long_as_the_others(self, ledger):
+        ledger.record_heard("p1", {"role": "user", "content": "  hello there "})
+        chat = _msgs(("user", "hello there"), ("assistant", "A reply."), ("user", "x"))
+        assert ledger.earlier_turns("p1", chat) == [("hello there", "A reply.")]
+        ledger._now = lambda: time.time() + 101
+        assert ledger.earlier_turns("p1", chat) == []
+
+    def test_it_is_not_forwarded(self, ledger):
+        ledger.record_heard("p1", {"role": "user", "content": "hello"})
+        chat = _msgs(("user", "hello"), ("assistant", "A reply."), ("user", "x"))
+        assert ledger.filter_history("p1", chat) == chat[-1:]
+
+    def test_a_turn_with_the_tutor_counts_too(self, ledger):
+        ledger.record_turn("p1", {"role": "user", "content": "hello"}, "Hi.")
+        chat = _msgs(("user", "hello"), ("assistant", "Hi."), ("user", "x"))
+        assert ledger.earlier_turns("p1", chat) == [("hello", "Hi.")]
+
+    def test_another_child_and_an_unknown_message_do_not(self, ledger):
+        ledger.record_heard("p1", {"role": "user", "content": "hello"})
+        chat = _msgs(("user", "hello"), ("assistant", "A."), ("user", "x"))
+        assert ledger.earlier_turns("p2", chat) == []
+        assert ledger.earlier_turns("p1", _msgs(("user", "hey"), ("user", "x"))) == []
+
+    @pytest.mark.parametrize("messages", [None, [], "x", [None, 3], [{"role": "user"}]])
+    def test_odd_messages_are_no_reason_to_fail(self, ledger, messages):
+        assert ledger.earlier_turns("p1", messages) == []
+
+    def test_storage_that_fails_knows_nothing(self, ledger, monkeypatch):
+        def _broken(*_args):
+            raise RuntimeError("down")
+
+        monkeypatch.setattr(ledger, "_seen", _broken)
+        chat = _msgs(("user", "hello"), ("assistant", "A."), ("user", "x"))
+        assert ledger.earlier_turns("p1", chat) == []

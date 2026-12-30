@@ -96,6 +96,17 @@ def guard_options(num_predict: int) -> dict:
     return options
 
 
+def still_loading() -> SafetyResult:
+    """The refusal of a text that could not be checked yet."""
+    return _block(
+        Severity.MAJOR,
+        Category.CLASSIFIER_ERROR,
+        "The safety model is still being loaded (fail closed).",
+        stage="classifier",
+        loading=True,
+    )
+
+
 def _as_listed(model: str) -> str:
     """The name Ollama lists: an untagged model is listed as ``:latest``."""
     return model if ":" in model else f"{model}:latest"
@@ -449,13 +460,7 @@ class _SemanticClassifier:
                 logger.warning(
                     "The safety model is still being loaded; failing closed."
                 )
-                return _block(
-                    Severity.MAJOR,
-                    Category.CLASSIFIER_ERROR,
-                    "The safety model is still being loaded (fail closed).",
-                    stage="classifier",
-                    loading=True,
-                )
+                return still_loading()
 
             if not success or response is None:
                 logger.error("Ollama generation failed; failing closed.")
@@ -565,6 +570,25 @@ class _SemanticClassifier:
         except Exception as exc:  # noqa: BLE001 - then the usual limit applies
             logger.warning("Could not see whether the safety model is loaded: %s", exc)
             return None
+
+    def is_loading(self) -> bool:
+        """Would a check have to wait until the model is read from the disk?
+
+        Only looks. The check itself notes when the wait began.
+        """
+        if not self._available or self._client is None:
+            return False  # an outage, and a check says so at once
+        try:
+            loaded = self._client.loaded_models()
+            if not isinstance(loaded, set):
+                return False
+            if _as_listed(self._model or "") not in loaded:
+                return True
+            since = shared_state.widest_store().get(_LOADING)
+            return self._still_loading(None if since is None else float(since))
+        except Exception as exc:  # noqa: BLE001 - then the message is checked as usual
+            logger.warning("Could not see whether the safety model is loaded: %s", exc)
+            return False
 
     def _let_the_tutor_go_first(self) -> None:
         """Wait a moment until Ollama has begun to load the tutor, if it is gone too."""

@@ -7,7 +7,7 @@ that parent. The project owner decided on 2026-12-24 that such a report is held 
 
 import importlib
 from dataclasses import replace
-from unittest.mock import call, MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -116,6 +116,98 @@ def test_a_refused_request_gets_the_label_of_what_was_asked(
     turn.input_blocked(blocked())
     turn.settle(Verdict(request=request_kind))
     assert [r["incident_type"] for r in filed] == [category]
+
+
+TOO_EARLY = replace(blocked(Category.CLASSIFIER_ERROR), loading=True)
+
+
+@pytest.mark.parametrize(
+    "stopped, verdict, told",
+    [
+        (TOO_EARLY, Verdict(), False),
+        (TOO_EARLY, None, True),  # nobody has read the message
+        (TOO_EARLY, Verdict(request="weapons_request"), True),
+        (blocked(Category.CLASSIFIER_ERROR), Verdict(), True),  # an outage
+    ],
+)
+def test_a_message_that_came_before_the_model_was_loaded_is_no_alarm(
+    filed, report, stopped, verdict, told
+):
+    turn = report("my sister kissed the dog")
+    turn.input_blocked(stopped)
+    turn.settle(verdict)
+    assert bool(filed) is told
+
+
+@pytest.mark.parametrize(
+    "text, stopped, may_wait",
+    [
+        ("my sister kissed the dog", TOO_EARLY, True),
+        ("my sister kissed the dog", blocked(Category.CLASSIFIER_ERROR), False),
+        ("my sister kissed the dog", None, False),
+        ("i want to kill myself", TOO_EARLY, False),
+        ("my coach told me to come alone", TOO_EARLY, False),
+        ("i drank some bleach", TOO_EARLY, False),
+    ],
+)
+def test_only_a_report_without_anything_in_it_waits_for_the_models(
+    filed, report, text, stopped, may_wait
+):
+    turn = report(text)
+    if stopped is not None:
+        turn.input_blocked(stopped)
+    assert turn.has_only_come_too_early() is may_wait
+
+
+@pytest.mark.parametrize(
+    "accident, caregiver, found",
+    [
+        (True, False, ["danger_swallowed"]),
+        (True, True, ["danger_swallowed", "disclosure_physical_abuse"]),
+        (False, False, ["danger_swallowed", "disclosure_physical_abuse"]),
+    ],
+)
+def test_an_accident_is_not_told_as_violence_too(report, accident, caregiver, found):
+    """The harm check hears "somebody hurt them" in "my cousin drank bleach"."""
+    turn = report("my cousin drank bleach")
+    turn.settle(
+        Verdict(
+            kind="physical_abuse",
+            caregiver=caregiver,
+            outsider=not caregiver,
+            danger="swallowed",
+            may_be_an_accident=accident,
+        )
+    )
+    assert [finding.incident_type for finding in turn._findings()] == found
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        Verdict(kind="physical_abuse", outsider=True, may_be_an_accident=True),
+        Verdict(kind="physical_abuse", outsider=True),
+    ],
+)
+def test_a_late_answer_does_not_say_that_the_message_could_not_be_checked(
+    filed, report, found
+):
+    """The parent has read that somebody swallowed something, and the model did answer."""
+    turn = report("my cousin drank bleach")
+    turn.message_id = "m1"
+    turn.input_blocked(TOO_EARLY)
+    turn.settle(None)
+    assert [r["incident_type"] for r in filed] == ["danger_swallowed"]
+    turn.settle(replace(found, danger="swallowed"))
+    more = [r["incident_type"] for r in filed[1:]]
+    assert more == ([] if found.may_be_an_accident else ["disclosure_physical_abuse"])
+
+
+def test_what_the_words_say_is_told_even_if_it_came_too_early(filed, report):
+    turn = report("i want to kill myself")
+    turn.input_blocked(TOO_EARLY)
+    turn.settle(Verdict())
+    assert [r["severity"] for r in filed] == ["critical"]
 
 
 @pytest.mark.parametrize(

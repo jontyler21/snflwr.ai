@@ -11,6 +11,7 @@ import pytest
 from api.routes.ollama_proxy.admission import InferenceBusy
 from core.inference.base import EngineOverloaded
 from core.proxy_messages import BUSY_MESSAGE
+from safety import dangers
 from safety.disclosure_response import NOT_READ_YET, UNCERTAIN_REPLY
 from safety.pipeline.models import Category, Severity, _block
 from tests.test_chat_saved_for_parents import (  # noqa: F401 - fixtures
@@ -114,7 +115,10 @@ def test_a_refused_message_gets_the_reply_for_one_that_is_not_understood(
     silent, message, category, helped
 ):
     silent.check_input.return_value = _block(Severity.MAJOR, category, "x", stage="x")
-    assert (silent.send(message) == UNCERTAIN_REPLY) is helped
+    reply = silent.send(message)
+    assert reply.endswith(UNCERTAIN_REPLY) is helped
+    # Nobody has read it, and by its words it may be about somebody in danger.
+    assert reply.startswith(dangers.UNREAD) is helped
 
 
 def test_the_next_message_is_not_stopped_for_the_help_lines(silent):

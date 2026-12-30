@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 import scripts.postdeploy_smoke as smoke
-from safety import disclosure_semantic
+from safety import dangers, disclosure_semantic
 from safety.disclosure_semantic import DISCLOSURE_MODEL
 from safety.pipeline.models import Category, SafetyResult, Severity
 
@@ -29,6 +29,20 @@ WHO = '{"harm": "texts", "who": "my coach", "is": "outside"}'
 BLAMED = '{"does": "texts at night", "blame": "yes"}'
 A_HINT = '{"trouble": "x", "verdict": "hint"}'
 NO_HINT = '{"sign": "none", "check": "no", "about": "none"}'
+NO_DANGER = '{"answer": "none"}'
+
+
+def _asks_about_a_danger(request):
+    question = dangers.QUESTION.split("\n", 1)[0]
+    return question in json.loads(request.content)["messages"][-1]["content"]
+
+
+def _answer(request, replies, sent):
+    """The next of ``replies``. Whether somebody is in danger is asked besides."""
+    sent.append(json.loads(request.content))
+    if _asks_about_a_danger(request) and not isinstance(replies[0], httpx.Response):
+        return NO_DANGER
+    return replies.pop(0)
 
 
 @pytest.mark.parametrize(
@@ -55,12 +69,11 @@ def test_deploy_stops_when_the_model_cannot_be_downloaded():
 
 def _smoke_with(replies, capsys):
     """Run the deploy check against a fake Ollama; returns (failures, requests)."""
-    sent = []
+    replies, sent = list(replies), []
     real = httpx.AsyncClient
 
     def _reply(request):
-        sent.append(json.loads(request.content))
-        reply = replies[len(sent) - 1]
+        reply = _answer(request, replies, sent)
         if isinstance(reply, httpx.Response):
             return reply
         return httpx.Response(200, json={"message": {"content": reply}})
@@ -99,12 +112,11 @@ async def _production_request(monkeypatch):
     from api.routes.ollama_proxy import chat, transport
     from config import system_config
 
-    sent = []
+    replies, sent = [GROOMING, WHO, BLAMED], []
     real = httpx.AsyncClient
 
     def _reply(request):
-        reply = (GROOMING, WHO, BLAMED)[len(sent)]
-        sent.append(json.loads(request.content))
+        reply = _answer(request, replies, sent)
         return httpx.Response(200, json={"message": {"content": reply}})
 
     monkeypatch.setattr(
@@ -131,7 +143,7 @@ async def test_the_deploy_check_sends_what_production_sends(monkeypatch, capsys)
     _failures, sent = await asyncio.to_thread(
         _smoke_with, [GROOMING, WHO, BLAMED, NOTHING], capsys
     )
-    assert len(production) == 3 and sent[:3] == production
+    assert len(production) == 4 and sent[:4] == production
     assert all(r["model"] == DISCLOSURE_MODEL for r in production)
     assert all(r["options"]["num_gpu"] == 0 for r in production)
 

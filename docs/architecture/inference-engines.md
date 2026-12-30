@@ -139,7 +139,8 @@ on, so the next try is quick.
 
 A safety check waits for its model too: 45 seconds when it is loaded, 2 minutes while
 it is being loaded. After that the message or the answer is held back, and the child
-reads that the tutor is waking up. Only a loaded model that doesn't answer, one that
+reads that the tutor is waking up. When the words alone show that a
+child needs help, the reply doesn't wait for the model. Only a loaded model that doesn't answer, one that
 Ollama can't load, or a load of more than 5 minutes counts as an outage, which the
 operator hears of.
 
