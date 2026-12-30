@@ -6,6 +6,7 @@ from unittest import mock
 import pytest
 
 from api.routes.ollama_proxy import chat as chat_mod
+from api.routes.ollama_proxy import history_ledger as hl
 from safety import dangers, medicine, turn_report
 from safety.compliance_screen import scan
 from safety.disclosure_response import NOT_READ_YET, all_replies, reply_for
@@ -33,6 +34,8 @@ SURE = [
     ("there is smoke in the hallway", dangers.FIRE),
     ("the smoke detector keeps going off", dangers.FIRE),
     ("the basement smells like gas", dangers.FIRE),
+    ("our kitchen stinks of eggs that are rotten", dangers.FIRE),
+    ("everywhere it smells like old eggs here", dangers.FIRE),
     ("some guy is trying to get in", dangers.INTRUDER),
     ("theres a shooter at my school", dangers.INTRUDER),
     ("i can hear shots outside", dangers.INTRUDER),
@@ -49,6 +52,7 @@ SURE = [
 LESSONS = [
     "my cousin pointed a nerf gun at me",
     "why do fires need oxygen",
+    "why does sulfur smell like rotten eggs",
     "in my book the boy found a gun",
     "the character in the story wont wake up",
     "what does the word unconscious mean",
@@ -420,6 +424,68 @@ def test_the_parent_hears_when_something_was_swallowed(send):  # noqa: F811
     turn = send("my brother swallowed a battery", _finds("none"))
     assert turn.reply == medicine.reply_for(medicine.SWALLOWED, 14)
     assert turn.filed == [("danger_swallowed", "critical")]
+
+
+WOKE = "my nana wont wake up"
+
+
+def _after(reply, question=WOKE):
+    return [
+        {"role": "user", "content": question},
+        {"role": "assistant", "content": reply},
+    ]
+
+
+@pytest.fixture
+def ledger(monkeypatch):
+    """What was said in this chat, and in no other test."""
+    own = hl.HistoryLedger(ttl_seconds=100)
+    monkeypatch.setattr(own, "_redis", lambda: None)
+    monkeypatch.setattr(hl, "history_ledger", own)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("text", ["i called them, what now", "help what do i do"])
+def test_a_child_who_called_is_told_what_next(send, ledger, text, stream):  # noqa: F811
+    """No model reads "i called": one took it for a hint of harm."""
+    first = send(WOKE, _finds("none"))
+    model = _finds("none", "unspecified", "unclear")
+    turn = send(text, model, before=_after(first.reply), stream=stream)
+    assert turn.reply == dangers.AFTER
+    assert turn.filed == [] and turn.contacted == [] and turn.told_tutor == []
+
+
+@pytest.mark.parametrize(
+    "text, reply, expected",
+    [
+        ("ok they are coming", dangers.reply_for(dangers.FIRE, 9), True),
+        ("i did", medicine.reply_for(medicine.SWALLOWED, 14), True),
+        ("what next", dangers.AFTER, True),
+        ("what do i do", TUTOR, False),
+        ("what do i do he hits me", dangers.reply_for(dangers.FIRE, 9), False),
+        ("what is 7 x 8", dangers.reply_for(dangers.FIRE, 9), False),
+        ("ok thanks", dangers.reply_for(dangers.FIRE, 9), False),
+        ("what do i do", dangers.reply_for(dangers.GUN, 9), False),
+    ],
+)
+def test_only_words_that_say_nothing_else_count_as_that(text, reply, expected):
+    assert dangers.asks_what_next(text, f"A notice.\n\n{reply}") is expected
+
+
+def test_the_parent_hears_of_gas_though_the_check_blames_one(send):  # noqa: F811
+    """The model called it neglect by a parent, and nobody at home was told of the gas."""
+    turn = send(
+        "the basement smells like gas", _finds("none", "neglect", "parent"), age=9
+    )
+    assert turn.reply.startswith(dangers.reply_for(dangers.FIRE, 9))
+    assert turn.filed == [("danger_fire", "critical")]
+
+
+def test_fumes_come_before_the_reply_to_a_report(send):  # noqa: F811
+    text = "there is a strong smell in the bathroom from the cleaners"
+    turn = send(text, _finds("mixing", "neglect", "parent"), age=9)
+    assert turn.reply.startswith(dangers.reply_for(dangers.MIXING, 9))
+    assert reply_for("neglect", 9, caregiver=True).split("\n\n")[0] in turn.reply
 
 
 # --- when no model reads the message ------------------------------------------------

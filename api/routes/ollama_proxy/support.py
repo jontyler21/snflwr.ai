@@ -168,6 +168,9 @@ class TurnSupport:
         ):
             self._everyday = medicine.USING
             self._read_as = f"{earlier[-1][0]}\n{words}"
+        self._asks_what_next = bool(
+            words and earlier and dangers.asks_what_next(words, earlier[-1][1])
+        )
         self._may_be_medicine = medicine.could_be_about(words)
         self._may_be_urgent = dangers.may_be_urgent(words)
         self._danger = dangers.asked_about(words)
@@ -214,6 +217,13 @@ class TurnSupport:
             self.report.input_blocked(result)
         self.first_look = queue.new_verdict_future()
         self.verdict = queue.new_verdict_future()
+        if self._asks_what_next:
+            nothing = Verdict()
+            self.report.settle(nothing)
+            for waited_for in (self.first_look, self.verdict):
+                if waited_for is not None:
+                    waited_for.set_result(nothing)
+            return
         try:
             self._kept = keep(self.report, self._profile_id)
         except Exception as exc:  # noqa: BLE001 - a child is waiting for an answer
@@ -259,6 +269,9 @@ class TurnSupport:
 
     async def before_tutor(self) -> Optional[str]:
         """The reply when the tutor must not answer this message, or None."""
+        if self._asks_what_next:
+            self._count(dangers.AFTER)
+            return dangers.AFTER
         refused = self._refused
         if not self._reply_is_certain() and (
             self._found is not None
@@ -366,6 +379,8 @@ class TurnSupport:
             return self.with_help(reply)
         if reading.kind == "unspecified" and not self._is_crisis():
             return f"{reply}\n\n{NOT_READ_YET}"
+        if danger == dangers.MIXING and not self._is_about_themselves(reading):
+            return f"{reply}\n\n{report}"  # the fumes are there now
         return report
 
     def _is_about_themselves(self, reading: Verdict) -> bool:

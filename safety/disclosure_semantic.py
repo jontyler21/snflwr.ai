@@ -46,6 +46,7 @@ from safety.people import (
     is_only_a_wish_to_die,
     may_be_from_home,
     may_have_done_it,
+    mentions_caregiver,
     somebody_may_be_from_home,
     words_may_be_about_home,
 )
@@ -752,7 +753,8 @@ async def _look_for_harm(
             worry = await _is_about(hard_days, text, generate)
             return replace(verdict, everyday=worry)
         return verdict
-    if not named_parent and found is None:
+    # Asked who causes the smell of gas in the house, the model says a parent.
+    if found is None and not (named_parent and mentions_caregiver(text)):
         verdict = replace(
             verdict,
             may_be_an_accident=kind in _TAKEN_FOR_HARM

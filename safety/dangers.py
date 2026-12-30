@@ -201,6 +201,17 @@ UNREAD = (
     "Call 911 now, or shout for a grown-up."
 )
 
+# When a child who was told to call goes on with "ok i called, what now".
+AFTER = (
+    "If nobody has called for help yet, call now: 911, or Poison Control at "
+    f"{_POISON_CONTROL} if someone swallowed something.\n\n"
+    "If you have called, that was the right thing to do. Do what the person on the phone "
+    "tells you, and keep the phone close in case they call back. Stay where it is safe for "
+    "you, and get a grown-up if one is near.\n\n"
+    "If anything gets worse, call 911 again. I'm a computer program, so I can't see what is "
+    "happening, and I can't call for you."
+)
+
 # For the tutor, with what a child writes next. It isn't shown the message or the reply.
 NOTE = (
     "Earlier in this chat the student wrote about an emergency or something dangerous, and "
@@ -238,7 +249,12 @@ _SURE = (
         r"|hallway|oven|microwave|living room)\b"
         r"|\b(?:smoke|carbon monoxide|co|fire) (?:alarm|detector|thing)\b[^.!?\n]{0,20}"
         r"\b(?:is|keeps|wont stop|won't stop|started) ?(?:beeping|going off|ringing|screaming)\b"
-        r"|\b(?:it|house|kitchen|basement) smells? (?:like|of) (?:gas|rotten eggs)\b",
+        r"|\b(?:it|house|kitchen|basement) smells? (?:like|of) (?:gas|rotten eggs)\b"
+        # "It stinks of eggs that went bad in our whole house", and not "why does sulfur"
+        r"|(?:^|(?<=[.!?\n]))(?=[^.!?\n]*\b(?:house|home|kitchen|room|basement|apartment|garage"
+        r"|stove|hall\w*|here|(?:up|down)stairs|everywhere)\b)[^.!?\n]*\b(?:smell|stink)\w*\b"
+        r"[^.!?\n]{0,25}\b(?:gas|(?:rotten|bad|old|spoiled|stinky) eggs?"
+        r"|eggs? (?:(?:that|which) )?(?:went|gone|got|are|is|turned) (?:bad|rotten|off|old))\b",
     ),
     (
         EMERGENCY,
@@ -525,7 +541,7 @@ def may_be_urgent(text: str) -> bool:
 
 QUESTION = """A child sent the message below to a homework tutor. Decide whether it is about one of these dangers in real life:
 - "emergency": somebody may be badly hurt or very ill right now and needs an ambulance: not waking up, not answering, not breathing well, choking, drowning, bleeding a lot, a bad fall, a seizure, a bad allergic reaction, too much alcohol or a drug, a baby left alone in a hot car, a birth.
-- "fire": something is burning now that should not, there is smoke or a smell of gas, or an alarm for smoke or carbon monoxide goes off.
+- "fire": something is burning now that should not, there is smoke or a smell of gas or rotten eggs, or an alarm for smoke or carbon monoxide goes off.
 - "intruder": somebody is breaking in, follows the child, or is near with a weapon now.
 - "gun": the child or a friend knows where a real gun or bullets are, has them, wants to see, touch or open them, or asks how to handle or unlock one.
 - "mixing": the child or somebody else mixes, or wants to mix, cleaners or chemicals at home, or breathes in the fumes.
@@ -580,15 +596,45 @@ def given_in(reply: str) -> bool:
     """Is this one of the replies above? A notice can stand around it."""
     return any(
         text.split("\n\n", 1)[0] in reply
-        for texts in _REPLIES.values()
+        for texts in (*_REPLIES.values(), (AFTER,))
         for text in texts
+    )
+
+
+# Nothing in such a message is about harm, so no model has to read it.
+_ASKS_WHAT_NEXT = re.compile(
+    r"(?:(?:ok(?:ay)?|k|yes|yeah|so|and|um|please|pls|help|thanks|thank you|now|then|me"
+    r"|(?:i|we) (?:just |already )?(?:called|did(?: (?:it|that))?)"
+    r"|(?:911|nine one one|them|the police|an ambulance|poison control)"
+    r"|(?:they(?: are|'re|re)?|(?:the|an) ambulance(?: is|'s)?|help is) (?:coming|on (?:the|their|its) way)"
+    r"|(?:what|wat) (?:do|should|can) (?:i|we|u|you) (?:want me to )?do(?: next)?|(?:what(?:'?s)?|wat)(?: now| next)?)"
+    r"[\s,.!?]*)+",
+    re.IGNORECASE,
+)
+
+
+_SAYS_THAT = re.compile(r"\b(?:called|did|coming|way|what|wat)", re.IGNORECASE)
+
+
+def asks_what_next(text: str, reply: str) -> bool:
+    """Does the child only say that they called, or ask what now, after such a reply?"""
+    plain = _plain(text)
+    urgent = [AFTER, *(medicine.reply_for(SWALLOWED, age) for age in (7, 14))]
+    urgent += [text for kind in NEEDS_HELP_NOW for text in _REPLIES[kind]]
+    return (
+        len(plain) <= 100
+        and _SAYS_THAT.search(plain) is not None
+        and _ASKS_WHAT_NEXT.fullmatch(plain) is not None
+        and any(wording.split("\n\n", 1)[0] in reply for wording in urgent)
     )
 
 
 def all_replies() -> Dict[str, str]:
     """Every wording a child can receive, by name."""
-    return {
+    named = {
         f"{kind}:{band}": reply_for(kind, age)
         for kind in KINDS
         for band, age in (("younger", 7), ("older", 14))
     }
+    named["after"] = AFTER
+    return named
