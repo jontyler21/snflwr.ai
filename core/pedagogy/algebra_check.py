@@ -30,10 +30,16 @@ __all__ = [
     "Equation",
     "Run",
     "check_claims",
+    "is_simplest_root",
+    "is_an_assignment",
     "parse",
     "plain_powers",
     "read_runs",
+    "root_of_linear",
     "satisfies",
+    "settles_the_task",
+    "solve_pair",
+    "wrong_derivative",
 ]
 
 # -- expressions --------------------------------------------------------------
@@ -47,6 +53,10 @@ _FUNCTIONS: Dict[str, Callable[[float], float]] = {
     "cos": math.cos,
     "tan": math.tan,
     "ln": math.log,
+    # "sin 45" in a student's words. Never written like this by anybody: see _in_signs.
+    "sindeg": lambda angle: math.sin(math.radians(angle)),
+    "cosdeg": lambda angle: math.cos(math.radians(angle)),
+    "tandeg": lambda angle: math.tan(math.radians(angle)),
 }
 _CONSTANTS = {"pi": math.pi, "e": math.e}
 _MAX_TOKENS = 60
@@ -258,7 +268,6 @@ _TOKEN = re.compile(
     r"|(?P<space>[ \t]+)|(?P<other>.)",
     re.DOTALL,
 )
-_SPLIT = re.compile(r"sqrt|sin|cos|tan|ln|pi|.", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -299,6 +308,13 @@ class Run:
             return self.sides[0][1], _value(self.sides[1], {})
         except (ValueError, ZeroDivisionError, OverflowError):
             return None
+
+
+# Words that change what stands before them, or after them, when they are left standing.
+_GOES_ON = frozenset(
+    "root roots over squared cubed times plus minus divided multiplied percent".split()
+)
+_TAKES_WHAT_FOLLOWS = frozenset("root negative minus over log times plus".split())
 
 
 def _as_letters(word: str) -> Optional[List[str]]:
@@ -376,6 +392,8 @@ def read_runs(text: str) -> List[Run]:
             if letters is None and token in ("a", "m") and not _article(found, at):
                 letters = [token]
             if letters is None:
+                if current and token.lower() in _GOES_ON:
+                    broken = True  # "5 root 3" is not 5.
                 glued = bool(at) and found[at - 1][0] in ("number", "sign")
                 if glued and current and found[at - 1][1] != "(":
                     # "5cm": the unit ends the run. "2ab" with an unknown letter breaks it.
@@ -383,6 +401,7 @@ def read_runs(text: str) -> List[Run]:
                 finish()
                 if at + 1 < len(found) and found[at + 1][1] == "(":
                     broken = True  # "f(x)"
+                broken = broken or token.lower() in _TAKES_WHAT_FOLLOWS
             else:
                 if current and found[at - 1][0] == "space":
                     if re.match(r"\d", current[-1][0]):
@@ -433,6 +452,33 @@ def satisfies(equation: Equation, at: Dict[str, float]) -> Optional[bool]:
     return result
 
 
+def is_an_assignment(equation: Equation) -> bool:
+    """ "x = x * 2 + 1": the next value of x in a program, and nothing to solve."""
+    left = equation.left
+    return left[0] == "var" and left[1] in _letters(equation.right)
+
+
+def root_of_linear(equation: Equation) -> Optional[float]:
+    """The one solution of a linear equation in one letter, None for anything else."""
+    if len(equation.letters) != 1:
+        return None
+    letter = next(iter(equation.letters))
+
+    def off(value: float) -> float:
+        at = {letter: value}
+        return _value(equation.left, at) - _value(equation.right, at)
+
+    try:
+        start, slope = off(0.0), off(1.0) - off(0.0)
+        linear = all(
+            math.isclose(off(at), start + slope * at, rel_tol=1e-9, abs_tol=1e-9)
+            for at in _POINTS[:4]
+        )
+    except (ValueError, ZeroDivisionError, OverflowError):
+        return None
+    return -start / slope if linear and abs(slope) > 1e-9 else None
+
+
 def solve_pair(first: Equation, second: Equation) -> Optional[Dict[str, float]]:
     """The one solution of two linear equations in two letters, None for anything else."""
     letters = sorted(first.letters | second.letters)
@@ -480,7 +526,8 @@ _IS = re.compile(
     re.IGNORECASE,
 )
 _DERIVATIVE = re.compile(
-    r"\b(?:derivative\s+of|differentiat(?:e|ed|ing))\s*(?:the\s+function\s*)?$", re.I
+    r"(?<!second )(?<!third )(?<!2nd )(?<!3rd )\b(?:derivative\s+of|differentiat(?:e|ed|ing))\s*(?:the\s+function\s*)?$",
+    re.I,
 )
 _ANTIDERIVATIVE = re.compile(
     r"\b(?:(?:integral|anti-?derivative)\s+of|integrat(?:e|ed|ing))\s*$", re.I
@@ -495,10 +542,28 @@ _ABOUT_EQUATIONS = re.compile(
     r"|graph\w*|slope|formula)\b",
     re.IGNORECASE,
 )
-_TRIGONOMETRY = re.compile(r"\b(?:sin|cos|tan)", re.IGNORECASE)
+_TRIGONOMETRY = re.compile(r"\b(?:sin|cos|tan)(?!deg)", re.IGNORECASE)
 _DX = re.compile(r"\s*d[xt]\b", re.IGNORECASE)
 _PLUS_C = re.compile(r"\s*\+\s*C\b")
 _BARE_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+_A_STEP = re.compile(
+    r"\b(?:subtract|add|divid|multipl|mov|combin|distribut|took|take|minus|plus)\w*",
+    re.IGNORECASE,
+)
+# "The derivative of x² at x = 3 is 6", "the integral of 2x from 1 to 3"
+_FOR_ONE_VALUE = re.compile(
+    r"\b(?:at|when|where|if)\s+(?:the\s+point\s+)?(?:[a-z]\s*(?:=|is|equals)\s*)?\(?-?\d"
+    r"|\bfrom\s+\S{1,6}\s+to\b|\bbetween\b",
+    re.IGNORECASE,
+)
+_LOOK_BACK = 80
+# "I solved x² - x - 12 = 0 and got 4 and -3"
+_TWO_VALUES = re.compile(
+    r"\b(?:got|wrote|put|found|answers?(?:\s+(?:are|were))?)\s+(-?\d+(?:\.\d+)?)\s*"
+    r"(?:,|and|or)\s*(-?\d+(?:\.\d+)?)(?![\d.]*[\d(a-z/^*+=])"
+    r"(?!\s+(?:wrong|right|points?|marks?|out|of)\b)",
+    re.IGNORECASE,
+)
 _MAX_LENGTH = 600
 _RAISED = re.compile(r"(?<=[A-Za-z])[⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+")
 _DIGITS = str.maketrans("⁻⁰¹²³⁴⁵⁶⁷⁸⁹", "-0123456789")
@@ -511,6 +576,23 @@ _CLAIMED = re.compile(
 _CODE = re.compile(
     r"\b(?:print|python|java\w*|code|program|loop|output)\b", re.IGNORECASE
 )
+
+
+def settles_the_task(claim: Claim) -> bool:
+    """Whether a claim that is right leaves nothing open.
+
+    An equation can have another solution, and an expression can be shortened further.
+    """
+    if claim.kind in ("derivative", "antiderivative"):
+        return True
+    if claim.kind == "solution":
+        runs = read_runs(normalise(claim.task))
+        return bool(
+            len(runs) == 1
+            and len(runs[0].sides) == 2
+            and root_of_linear(runs[0].equations[0]) is not None
+        )
+    return is_simplest_root(claim.answer)
 
 
 def _solutions(runs: List[Run], text: str) -> List[Claim]:
@@ -535,8 +617,16 @@ def _solutions(runs: List[Run], text: str) -> List[Claim]:
             r"\b(?:got|wrote|put|found|answer)\b", gap
         ):
             letter = next(iter(letters))
-            values[letter] = [float(last.text)]
+            at = {letter: float(last.text)}
+            if _A_STEP.search(text[: last.start]) and not all(
+                satisfies(equation, at) for equation in equations
+            ):
+                return []  # "I subtracted 5 and got 20": that is 4x, not x.
+            values[letter] = [at[letter]]
             said.append(f"{letter} = {last.text}")
+        elif pair := _TWO_VALUES.search(text):
+            letter = next(iter(letters))
+            values[letter] = [float(pair[1]), float(pair[2])]
     if not values or not letters <= values.keys():
         return []
     if len(letters) > 1 and any(len(v) > 1 for v in values.values()):
@@ -563,11 +653,7 @@ def _changed(runs: List[Run], text: str) -> Optional[Claim]:
     """ "The derivative of x³ is 3x²" and "I factored x² - 9 as (x - 3)(x - 3)"."""
     for at, run in enumerate(runs):
         before = text[: run.start]
-        kind = (
-            "derivative"
-            if _DERIVATIVE.search(before)
-            else "antiderivative" if _ANTIDERIVATIVE.search(before) else "rearranged"
-        )
+        kind = _kind_of_change(before)
         if len(run.sides) == 2:
             first, second = run.sides
             task, _, answer = run.text.partition("=")
@@ -584,7 +670,7 @@ def _changed(runs: List[Run], text: str) -> Optional[Claim]:
             continue
         right = _judge(kind, first, second, text, before)
         if right is not None:
-            return Claim(kind, task.strip(), answer.strip(), right)
+            return Claim(kind, _as_said(task.strip()), _as_said(answer.strip()), right)
     return None
 
 
@@ -593,9 +679,13 @@ def _judge(
 ) -> Optional[bool]:
     letters = _letters(first) | _letters(second)
     try:
+        if kind != "rearranged" and _FOR_ONE_VALUE.search(text):
+            return None
         if kind == "derivative":
             return _same(_derivative(first, _only_letter(letters)), second)
         if kind == "antiderivative":
+            if not _letters(second):
+                return None  # Between two limits, an integral is a number.
             return _same(first, _derivative(second, _only_letter(letters)))
     except ValueError:
         return None
@@ -604,8 +694,10 @@ def _judge(
     if letters and not (_letters(first) and _letters(second)):
         return None
     if not letters and (not _has_function(first) or _TRIGONOMETRY.search(text)):
-        return None  # arith_check does plain numbers, and sin(30) may mean degrees.
+        return None  # arith_check does plain numbers, and sin(2) may mean degrees.
     same = _same(first, second)
+    if same is False and second[0] == "num" and _is_near(first, second):
+        return None  # "sqrt(20) = 4.47" is rounded.
     if same is False and letters and not _REARRANGED.search(text):
         # "3x + 5 = 2x + 9" is an equation to solve, not a claim that both are the same.
         if _ABOUT_EQUATIONS.search(text):
@@ -613,6 +705,15 @@ def _judge(
         if not (_is_a_product(first) or _collects_terms(first, second)):
             return None
     return same
+
+
+def _is_near(first: Node, second: Node) -> bool:
+    """Whether a plain number may be the rounded value of a root."""
+    try:
+        exact, said = _value(first, {}), _value(second, {})
+    except (ValueError, ZeroDivisionError, OverflowError):
+        return True
+    return abs(exact - said) <= 0.05 * max(1.0, abs(exact))
 
 
 def _collects_terms(first: Node, second: Node) -> bool:
@@ -657,6 +758,142 @@ def plain_powers(text: str) -> str:
     return _RAISED.sub(lambda m: "^" + m.group().translate(_DIGITS), text)
 
 
+# "root 3 over 2" is half of root 3, as it is said. "root 3/2" may be the root of 1.5.
+_IN_SIGNS = (
+    (
+        re.compile(
+            r"(?:\b(?:the\s+)?square\s+root\s+of|\broot)\s+(\d+|[a-z])\b"
+            r"(?!\s*[/^(]|\.\d|[a-z])",
+            re.IGNORECASE,
+        ),
+        r"sqrt(\1)",
+    ),
+    (re.compile(r"(?<=[\d)])\s+over\s+(\d+)\b(?!\s*[a-z(^]\b)", re.I), r" / \1"),
+    (re.compile(r"\b([a-z])\s+squared\b", re.IGNORECASE), r"\1^2"),
+    (re.compile(r"\b([a-z])\s+cubed\b", re.IGNORECASE), r"\1^3"),
+)
+_RADIANS = re.compile(r"\brad(?:ian)?s?\b|\bpi\b|π", re.IGNORECASE)
+# The angles of a table or a triangle. "sin 2" is meant in radians, or by nobody.
+_ANGLE = re.compile(
+    r"\b(sin|cos|tan)\s*(?:\(\s*(\d{2,3})\s*(?:°|degrees?)?\s*\)"
+    r"|(\d{2,3})(?![\d.]*[\d(a-z^])(?:\s*(?:°|degrees?\b))?)",
+    re.IGNORECASE,
+)
+
+
+def _in_signs(message: str) -> str:
+    """Roots, powers and angles that are said in words, written so that they can be read."""
+    for words, signs in _IN_SIGNS:
+        message = words.sub(signs, message)
+    if _RADIANS.search(message):
+        return message
+
+    def in_degrees(match: re.Match) -> str:
+        angle = match[2] or match[3]
+        if int(angle) % 15:
+            return match[0]
+        return f"{match[1].lower()}deg({angle})"
+
+    return _ANGLE.sub(in_degrees, message)
+
+
+def _as_said(text: str) -> str:
+    return text.replace("deg(", "(")
+
+
+_CLAIMS_FIRST = re.compile(
+    r"\b(?:got|get|wrote|put|said|say|have|found|think|answered|answer\s+(?:is|was))"
+    r"(?:\s+(?:that|it|it's|is|the|answer|as|down)){0,3}\s*[:,]?\s*$",
+    re.IGNORECASE,
+)
+_FOR_THE_TASK = re.compile(
+    r"\s*(?:,\s*)?(?:for|as|when\s+i\s+(?:did|took|found|worked\s+out)|from|is)\s+"
+    r"(?:(?:my|the|answer|to|doing|taking)\s+){0,3}",
+    re.IGNORECASE,
+)
+_ASKS_TO_CHANGE = re.compile(
+    r"(?:derivative|integral|anti-?derivative)\s+of\s*|(?:differentiat|integrat|simplify"
+    r"|factor|expand)(?:e|ed|ing)?\s+|",
+    re.IGNORECASE,
+)
+
+
+def _answer_first(runs: List[Run], text: str) -> Optional[Claim]:
+    """ "I got 2x cos(x²) for the derivative of sin(x²)", with the answer before the task."""
+    for answer, task in zip(runs, runs[1:], strict=False):
+        if len(answer.sides) != 1 or len(task.sides) != 1:
+            continue
+        gap = _DX.sub("", text[answer.end : task.start])
+        link = _FOR_THE_TASK.match(gap)
+        if not link or not _ASKS_TO_CHANGE.fullmatch(gap, link.end()):
+            continue
+        if not _CLAIMS_FIRST.search(text[: answer.start]):
+            continue
+        before = text[: task.start]
+        kind = _kind_of_change(before)
+        if kind == "rearranged" and not (
+            _REARRANGED.search(gap) or _has_function(task.sides[0])
+        ):
+            continue  # "I got 5 for 3x" may be about x = 5/3.
+        right = _judge(kind, task.sides[0], answer.sides[0], text, before)
+        if right is not None:
+            return Claim(kind, _as_said(task.text), _as_said(answer.text), right)
+    return None
+
+
+def _kind_of_change(before: str) -> str:
+    before = before[-_LOOK_BACK:]
+    if _DERIVATIVE.search(before):
+        return "derivative"
+    return "antiderivative" if _ANTIDERIVATIVE.search(before) else "rearranged"
+
+
+def is_simplest_root(expression: str) -> bool:
+    """Whether "5 sqrt(3)" is as short as a root of a whole number gets."""
+    match = re.fullmatch(
+        r"(?:\d+\s*\*?\s*)?(?:sqrt|√)\s*\(?\s*(\d{1,9})\s*\)?", expression.strip()
+    )
+    if not match:
+        return False
+    inside = int(match[1])
+    return inside > 1 and all(
+        inside % (n * n) for n in range(2, math.isqrt(inside) + 1)
+    )
+
+
+# What the tutor says itself is judged by the same rules. A student's mistake that it
+# repeats, or a rule it warns of, is no statement of its own.
+_STATED = re.compile(
+    r"\s*(?:is|equals|would\s+be|will\s+be|gives(?:\s+you)?|=)\s*", re.I
+)
+_NOT_ITS_OWN = re.compile(
+    r"\b(?:you|your|wrote|said|got|if|not|isn't|think|thought|claim\w*|mistake|wrong"
+    r"|instead|whether)\b[^.?!]*$",
+    re.IGNORECASE,
+)
+
+
+def wrong_derivative(text: str, runs: List[Run]) -> Optional[str]:
+    """ "The derivative of x^3 is 3x", in a text of the tutor's."""
+    for task, answer in zip(runs, runs[1:], strict=False):
+        before = text[max(0, task.start - _LOOK_BACK) : task.start]
+        kind = _kind_of_change(before)
+        if kind == "rearranged" or len(task.sides) != 1 or len(answer.sides) != 1:
+            continue
+        gap = _DX.sub("", text[task.end : answer.start])
+        if not _STATED.fullmatch(gap) or _NOT_ITS_OWN.search(before):
+            continue
+        after = text[answer.end : answer.end + 25]
+        if re.match(
+            r"\s*(?:times|multiplied|divided|plus|minus|over|evaluated)\b", after
+        ):
+            continue
+        around = before + text[task.start : answer.end + _LOOK_BACK]
+        if _judge(kind, task.sides[0], answer.sides[0], around, before) is False:
+            return f"the {kind} of {task.text} is {answer.text}"
+    return None
+
+
 def check_claims(message: str) -> List[Claim]:
     """What the message claims about its own expressions with letters, checked.
 
@@ -666,9 +903,9 @@ def check_claims(message: str) -> List[Claim]:
         return []
     if _CODE.search(message) or not _CLAIMED.search(message):
         return []
-    text = _PLUS_C.sub("", normalise(plain_powers(message)))
+    text = _PLUS_C.sub("", normalise(plain_powers(_in_signs(message))))
     runs = read_runs(text)
-    changed = _changed(runs, text)
+    changed = _changed(runs, text) or _answer_first(runs, text)
     if changed:
         return [changed]
     return _solutions(runs, text)

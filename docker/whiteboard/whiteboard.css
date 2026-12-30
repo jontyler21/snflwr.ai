@@ -1,0 +1,39 @@
+/* What this page shows before the drawing program has started. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  -webkit-text-size-adjust: 100%;
+}
+html.dark {
+  background: #121212;
+}
+#root {
+  height: 100%;
+}
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Buttons that lead to somebody else's website or service. nginx.conf stops what they
+   would do; these lines keep a child from meeting a button that doesn't work. */
+.excalidraw a[href^="http"],
+.excalidraw .collab-button,
+.excalidraw [data-testid="collab-button"],
+.excalidraw [data-testid="toolbar-embeddable"],
+.excalidraw [data-testid="toolbar-embeddable"] ~ div, /* "Generate" and what it holds */
+.excalidraw [data-testid="toolbar-embeddable"] ~ div ~ button,
+.excalidraw [data-testid="toolbar-magicframe"],
+.excalidraw .encrypted-icon,
+.excalidraw [data-testid="command-palette-button"], /* lists them too, see start.js */
+.excalidraw .welcome-screen-menu > button:nth-of-type(3), /* "Live collaboration" */
+.excalidraw .library-menu-browse-button,
+.excalidraw .ExportDialog-cards .Card:nth-child(n + 2) {
+  display: none !important;
+}

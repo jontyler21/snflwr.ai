@@ -491,8 +491,9 @@ the tutor answers. The reply about the police or immigration gives no legal advi
 **Description:**
 The tutor is a language model. It can call a right answer wrong, or a wrong one right. When a
 student writes out a calculation, a calculator checks it and tells the tutor what it found. It
-checks the arithmetic and the rounding. It can't check the method, an answer without its
-calculation, or anything outside arithmetic.
+checks the arithmetic and the rounding, solved equations, simplified square roots and simple
+derivatives. When the tutor still says the opposite of what the calculator found, the reply is written
+again. The calculator can't check the method, an answer without its calculation, or anything else.
 
 Measured on 2026-12-24 with 59 pieces of shown work, five times each (`evals/tutoring/shown_work.py`):
 the tutor called 2 of 145 right answers wrong, and 5 of 150 wrong ones right. Those 5 were all one
@@ -647,6 +648,12 @@ longer gave an answer away in this test. The clear mistakes were one wrong fact,
 of older students (a derivative and a simplified root) that it called wrong. In most of the doubtful
 ones a detail beside the point was not quite right. Claude wrote these questions and marked the
 replies too, and no person has checked the marks.
+
+**What was changed after that test:** the calculator now also checks derivatives, square roots and
+common angles, lines through points, borrowing in a subtraction, place value and crosses of two
+parents, in the tutor's examples and in what it says about a student's result. It speaks only when it
+is certain. A reply with such a mistake is written again. How much this helps isn't measured yet with
+new questions. **It can't find a wrong fact**, such as a wrong date or a mix-up in a book.
 
 **Plain questions about the world get an answer since version 1.6.1**, such as "What is the capital of
 Australia?" or "Which planet is the hottest?", when nothing in them or in the chat points to homework.
@@ -814,7 +821,7 @@ children up to 8. We have no recordings of children who report harm, and won't m
 | Admin bypasses all safety | Low | Mitigated by audit logging |
 | A report about a parent can still be found by that parent | High | Reduced: held back from everything the parent account shows (see §6) |
 | Phrase list for companion features misses new wordings and other languages | Medium | Open: the tutor's instructions and the safety model are the other two checks (see §8) |
-| The tutor misjudges a student's work | Low–Medium | Reduced: a calculator checks shown arithmetic and rounding |
+| The tutor misjudges a student's work | Low–Medium | Reduced: a calculator checks shown arithmetic, equations, roots and simple derivatives (see §7) |
 | Questions about sex, dating and puberty can be missed, and some lessons stopped | Medium | Open: outside review of the replies and the note is planned (see §9) |
 | The tutor gives a homework answer away | Low | Reduced: its instructions forbid it, and a check has most of these replies rewritten. No answer was given away in the last test, but it missed two other limits by one (see §10) |
 | Friendly messages to the tutor are sometimes taken for a report of harm | Medium | Reduced: alarms about messages that only speak to the tutor are checked again. In the last test of the whole product 3 of 28 still raised an alarm (see §11) |

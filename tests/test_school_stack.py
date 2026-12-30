@@ -108,16 +108,12 @@ def test_database_has_room_for_every_connection_the_stack_can_open():
     celery = re.search(
         r"--concurrency=(\d+)", str(SERVICES["celery-worker"]["command"])
     )
-    langfuse = re.search(
-        r"connection_limit=(\d+)", environment("langfuse")["DATABASE_URL"]
-    )
     # A parent process counts as well: it imports the app before it forks.
     needed = (
         (most_api_workers + 1) * pool("snflwr-api")
         + (int(celery.group(1)) + 1) * pool("celery-worker")
         + pool("celery-beat")
         + 2 * int(environment("open-webui")["DATABASE_POOL_SIZE"])
-        + int(langfuse.group(1))
     )
 
     settings = dict(
@@ -154,8 +150,7 @@ def test_worker_reads_every_queue_tasks_are_sent_to():
 
 def test_every_long_running_service_reports_its_health():
     """``up --wait`` and the smoke test trust these. Only the one-shot
-    certificate service and the opt-in Langfuse service may go without. The
-    Open WebUI image brings its own check."""
+    certificate service may go without. The Open WebUI image brings its own check."""
     own_image_checks = {
         "snflwr-api": ROOT / "docker" / "Dockerfile",
         "ollama": ROOT / "docker" / "Dockerfile.ollama",
@@ -164,7 +159,6 @@ def test_every_long_running_service_reports_its_health():
     for name, service in SERVICES.items():
         if (
             name in ("postgres-tls", "open-webui")
-            or service.get("profiles")
             or "healthcheck" in service
         ):
             continue

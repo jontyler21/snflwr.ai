@@ -55,7 +55,7 @@ const features = [
       </svg>
     ),
     title: 'Sandboxed Learning Suite',
-    desc: 'Browser-only Pyodide WASM Python sandbox (no host access), Excalidraw whiteboard, Kiwix offline reference library, Speaches local read-aloud, and allowlisted SearXNG search.',
+    desc: 'Browser-only Pyodide WASM Python sandbox (no host access), Excalidraw whiteboard, offline science simulations, and Speaches local read-aloud.',
     accent: false,
   },
   {
@@ -90,7 +90,7 @@ const features = [
       </svg>
     ),
     title: 'For Schools and Districts',
-    desc: 'PostgreSQL, Redis Sentinel, Celery, Prometheus/Grafana, Uptime Kuma monitoring, horizontal scaling, and audit logging for school districts.',
+    desc: 'PostgreSQL, Redis, Celery, Prometheus/Grafana monitoring, horizontal scaling, and audit logging for school districts.',
     accent: false,
   },
   {

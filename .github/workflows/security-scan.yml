@@ -58,7 +58,7 @@ jobs:
     - name: Verify requirements.lock is in sync with requirements.txt
       # The Dockerfile installs ONLY from the lock, with --require-hashes, so a
       # package present in requirements.txt but missing from the lock is simply
-      # absent from the built image. That happened (langfuse) and nothing caught
+      # absent from the built image. That happened once and nothing caught
       # it. Containment check — no resolver, no network, cannot flake when an
       # unrelated transitive dependency publishes a release.
       run: python scripts/check_lock_sync.py

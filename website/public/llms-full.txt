@@ -54,7 +54,7 @@ snflwr.ai runs locally via Ollama with automatic hardware detection and US-origi
 - **Primary Tutoring Backbone**: **Google Gemma 4 31B**. There is one tutor model, because the smaller ones taught wrong content too often in our tests.
 - **Safety Classifier**: **IBM Granite Guardian 4.1 8B** (`granite4.1-guardian:8b-q4_K_M`, Apache 2.0, single-pass `k12_byoc` policy — 24/24 on K-12 child-safety & jailbreak benchmark) with **IBM Granite Guardian 3.0** (`granite3-guardian:8b` / `granite3-guardian:2b`) fallbacks.
 - **No Cloud AI Service**: By default, inference, safety classification, embeddings, and storage run on a single machine or inside the local network.
-- **What Can Leave the Network**: Only what the operator turns on. Email sends safety alerts, which include the child's name, through a mail provider the operator chooses, and is required for under-13 parental consent. Web search, off-site backup, error reporting and a remote inference server are optional.
+- **What Can Leave the Network**: Only what the operator turns on. Email sends safety alerts, which include the child's name, through a mail provider the operator chooses, and is required for under-13 parental consent. Off-site backup, error reporting and a remote inference server are optional.
 
 ---
 
@@ -65,10 +65,9 @@ Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
 - **SilverBullet Study Vault**: Open-source Markdown working memory scoped per child profile for study notes, concept summaries, and revision guides, with one-click **Anki (`.apkg` / `.tsv`)** flashcard exports and included in parent data export and deletion.
 - **Sandboxed Python Execution (Pyodide WASM)**: Browser-only WebAssembly Python runtime with pinned assets so students can run code without access to the computer's files or programs. It can reach the internet only as the browser itself can.
 - **Excalidraw Whiteboard**: Local visual diagramming and math scratchpad.
-- **Kiwix Offline Reference Library**: Local Wikipedia and educational reference content with no open internet required.
+- **Offline Science Simulations**: Interactive PhET simulations for science and math, shown by Kiwix, with no open internet required.
 - **Speaches Offline Read-Aloud**: Local text-to-speech for younger learners and accessibility.
-- **Allowlisted SearXNG Search**: Optional meta-search restricted strictly to parent/admin-approved educational domains.
-- **Caddy Automatic HTTPS & Uptime Kuma Monitoring**: Built-in TLS termination and health monitoring for self-hosted deployments.
+- **Caddy Automatic HTTPS & Uptime Kuma Monitoring**: Built-in TLS termination and health monitoring for the home stack.
 
 ---
 
@@ -106,7 +105,7 @@ Beyond safe chat tutoring, snflwr.ai ships with an integrated learning suite:
   - On a smaller machine, or a Mac, the tutor stays off
   - Launch options: Docker Desktop or native launchers (`start_snflwr.sh`, `start_snflwr.ps1`, `Start snflwr.command`)
 - **School District / Enterprise**:
-  - Horizontal scaling with PostgreSQL, Redis Sentinel, Celery workers, Prometheus + Grafana metrics, Uptime Kuma monitoring, and automated backup/restore DR drills
+  - Horizontal scaling with PostgreSQL, Redis, Celery workers, Prometheus + Grafana metrics, and automated backup/restore DR drills
 
 ---
 
@@ -126,7 +125,7 @@ A: Those are cloud services: the conversation is sent to the provider's servers,
 A: Not by changing the page. The safety pipeline runs on the backend FastAPI proxy sitting between the web interface and Ollama. Editing browser state or frontend JavaScript cannot skip input screening, neural safety classification, or output screening.
 
 **Q: Does snflwr.ai require an internet connection to work?**
-A: Not for tutoring. Once models and assets are downloaded, these work offline: AI tutoring (Gemma 4), safety classification (IBM Granite Guardian), SilverBullet Study Vault, Pyodide Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, and Speaches local read-aloud. Email alerts to parents and the under-13 consent step need a connection.
+A: Not for tutoring. Once models and assets are downloaded, these work offline: AI tutoring (Gemma 4), safety classification (IBM Granite Guardian), SilverBullet Study Vault, Pyodide Python sandbox, Excalidraw whiteboard, PhET science simulations, and Speaches local read-aloud. Email alerts to parents and the under-13 consent step need a connection.
 
 **Q: Can students safely write and run code with snflwr.ai?**
 A: Yes. Code execution uses a pinned, browser-only Pyodide WebAssembly (WASM) sandbox, so student Python code never touches the computer's files or programs. It can reach the internet only as the browser itself can.

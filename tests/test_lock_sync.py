@@ -163,7 +163,7 @@ def test_requirements_txt_is_non_trivial():
     root = Path(__file__).resolve().parents[1]
     reqs = cls.parse_requirements((root / "requirements.txt").read_text())
     assert len(reqs) > 20, f"parser found only {len(reqs)} pins — parser bug?"
-    assert "fastapi" in reqs and "langfuse" in reqs
+    assert "fastapi" in reqs and "celery" in reqs
 
 
 # ---------------------------------------------------------------------------

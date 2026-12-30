@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Curated K-12 Offline Reference Library downloader for Kiwix-Serve (.zim).
+"""Downloads the science simulations that Kiwix-Serve shows (.zim files).
 
-Populates `./data/library` (mounted into `snflwr-library`) with vetted,
-ad-free, zero-tracker K-12 educational archives from official Kiwix mirrors
+Fills `./data/library`, which `snflwr-library` reads, from the maker's own server
 (`https://download.kiwix.org/zim/`).
+
+Only packs that hold nothing snflwr.ai keeps from children are listed here. No safety check
+reads what a pack shows, so an encyclopedia or a dictionary, which has articles on sex,
+drugs and suicide, would go around the rules of the tutor.
 
 Usage:
     python3 scripts/download_offline_library.py --list
     python3 scripts/download_offline_library.py --status
     python3 scripts/download_offline_library.py --pack starter
-    python3 scripts/download_offline_library.py --pack simple_wiki,phet_science --dest ./data/library
 """
 
 from __future__ import annotations
@@ -37,64 +39,19 @@ class ZimPack:
     description: str
 
 
-# Curated K-12 educational archives hosted on official download.kiwix.org
 CATALOG: Dict[str, ZimPack] = {
-    "simple_wiki": ZimPack(
-        key="simple_wiki",
-        title="Simple English Wikipedia (Mini)",
-        grades="K-8",
-        subdir="wikipedia",
-        prefix="wikipedia_en_simple_all_mini_",
-        approx_size="~250 MB",
-        description="Accessible plain-English encyclopedia articles ideal for elementary and middle school.",
-    ),
     "phet_science": ZimPack(
         key="phet_science",
         title="PhET Interactive Science & Math Simulations",
         grades="3-12",
         subdir="phet",
         prefix="phet_en_all_",
-        approx_size="~65 MB",
+        approx_size="~110 MB",
         description="University of Colorado Boulder interactive physics, chemistry, biology, and math labs.",
-    ),
-    "gutenberg_classics": ZimPack(
-        key="gutenberg_classics",
-        title="Project Gutenberg Top Classics (English)",
-        grades="5-12",
-        subdir="gutenberg",
-        prefix="gutenberg_en_top100_",
-        approx_size="~55 MB",
-        description="Public-domain literature classics (Shakespeare, Dickens, Twain, Austen) with zero ads.",
-    ),
-    "wiktionary_simple": ZimPack(
-        key="wiktionary_simple",
-        title="Simple English Wiktionary",
-        grades="K-8",
-        subdir="wiktionary",
-        prefix="wiktionary_en_simple_all_nopic_",
-        approx_size="~25 MB",
-        description="Student-friendly offline dictionary for reading and vocabulary building.",
-    ),
-    "wiki_schools": ZimPack(
-        key="wiki_schools",
-        title="Wikipedia for Schools (Curated K-12)",
-        grades="3-12",
-        subdir="wikipedia",
-        prefix="wikipedia_en_simple_all_maxi_",
-        approx_size="~1.5 GB",
-        description="Full illustrated Simple English Wikipedia with images for offline school research.",
     ),
 }
 
-BUNDLES: Dict[str, tuple[str, ...]] = {
-    "starter": (
-        "simple_wiki",
-        "phet_science",
-        "gutenberg_classics",
-        "wiktionary_simple",
-    ),
-    "full": tuple(CATALOG.keys()),
-}
+BUNDLES: Dict[str, tuple[str, ...]] = {"starter": ("phet_science",)}
 
 _HREF_RE = re.compile(r'href="([^"]+\.zim)"', re.IGNORECASE)
 
@@ -193,18 +150,16 @@ def expand_pack_selection(raw: str) -> List[ZimPack]:
 
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(
-        description="Download curated K-12 offline reference .zim packs for snflwr.ai (Kiwix-Serve)"
+        description="Download the science simulations for snflwr.ai (Kiwix-Serve)"
     )
-    ap.add_argument(
-        "--list", action="store_true", help="List available curated K-12 packs"
-    )
+    ap.add_argument("--list", action="store_true", help="List the packs")
     ap.add_argument(
         "--status", action="store_true", help="Show installed .zim archives"
     )
     ap.add_argument(
         "--pack",
         default=None,
-        help="Pack or bundle to download (e.g. 'starter', 'simple_wiki,phet_science')",
+        help="Pack or bundle to download (e.g. 'starter')",
     )
     ap.add_argument(
         "--dest",
@@ -220,7 +175,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     dest = Path(args.dest)
 
     if args.list:
-        print("Curated K-12 Offline Reference Packs (Kiwix .zim):\n")
+        print("Packs (Kiwix .zim):\n")
         for p in CATALOG.values():
             print(f"  {p.key:20s} [{p.grades:4s}] {p.approx_size:8s} — {p.title}")
             print(f"      {p.description}")
@@ -255,8 +210,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if not args.dry_run:
         print(
-            "\nDone! Start Kiwix offline library with:\n"
-            "  docker compose -f docker/compose/docker-compose.home.yml "
+            "\nDone! Show them with:\n"
+            "  docker compose --env-file .env.home -f docker/compose/docker-compose.home.yml "
             "-f docker/compose/docker-compose.tier1.yml --profile library up -d"
         )
     return 0

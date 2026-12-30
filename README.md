@@ -92,8 +92,8 @@ per child with parent-controlled export
 
 Browser-only Pyodide WASM Python
 sandbox (no host access), Excalidraw
-whiteboard, Kiwix offline library,
-Speaches read-aloud, allowlisted SearXNG.
+whiteboard, offline science simulations
+and Speaches read-aloud.
 
 </td>
 <td align="center">
@@ -122,8 +122,8 @@ and emails are encrypted.
 
 **For schools and districts**
 
-PostgreSQL, Redis Sentinel, Celery,
-Prometheus/Grafana, Uptime Kuma,
+PostgreSQL, Redis, Celery,
+Prometheus/Grafana,
 horizontal scaling, and a log of who
 opened or changed a student's data.
 
@@ -379,7 +379,7 @@ without weakening output checking.
 | **Encryption in transit** | TLS 1.2 or 1.3 |
 | **Password hashing** | Argon2id (PBKDF2 fallback) |
 | **Authentication** | Hashed opaque session tokens + CSRF double-submit protection |
-| **Privacy** | AI and storage are local. Email alerts (with the child's name), web search, off-site backup, error reporting and remote inference send data out only if you turn them on |
+| **Privacy** | AI and storage are local. Email alerts (with the child's name), off-site backup, error reporting and remote inference send data out only if you turn them on |
 | **Speaking to the tutor** | Off until a parent or the school allows it. Speech becomes text on your own computer, and no recording is kept: [details](docs/guides/VOICE_INPUT.md) |
 | **COPPA** | Parental consent flow, data minimization, automated retention cleanup |
 | **FERPA** | Student record protections, parent/guardian access controls |
@@ -455,7 +455,7 @@ Commercial licensing: licensing@snflwr.ai
 - [Ollama](https://ollama.com) — Local LLM inference
 - [Google DeepMind](https://deepmind.google/) — Gemma 4 model family (`gemma4:31b` certified tutor backbone, `gemma4:e4b` gate)
 - [IBM Granite](https://www.ibm.com/granite) — Granite Guardian safety classifier (Apache 2.0)
-- [SilverBullet](https://silverbullet.md/), [Pyodide](https://pyodide.org/), [Excalidraw](https://excalidraw.com/), and [Kiwix](https://kiwix.org/) — Open-source student workspace and offline learning suite
+- [SilverBullet](https://silverbullet.md/), [Pyodide](https://pyodide.org/), [Excalidraw](https://excalidraw.com/), [PhET](https://phet.colorado.edu/), and [Kiwix](https://kiwix.org/) — Open-source student workspace and offline learning suite
 - K-12 educators who provided feedback and testing
 
 ---

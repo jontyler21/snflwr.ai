@@ -186,7 +186,7 @@ spec:
         - { name: USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS, value: "false" }
         - { name: USER_PERMISSIONS_WORKSPACE_PROMPTS_ACCESS, value: "false" }
         - { name: USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS, value: "false" }
-        - { name: USER_PERMISSIONS_FEATURES_WEB_SEARCH, value: "true" }
+        - { name: USER_PERMISSIONS_FEATURES_WEB_SEARCH, value: "false" }
         - { name: USER_PERMISSIONS_FEATURES_IMAGE_GENERATION, value: "false" }
         - { name: USER_PERMISSIONS_FEATURES_CODE_INTERPRETER, value: "true" }
         - { name: USER_PERMISSIONS_FEATURES_NOTES, value: "false" }

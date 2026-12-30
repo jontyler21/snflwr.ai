@@ -65,16 +65,6 @@ Without the two Celery containers nothing is deleted on time, no backup is made 
 docker exec snflwr-celery-worker celery -A utils.celery_config inspect active
 ```
 
-## Redis that survives a failure
-
-`docker-compose.redis-sentinel.yml` adds two copies of Redis and three watchers, which put a copy in charge when the first one fails. The [school guide](../../enterprise/README.md#redis-high-availability-sentinel) has the start command. To see who is in charge:
-
-```bash
-docker exec snflwr-sentinel-1 redis-cli -p 26379 sentinel master mymaster
-```
-
-On a single server this helps only when Redis itself fails, not when the server does.
-
 ## Install without internet
 
 The images hold the models, so a server without internet can use images that another computer built. On that computer, with the repository and a `.env.production`:

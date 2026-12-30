@@ -91,7 +91,7 @@ snflwr.ai is built to support a family or school in meeting these laws. No lawye
 - CORS restricted to configured origins
 - Rate limiting via Redis (fails closed in production)
 - Correlation ID tracking on all API requests
-- All inference runs locally via Ollama - email, web search, off-site backup, error reporting and remote inference send data out only when the operator enables them
+- All inference runs locally via Ollama - email, off-site backup, error reporting and remote inference send data out only when the operator enables them
 
 ## Scope
 
@@ -120,4 +120,4 @@ For contributors and auditors, these are the security invariants the codebase ma
 4. **Parental consent before a child under 13 can chat** - The server refuses the chat until consent is recorded, and also when it can't check
 5. **Access is logged** - The API records who opens, exports or changes a child's profile, chats and alerts. The log is an ordinary database table, so whoever runs the server can change it
 6. **Rate limits on sign-in, registration and password reset** - Brute-force protection via Redis (fails closed in production)
-7. **Data goes out only where the operator turns it on** - AI models run locally via Ollama. Email carries the child's name through the operator's mail provider, and web search, off-site backup, error reporting and remote inference are optional
+7. **Data goes out only where the operator turns it on** - AI models run locally via Ollama. Email carries the child's name through the operator's mail provider, and off-site backup, error reporting and remote inference are optional
