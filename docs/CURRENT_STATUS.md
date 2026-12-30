@@ -33,7 +33,7 @@ laws**.
 |---|---|
 | Code | More than 5,650 automated tests, with 85% of the code covered, on SQLite and PostgreSQL |
 | Install and upgrade | Home and school (Docker Compose), each version from the one before it |
-| Install for one computer | From nothing to a child's first answers on Linux, with consent by email. On Windows and Mac the installation itself, without a graphics card |
+| Install for one computer | From nothing to a child's first answers on Linux, with consent by email. On Windows also the whole home guide: setup, start, chats, an alert by email, stop, update, backup and restore, with a stand-in for the tutor and the graphics card, and with Docker in WSL 2 but without Docker Desktop. A Mac is only told that the tutor can't run there |
 | Email | Through a mail server of our own (Postfix) with encrypted connections on ports 587 and 465 |
 | Monitoring of the school version | With real Prometheus, Alertmanager and Grafana, up to the email about a fault |
 | Tutor and safety models | On one computer with a 24 GB NVIDIA card. What they get wrong is in [Safety Limitations](safety/SAFETY_LIMITATIONS.md) |
@@ -41,6 +41,8 @@ laws**.
 
 ## What has not been tested
 
+- The install for one computer with the full-size tutor on a graphics card, and with
+  Docker Desktop on Windows
 - Email through a real mail provider such as Gmail
 - Real iPhones, iPads and Android devices
 - A real Kubernetes cluster, or more than one graphics card

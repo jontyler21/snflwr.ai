@@ -718,8 +718,10 @@ def test_each_start_script_has_the_steps_of_deploy_sh(name):
     deploy = (Path(__file__).resolve().parents[1] / "deploy.sh").read_text("utf-8")
     for step in SETUP_STEPS:
         assert step in text and step in deploy
-    assert "--no-gateway" in text and "SNFLWR_SETUP_COMMAND" in text
+    assert "SNFLWR_SETUP_COMMAND" in text
+    if name.endswith(".bat"):  # start_snflwr.ps1 does the work
+        assert raw.count(b"\n") == raw.count(b"\r\n")
+        return
+    assert "--no-gateway" in text
     # The accounts are on this computer, so no container is asked for them.
     assert text.count("--api-container") == 3
-    if name.endswith(".bat"):
-        assert raw.count(b"\n") == raw.count(b"\r\n")

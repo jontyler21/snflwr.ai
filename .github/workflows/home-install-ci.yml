@@ -4,6 +4,11 @@ name: Home Install (Windows and Mac)
 # Linux, where the encryption driver is another package, so an install that is
 # impossible on Windows or a Mac went unseen. Only what can break that starts this;
 # tests/test_text_files_name_their_encoding.py guards the rest on every change.
+#
+# Started by hand, it also follows the home guide on a real Windows machine, from
+# setup.bat to a restored backup (scripts/ci/home_walk), and sees that a Mac is told
+# before anything is installed that the tutor can't run there. Do that before a release
+# and after a change to the setup or start scripts.
 on:
   push:
     branches: [main]
@@ -30,12 +35,17 @@ on:
       - 'scripts/ci/home_install_check.py'
       - '.github/workflows/home-install-ci.yml'
   workflow_dispatch:
+    inputs:
+      from:
+        description: 'Earlier version to update from, such as v1.6.1 (empty: a new install)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: home-install-${{ github.ref }}
+  group: home-install-${{ github.ref }}-${{ inputs.from }}
   cancel-in-progress: true
 
 jobs:
@@ -76,3 +86,60 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$faults) | Out-Null
           $faults | ForEach-Object { Write-Host "$($_.Extent.StartLineNumber): $($_.Message)" }
           if ($faults.Count) { exit 1 }
+
+  walk-windows:
+    name: The home guide on Windows
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install what the walk needs
+        run: python -m pip install -r scripts/ci/home_walk/requirements.txt
+
+      - name: Start a Docker that runs Linux containers
+        shell: powershell
+        run: scripts/ci/home_walk/windows_docker.ps1
+
+      - name: Install, start, chat, stop, back up and restore
+        env:
+          PYTHONUTF8: '1'
+          OLDER: ${{ inputs.from }}
+        run: |
+          $from = if ($env:OLDER) { @('--from', $env:OLDER) } else { @() }
+          python scripts/ci/home_walk/walk.py @from
+
+  refused:
+    name: No tutor on ${{ matrix.os }}
+    if: github.event_name == 'workflow_dispatch' && inputs.from == ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install what the walk needs
+        run: python -m pip install -r scripts/ci/home_walk/requirements.txt
+
+      - name: Set up and start without the graphics card
+        env:
+          PYTHONUTF8: '1'
+        run: python scripts/ci/home_walk/walk.py --refused

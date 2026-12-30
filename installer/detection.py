@@ -73,6 +73,33 @@ def detect_usb_drives():
     return drives
 
 
+def _windows_memory_bytes() -> int:
+    """Asked of Windows itself: newer versions have no ``wmic`` any more."""
+    import ctypes
+
+    class MemoryStatus(ctypes.Structure):
+        """MEMORYSTATUSEX of the Windows API."""
+
+        _fields_ = [
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+
+    status = MemoryStatus()
+    status.dwLength = ctypes.sizeof(MemoryStatus)
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    if not kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        raise OSError("GlobalMemoryStatusEx failed")
+    return int(status.ullTotalPhys)
+
+
 def check_python_version():
     """Ensure Python 3.11+ (the lockfile cannot install on older: FastAPI needs 3.11)"""
     if sys.version_info < (3, 11):
@@ -107,15 +134,7 @@ def check_system_requirements():
                         total_ram_gb = kb / (1024**2)
                         break
         elif system == "Windows":
-            result = subprocess.run(
-                ["wmic", "ComputerSystem", "get", "TotalPhysicalMemory", "/value"],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            for line in result.stdout.splitlines():
-                if "TotalPhysicalMemory" in line:
-                    total_ram_gb = int(line.split("=")[1]) / (1024**3)
+            total_ram_gb = _windows_memory_bytes() / (1024**3)
     except (subprocess.CalledProcessError, FileNotFoundError, OSError, ValueError):
         pass
 

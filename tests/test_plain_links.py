@@ -113,7 +113,7 @@ def test_the_simple_start_scripts_change_the_page_too():
     source = (folder / mount.split(":")[0]).resolve()
     assert source == ROOT / "docker/open-webui/plain_links.py"
     assert page["command"][-1].startswith("python /snflwr/plain_links.py && ")
-    for script in ("start_snflwr.sh", "start_snflwr.ps1", "START_SNFLWR.bat"):
+    for script in ("start_snflwr.sh", "start_snflwr.ps1"):
         text = (ROOT / script).read_text(encoding="utf-8").replace("\\", "/")
         assert "frontend/open-webui/docker-compose.yaml" in text, script
 

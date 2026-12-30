@@ -14,7 +14,7 @@ snflwr.ai sends its emails through a mail account that you give it. It needs one
 
 | Install | Command |
 |---|---|
-| One computer | `./start_snflwr.sh --setup-email`, on Windows `START_SNFLWR.bat --setup-email` |
+| One computer | `./start_snflwr.sh --setup-email`, on Windows `.\START_SNFLWR.bat --setup-email` |
 | Home server | `./deploy.sh --setup-email` |
 | School | `python3 scripts/setup_production.py` asks for it. To change it later, edit `.env.production`, see [below](#the-settings), and run the start command again |
 

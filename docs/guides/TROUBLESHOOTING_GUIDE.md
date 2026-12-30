@@ -33,15 +33,18 @@ It is at `http://localhost:39150/admin`, or at `/admin` of your school's address
 
 | What you see | What to do |
 |---|---|
-| `Python 3 is not installed`, `Docker ... not found` | Run the installer again: `./setup.sh`, or `setup.bat` on Windows. It installs what is missing or gives the address |
-| `Docker daemon is not running` | Start Docker Desktop and wait until it says that it is running. On Linux: `sudo systemctl start docker` |
+| `Python ... is not installed`, `Docker ... not found` or `not installed` | Run the installer again: `./setup.sh`, or `.\setup.bat` on Windows. It installs what is missing or gives the address |
+| `Docker daemon is not running`, `Docker Desktop is not running` | Start Docker Desktop and wait until it says that it is running. On Linux: `sudo systemctl start docker` |
 | `permission denied` with Docker on Linux | `sudo usermod -aG docker $USER`, then sign out of the computer and in again |
 | `snflwr.ai needs port ..., but ... uses it` | Close the program it names. With `deploy.sh` you can also choose another port: `./deploy.sh --port 3005` |
-| `API server failed to start` | The last lines of `logs/api.log` name the reason |
+| `API server failed to start`, `The server doesn't start` | The last lines of `logs/api.log` name the reason |
+| `The tutor needs an NVIDIA graphics card` | This computer can't run the tutor, and no Mac can: [Hardware Guide](HARDWARE_OPTIMIZATION_GUIDE.md). If the card is there, install its newest driver from NVIDIA and restart the computer |
+| `The Python packages could not be installed` | Look at the internet connection and the free disk space, and start again |
+| `There is data of an earlier install here` | Copy the `.env` of the earlier install into the snflwr.ai folder and run the installer again. Only that file opens the data |
 | `INTERNAL_API_KEY`, `JWT_SECRET_KEY` or another setting is missing | One computer: start with `start_snflwr`, which adds missing keys. School: compare `.env.production` with `.env.production.example` |
 | `MASTER_KEY_PASSPHRASE is missing` | Put the saved `.env` or `.env.home` back. **Don't make up a new value**: only the old one opens your data |
 | A model can't be downloaded | Look at the internet connection and at the free space, about 60 GB. Start again, and it goes on where it stopped |
-| Windows doesn't run `start_snflwr.ps1` | Use `START_SNFLWR.bat` |
+| Windows doesn't run `start_snflwr.ps1` | Use `.\START_SNFLWR.bat`, or double-click it |
 
 ---
 

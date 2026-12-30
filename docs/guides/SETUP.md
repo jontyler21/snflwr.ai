@@ -22,7 +22,7 @@ Tests that name PostgreSQL or Redis are skipped where those don't run. The GitHu
 
 ## The whole app
 
-`./start_snflwr.sh`, or `START_SNFLWR.bat` on Windows, does all of this:
+`./start_snflwr.sh`, or `.\START_SNFLWR.bat` on Windows, does all of this:
 
 1. writes the secrets that `.env` lacks (`scripts/start_settings.py`)
 2. starts Ollama and gets the safety models
@@ -30,7 +30,7 @@ Tests that name PostgreSQL or Redis are skipped where those don't run. The GitHu
 4. starts the API on port 39150
 5. starts the chat page, Open WebUI, in Docker on port 3000, connected to the API
 
-`python scripts/certified_tutor.py --check-free` says beforehand whether the card can hold the tutor. The app tutors only with a model that passed the tutoring tests, and knows it by name: see `core/serving_plan.py`. Without such a card everything but tutoring works.
+`python scripts/certified_tutor.py --check-free` says beforehand whether the card can hold the tutor. The app tutors only with a model that passed the tutoring tests, and knows it by name: see `core/serving_plan.py`. Without such a card the start script stops. To work on the rest, set `BASE_MODEL` in `.env` to a small model: the tutor stays off, and everything else runs.
 
 To work on the API alone, stop the app and run:
 

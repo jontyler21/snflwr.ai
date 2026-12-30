@@ -72,7 +72,7 @@ def test_only_one_place_runs_the_cleanup():
     """At home the backup container does it, right after the backup."""
     home = _environment("docker-compose.home.yml", "snflwr-api")
     assert home["MAINTENANCE_IN_API"] == "false"
-    for script in ("start_snflwr.sh", "start_snflwr.ps1", "START_SNFLWR.bat"):
+    for script in ("start_snflwr.sh", "start_snflwr.ps1"):
         text = (ROOT / script).read_text(encoding="utf-8")
         setting = re.search(r"MAINTENANCE_IN_API\W+true", text)
         assert setting, f"{script} starts an API that never cleans up"

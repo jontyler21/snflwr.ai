@@ -61,12 +61,14 @@ def test_the_installer_notices_a_missing_encryption_driver(monkeypatch):
 
     installed = []
     monkeypatch.setattr("builtins.__import__", no_driver)
-    monkeypatch.setattr(dependencies, "ask_yes_no", lambda *a, **k: True)
     monkeypatch.setattr(
-        subprocess, "run", lambda command, **kwargs: installed.append(command)
+        subprocess,
+        "run",
+        lambda command, **kwargs: installed.append(command)
+        or subprocess.CompletedProcess(command, 0),
     )
 
-    assert dependencies.check_dependencies() is True
+    assert dependencies.check_dependencies() is False
     assert len(installed) == 1
 
 
@@ -131,7 +133,6 @@ def _oldest_python_that_can_install():
         "setup.bat",
         "start_snflwr.sh",
         "start_snflwr.ps1",
-        "START_SNFLWR.bat",
     ],
 )
 def test_no_script_accepts_a_python_that_cannot_install(script):

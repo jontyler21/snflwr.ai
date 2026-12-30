@@ -40,7 +40,7 @@ REM Verify
 where python >nul 2>&1
 if %errorlevel% neq 0 (
     echo Python was installed but is not on PATH.
-    echo Please close and reopen this terminal, then run setup.bat again.
+    echo Please close and reopen this terminal, then run .\setup.bat again.
     pause
     exit /b 1
 )
@@ -65,7 +65,7 @@ echo   https://www.python.org/downloads/
 echo.
 echo IMPORTANT: During installation, check "Add Python to PATH"
 echo.
-echo After installing, close and reopen this terminal, then run setup.bat again.
+echo After installing, close and reopen this terminal, then run .\setup.bat again.
 pause
 exit /b 1
 
@@ -88,3 +88,7 @@ REM Change to the script's directory
 cd /d "%~dp0"
 
 python install.py %*
+if not errorlevel 1 exit /b 0
+REM The window of a double-click would close before anybody can read what went wrong.
+pause
+exit /b 1

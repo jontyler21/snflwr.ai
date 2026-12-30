@@ -30,7 +30,7 @@ The computer needs what every install needs: for tutoring, an NVIDIA card with 2
    asks about the USB drive.
 3. **Copy the file `.env`** from the snflwr.ai folder to a password manager or another safe place.
    Not to the stick.
-4. Start snflwr.ai: `./start_snflwr.sh`, or `START_SNFLWR.bat` on Windows. The chat page is at
+4. Start snflwr.ai: `./start_snflwr.sh`, or `.\START_SNFLWR.bat` on Windows. The chat page is at
    http://localhost:3000, the dashboard at http://localhost:39150/dashboard.
 
 Plug in and unlock the stick **before** you start snflwr.ai. Stop snflwr.ai and eject the stick

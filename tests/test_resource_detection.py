@@ -705,7 +705,6 @@ _DELEGATING_ENTRY_POINTS = [
     "deploy.sh",
     "start_snflwr.sh",
     "start_snflwr.ps1",
-    "START_SNFLWR.bat",
     "installer/ollama_setup.py",
 ]
 

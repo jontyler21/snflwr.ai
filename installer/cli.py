@@ -14,6 +14,7 @@ from .ollama_setup import (
     UnsupportedHardwareError,
     check_ollama_installed,
     probe_context_window,
+    refuse_a_computer_that_cannot_tutor,
     setup_ollama,
     setup_safety_model,
 )
@@ -108,6 +109,11 @@ Setting up a school? Stop here (Ctrl+C) and follow enterprise/README.md.
     # Pre-flight checks
     if not check_python_version():
         sys.exit(1)
+    try:
+        refuse_a_computer_that_cannot_tutor()
+    except UnsupportedHardwareError as error:
+        print_error(str(error))
+        sys.exit(1)
 
     # Ensure we're inside a venv (creates one and re-launches if needed)
     ensure_venv()
@@ -125,7 +131,7 @@ Setting up a school? Stop here (Ctrl+C) and follow enterprise/README.md.
     try:
         chosen_model = setup_ollama(total_ram_gb=total_ram_gb)
     except UnsupportedHardwareError:
-        # setup_ollama said what is missing. Nothing was downloaded or set up.
+        # setup_ollama said what is missing.
         sys.exit(1)
     probed_ctx = probe_context_window(chosen_model) if chosen_model else None
     if not chosen_model:
@@ -163,7 +169,7 @@ Setting up a school? Stop here (Ctrl+C) and follow enterprise/README.md.
 
     # Initialize database
     if not initialize_database():
-        print_warning("Database initialization failed, but you can retry later")
+        sys.exit(1)
 
     # Validate installation
     if run_validation():

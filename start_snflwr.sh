@@ -104,21 +104,19 @@ fi
 # Create required directories
 mkdir -p data logs
 
-# Check if virtual environment exists
-if [ ! -d "venv" ]; then
+# The folder is there but doesn't work when the Python that made it was removed, which an
+# update of the system or of Homebrew does.
+if ! venv/bin/python -c "import sys; sys.exit(sys.version_info < (3, 11))" 2>/dev/null; then
     echo -e "${YELLOW}Creating Python virtual environment...${NC}"
-    python3 -m venv venv
+    python3 -m venv --clear venv
 fi
 
 # Activate virtual environment
 echo -e "${GREEN}Activating virtual environment...${NC}"
 source venv/bin/activate
 
-# Check if dependencies are installed
-if ! python -c "import fastapi" 2>/dev/null; then
-    echo -e "${YELLOW}Installing Python dependencies...${NC}"
-    pip install -q -r requirements.txt
-fi
+# The packages of this version, also after an update
+python scripts/install_packages.py || exit 1
 
 # Secrets that this install lacks are made once, before the database is
 if ! python scripts/start_settings.py; then
@@ -187,24 +185,6 @@ else
     echo -e "${YELLOW}Redis disabled via REDIS_ENABLED=false${NC}"
 fi
 
-# Check if Ollama is installed
-if ! command -v ollama &>/dev/null; then
-    echo -e "${YELLOW}Ollama is not installed. Installing...${NC}"
-    if [[ "$(uname)" == "Linux" ]] || [[ "$(uname)" == "Darwin" ]]; then
-        if curl -fsSL https://ollama.com/install.sh | sh; then
-            echo -e "${GREEN}Ollama installed successfully${NC}"
-        else
-            echo -e "${RED}ERROR: Failed to install Ollama${NC}"
-            echo "Please install manually from: https://ollama.com/download"
-            exit 1
-        fi
-    else
-        echo -e "${RED}ERROR: Automatic Ollama installation not supported on this platform${NC}"
-        echo "Please install from: https://ollama.com/download"
-        exit 1
-    fi
-fi
-
 # Detect hardware capability — drives base-model tiering, the safety-model
 # choice, and Ollama parallelism below. (Ollama auto-uses the GPU natively.)
 HAS_GPU=false
@@ -228,10 +208,41 @@ else
     RAM_GB=0
 fi
 
-# Bind Ollama to all interfaces so Docker containers can reach it
-export OLLAMA_HOST=0.0.0.0
-# Explicit client URL so the snflwr API uses the correct scheme+port
-# (OLLAMA_HOST above is the bind address; OLLAMA_BASE_URL is the client URL)
+# The installer writes the certified tutor's own name into .env. That is no choice of
+# another model: the registry below still says what the tutor is built from.
+if [ -n "$OLLAMA_DEFAULT_MODEL" ] \
+    && python scripts/certified_tutor.py --is-certified "$OLLAMA_DEFAULT_MODEL"; then
+    OLLAMA_DEFAULT_MODEL=""
+fi
+
+# Most computers have no card that the tutor fits, and no Mac has one. Say so before
+# anything large is downloaded. Whether the card is free right now is asked below.
+if [ -z "$BASE_MODEL" ] && [ "${OLLAMA_DEFAULT_MODEL:-snflwr.ai}" = "snflwr.ai" ] \
+    && ! REFUSAL=$(python scripts/certified_tutor.py --vram-gb "$VRAM_GB"); then
+    echo -e "${RED}${REFUSAL}${NC}" >&2
+    exit 1
+fi
+
+# Check if Ollama is installed
+if ! command -v ollama &>/dev/null; then
+    echo -e "${YELLOW}Ollama is not installed. Installing...${NC}"
+    if [[ "$(uname)" == "Linux" ]] || [[ "$(uname)" == "Darwin" ]]; then
+        if curl -fsSL https://ollama.com/install.sh | sh; then
+            echo -e "${GREEN}Ollama installed successfully${NC}"
+        else
+            echo -e "${RED}ERROR: Failed to install Ollama${NC}"
+            echo "Please install manually from: https://ollama.com/download"
+            exit 1
+        fi
+    else
+        echo -e "${RED}ERROR: Automatic Ollama installation not supported on this platform${NC}"
+        echo "Please install from: https://ollama.com/download"
+        exit 1
+    fi
+fi
+
+# Only the API talks to Ollama, from this computer. Ollama answers without the safety
+# checks, so it stays closed to the chat page and to the network.
 export OLLAMA_BASE_URL=http://localhost:11434
 # Keep the tutor on the card and the two safety models on the processor loaded
 # together. With room for fewer, every message would unload one to load another.
@@ -302,13 +313,6 @@ LOADED_MODELS=$(curl -sf http://localhost:11434/api/tags 2>/dev/null \
     | python3 -c "import sys,json; d=json.load(sys.stdin); print(len(d.get('models',[])))" 2>/dev/null || echo "0")
 if [ "$LOADED_MODELS" = "0" ]; then
     echo -e "${YELLOW}No models loaded in Ollama yet — a model will be pulled below.${NC}"
-fi
-
-# The installer writes the certified tutor's own name into .env. That is no choice of
-# another model: the registry below still says what the tutor is built from.
-if [ -n "$OLLAMA_DEFAULT_MODEL" ] \
-    && python scripts/certified_tutor.py --is-certified "$OLLAMA_DEFAULT_MODEL"; then
-    OLLAMA_DEFAULT_MODEL=""
 fi
 
 # Determine the BASE model — prefer env var (BASE_MODEL or legacy
@@ -510,7 +514,7 @@ if [ "${ENABLE_SAFETY_MODEL:-false}" = "true" ]; then
                     fi
                     rm -f "$_guard_mf"
                 else
-                    echo -e "${YELLOW}WARNING: Failed to pull safety model. Content filtering will use pattern-matching only.${NC}"
+                    echo -e "${YELLOW}WARNING: Failed to pull the safety model. Children can't chat without it. Start again to retry.${NC}"
                 fi
                 ;;
             *)
@@ -518,7 +522,7 @@ if [ "${ENABLE_SAFETY_MODEL:-false}" = "true" ]; then
                 if ollama pull "$SAFETY_MODEL"; then
                     echo -e "${GREEN}Safety model ready (${SAFETY_MODEL}).${NC}"
                 else
-                    echo -e "${YELLOW}WARNING: Failed to pull safety model. Content filtering will use pattern-matching only.${NC}"
+                    echo -e "${YELLOW}WARNING: Failed to pull the safety model. Children can't chat without it. Start again to retry.${NC}"
                 fi
                 ;;
         esac

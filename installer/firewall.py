@@ -8,11 +8,11 @@ from .ui import ask_yes_no, print_header, print_info, print_success, print_warni
 
 # ── Firewall ──────────────────────────────────────────────────────────
 
-# Ports used by snflwr.ai (port, description)
+# Ports used by snflwr.ai (port, description). Ollama isn't among them: only programs on
+# this computer talk to it, and it doesn't check what a child writes.
 SNFLWR_PORTS = [
     (3000, "Open WebUI (chat interface)"),
     (39150, "snflwr.ai API server"),
-    (11434, "Ollama (local AI engine)"),
 ]
 
 

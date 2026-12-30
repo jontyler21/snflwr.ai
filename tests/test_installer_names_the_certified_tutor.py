@@ -109,6 +109,7 @@ def _start_script_chooses(tmp_path, **settings):
     tools.mkdir()
     for name, answer in {
         "ollama": "exit 0",
+        "curl": "exit 0",
         "nvidia-smi": 'case "$1" in *name*) echo Card;; *) echo 24564;; esac',
         "python3": f'exec {sys.executable} "$@"',
         "python": f'exec {sys.executable} "$@"',
