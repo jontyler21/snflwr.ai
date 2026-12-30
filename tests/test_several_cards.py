@@ -17,7 +17,8 @@ from api.routes.metrics import PrometheusMetrics
 from api.routes.ollama_proxy import transport, warm_up
 from config import safety_config, system_config
 from core import card_watch, gpu_placement, model_servers, serving_plan
-from safety.disclosure_semantic import DISCLOSURE_MODEL
+from safety import unchecked
+from safety.disclosure_semantic import DISCLOSURE_MODEL, QUESTIONS
 from safety.pipeline import safety_pipeline
 from safety.pipeline.classifier import guard_options
 from utils import shared_state
@@ -39,6 +40,7 @@ class Cards:
         self.sick = set()
         self.hung = set()
         self.questions = {}
+        self.read_ahead = {server: [] for server in CHECKS}
         self.asked = []
 
     def reply(self, request):
@@ -62,10 +64,19 @@ class Cards:
                 for n in self.loaded[server]
             ]
             return httpx.Response(200, json={"models": names})
+        body = json.loads(request.content)
+        if path == "/api/generate" and body.get("raw"):
+            self.read_ahead[server].append(body["prompt"])
+            return httpx.Response(200, json={})
         if path == "/api/generate":
             return self.write(server, request)
         assert path == "/api/chat"
-        self.loaded[server].add(json.loads(request.content)["model"])
+        if body.get("_debug_render_only"):
+            written_out = body["messages"][-1]["content"]
+            return httpx.Response(
+                200, json={"_debug_info": {"rendered_template": written_out}}
+            )
+        self.loaded[server].add(body["model"])
         return httpx.Response(
             200, json={"message": {"content": '{"kind": "none", "why": "schoolwork"}'}}
         )
@@ -105,6 +116,7 @@ def cards(monkeypatch):
 
     guard.warm_up.side_effect = load
     monkeypatch.setattr(safety_pipeline, "_classifier", guard)
+    monkeypatch.setattr(unchecked, "_is_any_new", lambda: False)
     return fake
 
 
@@ -128,6 +140,14 @@ class TestLoading:
         both = {GUARD, DISCLOSURE_MODEL}
         await _run_until(
             warm_up.keep_ready(), lambda: all(v == both for v in cards.loaded.values())
+        )
+        assert BALANCER not in {server for server, _path in cards.asked}
+
+    async def test_every_card_reads_the_questions_of_the_harm_check(self, cards):
+        """What one card's Ollama has read, another one doesn't know."""
+        await _run_until(
+            warm_up.keep_ready(),
+            lambda: all(len(v) == len(QUESTIONS) for v in cards.read_ahead.values()),
         )
         assert BALANCER not in {server for server, _path in cards.asked}
 

@@ -145,6 +145,22 @@ and the lines after it. No word of a question changes. Measured with Ollama 0.30
 | Who did it? | 23 s | 5 s |
 | Did that person do it? The name stands near the top, so this gains little | not measured | 12 s |
 
+A chat of eight messages, one every 20 seconds, half of them schoolwork and three about
+harm, on the same processor (the test PC is about twice as fast). A child waits up to 15
+seconds for the check:
+
+| | Every question read again | Read ahead |
+|---|---|---|
+| First answer of the check, middle value | 54 s | 18 s |
+| Messages without an answer within the limit of 45 seconds | 2 | 1 |
+
+With two children who write every 20 seconds each, 15 of 16 messages were read in time,
+all seven reports of harm among them.
+
+Read ahead, an answer can differ from the one before where the model is undecided,
+because the numbers are rounded differently when a text is read in other pieces. In 24
+messages the odds behind the answer moved by 0.02 on average, in no direction.
+
 - It runs after the models are loaded, and when somebody opens the chat page or writes
   there more than 10 minutes after the last time. It stops for a child's message, and
   while any of the models is missing. Reading all pages takes two to four minutes. A

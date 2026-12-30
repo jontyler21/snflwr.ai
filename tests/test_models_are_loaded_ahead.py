@@ -802,6 +802,6 @@ async def test_a_failure_is_tried_again_after_a_pause(ollama, monkeypatch):
 
 
 async def test_no_questions_where_the_check_does_not_run(ollama, plan):
-    plan.engine = "vllm"
+    plan.engine = "remote"
     await warm_up.ModelKeeper().look()
     assert ollama.read == []
