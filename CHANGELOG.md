@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.6.1] - 2026-12-29
+## [1.6.1] - 2026-12-30
 
 ### Upgrade notes
 - **Install this version, above all before you move snflwr.ai to a new computer.** From 1.6.0 there is nothing to prepare: no change to the database, the settings or the chat page, and nobody has to consent again. From 1.5.1 or older, follow `docs/guides/UPGRADING.md`. You don't need to install 1.6.0 first.
