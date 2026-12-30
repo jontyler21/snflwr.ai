@@ -436,14 +436,8 @@ def _extract_forward_headers(request: Request) -> Dict[str, str]:
 
 
 def _emit_turn_trace(ctx: _StudentTurn) -> None:
-    """Finalize timing, log stage latencies, and emit metadata-only trace."""
-    if ctx.withhold_from_parent or (
-        ctx.support is not None and ctx.support.report.undecided
-    ):
-        # On a home server the parent can read the traces.
-        ctx.tracer.data.pop("safety", None)
-        ctx.tracer.data.pop("escalation", None)
-    ctx.tracer.emit(logger, lambda **kw: observability.trace_chat_turn(**kw))
+    """Log how long each part of the turn took. Nothing else of it is kept."""
+    ctx.tracer.emit(logger)
 
 
 async def _handle_admin_passthrough(
@@ -614,7 +608,7 @@ async def _prepare_student_turn(
     coppa_msg = coppa_consent_block_reason(profile_id, fallback_age=age)
     if coppa_msg is not None:
         tracer.data["safety"] = {"blocked_layer": "coppa"}
-        tracer.emit(logger, lambda **kw: observability.trace_chat_turn(**kw))
+        tracer.emit(logger)
         # Nothing about the child is kept or passed on without consent, and no model reads
         # it. See docs/compliance/COPPA_CONSENT_MECHANISM.md.
         reply = await asyncio.to_thread(

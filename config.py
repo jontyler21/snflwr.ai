@@ -409,7 +409,7 @@ class _SystemConfig:
         "VOICE_TTS_MODEL", "speaches-ai/Kokoro-82M-v1.0-ONNX"
     )
 
-    # Static visual scratchpad / geometry whiteboard (Excalidraw, MIT)
+    # Whiteboard (Excalidraw, MIT; docker/whiteboard)
     WHITEBOARD_ENABLED: bool = os.getenv("WHITEBOARD_ENABLED", "false").lower() in (
         "1",
         "true",
@@ -417,13 +417,13 @@ class _SystemConfig:
     )
     WHITEBOARD_URL: str = os.getenv("WHITEBOARD_URL", "http://localhost:3003")
 
-    # Curated offline K-12 encyclopedia & simulations (Kiwix-Serve, GPLv3)
+    # Science simulations (PhET, shown by Kiwix-Serve, GPLv3)
     LIBRARY_ENABLED: bool = os.getenv("LIBRARY_ENABLED", "false").lower() in (
         "1",
         "true",
         "yes",
     )
-    LIBRARY_URL: str = os.getenv("LIBRARY_URL", "http://localhost:3002")
+    LIBRARY_URL: str = os.getenv("LIBRARY_URL", "http://localhost:3002/library")
     LIBRARY_DATA_DIR: str = os.getenv("LIBRARY_DATA_DIR", "")
 
     # --- Tier 2 School / Operations Apps (docker-compose.tier2.yml) ---
@@ -434,14 +434,6 @@ class _SystemConfig:
         "yes",
     )
     UPTIME_URL: str = os.getenv("UPTIME_URL", "http://localhost:3004")
-
-    # Allowlisted K-12 SearXNG (AGPLv3) — default OFF; opt-in via `--profile search`
-    SEARCH_ENABLED: bool = os.getenv("SEARCH_ENABLED", "false").lower() in (
-        "1",
-        "true",
-        "yes",
-    )
-    SEARCH_URL: str = os.getenv("SEARCH_URL", "http://localhost:8082")
 
     # Email Configuration (SMTP for parent alerts)
     SMTP_ENABLED: bool = os.getenv("SMTP_ENABLED", "false").lower() == "true"
@@ -500,13 +492,6 @@ class _SystemConfig:
     )
     REDIS_SENTINEL_MASTER: str = os.getenv("REDIS_SENTINEL_MASTER", "mymaster")
 
-    # Self-hosted Langfuse observability (enterprise). Default OFF; when on, the
-    # proxy emits METADATA-ONLY traces (no chat content) — see utils/observability.py.
-    LANGFUSE_ENABLED: bool = os.getenv("LANGFUSE_ENABLED", "false").lower() == "true"
-    LANGFUSE_HOST: str = os.getenv("LANGFUSE_HOST", "http://langfuse:3000")
-    LANGFUSE_PUBLIC_KEY: str = os.getenv("LANGFUSE_PUBLIC_KEY", "")
-    LANGFUSE_SECRET_KEY: str = os.getenv("LANGFUSE_SECRET_KEY", "")
-    LANGFUSE_HASH_SALT: str = os.getenv("LANGFUSE_HASH_SALT", "")
 
     # CORS Configuration
     CORS_ORIGINS: List[str] = field(

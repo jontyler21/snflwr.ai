@@ -131,7 +131,7 @@ services:
       - USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS=false
       - USER_PERMISSIONS_WORKSPACE_PROMPTS_ACCESS=false
       - USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS=false
-      - USER_PERMISSIONS_FEATURES_WEB_SEARCH=true
+      - USER_PERMISSIONS_FEATURES_WEB_SEARCH=false
       - USER_PERMISSIONS_FEATURES_IMAGE_GENERATION=false
       # Sandboxed student code execution: explicitly pin BOTH code execution and
       # code interpreter to Pyodide (WebAssembly Python inside the student's
@@ -523,7 +523,6 @@ services:
       - postgres-tls:/etc/postgresql/tls:ro
       - ../../enterprise/init-db.sql:/docker-entrypoint-initdb.d/init.sql:ro
       - ../../enterprise/init-openwebui.sh:/docker-entrypoint-initdb.d/02-init-openwebui.sh:ro  # ordering vs init.sql is irrelevant — the two scripts are independent (openwebui role/db vs snflwr_db schema)
-      - ../../enterprise/init-langfuse.sh:/docker-entrypoint-initdb.d/03-init-langfuse.sh:ro  # ordering vs other init scripts is irrelevant — independent (langfuse role/db)
     environment:
       - POSTGRES_USER=snflwr
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
@@ -531,7 +530,6 @@ services:
       # Dedicated OWUI role password (see enterprise/init-openwebui.sh). Only the
       # init hook reads this; OWUI itself gets it via DATABASE_URL.
       - OWUI_DB_PASSWORD=${OWUI_DB_PASSWORD:?Set OWUI_DB_PASSWORD in .env.production}
-      - LANGFUSE_DB_PASSWORD=${LANGFUSE_DB_PASSWORD:-}
     restart: unless-stopped
     networks:
       - snflwr-net
@@ -587,31 +585,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-
-  # Langfuse - self-hosted LLM observability (metadata only; no child content).
-  # Receives traces from snflwr-api when LANGFUSE_ENABLED=true. Internal-only by
-  # default (not behind nginx) — operators reach the UI via an SSH tunnel or by
-  # adding an nginx location. Runs its own Prisma migrations on first boot.
-  langfuse:
-    image: langfuse/langfuse:2
-    container_name: snflwr-langfuse
-    profiles: ["observability"]
-    environment:
-      - DATABASE_URL=postgresql://langfuse:${LANGFUSE_DB_PASSWORD:-}@postgres:5432/langfuse?connection_limit=5
-      - NEXTAUTH_URL=${LANGFUSE_NEXTAUTH_URL:-http://localhost:3000}
-      - NEXTAUTH_SECRET=${LANGFUSE_NEXTAUTH_SECRET:-}
-      - SALT=${LANGFUSE_SALT:-}
-      - ENCRYPTION_KEY=${LANGFUSE_ENCRYPTION_KEY:-}
-      - TELEMETRY_ENABLED=false
-      - LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES=false
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - snflwr-net
-    expose:
-      - 3000
 
   # Celery Worker - Background task processing
   celery-worker:

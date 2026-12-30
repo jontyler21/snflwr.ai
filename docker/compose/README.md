@@ -26,40 +26,26 @@ Combine with the home or production stack using multiple `-f` flags:
 
 | File | What it adds |
 |------|-------------|
-| `docker-compose.tier1.yml` | **Tier 1 Appliance Suite**: Caddy auto-HTTPS gateway, Speaches offline CPU voice (reads answers aloud with Kokoro/Piper), Excalidraw visual whiteboard, and optional Kiwix offline K–12 encyclopedia (`--profile library`) |
-| `docker-compose.tier2.yml` | **Tier 2 School / Ops Suite**: Uptime Kuma v2 monitoring & backup-cron heartbeat alerts, plus optional allowlisted K–12 SearXNG live search (`--profile search`, default OFF) |
+| `docker-compose.tier1.yml` | Home stack only. Learning tools: a voice that reads answers aloud (Speaches), a whiteboard (Excalidraw), science simulations (PhET, with `--profile library`), and one HTTPS address for all of it (Caddy) |
+| `docker-compose.tier2.yml` | Home stack only. A status page that tells you when the tutor or the nightly backup stops (Uptime Kuma) |
 | `docker-compose.gpu.yml` | NVIDIA GPU passthrough for Ollama |
-| `docker-compose.redis-sentinel.yml` | Redis HA with 3 Sentinel nodes for automatic failover |
 | `docker-compose.monitoring.yml` | Prometheus, Alertmanager and Grafana for the production stack: [Monitoring Guide](../../docs/deployment/MONITORING_GUIDE.md) |
 | `cards/docker-compose.cards.yml` | Several 96 GB graphics cards that share the students. `scripts/several_cards.py` writes it. Not ready for students yet, see the [Scaling Guide](../../docs/deployment/SCALING_GUIDE.md#more-graphics-cards) |
 
-Example — Home stack + Tier 1 + Tier 2 monitoring (add `--profile library` / `--profile search` for Kiwix / allowlisted SearXNG):
+The home stack with the learning tools and the status page:
 
 ```bash
-docker compose \
-  -f docker/compose/docker-compose.home.yml \
-  -f docker/compose/docker-compose.tier1.yml \
-  -f docker/compose/docker-compose.tier2.yml \
-  up -d
-```
-
-To also include the **Kiwix Offline Encyclopedia** (Simple English Wikipedia, PhET Science Simulations, Project Gutenberg Classics):
-
-```bash
-python3 scripts/download_offline_library.py --pack starter
-docker compose \
+python3 scripts/download_offline_library.py --pack starter   # the simulations, 110 MB
+docker compose --env-file .env.home \
   -f docker/compose/docker-compose.home.yml \
   -f docker/compose/docker-compose.tier1.yml \
   -f docker/compose/docker-compose.tier2.yml \
   --profile library \
-  up -d
+  up -d --build
 ```
 
-Example — Enterprise stack with Redis HA:
-
-```bash
-docker compose --env-file .env.production \
-  -f docker/compose/docker-compose.yml \
-  -f docker/compose/docker-compose.redis-sentinel.yml \
-  up -d
-```
+- Leave out the first command and `--profile library` if you don't want the simulations.
+- The first start also downloads the voice, about 700 MB. Until it is there, "read aloud" gives an error.
+- `./deploy.sh` starts the home stack alone and takes the add-ons away. Run the command again after each update. Drawings, simulations and the status page's data stay.
+- Only the simulations in `data/library` are shown. Wikipedia and the other packs of older versions are not, because no safety check reads what is in them. You can delete those files.
+- Each one opens on this computer at `http://localhost:3003` (whiteboard), `http://localhost:3002` (simulations) and `http://localhost:3004` (status page). The first two are also at `https://localhost:8443/whiteboard` and `/library`.

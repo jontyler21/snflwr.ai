@@ -152,7 +152,7 @@ The AI models run on your own server. Data leaves it only through services that 
 operator turns on:
 
 - **Email**: consent requests and alerts carry the child's name through your mail provider.
-- **Web search, off-site backup, error reporting and remote inference**: each is optional.
+- **Off-site backup, error reporting and remote inference**: each is optional.
 
 ---
 

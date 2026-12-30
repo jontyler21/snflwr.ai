@@ -25,10 +25,10 @@ const factSheet: { term: string; value: string }[] = [
   { term: 'Product Name', value: 'snflwr.ai' },
   { term: 'Category', value: 'K-12 Safe AI Learning Platform / Local Offline AI Tutor for Children' },
   { term: 'Target Users', value: 'Parents, homeschool families, K-12 educators, and school districts (grades K-5 through 12)' },
-  { term: 'Hosting & Privacy Model', value: 'Runs on a home PC or an on-premise school server; tutoring works offline. Zero cloud accounts, zero telemetry. Email alerts (which include the child’s name), web search, off-site backup, error reporting and remote inference send data out only if the operator turns them on.' },
+  { term: 'Hosting & Privacy Model', value: 'Runs on a home PC or an on-premise school server; tutoring works offline. Zero cloud accounts, zero telemetry. Email alerts (which include the child’s name), off-site backup, error reporting and remote inference send data out only if the operator turns them on.' },
   { term: 'Safety Architecture', value: 'Backend-enforced, fail-closed 5-stage FastAPI proxy between Open WebUI and Ollama. Students cannot switch it off from the browser; admin accounts chat unfiltered for testing, so students should never be given one.' },
   { term: 'Default Local AI Stack', value: 'US-origin open-weight models via Ollama: Google Gemma 4 (tutor) + IBM Granite Guardian (safety classifier).' },
-  { term: 'Included Student Tools', value: 'Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki .apkg export), Pyodide browser WASM Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, Speaches local read-aloud, allowlisted SearXNG search.' },
+  { term: 'Included Student Tools', value: 'Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki .apkg export), Pyodide browser WASM Python sandbox, Excalidraw whiteboard, offline science simulations (PhET), Speaches local read-aloud.' },
   { term: 'Encryption & Auth', value: 'SQLCipher AES-256 database encryption at rest for home installs, field-level encryption on every install, covering child names, birthdates and emails; Argon2id password hashing; Caddy automatic HTTPS / TLS 1.3. The chat page (Open WebUI) keeps its own copy of chats on the same machine. Home installs made with deploy.sh encrypt that copy; school servers and other installs do not. Turn on disk encryption in every case.' },
   { term: 'Privacy Controls', value: 'A parent’s consent before a child under 13 can chat, one-click data export, deletion that includes Study Vaults, and a log of who opened or changed a student’s data. These are product features, not a legal certification.' },
   { term: 'Minimum Hardware', value: 'For tutoring: Linux or Windows with an NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk. On a smaller machine, or a Mac, the tutor stays off.' },
@@ -99,7 +99,7 @@ const faqs = [
   },
   {
     q: 'Does snflwr.ai send children’s conversations to the cloud?',
-    a: 'Not to a cloud AI service. AI inference, safety classification, study notes, and conversation history run and are stored on your home computer or school district server. There are no cloud accounts, no third-party analytics, and no telemetry. If you turn on email, safety alerts are sent through the mail provider you choose and include the child’s name. Web search, off-site backup, error reporting and a remote inference server are also optional and send data out when enabled.',
+    a: 'Not to a cloud AI service. AI inference, safety classification, study notes, and conversation history run and are stored on your home computer or school district server. There are no cloud accounts, no third-party analytics, and no telemetry. If you turn on email, safety alerts are sent through the mail provider you choose and include the child’s name. Off-site backup, error reporting and a remote inference server are also optional and send data out when enabled.',
   },
   {
     q: 'How does snflwr.ai stop students from bypassing safety filters?',
@@ -115,7 +115,7 @@ const faqs = [
   },
   {
     q: 'What study tools come bundled with snflwr.ai?',
-    a: 'In addition to the AI tutor, snflwr.ai ships with a per-child SilverBullet Markdown Study Vault (with one-click Anki .apkg flashcard export), Pyodide Python sandbox, Excalidraw whiteboard, Kiwix offline reference library, Speaches local read-aloud, allowlisted SearXNG search, Caddy automatic HTTPS, and Uptime Kuma monitoring.',
+    a: 'In addition to the AI tutor, snflwr.ai ships with a per-child SilverBullet Markdown Study Vault (with one-click Anki .apkg flashcard export), Pyodide Python sandbox, Excalidraw whiteboard, offline science simulations (PhET), Speaches local read-aloud, Caddy automatic HTTPS, and Uptime Kuma monitoring.',
   },
   {
     q: 'Which privacy controls does snflwr.ai have for COPPA and FERPA?',
@@ -123,7 +123,7 @@ const faqs = [
   },
   {
     q: 'What hardware is required to run snflwr.ai?',
-    a: 'Tutoring needs an NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk space, on Linux or Windows. There is one tutor model, because the smaller ones taught wrong content too often in our tests. On a smaller machine, or a Mac, the tutor stays off. School districts can scale horizontally with PostgreSQL, Redis Sentinel, Celery, Prometheus, and Grafana.',
+    a: 'Tutoring needs an NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk space, on Linux or Windows. There is one tutor model, because the smaller ones taught wrong content too often in our tests. On a smaller machine, or a Mac, the tutor stays off. School districts can scale horizontally with PostgreSQL, Redis, Celery, Prometheus, and Grafana.',
   },
 ]
 

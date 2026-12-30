@@ -171,7 +171,6 @@ async def test_notice_names_everybody_who_can_receive_it(svc):
         "safety contact",
         "off-site backups",
         "error reports",
-        "web search",
     ):
         assert recipient in text
     assert "never what Sam wrote" in text
