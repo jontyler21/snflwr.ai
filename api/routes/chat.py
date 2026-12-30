@@ -687,8 +687,9 @@ async def send_chat_message(
             try:
                 from core.study_vault import study_vault
 
-                vault_hits = study_vault.retrieve_context(
-                    request.profile_id, request.message
+                # In a thread: it reads files, and screens new or changed notes.
+                vault_hits = await asyncio.to_thread(
+                    study_vault.retrieve_context, request.profile_id, request.message
                 )
                 if vault_hits:
                     vault_block = study_vault.format_context_block(vault_hits)

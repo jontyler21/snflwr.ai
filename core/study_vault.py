@@ -27,15 +27,17 @@ Compliance & Safety Guarantees
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import re
 import shutil
-from collections import Counter
+import threading
+from collections import Counter, OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Collection, Dict, List, Optional, Tuple
+from typing import Any, Collection, Dict, List, Optional, Set, Tuple
 
 from config import system_config
 from utils.logger import get_logger
@@ -391,10 +393,89 @@ def _get_vault_pattern_matcher():
     return _VAULT_MATCHER
 
 
+class _ScreenedNotes:
+    """Screens notes that are read, and an unchanged one only the first time.
+
+    Every chat turn reads the child's whole vault, and screening a page of text takes
+    tens of milliseconds. The answer depends on nothing but the text, so a changed note
+    is screened again. Only passes are remembered: a note that was blocked, or whose
+    check failed, is screened every time. Keeps hashes, never what a child wrote.
+    """
+
+    def __init__(self, limit: int = 10_000) -> None:
+        self._limit = limit
+        self._passed: OrderedDict[bytes, None] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def validate(self, title: str, body: str) -> VaultValidationResult:
+        # The length keeps "ab" + "c" apart from "a" + "bc".
+        key = hashlib.sha256(f"{len(title)}:{title}{body}".encode("utf-8")).digest()
+        with self._lock:
+            if key in self._passed:
+                self._passed.move_to_end(key)
+                return VaultValidationResult(True)
+        validation = validate_academic_note(title, body)
+        if validation.allowed:
+            with self._lock:
+                self._passed[key] = None
+                if len(self._passed) > self._limit:
+                    self._passed.popitem(last=False)
+        return validation
+
+
+_screened_notes = _ScreenedNotes()
+
+
 def _tokenize(text: str) -> List[str]:
     return [
         tok for tok in _TOKEN_RE.findall((text or "").lower()) if tok not in _STOPWORDS
     ]
+
+
+def _same_stem(word: str, other: str) -> bool:
+    """Do two words begin alike, as "fraction" and "fractions" do?"""
+    return other.startswith(word[:5]) or word.startswith(other[:5])
+
+
+def _score(
+    query: Set[str],
+    note: VaultNote,
+    doc_tokens: List[str],
+    df: Counter[str],
+    num_docs: int,
+) -> float:
+    """How well a note answers the query. ``df`` counts the notes that have each word."""
+    tf = Counter(doc_tokens)
+    title_tokens = set(_tokenize(f"{note.title} {note.subject} {' '.join(note.tags)}"))
+    score = 0.0
+    for word in query:
+        has_stem = len(word) >= 4
+        matches = tf.get(word, 0)
+        if matches == 0 and has_stem:
+            matches = sum(n for other, n in tf.items() if _same_stem(word, other))
+        if matches == 0:
+            continue
+        idf = math.log(1.0 + (num_docs + 1.0) / (df.get(word, 0) + 1.0))
+        score += (1.0 + math.log(matches)) * idf
+        if word in title_tokens or (
+            has_stem and any(_same_stem(word, other) for other in title_tokens)
+        ):
+            score += 1.5 * idf
+    return score
+
+
+def _rank(
+    query: Set[str], notes: List[VaultNote], doc_tokens_list: List[List[str]]
+) -> List[Tuple[float, VaultNote]]:
+    """The notes that match the query, the best first, and the newest of equals."""
+    df = Counter(tok for doc_tokens in doc_tokens_list for tok in set(doc_tokens))
+    scored = [
+        (_score(query, note, doc_tokens, df, len(notes)), note)
+        for note, doc_tokens in zip(notes, doc_tokens_list)
+    ]
+    matching = [pair for pair in scored if pair[0] > 0.0]
+    matching.sort(key=lambda pair: (pair[0], pair[1].updated_at), reverse=True)
+    return matching
 
 
 class StudyVault:
@@ -454,11 +535,57 @@ class StudyVault:
             raise ValueError("Path traversal rejected")
         return path
 
+    def _find_note(self, profile_id: str, note_id: str) -> Optional[Path]:
+        """The file of the listed note with this id, or None, and never another file.
+
+        A note written by hand keeps its own name, such as "My Notes.md" or
+        "Math/Fractions.md", so an id is matched as it is. Rewriting it into the
+        tidy form would name a different file, which could then be opened, changed
+        or deleted in its place.
+        """
+        pdir = self._profile_dir(profile_id, create=False)
+        parts = (note_id or "").split("/")
+        # No empty, ".." or hidden part, and nothing that another system reads as one.
+        if any(not p or p.startswith((".", "_")) or "\\" in p for p in parts):
+            return None
+        exact = os.path.join(str(pdir), *parts) + ".md"
+        # os.path answers False, not an error, for a name the disk cannot hold.
+        # A link anywhere on the way makes the real path differ.
+        if not os.path.isfile(exact) or os.path.realpath(exact) != exact:
+            return None
+        return Path(exact)
+
+    @staticmethod
+    def _note_files(pdir: Path) -> List[Path]:
+        """Every note file in a child's folder and its subfolders.
+
+        SilverBullet makes a subfolder for a page such as "Math/Fractions". Links,
+        and files and folders whose names start with "." or "_", are left out.
+        """
+        found: List[Path] = []
+        for folder, subfolders, names in os.walk(pdir, followlinks=False):
+            subfolders[:] = [d for d in subfolders if not d.startswith((".", "_"))]
+            for name in names:
+                path = Path(folder) / name
+                if name.startswith((".", "_")) or not name.endswith(".md"):
+                    continue
+                if path.is_symlink():
+                    logger.warning("Skipping symlink in the vault: %s", name)
+                    continue
+                found.append(path)
+        return sorted(found)
+
     def _read_note_file(self, profile_id: str, path: Path) -> Optional[VaultNote]:
         try:
-            raw = path.read_text(encoding="utf-8")
+            data = path.read_bytes()
         except OSError:
             return None
+        try:
+            raw, is_utf8 = data.decode("utf-8"), True
+        except UnicodeDecodeError:
+            # Show the parent what can be read of it, and keep it from the tutor:
+            # text that was decoded wrongly cannot be screened.
+            raw, is_utf8 = data.decode("utf-8", errors="replace"), False
         meta, body = _parse_frontmatter(raw)
         stem = path.stem
         title = str(meta.get("title") or stem.replace("-", " ").title()).strip()
@@ -473,9 +600,18 @@ class StudyVault:
             meta.get("updated_at")
             or datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
         )
-        validation = validate_academic_note(title, body)
+        inside = path.relative_to(self._profile_dir(profile_id, create=False))
+        validation = (
+            _screened_notes.validate(title, body)
+            if is_utf8
+            else VaultValidationResult(
+                False,
+                "This note is not saved as UTF-8 text, so the tutor does not use it.",
+                "encoding_error",
+            )
+        )
         return VaultNote(
-            note_id=stem,
+            note_id=inside.with_suffix("").as_posix(),
             profile_id=profile_id,
             title=title,
             subject=subject,
@@ -492,14 +628,8 @@ class StudyVault:
         pdir = self._profile_dir(profile_id, create=False)
         if not pdir.exists():
             return []
-        pdir_resolved = pdir.resolve()
         notes: List[VaultNote] = []
-        for path in sorted(pdir.glob("*.md")):
-            if path.name.startswith(".") or path.name.startswith("_"):
-                continue
-            if path.is_symlink() or not path.resolve().is_relative_to(pdir_resolved):
-                logger.warning("Skipping symlink/out-of-vault file: %s", path.name)
-                continue
+        for path in self._note_files(pdir):
             note = self._read_note_file(profile_id, path)
             if note is not None:
                 notes.append(note)
@@ -507,10 +637,8 @@ class StudyVault:
         return notes
 
     def get_note(self, profile_id: str, note_id: str) -> Optional[VaultNote]:
-        path = self._note_path(profile_id, note_id, create=False)
-        if not path.exists() or path.is_symlink():
-            return None
-        return self._read_note_file(profile_id, path)
+        path = self._find_note(profile_id, note_id)
+        return None if path is None else self._read_note_file(profile_id, path)
 
     def save_note(
         self,
@@ -528,12 +656,20 @@ class StudyVault:
             return None, validation
 
         pdir = self._profile_dir(profile_id, create=True)
-        slug = _slugify(note_id or title, fallback="study-note")
-        path = self._note_path(profile_id, slug, create=True)
+        path = self._find_note(profile_id, note_id) if note_id else None
+        if path is None:
+            slug = _slugify(note_id or title, fallback="study-note")
+            path = self._note_path(profile_id, slug, create=True)
+            # An id that names no note must not write over a note of another name.
+            if note_id and note_id != slug and path.exists():
+                return None, VaultValidationResult(
+                    False,
+                    "That note is no longer there, so nothing was changed.",
+                    "note_not_found",
+                )
 
         if not path.exists():
-            existing = list(pdir.glob("*.md"))
-            if len(existing) >= MAX_NOTES_PER_PROFILE:
+            if len(self._note_files(pdir)) >= MAX_NOTES_PER_PROFILE:
                 return None, VaultValidationResult(
                     False,
                     f"Vault limit of {MAX_NOTES_PER_PROFILE} notes reached for this profile.",
@@ -553,8 +689,8 @@ class StudyVault:
         return saved, validation
 
     def delete_note(self, profile_id: str, note_id: str) -> bool:
-        path = self._note_path(profile_id, note_id, create=False)
-        if not path.exists():
+        path = self._find_note(profile_id, note_id)
+        if path is None:
             return False
         path.unlink()
         return True
@@ -663,51 +799,16 @@ class StudyVault:
             q_tokens = _tokenize(query)
             if not q_tokens:
                 return []
-            q_set = set(q_tokens)
 
             # Lightweight BM25-style TF-IDF scoring over title, subject, tags, body
             doc_tokens_list = [
                 _tokenize(f"{n.title} {n.subject} {' '.join(n.tags)} {n.content}")
                 for n in notes
             ]
-            num_docs = len(notes)
-            df: Counter[str] = Counter()
-            for toks in doc_tokens_list:
-                for tok in set(toks):
-                    df[tok] += 1
-
-            scored: List[Tuple[float, VaultNote]] = []
-            for note, doc_toks in zip(notes, doc_tokens_list):
-                if not doc_toks:
-                    continue
-                tf = Counter(doc_toks)
-                title_toks = set(
-                    _tokenize(f"{note.title} {note.subject} {' '.join(note.tags)}")
-                )
-                score = 0.0
-                for qt in q_set:
-                    # Exact or prefix stem match (e.g. "fraction" <-> "fractions")
-                    matched_tf = tf.get(qt, 0)
-                    if matched_tf == 0 and len(qt) >= 4:
-                        for dt, cnt in tf.items():
-                            if dt.startswith(qt[:5]) or qt.startswith(dt[:5]):
-                                matched_tf += cnt
-                    if matched_tf > 0:
-                        idf = math.log(1.0 + (num_docs + 1.0) / (df.get(qt, 0) + 1.0))
-                        score += (1.0 + math.log(matched_tf)) * idf
-                        if qt in title_toks or any(
-                            len(qt) >= 4
-                            and (t.startswith(qt[:5]) or qt.startswith(t[:5]))
-                            for t in title_toks
-                        ):
-                            score += 1.5 * idf
-                if score > 0.0:
-                    scored.append((score, note))
-
+            scored = _rank(set(q_tokens), notes, doc_tokens_list)
             if not scored:
                 return []
 
-            scored.sort(key=lambda pair: (pair[0], pair[1].updated_at), reverse=True)
             k = (
                 max_notes
                 if max_notes is not None
@@ -782,11 +883,7 @@ class StudyVault:
                     and (only is None or child.name in only)
                 ):
                     profile_count += 1
-                    note_count += sum(
-                        1
-                        for p in child.glob("*.md")
-                        if not p.name.startswith(".") and not p.name.startswith("_")
-                    )
+                    note_count += len(self._note_files(child))
         return {
             "enabled": self.enabled,
             "engine": "silverbullet-markdown",
@@ -893,20 +990,21 @@ def extract_flashcards_from_note(note: VaultNote) -> List[StudyFlashcard]:
     cards: List[StudyFlashcard] = []
     body = note.content.strip()
 
+    def card(front: str, back: str) -> StudyFlashcard:
+        return StudyFlashcard(
+            front=front,
+            back=back,
+            tags=base_tags,
+            note_id=note.note_id,
+            subject=note.subject,
+        )
+
     # 1. Explicit Q: / A: blocks
     for m in _QA_PAIR_RE.finditer(body):
         q = re.sub(r"\s+", " ", m.group(1)).strip()
         a = re.sub(r"\s+", " ", m.group(2)).strip()
         if q and a:
-            cards.append(
-                StudyFlashcard(
-                    front=q,
-                    back=a,
-                    tags=base_tags,
-                    note_id=note.note_id,
-                    subject=note.subject,
-                )
-            )
+            cards.append(card(q, a))
     if cards:
         return cards
 
@@ -917,15 +1015,7 @@ def extract_flashcards_from_note(note: VaultNote) -> List[StudyFlashcard]:
             front = m.group("front").strip(" -*")
             back = m.group("back").strip()
             if front and back:
-                cards.append(
-                    StudyFlashcard(
-                        front=front,
-                        back=back,
-                        tags=base_tags,
-                        note_id=note.note_id,
-                        subject=note.subject,
-                    )
-                )
+                cards.append(card(front, back))
     if cards:
         return cards
 
@@ -947,29 +1037,13 @@ def extract_flashcards_from_note(note: VaultNote) -> List[StudyFlashcard]:
     for head, lines in sections:
         answer = " ".join(lines).strip()
         if head and answer:
-            cards.append(
-                StudyFlashcard(
-                    front=f"{note.title}: {head}",
-                    back=answer,
-                    tags=base_tags,
-                    note_id=note.note_id,
-                    subject=note.subject,
-                )
-            )
+            cards.append(card(f"{note.title}: {head}", answer))
     if cards:
         return cards
 
     # 4. Fallback single summary card for the note
     compact = re.sub(r"\s+", " ", body).strip()
-    return [
-        StudyFlashcard(
-            front=f"{note.title} ({note.subject})",
-            back=compact,
-            tags=base_tags,
-            note_id=note.note_id,
-            subject=note.subject,
-        )
-    ]
+    return [card(f"{note.title} ({note.subject})", compact)]
 
 
 def collect_profile_flashcards(
@@ -1007,7 +1081,6 @@ def export_flashcards_apkg(
     Produces a valid ZIP containing `collection.anki2` (SQLite) and `media` (`{}`),
     importable directly into Anki Desktop, AnkiDroid, and AnkiMobile.
     """
-    import hashlib
     import io
     import json
     import sqlite3

@@ -1748,8 +1748,12 @@ async def _answer_a_child(ctx: _StudentTurn) -> Response:
     try:
         from core.study_vault import maybe_prepend_vault_context
 
-        vault_messages, vault_hits = maybe_prepend_vault_context(
-            forwarded_messages, ctx.profile_id, ctx.user_question
+        # In a thread: it reads files, and screens the notes that are new or changed.
+        vault_messages, vault_hits = await asyncio.to_thread(
+            maybe_prepend_vault_context,
+            forwarded_messages,
+            ctx.profile_id,
+            ctx.user_question,
         )
         if vault_messages is not None and vault_hits > 0:
             forwarded_messages = vault_messages

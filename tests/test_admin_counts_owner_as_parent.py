@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from api.server import app
 from core.authentication import auth_manager
 from core.profile_manager import ProfileManager
+from storage.database import DatabaseManager
 
 
 def _account(role):
@@ -78,6 +79,28 @@ def test_parents_are_still_counted(client):
     total, accounts = _accounts(client)
     assert total == before + 1
     assert accounts[parent_id]["is_admin"] is False
+    assert accounts[parent_id]["child_count"] == 0
+
+
+def test_a_longer_list_takes_no_more_queries(client, owner):
+    asked = []
+    execute = DatabaseManager.execute_query
+
+    def counted(db, query, params=()):
+        asked.append(query)
+        return execute(db, query, params)
+
+    def queries():
+        asked.clear()
+        with patch.object(DatabaseManager, "execute_query", counted):
+            total, accounts = _accounts(client)
+        assert len(accounts) == total
+        return len(asked)
+
+    before = queries()
+    for _ in range(3):
+        _account("parent")
+    assert queries() == before
 
 
 def test_owner_cannot_be_deleted_from_the_list(client, owner):
