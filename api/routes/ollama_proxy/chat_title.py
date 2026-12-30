@@ -16,6 +16,7 @@ import json
 import re
 from typing import Any, Dict, Optional
 
+from core.student_settings import command_in
 from safety.disclosure_detector import detect_disclosure, may_be_personal
 from safety.family_topics import mentioned
 from safety.pipeline import _looks_like_crisis, pattern_stage_category
@@ -122,6 +123,8 @@ def title_for(message: str) -> str:
     its own would tell that there was something to notice.
     """
     words = " ".join(message.split())
+    if command_in(words) is not None:
+        return "Settings"
     if (
         not words
         or may_be_personal(words)

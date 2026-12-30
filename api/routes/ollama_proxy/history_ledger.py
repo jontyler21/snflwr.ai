@@ -57,6 +57,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from api.routes.ollama_proxy.blocks import _message_text
+from core.student_settings import Window
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -147,8 +148,9 @@ class HistoryLedger:
     def _key(self, profile_id: str, digest: str) -> str:
         return f"{profile_id}:{digest}"
 
-    def _seen(self, profile_id: str, digest: str) -> bool:
-        """True if this exact message was served for this child inside the TTL.
+    def _served_at(self, profile_id: str, digest: str) -> Optional[float]:
+        """When this exact message was served for this child, or None if it wasn't
+        inside the TTL.
 
         Raises on backend failure so ``filter_history`` can fail closed for the
         whole request rather than silently treating errors as "not seen" and
@@ -156,16 +158,24 @@ class HistoryLedger:
         """
         backend = self._redis()
         if backend is not None:
-            return bool(backend.exists(self._key(profile_id, digest), _NAMESPACE))
+            served = backend.get(self._key(profile_id, digest), _NAMESPACE)
+            return None if served is None else float(served)
 
         self._prune()
         expiry = self._local.get(self._key(profile_id, digest))
-        return expiry is not None and expiry > self._now()
+        if expiry is None or expiry <= self._now():
+            return None
+        return expiry - self.ttl_seconds
 
     def _remember(self, profile_id: str, digest: str) -> None:
         backend = self._redis()
         if backend is not None:
-            backend.set(self._key(profile_id, digest), 1, self.ttl_seconds, _NAMESPACE)
+            backend.set(
+                self._key(profile_id, digest),
+                self._now(),
+                self.ttl_seconds,
+                _NAMESPACE,
+            )
             return
         self._local[self._key(profile_id, digest)] = self._now() + self.ttl_seconds
 
@@ -181,9 +191,14 @@ class HistoryLedger:
     # -- public API --------------------------------------------------------
 
     def filter_history(
-        self, profile_id: str, messages: List[Dict[str, Any]]
+        self,
+        profile_id: str,
+        messages: List[Dict[str, Any]],
+        window: Window = Window(),
     ) -> List[Dict[str, Any]]:
         """Return only the messages safe to forward for *profile_id*.
+
+        ``window``: what the student lets the tutor use (core/student_settings.py).
 
         The final message is always kept — it is what the student just typed.
         Everything before it is validated by walking BACKWARDS and stopping at
@@ -198,9 +213,12 @@ class HistoryLedger:
         current = messages[-1]
         try:
             kept: List[Dict[str, Any]] = []
+            newer = self._now()
             for message in reversed(messages[:-1]):
-                if not self._seen(profile_id, message_hash(message)):
+                served = self._served_at(profile_id, message_hash(message))
+                if served is None or not window.reaches(served, newer):
                     break
+                newer = served
                 kept.append(message)
             kept.reverse()
             return kept + [current]
@@ -248,25 +266,33 @@ class HistoryLedger:
         except Exception as exc:
             logger.debug("History ledger write failed for %s: %s", profile_id, exc)
 
-    def earlier_turns(self, profile_id: str, messages: Any) -> List[Tuple[str, str]]:
+    def earlier_turns(
+        self, profile_id: str, messages: Any, window: Window = Window()
+    ) -> List[Tuple[str, str]]:
         """What the child wrote above the current message, each with its reply.
 
         ``messages`` as the chat page sent them. Only messages answered inside the TTL
         window count, by the tutor or by a fixed reply: nothing personal from an older
-        session may be used. Every failure means "nothing".
+        session may be used. ``window`` narrows that for the tutor's answers; the safety
+        checks go without it. Every failure means "nothing".
         """
         if not isinstance(messages, list):
             return []
         turns: List[Tuple[str, str]] = []
+        newer = self._now()
         try:
-            for message, following in zip(messages, messages[1:]):
+            for message, following in zip(messages[-2::-1], messages[::-1]):
                 if not isinstance(message, dict) or message.get("role") != "user":
                     continue
-                if not (
-                    self._seen(profile_id, message_hash(message))
-                    or self._seen(profile_id, message_hash(_as_heard(message)))
-                ):
+                served = self._served_at(profile_id, message_hash(message))
+                if served is None:
+                    heard = message_hash(_as_heard(message))
+                    served = self._served_at(profile_id, heard)
+                if served is None:
                     continue
+                if not window.reaches(served, newer):
+                    break
+                newer = served
                 answered = (
                     isinstance(following, dict) and following.get("role") == "assistant"
                 )
@@ -279,6 +305,7 @@ class HistoryLedger:
         except Exception as exc:
             logger.warning("Could not look up earlier messages: %s", exc)
             return []
+        turns.reverse()
         return turns
 
 
@@ -297,10 +324,10 @@ history_ledger = HistoryLedger()
 # ``from ... import history_ledger`` in a consumer would otherwise capture the
 # instance permanently and silently ignore the replacement.
 def filter_history(
-    profile_id: str, messages: List[Dict[str, Any]]
+    profile_id: str, messages: List[Dict[str, Any]], window: Window = Window()
 ) -> List[Dict[str, Any]]:
     """See :meth:`HistoryLedger.filter_history`."""
-    return history_ledger.filter_history(profile_id, messages)
+    return history_ledger.filter_history(profile_id, messages, window)
 
 
 def record_turn(
@@ -317,6 +344,8 @@ def record_heard(profile_id: str, user_message: Dict[str, Any]) -> None:
     history_ledger.record_heard(profile_id, user_message)
 
 
-def earlier_turns(profile_id: str, messages: Any) -> List[Tuple[str, str]]:
+def earlier_turns(
+    profile_id: str, messages: Any, window: Window = Window()
+) -> List[Tuple[str, str]]:
     """See :meth:`HistoryLedger.earlier_turns`."""
-    return history_ledger.earlier_turns(profile_id, messages)
+    return history_ledger.earlier_turns(profile_id, messages, window)

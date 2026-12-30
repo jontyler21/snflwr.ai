@@ -462,10 +462,17 @@ class SessionManager:
         if self.db is None:
             return True, 9999
 
-        total = self.get_total_session_time_today(profile_id)
+        daily_limit = self.daily_limit_minutes(profile_id)
+        if daily_limit is None:
+            return (True, 1440)
+        remaining = daily_limit - self.get_total_session_time_today(profile_id)
+        return (remaining > 0, remaining)
 
-        # Get profile-specific daily time limit
+    def daily_limit_minutes(self, profile_id: str) -> Optional[int]:
+        """The minutes a day that a parent or a school allows, or None without a limit."""
         daily_limit = 120  # Default
+        if self.db is None:
+            return None
         try:
             profile_rows = self.db.execute_query(
                 "SELECT daily_time_limit_minutes FROM child_profiles WHERE profile_id = ?",
@@ -481,7 +488,7 @@ class SessionManager:
                 else:
                     profile_limit = None
                 if profile_limit == 0:
-                    return (True, 1440)
+                    return None
                 if profile_limit is not None and profile_limit > 0:
                     daily_limit = profile_limit
         except DB_ERRORS as e:
@@ -489,8 +496,7 @@ class SessionManager:
                 f"Failed to get daily time limit for profile {sanitize_log_value(profile_id)!r}, using default: {e}"
             )
 
-        remaining = daily_limit - total
-        return (remaining > 0, remaining)
+        return daily_limit
 
     def get_total_session_time_today(self, profile_id: str) -> int:
         """Minutes of tutoring since the household's last midnight."""

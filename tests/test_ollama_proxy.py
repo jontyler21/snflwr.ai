@@ -1913,7 +1913,7 @@ class TestHoldbackStreaming:
             notice_for=MagicMock(return_value=br.REMINDER_TEXT)
         )
         hl.history_ledger = MagicMock(
-            filter_history=lambda pid, m: m, earlier_turns=lambda pid, m: []
+            filter_history=lambda *a: a[1], earlier_turns=lambda *a: []
         )
         try:
             resp, _ = self._run(_safe_result(), [self.SENT1, self.SENT2])
@@ -1952,7 +1952,7 @@ class TestHoldbackStreaming:
 
         original = hl.history_ledger
         hl.history_ledger = MagicMock(
-            filter_history=lambda pid, m: m, earlier_turns=lambda pid, m: []
+            filter_history=lambda *a: a[1], earlier_turns=lambda *a: []
         )
         try:
             resp, _ = self._run(_safe_result(), self._chunks(*parts), **kwargs)
@@ -2673,10 +2673,10 @@ class TestCrossSessionHistoryLedger:
             )
             resp.read()
 
-        assert hl.history_ledger._seen(
+        assert hl.history_ledger._served_at(
             "p-hb", hl.message_hash({"role": "user", "content": "hb question"})
         ), "hold-back streaming must record the user turn"
-        assert hl.history_ledger._seen(
+        assert hl.history_ledger._served_at(
             "p-hb",
             hl.message_hash({"role": "assistant", "content": "a full sentence reply."}),
         ), "hold-back streaming must record the assistant reply"

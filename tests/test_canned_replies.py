@@ -140,7 +140,13 @@ PASSES_BY_ITSELF = {"busy", "timeout", "starting"}
 
 @pytest.mark.parametrize(
     "name, reply",
-    [i for i in infrastructure_replies().items() if i[0] not in PASSES_BY_ITSELF],
+    [
+        (name, reply)
+        for name, reply in infrastructure_replies().items()
+        if name not in PASSES_BY_ITSELF
+        # These answer a whole message such as "my settings", so nothing was left unread.
+        and not name.startswith("settings:")
+    ],
 )
 def test_a_reply_that_keeps_a_child_out_says_where_help_is(name, reply):
     """Nothing has read what the child wrote by the time most of these are sent."""

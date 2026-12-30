@@ -306,6 +306,6 @@ class TestWordsAnsweredWithoutTheTutor:
         def _broken(*_args):
             raise RuntimeError("down")
 
-        monkeypatch.setattr(ledger, "_seen", _broken)
+        monkeypatch.setattr(ledger, "_served_at", _broken)
         chat = _msgs(("user", "hello"), ("assistant", "A."), ("user", "x"))
         assert ledger.earlier_turns("p1", chat) == []
