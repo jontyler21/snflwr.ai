@@ -315,8 +315,6 @@ kubectl -n snflwr-ai logs POD --previous   # why it stopped
 
 ## Remove it
 
-This deletes all data, including the backups on the cluster:
-
-```bash
-kubectl delete namespace snflwr-ai
-```
+[Removing snflwr.ai](../../docs/guides/REMOVING.md#kubernetes) has the steps. Deleting the
+namespace deletes all data in it, including the backups on the cluster, but not a disk that
+your cluster is set to retain, nor anything outside the cluster.

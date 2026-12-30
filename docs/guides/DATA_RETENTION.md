@@ -83,6 +83,10 @@ gets a confirmation. An administrator can do the same in the admin dashboard.
 - **A child who is an administrator of the chat page** stops the deletion, because the chat
   page may refuse to remove that child. Nothing is deleted until the operator changes it.
 
+## Removing everything
+
+[Removing snflwr.ai](REMOVING.md) has the steps for the whole install.
+
 ## What is left after a deletion
 
 - the log of who did what, which holds identification numbers and no names, for up to a year

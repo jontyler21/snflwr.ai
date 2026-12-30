@@ -18,6 +18,7 @@ Setup and configuration guides.
 - [Database Encryption](DATABASE_ENCRYPTION.md)
 - [Where Children's Chats Are Stored](CHAT_STORAGE.md)
 - [How Long Data Is Kept](DATA_RETENTION.md)
+- [Removing snflwr.ai](REMOVING.md)
 - [Database Optimization](DATABASE_OPTIMIZATION.md)
 - [Email Setup Guide](SMTP_SETUP_GUIDE.md)
 - [Hardware Optimization Guide](HARDWARE_OPTIMIZATION_GUIDE.md)

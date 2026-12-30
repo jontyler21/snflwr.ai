@@ -210,6 +210,25 @@ def send_due() -> None:
             alert.not_sent()
 
 
+def try_now() -> bool:
+    """Make every alert due that was not sent yet, for the time before an install is removed.
+
+    One that is being sent at this moment may go out twice, which is better than never.
+    """
+    from safety.safety_contact import safety_contact
+
+    db = conversation_store.db
+    for row in db.execute_query("SELECT profile_id, content FROM alerts_to_send"):
+        what = json.loads(conversation_store.encryption.decrypt_string(row["content"]))
+        if what["to"] == CONTACT:
+            safety_contact.end_the_hour(row["profile_id"], what)
+    now = _now().isoformat()
+    db.execute_write(
+        "UPDATE alerts_to_send SET due_at = ? WHERE due_at > ?", (now, now)
+    )
+    return True
+
+
 def hand_on() -> None:
     """Leave what was not sent to the next process that looks. For the shutdown."""
     for alert in list(_in_this_process):

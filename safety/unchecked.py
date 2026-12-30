@@ -460,6 +460,29 @@ def _is_any_new() -> bool:
     )
 
 
+def is_any_waiting() -> bool:
+    """Is there a message that somebody may read and nobody has read yet?"""
+    rows = conversation_store.db.execute_query(
+        "SELECT DISTINCT profile_id FROM messages_to_check"
+    )
+    return any(_may_be_read(row["profile_id"]) for row in rows)
+
+
+def check_now() -> bool:
+    """Make everything due that waits for another try. False while one is being checked."""
+    if not once.claim(_TURN, 1):
+        return False
+    try:
+        now = _now().isoformat()
+        conversation_store.db.execute_write(
+            "UPDATE messages_to_check SET due_at = ? WHERE tries > 0 AND due_at > ?",
+            (now, now),
+        )
+        return True
+    finally:
+        once.release(_TURN)
+
+
 def _take() -> Optional[_Row]:
     """The message that has waited longest since it was due, for this process alone."""
     db = conversation_store.db

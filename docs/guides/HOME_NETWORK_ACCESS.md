@@ -188,6 +188,12 @@ Run `./deploy.sh` again, then open `http://192.168.1.50:3000` on the device.
 Anyone on your network can then read chats and passwords from devices that use
 that address. The dashboard stays encrypted.
 
+## Removing snflwr.ai
+
+`./deploy.sh --remove` takes it off this computer with all data, after it has asked you. Each
+device then still has the certificate. [Removing snflwr.ai](REMOVING.md) says how to take it
+off, and what else stays somewhere.
+
 ## Upgrading from an earlier version
 
 Installs from before HTTPS keep `http://<address>:3000` working, so no device is

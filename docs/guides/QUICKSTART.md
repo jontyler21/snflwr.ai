@@ -108,16 +108,6 @@ The AI runs on this computer. Emails go through your mail provider and name the 
 
 ## Uninstall
 
-Stop snflwr.ai first. This deletes every chat, profile and backup for good.
-
-```bash
-docker rm -f open-webui
-docker volume rm open-webui_open-webui
-rm -rf ~/SnflwrAI
-```
-
-On Windows, the last line is `Remove-Item -Recurse -Force "$HOME\SnflwrAI"`.
-
-Then delete the snflwr.ai folder. `ollama list` shows the models, and `ollama rm` with a name removes one.
+[Removing snflwr.ai](REMOVING.md#one-computer) has the steps for Windows, Mac and Linux, what to do first, and what stays somewhere else, such as emails that were sent. Removing it deletes every chat, profile and backup for good.
 
 If something doesn't work, see [Troubleshooting](TROUBLESHOOTING_GUIDE.md).
