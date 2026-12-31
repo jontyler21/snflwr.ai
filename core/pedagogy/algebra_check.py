@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Callable, Dict, List, Optional, Tuple
 
 from core.pedagogy.arith_check import normalise
@@ -276,7 +277,7 @@ class Equation:
     left: Node
     right: Node
 
-    @property
+    @cached_property
     def letters(self) -> frozenset:
         return _letters(self.left) | _letters(self.right)
 
@@ -290,7 +291,7 @@ class Run:
     text: str
     sides: Tuple[Node, ...]
 
-    @property
+    @cached_property
     def equations(self) -> List[Equation]:
         return [
             Equation(self.text, a, b)

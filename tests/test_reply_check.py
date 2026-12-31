@@ -166,8 +166,29 @@ def test_what_a_homework_reply_gives_away(question, reply, kind):
     assert (finding.kind if finding else None) == kind
 
 
-def test_a_long_reply_does_not_hold_up_the_server():
-    reply = "x + y = 3 so x = 1 and 3 + 4 = 7. " * 500
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "x + y = 3 so x = 1 and 3 + 4 = 7. " * 500,
+        # Many equations that stay open while one number after the other is given.
+        "2x = 2. " * 1500 + "x = 1. " * 1500,
+        "x + y = 3. " * 1000 + "y = 2, x = 1. " + "x + z = 3. " * 1000,
+    ],
+    ids=["mixed", "equations then values", "three letters"],
+)
+def test_a_long_reply_does_not_hold_up_the_server(reply):
     start = time.perf_counter()
     check_reply(SYSTEM, reply)
     assert time.perf_counter() - start < 2
+
+
+def test_a_wrong_solution_is_found_behind_many_right_ones():
+    right = "x + y = 3 so x = 1 and y = 2. " * 50
+    finding = wrong_example(SYSTEM, right + "x + z = 9 so x = 1 and z = 7.")
+    assert finding and finding.detail == "x + z = 9 with x = 1, z = 7"
+
+
+def test_of_two_wrong_equations_the_first_is_named():
+    reply = "x + y = 5, and 2x = 6, and x - y = 4. So x = 2 and y = 1."
+    finding = wrong_example(SYSTEM, reply)
+    assert finding and finding.detail == "x + y = 5 with x = 2, y = 1"
