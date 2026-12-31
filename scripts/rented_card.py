@@ -480,7 +480,7 @@ def card_gateway() -> str:
 # ---------------------------------------------------------------------------
 
 
-def _write_private(path: Path, text: str) -> None:
+def write_private(path: Path, text: str) -> None:
     """A file that only its owner can read, from its first byte on."""
     path.unlink(missing_ok=True)
     with open(
@@ -536,7 +536,7 @@ def _keys(here: Path, at_the_card: Path, new: bool) -> date:
             (at_the_card, here, "card"),
         ):
             key, certificate = _new_pair(f"snflwr-{name}")
-            _write_private(own / f"{name}.pem", key + certificate)
+            write_private(own / f"{name}.pem", key + certificate)
             (other / f"{name}.crt").write_text(certificate, encoding="utf-8")
     return min(_last_day(here / "card.crt"), _last_day(at_the_card / "school.crt"))
 
@@ -555,6 +555,13 @@ def models(env_file: Path) -> Dict[str, str]:
         if equals and name in found and value:
             found[name] = value
     return found
+
+
+def not_set_up_yet(env_file: Path) -> str:
+    return (
+        f"{env_file} doesn't name the tutor (OLLAMA_DEFAULT_MODEL). Set this server up "
+        "first: enterprise/README.md says how."
+    )
 
 
 def _fingerprint(config: str, keys: Path) -> str:
@@ -665,11 +672,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
     names = models(asked.env_file) if asked.env_file.is_file() else {}
     if not names.get("OLLAMA_DEFAULT_MODEL"):
-        print(
-            f"{asked.env_file} doesn't name the tutor (OLLAMA_DEFAULT_MODEL). Set this "
-            "server up first: enterprise/README.md says how.",
-            file=sys.stderr,
-        )
+        print(not_set_up_yet(asked.env_file), file=sys.stderr)
         return 1
     for path in write(
         asked.address, names, asked.hours, asked.days_off, new_keys=asked.new_keys
