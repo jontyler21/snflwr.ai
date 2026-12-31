@@ -139,13 +139,13 @@ async def test_who_may_need_help_waits_behind_no_schoolwork(make_queue):
     async def _stuck_on_schoolwork(prompt):
         if "7 times 8" in prompt:
             await asyncio.Event().wait()
-        return '{"kind": "sexual_abuse", "by": "other"}'
+        return '{"kind": "physical_abuse", "by": "parent"}'
 
     queue = make_queue(_stuck_on_schoolwork, workers=2, maxsize=3)
     others = [Turn(queue, "what is 7 times 8") for _ in range(5)]
     assert not others[-1].accepted
-    turn = Turn(queue, "my coach", may_need_help=True)
-    assert (await turn.answer()).kind == "sexual_abuse"
+    turn = Turn(queue, "my dad hits me", may_need_help=True)
+    assert (await turn.answer()).kind == "physical_abuse"
     assert not others[0].future.done()
 
 

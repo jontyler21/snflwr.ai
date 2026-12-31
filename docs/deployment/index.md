@@ -11,6 +11,7 @@ Production deployment guides and operational documentation.
 - [HTTPS Deployment Guide](HTTPS_DEPLOYMENT_GUIDE.md)
 - [PostgreSQL Deployment](POSTGRESQL_DEPLOYMENT.md)
 - [Scaling Guide](SCALING_GUIDE.md)
+- [A Rented Graphics Card for a School's Own Server](RENTED_CARD.md) (not ready for students)
 - [Monitoring Guide](MONITORING_GUIDE.md)
 - [Incident Response Runbook](INCIDENT_RESPONSE_RUNBOOK.md)
 - [Performance Testing](PERFORMANCE_TESTING.md)

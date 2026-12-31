@@ -439,3 +439,35 @@ def test_the_timetable_needs_a_clock(env, capsys):
     env.write_text("OLLAMA_DEFAULT_MODEL=snflwr.ai-31b\n")
     assert azure.main([*ARGUMENTS, "--env-file", str(env)]) == 1
     assert "SNFLWR_TIMEZONE" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# The guide
+# ---------------------------------------------------------------------------
+
+GUIDE = (azure.ROOT / "docs/deployment/RENTED_CARD.md").read_text()
+
+
+@pytest.mark.parametrize(
+    "row, hours",
+    [
+        ("8:00 to 11:00", "mon-fri 08:00-11:00"),
+        ("8:00 to 16:00", "mon-fri 08:00-16:00"),
+    ],
+)
+def test_the_guide_says_what_the_script_says_it_costs(row, hours):
+    spot = _plan(hours=hours, spot=True)
+    full = _plan(hours=hours, spot=False)
+    costs = (spot.cost_of_a_month(), spot.cost_of_a_month(True), full.cost_of_a_month())
+    usual, dearest, only_full = (f"${cost:,.0f}" for cost in costs)
+    assert f"| {row} | **{usual} a month** | {dearest} | {only_full} |" in GUIDE
+
+
+def test_the_guide_names_what_is_there():
+    template = json.dumps(azure.template(_plan()))
+    assert "`snflwr-card-timetable`" in GUIDE and '"snflwr-card-timetable"' in template
+    assert f"`{azure.SIZE}`" in GUIDE
+    script = (azure.ROOT / "scripts/rented_card_azure.py").read_text()
+    for option in re.findall(r"(?:^  |`)(--[a-z-]+)", GUIDE, re.M):
+        if option not in ("--template-file", "--parameters", "--help"):
+            assert f'"{option}"' in script, option

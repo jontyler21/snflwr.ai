@@ -606,6 +606,23 @@ def test_build_stops_when_no_certified_tutor_fits(build):
     assert "OLLAMA_DEFAULT_MODEL" not in settings
 
 
+def test_a_server_with_a_rented_card_leaves_the_tutor_to_it(build):
+    """It has no card of its own, and only needs memory for the two safety models."""
+    result, settings, image = build("--rented-card", gpu=False, ram_gb=24)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert settings["OLLAMA_DEFAULT_MODEL"] == CERTIFIED.model
+    assert "TUTOR_ELSEWHERE=true" in image[0]
+    assert "SAFETY_MODEL=granite3-guardian:2b " in image[0]
+    # Starting it now would start it without the card.
+    assert "docs/deployment/RENTED_CARD.md" in result.stdout
+    assert " up -d" not in result.stdout
+
+
+def test_every_other_server_builds_the_tutor(build):
+    _result, _settings, image = build(gpu=True)
+    assert "TUTOR_ELSEWHERE= " in image[0]
+
+
 @pytest.mark.parametrize(
     "email, reason",
     [

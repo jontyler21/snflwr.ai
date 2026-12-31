@@ -107,6 +107,12 @@ On [Kubernetes](../../enterprise/k8s/README.md) the API runs on several machines
 fail. The tutor still runs once, on one card. Don't raise the `replicas` of `ollama`: its volume
 belongs to one pod.
 
+### A rented card
+
+A school's own server can also use such a card in the school's own Microsoft Azure account, only while
+students use the tutor. That isn't ready for students either, for the same reason. See
+[A Rented Graphics Card](RENTED_CARD.md).
+
 ---
 
 ## Measure Your Own Server

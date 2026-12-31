@@ -309,7 +309,7 @@ def test_a_server_that_is_not_set_up_yet_is_told_so(tmp_path, capsys):
         )
         == 1
     )
-    assert "enterprise/README.md" in capsys.readouterr().err
+    assert "docs/deployment/RENTED_CARD.md" in capsys.readouterr().err
 
 
 def test_compose_accepts_both_sides(written, tmp_path):

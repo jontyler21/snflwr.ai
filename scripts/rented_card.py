@@ -575,7 +575,8 @@ def models(env_file: Path) -> Dict[str, str]:
 def not_set_up_yet(env_file: Path) -> str:
     return (
         f"{env_file} doesn't name the tutor (OLLAMA_DEFAULT_MODEL). Set this server up "
-        "first: enterprise/README.md says how."
+        "first, with enterprise/build.sh --rented-card if it has no card of its own: "
+        "docs/deployment/RENTED_CARD.md says how."
     )
 
 
