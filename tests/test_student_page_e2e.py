@@ -3,13 +3,14 @@
 import re
 from pathlib import Path
 
+import httpx
 import pytest
 
 pytest.importorskip("playwright")
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 from tests.test_dashboards_e2e import _launch_chromium  # noqa: E402
-from tests.test_student_page import StandIn, page_for, served  # noqa: E402
+from tests.test_student_page import API_KEY, StandIn, page_for, served  # noqa: E402
 
 pytestmark = pytest.mark.e2e
 
@@ -98,6 +99,41 @@ def test_a_student_signs_in_asks_stops_and_comes_back(site, page):
     page.click("#sign-out")
     expect(page.locator("#name")).to_be_visible()
     expect(page.locator("#chats li")).to_have_count(0)
+
+
+def test_a_closed_account_leads_to_help_and_leaves_the_device_free(site, page):
+    url, api, _ = site
+
+    def set_open(is_open):
+        answer = httpx.patch(
+            f"{url}/accounts/snflwr-leo",
+            json={"open": is_open},
+            headers={"Authorization": f"Bearer {API_KEY}"},
+        )
+        assert answer.status_code == 200
+
+    def sign_in(name):
+        page.fill("#name", name)
+        page.fill("#password", "tigercloudpiano")
+        page.keyboard.press("Enter")
+
+    sign_in("leo")
+    expect(page.locator("#hello")).to_be_visible()
+    set_open(False)
+    try:
+        # The open page finds out with the next message, which reaches nobody.
+        asked = len(api.asked)
+        page.fill("#message", "hi")
+        page.keyboard.press("Enter")
+        expect(page.locator("#name")).to_be_visible()
+        assert len(api.asked) == asked
+        sign_in("leo")
+        expect(page.locator("#problem")).to_contain_text("open right now")
+        expect(page.locator("#problem")).to_contain_text("1-800-422-4453")
+        sign_in("maya")
+        expect(page.locator("#hello")).to_be_visible()
+    finally:
+        set_open(True)
 
 
 def test_a_late_answer_is_not_shown_to_the_next_student(site, page):

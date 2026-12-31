@@ -1,7 +1,6 @@
 """What the page asks this program for."""
 
 import asyncio
-import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -10,13 +9,12 @@ from typing import Any, AsyncIterator, Optional
 
 from starlette.applications import Starlette
 from starlette.datastructures import Headers, MutableHeaders
-from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from student_page import passwords
+from student_page import accounts, passwords
 from student_page.answers import (
     NO_ANSWER,
     Answers,
@@ -28,6 +26,7 @@ from student_page.answers import (
 from student_page.assets import Assets
 from student_page.attempts import Attempts
 from student_page.config import Config
+from student_page.incoming import Refused, json_of, not_understood
 from student_page.old_chats import delete_again_and_again
 from student_page.store import (
     SIGN_IN_LASTS,
@@ -41,12 +40,9 @@ from student_page.tutor import Tutor, TutorError, Writer, whole_letters
 
 logger = logging.getLogger(__name__)
 
-# Far more than a student types. snflwr-api says when a message is too long for it.
-_LARGEST_REQUEST = 256 * 1024
 # Checking a password takes 19 MB of memory and a processor for a moment. Each thread
 # keeps that memory for the next one, so their number decides how much the program needs.
 _PASSWORDS_AT_ONCE = 4
-_LONGEST_PASSWORD = 200
 
 _FOR_EVERY_ANSWER = {
     # Only this program's own files run, and nothing connects anywhere else.
@@ -63,15 +59,6 @@ _FOR_EVERY_ANSWER = {
 }
 
 
-class Refused(Exception):
-    """Something the student can't do. The words are shown to them."""
-
-    def __init__(self, status: int, words: str) -> None:
-        super().__init__(words)
-        self.status = status
-        self.words = words
-
-
 def _sign_in_first() -> Refused:
     return Refused(401, "Please sign in first.")
 
@@ -84,8 +71,20 @@ def _wrong_password() -> Refused:
     )
 
 
-def _not_understood() -> Refused:
-    return Refused(400, "That didn't work. Load the page again and try once more.")
+def _closed() -> Refused:
+    # The end is the same as in scripts/owui_connect.py. A child may have come to tell
+    # something, so the help is named here too.
+    return Refused(
+        403,
+        "This account isn't open right now. You didn't do anything wrong. A parent or "
+        "your school has to say yes before you can chat here, and sometimes we have to "
+        "ask them again. Ask your parent to finish the consent step on their snflwr.ai "
+        "page. At school, ask your teacher. Then sign in again.\n\n"
+        "If something is worrying you or you don't feel safe, tell a grown-up you trust. "
+        "You can call or text 988 at any time, day or night. If someone is hurting you, "
+        "it isn't your fault, and you can call 1-800-422-4453 (Childhelp). If you are in "
+        "danger right now, call 911.",
+    )
 
 
 def make_app(config: Config, store: Store) -> ASGIApp:
@@ -103,6 +102,7 @@ def make_app(config: Config, store: Store) -> ASGIApp:
             Route("/student/chats/{id}", site.chat),
             Route("/student/messages", site.message, methods=["POST"]),
             Route("/student/settings", site.settings, methods=["POST"]),
+            *site.accounts.routes,
         ],
         exception_handlers={
             Refused: _refused,
@@ -129,7 +129,8 @@ class _Protected:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
-        about_a_student = scope["path"].startswith("/student/")
+        from_snflwr_api = scope["path"].startswith(accounts.PATH)
+        about_a_student = from_snflwr_api or scope["path"].startswith("/student/")
 
         async def send_protected(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -139,9 +140,12 @@ class _Protected:
                     headers["Cache-Control"] = "no-store"
             await send(message)
 
-        # Another website can't write in a student's name.
-        if scope["method"] in ("GET", "HEAD") or _is_from_our_page(
-            Headers(scope=scope)
+        # Another website can't write in a student's name. snflwr-api shows a key instead,
+        # which no browser has.
+        if (
+            scope["method"] in ("GET", "HEAD")
+            or from_snflwr_api
+            or _is_from_our_page(Headers(scope=scope))
         ):
             await self._app(scope, receive, send_protected)
         else:
@@ -208,6 +212,9 @@ class _Site:
         )
         self._attempts = Attempts()
         self._tutor = Tutor(config.api_url, config.api_key)
+        self.accounts = accounts.Accounts(
+            store, self._database, self._hash_of, config.api_key
+        )
         self._answers = Answers(store, self._database, self._tutor)
         self._secure = config.secure_cookies
         # Browsers take a name with this beginning only over HTTPS and from this host.
@@ -227,6 +234,11 @@ class _Site:
             self._passwords.shutdown()
             self._database.close()
             self._store.close()
+
+    async def _hash_of(self, password: str) -> str:
+        return await asyncio.get_running_loop().run_in_executor(
+            self._passwords, passwords.hash_of, password
+        )
 
     async def health(self, request: Request) -> Response:
         await self._database(self._store.check)
@@ -256,12 +268,12 @@ class _Site:
         return student
 
     async def sign_in(self, request: Request) -> Response:
-        form = await _json_of(request)
+        form = await json_of(request)
         name, password = form.get("name"), form.get("password")
         if not isinstance(name, str) or not isinstance(password, str):
-            raise _not_understood()
+            raise not_understood()
         name, password = sign_in_name(whole_letters(name)), whole_letters(password)
-        if max(len(name), len(password)) > _LONGEST_PASSWORD:
+        if max(len(name), len(password)) > passwords.LONGEST:
             raise _wrong_password()
         if not self._attempts.allow(name):
             raise Refused(
@@ -281,6 +293,8 @@ class _Site:
         if before := request.cookies.get(self._cookie):
             await self._database(self._store.sign_out, before)
         token = await self._database(self._store.sign_in, student.id)
+        if token is None:
+            raise _closed()
         response = JSONResponse(_about(student))
         self._set_cookie(response, token, SIGN_IN_LASTS)
         return response
@@ -314,11 +328,11 @@ class _Site:
     async def message(self, request: Request) -> Response:
         # Read before anything else: when the page is closed, the server drops what it has
         # not handed over yet, and the message would not be heard.
-        new = await _json_of(request)
+        new = await json_of(request)
         student = await self._student(request)
         chat_id, text = new.get("chat"), new.get("text")
         if not isinstance(text, str) or not isinstance(chat_id, (str, type(None))):
-            raise _not_understood()
+            raise not_understood()
         text = whole_letters(text).strip()
         if not text:
             raise Refused(400, "Write something first.")
@@ -327,7 +341,7 @@ class _Site:
         return _AnswerResponse(await self._answers.ask(student, chat_id, text))
 
     async def settings(self, request: Request) -> Response:
-        words = setting_in_words(await _json_of(request))
+        words = setting_in_words(await json_of(request))
         student = await self._student(request)
         if words is None:
             raise Refused(400, "That setting doesn't exist.")
@@ -343,23 +357,6 @@ class _Site:
 
 def _about(student: Student) -> dict[str, str]:
     return {"name": student.name, "layout": student.layout}
-
-
-async def _json_of(request: Request) -> dict[str, Any]:
-    if request.headers.get("content-type", "").partition(";")[0] != "application/json":
-        raise HTTPException(415)
-    body = bytearray()
-    async for part in request.stream():
-        body += part
-        if len(body) > _LARGEST_REQUEST:
-            raise HTTPException(413)
-    try:
-        value = json.loads(body)
-    except (ValueError, RecursionError):
-        value = None
-    if not isinstance(value, dict):
-        raise _not_understood()
-    return value
 
 
 def setting_in_words(setting: dict[str, Any]) -> Optional[str]:

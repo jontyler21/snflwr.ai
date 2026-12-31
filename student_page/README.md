@@ -29,10 +29,11 @@ browser  ──►  student page (this program)  ──►  snflwr-api  ──�
 
 | File | What it does |
 |------|--------------|
-| `web.py` | the addresses of the page, who may use them, security headers |
+| `web.py`, `incoming.py` | the addresses of the page, who may use them, security headers |
 | `answers.py` | one message from start to end |
 | `tutor.py` | talks to snflwr-api |
 | `store.py` | students, sign-ins and saved chats in one SQLCipher file (AES-256) |
+| `accounts.py` | lets snflwr-api make, change, close and delete accounts, and see no chat |
 | `passwords.py`, `attempts.py` | Argon2id, 15 tries in 3 minutes |
 | `__main__.py` | starts the program, and adds and removes students |
 | `page/chat.js` | start page and chat |
@@ -88,10 +89,12 @@ snflwr-api, so that they can't drift apart.
 ## What is missing
 
 - Speaking to the tutor.
-- Accounts made in the dashboard: students are added on the command line.
+- The dashboards. This program can make, close and delete accounts for them
+  (`accounts.py`), but nothing in snflwr-api asks it to yet.
 - Sign-in for the owner of an install, which Open WebUI does today.
-- Deleting a student's chats when a parent asks for it in the dashboard.
 - Telling the owner when something goes wrong. It is only in the log of the program.
-- Backups, and taking over the chats that a student has in Open WebUI.
+- Backups on a schedule. The functions that save the chat page's file today
+  (`storage/app_data_backup.py`) also save and restore this one, which a test tries.
+- Taking over the chats that a student has in Open WebUI.
 - More than one server for a school, which needs PostgreSQL in place of the file.
 - The time that is left today: snflwr-api only says it in its replies.

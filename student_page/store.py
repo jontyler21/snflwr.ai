@@ -8,6 +8,7 @@ without a student: what an adult may read is decided by snflwr-api alone.
 """
 
 import hashlib
+import logging
 import secrets
 import time
 from contextlib import contextmanager
@@ -18,11 +19,15 @@ from typing import Any, Iterator, Optional
 
 from sqlcipher3 import dbapi2 as sqlcipher
 
+logger = logging.getLogger(__name__)
+
 # What the database raises when it can't do its work.
 DatabaseFailed = sqlcipher.Error
 
 # The name of a chat until snflwr-api has named it.
 NEW_CHAT = "New chat"
+
+_LONGEST_NAME = 200
 
 # How long a student stays signed in on a device, as before: four weeks.
 SIGN_IN_LASTS = 28 * 24 * 3600
@@ -44,6 +49,7 @@ _SCHEMA = (
         snflwr_user TEXT NOT NULL UNIQUE,
         layout TEXT NOT NULL CHECK (layout IN ('young', 'teen')),
         password_hash TEXT NOT NULL,
+        is_open INTEGER NOT NULL DEFAULT 1,
         created_at INTEGER NOT NULL
     ) STRICT""",
     """CREATE TABLE IF NOT EXISTS sign_ins (
@@ -101,6 +107,16 @@ class Student:
 
 
 @dataclass(frozen=True)
+class Account:
+    """What snflwr-api may know of a student's account. It holds nothing of the chats."""
+
+    name: str
+    layout: Layout
+    # False while the student may not chat.
+    is_open: bool
+
+
+@dataclass(frozen=True)
 class ChatInList:
     id: str
     title: str
@@ -134,6 +150,7 @@ class Store:
         # Made here, so that it is never readable for others. SQLite gives the files that
         # it keeps beside this one the same permissions.
         file.touch(mode=0o600)
+        self._file = file
         # Changes begin and end in _change() only.
         self._db = sqlcipher.connect(
             str(file), timeout=_PATIENCE, isolation_level=None, check_same_thread=False
@@ -150,8 +167,11 @@ class Store:
         # SQLCipher would choose the salt by chance when it makes the file. Two processes
         # that open a new file at the same time would then each have their own, and one
         # could not read what the other wrote. The key is random and used for this file
-        # only, so a salt that follows from it is as good.
-        salt = hashlib.sha256(b"snflwr.ai student page" + key).digest()[:16]
+        # only, so a salt that follows from it is as good. A file that has content also
+        # has its salt, which is another one after a backup was put back.
+        salt = b""
+        if not self._file.stat().st_size:
+            salt = hashlib.sha256(b"snflwr.ai student page" + key).digest()[:16]
         self._db.execute(f"PRAGMA key = \"x'{key.hex()}{salt.hex()}'\"")
         if not self._db.execute("PRAGMA cipher_version").fetchone():
             raise StoreError(
@@ -219,48 +239,99 @@ class Store:
     def add_student(
         self, name: str, snflwr_user: str, layout: Layout, password_hash: str
     ) -> None:
-        name = sign_in_name(name)
-        if not any(letter.isalnum() for letter in name):
-            raise StoreError("the name needs a letter or a digit")
-        try:
+        name = new_name(name)
+        with self._change():
+            if self._one("SELECT 1 FROM students WHERE snflwr_user = ?", snflwr_user):
+                raise Taken("this student has an account already")
+            self._refuse_a_name_in_use(name, snflwr_user)
             self._db.execute(
-                "INSERT INTO students VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO students"
+                " (id, name, snflwr_user, layout, password_hash, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
                 (_id(), name, snflwr_user, str(layout), password_hash, _now()),
             )
-        except sqlcipher.IntegrityError as problem:
-            raise Taken(
-                "a student with this name or this snflwr.ai account is there already"
-            ) from problem
 
-    def set_password(self, name: str, password_hash: str) -> bool:
-        """A new password also ends every sign-in. False when there is no such student."""
-        name = sign_in_name(name)
+    def change_account(
+        self,
+        snflwr_user: str,
+        *,
+        name: Optional[str] = None,
+        layout: Optional[Layout] = None,
+        password_hash: Optional[str] = None,
+        is_open: Optional[bool] = None,
+    ) -> bool:
+        """Change what is given. False when this student has no account.
+
+        A new password and closing the account end every sign-in.
+        """
         with self._change():
+            if not self._one(
+                "SELECT 1 FROM students WHERE snflwr_user = ?", snflwr_user
+            ):
+                return False
+            if name is not None:
+                name = new_name(name)
+                self._refuse_a_name_in_use(name, snflwr_user)
             self._db.execute(
-                "DELETE FROM sign_ins WHERE student_id ="
-                " (SELECT id FROM students WHERE name = ?)",
-                (name,),
+                "UPDATE students SET name = COALESCE(?, name),"
+                " layout = COALESCE(?, layout),"
+                " password_hash = COALESCE(?, password_hash),"
+                " is_open = COALESCE(?, is_open) WHERE snflwr_user = ?",
+                (name, layout and str(layout), password_hash, is_open, snflwr_user),
             )
-            changed = self._db.execute(
-                "UPDATE students SET password_hash = ? WHERE name = ?",
-                (password_hash, name),
-            )
-            return changed.rowcount == 1
+            if password_hash is not None or is_open is False:
+                self._db.execute(
+                    "DELETE FROM sign_ins WHERE student_id ="
+                    " (SELECT id FROM students WHERE snflwr_user = ?)",
+                    (snflwr_user,),
+                )
+            return True
 
-    def remove_student(self, name: str) -> bool:
+    def _refuse_a_name_in_use(self, name: str, snflwr_user: str) -> None:
+        if self._one(
+            "SELECT 1 FROM students WHERE name = ? AND snflwr_user <> ?",
+            name,
+            snflwr_user,
+        ):
+            raise Taken("this name is already used")
+
+    def account(self, snflwr_user: str) -> Optional[Account]:
+        row = self._one(
+            "SELECT name, layout, is_open FROM students WHERE snflwr_user = ?",
+            snflwr_user,
+        )
+        return Account(row[0], Layout(row[1]), bool(row[2])) if row else None
+
+    def remove_student(self, snflwr_user: str) -> bool:
         """Delete the student, their sign-ins and their chats. False when there was none."""
         deleted = self._db.execute(
-            "DELETE FROM students WHERE name = ?", (sign_in_name(name),)
+            "DELETE FROM students WHERE snflwr_user = ?", (snflwr_user,)
         )
-        if not self.clear_log():
-            raise StoreError(
-                "the student is deleted, but the database was too busy to clear its log. "
-                "Run the same command again"
-            )
+        self._forget_what_was_deleted()
         return deleted.rowcount == 1
 
+    def delete_chats_of(self, snflwr_user: str) -> bool:
+        """Delete every chat of a student. False when they have no account."""
+        self._db.execute(
+            "DELETE FROM chats WHERE student_id ="
+            " (SELECT id FROM students WHERE snflwr_user = ?)",
+            (snflwr_user,),
+        )
+        self._forget_what_was_deleted()
+        return self.account(snflwr_user) is not None
+
+    def _forget_what_was_deleted(self) -> None:
+        if not self.clear_log():
+            logger.warning(
+                "what was deleted is still in the log beside the file, because another "
+                "program reads it. The page clears the log within the hour"
+            )
+
     def student_named(self, name: str) -> Optional[tuple[Student, str]]:
-        """The student with this name, and the hash of their password."""
+        """The student with this name, and the hash of their password.
+
+        Also when the account is closed: ``sign_in`` finds that out.
+        """
         row = self._one(
             "SELECT id, name, snflwr_user, layout, password_hash"
             " FROM students WHERE name = ?",
@@ -270,14 +341,17 @@ class Store:
 
     # -- signing in ----------------------------------------------------------------------
 
-    def sign_in(self, student_id: str) -> str:
-        """Sign a student in, and give the secret that their browser keeps."""
+    def sign_in(self, student_id: str) -> Optional[str]:
+        """Sign a student in, and give the secret that their browser keeps.
+
+        None when the account is closed.
+        """
         token = secrets.token_hex(32)
-        self._db.execute(
-            "INSERT INTO sign_ins VALUES (?, ?, ?)",
-            (_hash_of(token), student_id, _now() + SIGN_IN_LASTS),
+        added = self._db.execute(
+            "INSERT INTO sign_ins SELECT ?, id, ? FROM students WHERE id = ? AND is_open",
+            (_hash_of(token), _now() + SIGN_IN_LASTS, student_id),
         )
-        return token
+        return token if added.rowcount == 1 else None
 
     def sign_out(self, token: str) -> None:
         self._db.execute(
@@ -314,9 +388,14 @@ class Store:
     ) -> Optional[Turn]:
         """Add what a student wrote to one of their chats, or to a new one.
 
-        None when ``chat_id`` isn't a chat of theirs.
+        None when ``chat_id`` isn't a chat of theirs, or when their account was closed or
+        deleted in this moment.
         """
         with self._change():
+            if not self._one(
+                "SELECT 1 FROM students WHERE id = ? AND is_open", student_id
+            ):
+                return None
             is_new = chat_id is None
             if chat_id is None:
                 chat_id = _id()
@@ -388,6 +467,16 @@ class Store:
             (chat_id, role, text, whole, _now()),
         )
         self._db.execute("UPDATE chats SET used_at = ? WHERE id = ?", (_now(), chat_id))
+
+
+def new_name(typed: str) -> str:
+    """The name for a new account. Raises StoreError when nobody can have it."""
+    name = sign_in_name(typed)
+    if len(name) > _LONGEST_NAME or not any(letter.isalnum() for letter in name):
+        raise StoreError(
+            f"a name needs a letter or a digit, and at most {_LONGEST_NAME} characters"
+        )
+    return name
 
 
 def sign_in_name(typed: str) -> str:

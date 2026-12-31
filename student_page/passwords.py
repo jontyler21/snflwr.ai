@@ -8,7 +8,7 @@ from argon2.exceptions import Argon2Error, InvalidHashError
 
 logger = logging.getLogger(__name__)
 
-SHORTEST = 8
+SHORTEST, LONGEST = 8, 200
 
 # 19 MB for each check, as OWASP advises for sign-ins. The library's own setting takes
 # 64 MB, too much where a whole class signs in at once.
@@ -20,6 +20,12 @@ _NOBODYS = (
     "$argon2id$v=19$m=19456,t=2,p=1$c25mbHdyLm5vYm9keQ$"
     "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY"
 )
+
+
+def check_new(password: str) -> None:
+    """Raise ValueError for a password that nobody may be given."""
+    if not SHORTEST <= len(password) <= LONGEST:
+        raise ValueError(f"a password needs {SHORTEST} to {LONGEST} characters")
 
 
 def hash_of(password: str) -> str:

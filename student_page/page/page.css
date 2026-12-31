@@ -245,6 +245,7 @@ main {
   min-height: 3rem;
 }
 .problem {
+  white-space: pre-line;
   margin: 0;
   color: var(--urgent);
   font-weight: 500;

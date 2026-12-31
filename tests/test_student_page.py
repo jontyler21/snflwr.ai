@@ -18,7 +18,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
-from student_page import answers, config, old_chats, passwords, tutor
+from student_page import answers, config, old_chats, passwords, tutor, web
 from student_page import store as store_module
 from student_page.__main__ import main
 from student_page.answers import NO_ANSWER
@@ -532,6 +532,121 @@ class TestThePage:
         assert answer.json() == {"problem": NO_ANSWER}
 
 
+class TestAccounts:
+    """What snflwr-api does for the dashboards."""
+
+    @pytest.fixture
+    def ask(self, browser):
+        # A program, not a browser: none of the headers that a browser sends.
+        with httpx.Client(base_url=browser.base_url) as program:
+
+            def ask(method, path, status, key=API_KEY, **body):
+                answer = program.request(
+                    method,
+                    f"/accounts/{path}",
+                    json=body if method in ("PUT", "PATCH") else None,
+                    headers={"Authorization": f"Bearer {key}".encode("latin-1")},
+                )
+                assert answer.status_code == status, answer.text
+                is_json = answer.headers.get("content-type") == "application/json"
+                return answer.json() if is_json else None
+
+            yield ask
+
+    NEW = {"name": "Zoë", "password": "tigercloudpiano", "layout": "young"}
+
+    def test_an_account_from_beginning_to_end(self, browser, ask):
+        made = ask("PUT", "u-1", 201, **self.NEW)
+        assert made == {"name": "zoë", "layout": "young", "open": True}
+        assert ask("GET", "u-1", 200) == made
+        browser.sign_in("zoë")
+        chat = browser.say("hello")[0]["chat"]
+
+        changed = ask("PATCH", "u-1", 200, name="zoe", layout="teen")
+        assert changed == {"name": "zoe", "layout": "teen", "open": True}
+        assert browser.json_at("/student/me") == {"name": "zoe", "layout": "teen"}
+
+        ask("PATCH", "u-1", 200, password="riverstonelamp")
+        assert browser.get("/student/me").status_code == 401
+        form = {"name": "zoe", "password": "tigercloudpiano"}
+        assert browser.post("/student/sign-in", json=form).status_code == 403
+        ask("PATCH", "u-1", 200, password="tigercloudpiano")
+
+        browser.sign_in("zoe")
+        assert ask("DELETE", "u-1/chats", 204) is None
+        assert browser.json_at("/student/chats") == []
+        assert browser.get(f"/student/chats/{chat}").status_code == 404
+        assert ask("DELETE", "u-1", 204) is None
+        assert browser.get("/student/me").status_code == 401
+        for method, path in (
+            ("GET", "u-1"),
+            ("DELETE", "u-1"),
+            ("DELETE", "u-1/chats"),
+        ):
+            ask(method, path, 404)
+        ask("PATCH", "u-1", 404, open=True)
+
+    def test_a_closed_account_says_whom_to_ask(self, browser, ask):
+        browser.sign_in("maya")
+        assert ask("PATCH", "snflwr-maya", 200, open=False)["open"] is False
+        assert browser.get("/student/me").status_code == 401
+        form = {"name": "maya", "password": "tigercloudpiano"}
+        refused = browser.post("/student/sign-in", json=form)
+        assert refused.status_code == 403 and "set-cookie" not in refused.headers
+        assert refused.json()["problem"].startswith("This account isn't open right now")
+        # Only who knows the password hears that.
+        wrong = browser.post("/student/sign-in", json={**form, "password": "wrong"})
+        assert "don't go together" in wrong.json()["problem"]
+        ask("PATCH", "snflwr-maya", 200, open=True)
+        browser.sign_in("maya")
+
+    def test_only_snflwr_api_gets_in(self, browser, ask):
+        browser.sign_in("maya")
+        for method, path in (
+            ("GET", "snflwr-maya"),
+            ("PUT", "u-1"),
+            ("PATCH", "snflwr-maya"),
+            ("DELETE", "snflwr-maya"),
+            ("DELETE", "snflwr-maya/chats"),
+        ):
+            assert browser.request(method, f"/accounts/{path}").status_code == 401
+            for key in ("wrong", API_KEY + "x", API_KEY[:-1], "\xe9"):
+                ask(method, path, 401, key=key)
+        assert browser.json_at("/student/me")["name"] == "maya"
+
+    def test_no_chat_can_be_seen(self, browser, ask):
+        browser.sign_in("maya")
+        browser.say("a secret")
+        assert ask("GET", "snflwr-maya", 200) == {
+            "name": "maya",
+            "layout": "young",
+            "open": True,
+        }
+        assert ask("GET", "snflwr-maya/chats", 405) is None
+
+    def test_what_is_taken_or_wrong_is_refused_and_changes_nothing(self, ask):
+        ask("PUT", "u-1", 409, **{**self.NEW, "name": "Maya@snflwr.local"})
+        ask("PUT", "snflwr-maya", 409, **self.NEW)
+        ask("PATCH", "snflwr-maya", 409, name="leo", layout="teen")
+        ask("PUT", "u-1", 400, name="zoe", layout="teen")
+        for wrong in (
+            {},
+            {"name": "!"},
+            {"name": "x" * 201},
+            {"password": "short"},
+            {"password": "x" * 201},
+            {"layout": "old"},
+            {"open": 1},
+            {"open": None},
+            {"layout": "teen", "role": "admin"},
+        ):
+            ask("PATCH", "snflwr-maya", 400, **wrong)
+        before = {"name": "maya", "layout": "young", "open": True}
+        assert ask("GET", "snflwr-maya", 200) == before
+        # The same name again is no change.
+        assert ask("PATCH", "snflwr-maya", 200, name="maya") == before
+
+
 def test_old_chats_are_deleted_while_it_runs(api, tmp_path, monkeypatch, caplog):
     caplog.set_level("INFO", "student_page.old_chats")
     monkeypatch.setattr(old_chats, "EVERY", 0.05)
@@ -581,6 +696,9 @@ def test_the_words_are_those_of_snflwr_api():
         return (REPO_ROOT / path).read_text(encoding="utf-8")
 
     assert NO_ANSWER.endswith(HELP_ANY_TIME.strip())
+    ours = owui_connect._WAITING_TEXT
+    help_lines = ours[ours.index("If something is worrying you") :]
+    assert web._closed().words.endswith(help_lines)
     message = re.search(
         r"const NOT_REACHED =(.*?);", read("student_page/page/server.js"), re.S
     )
@@ -645,9 +763,9 @@ class TestStore:
         maya, _ = store.student_named("maya")
         token = store.sign_in(maya.id)
         assert store.signed_in(token) == maya
-        assert store.set_password("Maya@snflwr.local", "hash")
+        assert store.change_account("snflwr-maya", password_hash="hash")
         assert store.signed_in(token) is None
-        assert not store.set_password("nobody", "hash")
+        assert not store.change_account("nobody", password_hash="hash")
 
     def test_a_sign_in_ends_after_four_weeks(self, store, monkeypatch):
         maya, _ = store.student_named("maya")
@@ -664,7 +782,7 @@ class TestStore:
         kept = store.add_question(leo.id, None, "hi").chat_id
         chat = store.add_question(maya.id, None, "hi").chat_id
         store.sign_in(maya.id)
-        assert store.remove_student("maya")
+        assert store.remove_student("snflwr-maya")
         # An answer that was still being written has nowhere to go.
         store.add_answer(chat, "late", True)
         counts = {
@@ -673,17 +791,19 @@ class TestStore:
         }
         assert counts == {"students": 1, "sign_ins": 0, "chats": 1, "messages": 1}
         assert len(store.messages(leo.id, kept)) == 1
-        assert not store.remove_student("maya")
+        assert not store.remove_student("snflwr-maya")
 
-    def test_a_removal_that_leaves_words_in_the_log_is_said(self, store, tmp_path):
+    def test_a_removal_that_leaves_words_in_the_log_is_said(
+        self, store, tmp_path, caplog
+    ):
         reader = Store(tmp_path / "student-page.db", FILE_KEY)
         store._db.execute("PRAGMA busy_timeout = 50")
         reader._db.execute("BEGIN")
         reader.check()
-        with pytest.raises(StoreError, match="Run the same command again"):
-            store.remove_student("maya")
+        assert store.remove_student("snflwr-maya")
+        assert "still in the log beside the file" in caplog.text
         reader.close()
-        assert not store.remove_student("maya")
+        assert store.clear_log()
 
     def test_only_what_nobody_used_for_180_days_is_deleted(self, store, monkeypatch):
         maya, _ = store.student_named("maya")
@@ -716,6 +836,35 @@ class TestStore:
             store.add_student(" MAYA", "another", Layout.TEEN, "hash")
         with pytest.raises(StoreError, match="a letter or a digit"):
             store.add_student(" @snflwr.local", "another", Layout.TEEN, "hash")
+
+    def test_a_backup_can_be_put_back(self, store, tmp_path, monkeypatch):
+        """With the function that saves the chats of the chat page today."""
+        from storage.app_data_backup import backup_chat_database, restore_chat_database
+
+        maya, _ = store.student_named("maya")
+        store.add_question(maya.id, None, "from before")
+        monkeypatch.setenv("CHAT_DB_ENCRYPTION_KEY", FILE_KEY.hex())
+        file = tmp_path / "student-page.db"
+        saved = backup_chat_database(file, tmp_path / "saved", lambda: "")
+        store.remove_student("snflwr-maya")
+        store.close()
+        file.unlink()
+        restore_chat_database(saved, file, tmp_path / "replaced")
+        with the_file(tmp_path) as again:
+            chat = again.chats(maya.id)[0]
+            assert again.messages(maya.id, chat.id)[0].text == "from before"
+
+    def test_a_closed_student_can_leave_nothing(self, store):
+        """Also when the account is closed while a request of theirs is under way."""
+        maya, _ = store.student_named("maya")
+        chat = store.add_question(maya.id, None, "hi").chat_id
+        token = store.sign_in(maya.id)
+        assert store.change_account("snflwr-maya", is_open=False)
+        assert store.signed_in(token) is None
+        assert store.sign_in(maya.id) is None
+        assert store.add_question(maya.id, chat, "hi") is None
+        assert store.add_question(maya.id, None, "hi") is None
+        assert len(store.messages(maya.id, chat)) == 1
 
     def test_a_change_that_fails_leaves_nothing(self, store, monkeypatch):
         maya, _ = store.student_named("maya")
@@ -823,8 +972,15 @@ class TestConfig:
 
         add = ("add-student", "--name", "Maya", "--snflwr-user", "u1", "--layout")
         assert run(*add, "young", typed="tigercloudpiano\n") == (0, "")
-        assert "there already" in run(*add, "teen", typed="tigercloudpiano")[1]
-        assert "8 characters" in run("set-password", "--name", "maya", typed="short")[1]
+        assert (
+            "already used"
+            in run(*add[:4], "u2", "--layout", "teen", typed="tigercloudpiano")[1]
+        )
+        assert "an account already" in run(*add, "teen", typed="tigercloudpiano")[1]
+        assert (
+            "8 to 200 characters"
+            in run("set-password", "--name", "maya", typed="short")[1]
+        )
         assert run("set-password", "--name", "maya", typed="riverstonelamp")[0] == 0
         store = Store(config.data_file(), config.key())
         maya, stored = store.student_named("maya")

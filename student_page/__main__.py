@@ -7,7 +7,7 @@ import sys
 import uvicorn
 
 from student_page import config, passwords
-from student_page.store import Layout, Store, StoreError
+from student_page.store import Layout, Store, StoreError, sign_in_name
 from student_page.web import make_app
 
 
@@ -87,20 +87,24 @@ def _change_accounts(command: argparse.Namespace) -> None:
                 _hash_from_input(),
             )
             return
-        if command.name_of_command == "set-password":
-            was_there = store.set_password(command.name, _hash_from_input())
-        else:
-            was_there = store.remove_student(command.name)
-        if not was_there:
+        found = store.student_named(sign_in_name(command.name))
+        if found is None:
             raise StoreError("there is no student with this name")
+        snflwr_user = found[0].snflwr_user
+        if command.name_of_command == "set-password":
+            store.change_account(snflwr_user, password_hash=_hash_from_input())
+        else:
+            store.remove_student(snflwr_user)
     finally:
         store.close()
 
 
 def _hash_from_input() -> str:
     password = sys.stdin.read().rstrip("\r\n")
-    if len(password) < passwords.SHORTEST:
-        raise StoreError(f"the password needs {passwords.SHORTEST} characters or more")
+    try:
+        passwords.check_new(password)
+    except ValueError as problem:
+        raise StoreError(str(problem)) from problem
     return passwords.hash_of(password)
 
 
