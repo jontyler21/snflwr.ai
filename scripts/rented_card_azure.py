@@ -755,9 +755,7 @@ def _set_up(at_the_card: Path) -> str:
             ),
             file("/opt/snflwr/set-up.sh", _SET_UP.encode(), "0700"),
             file("/etc/sysctl.d/60-snflwr.conf", _NO_CORE_DUMPS.encode(), "0644"),
-            file(
-                "/etc/systemd/system/snflwr-card.service", _SERVICE.encode(), "0644"
-            ),
+            file("/etc/systemd/system/snflwr-card.service", _SERVICE.encode(), "0644"),
         ],
         # Azure gives a new computer up when these take over 40 minutes, so the long
         # part goes on by itself.

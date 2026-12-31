@@ -68,7 +68,8 @@ class Azure:
 
     def answer(self, method, uri):
         found = re.search(
-            r"/virtualMachines/([\w-]+)(?:/(\w+))?\?(?:\$expand=(\w+)&)?api-version=", uri
+            r"/virtualMachines/([\w-]+)(?:/(\w+))?\?(?:\$expand=(\w+)&)?api-version=",
+            uri,
         )
         name, verb, expand = found.groups()
         if method == "GET":
@@ -111,14 +112,16 @@ def _resolved(parameters):
     """The template's own expressions are only the addresses of the computers."""
     return {
         name: {
-            "value": re.sub(
-                r"^\[resourceId\('Microsoft.Compute/virtualMachines', '([\w-]+)'\)\]$",
-                r"/subscriptions/x/resourceGroups/y/providers/Microsoft.Compute/"
-                r"virtualMachines/\1",
-                value["value"],
+            "value": (
+                re.sub(
+                    r"^\[resourceId\('Microsoft.Compute/virtualMachines', '([\w-]+)'\)\]$",
+                    r"/subscriptions/x/resourceGroups/y/providers/Microsoft.Compute/"
+                    r"virtualMachines/\1",
+                    value["value"],
+                )
+                if isinstance(value["value"], str)
+                else value["value"]
             )
-            if isinstance(value["value"], str)
-            else value["value"]
         }
         for name, value in parameters.items()
     }
@@ -232,7 +235,9 @@ def test_azure_switches_each_computer_off_every_day_by_itself(written):
         properties = schedule["properties"]
         assert properties["taskType"] == "ComputeVmShutdownTask"
         assert properties["status"] == "Enabled"
-        assert properties["dailyRecurrence"] == {"time": "1510"}  # after the last lesson
+        assert properties["dailyRecurrence"] == {
+            "time": "1510"
+        }  # after the last lesson
         assert properties["timeZoneId"] == "Central Standard Time"
 
 
@@ -265,7 +270,9 @@ def test_each_computer_gets_what_belongs_at_the_card(written):
     }
     source = written / "for-the-card"
     for path in filter(lambda p: p.is_file(), source.rglob("*")):
-        assert files[f"/opt/snflwr/card/{path.relative_to(source)}"] == path.read_bytes()
+        assert (
+            files[f"/opt/snflwr/card/{path.relative_to(source)}"] == path.read_bytes()
+        )
 
 
 def test_the_schools_key_is_not_among_them(written):
@@ -365,7 +372,9 @@ def test_the_cost_of_a_month(capsys):
     """2 h on five days and 1 h on none: worked out by hand."""
     plan = _plan(hours="mon-fri 08:00-10:00")
     # 21.67 school days of 2.25 h, a disk and an address for each computer
-    assert plan.cost_of_a_month() == pytest.approx(21.67 * 2.25 * 1.0164 + 43.14, abs=0.2)
+    assert plan.cost_of_a_month() == pytest.approx(
+        21.67 * 2.25 * 1.0164 + 43.14, abs=0.2
+    )
     assert plan.cost_of_a_month(all_at_full_price=True) == pytest.approx(
         21.67 * 2.25 * 5.50 + 43.14, abs=0.5
     )

@@ -430,20 +430,27 @@ async def load_all(
     answer, with the reason. Leaves out models that are not installed, and raises
     one of ``_DOWN`` when Ollama can't be reached: waiting helps with neither.
 
-    With several graphics cards, every card's models have to answer.
+    With several graphics cards, every card's models have to answer. A rented card may
+    be off, and then only this server's own have to.
     """
 
-    async def one_card(card: int, server: str) -> Dict[str, str]:
-        with model_servers.asking(server):
-            silent = await _load_all(limit_s, on_step)
-        return {f"{model} on card {card}": why for model, why in silent.items()}
+    async def one(server: model_servers.CheckServer) -> Dict[str, str]:
+        try:
+            with model_servers.asking(server.url):
+                silent = await _load_all(limit_s, on_step)
+        except _DOWN:
+            if (
+                system_config.CARD_IS_RENTED
+                and server.url != system_config.SPARE_CHECK_SERVER
+            ):
+                return {}
+            raise
+        return {f"{model} on {server.place}": why for model, why in silent.items()}
 
-    servers = system_config.CARD_CHECK_SERVERS
+    servers = model_servers.check_servers()
     if not servers:
         return await _load_all(limit_s, on_step)
-    found = await asyncio.gather(
-        *(one_card(card, server) for card, server in enumerate(servers, 1))
-    )
+    found = await asyncio.gather(*map(one, servers))
     return {model: why for silent in found for model, why in silent.items()}
 
 
@@ -546,17 +553,18 @@ async def _ollama_restarts() -> None:
 async def keep_ready() -> None:
     """Background task: have the models loaded before a child writes.
 
-    With several graphics cards, on each of them. The address in front of them
-    would only show the models of the card that happened to answer.
+    With several graphics cards, on each of them, and with a rented one also on this
+    server, which stands in for it. The address in front of them would only show the
+    models of the one that happened to answer.
     """
 
-    async def one_card(server: str) -> None:
-        with model_servers.asking(server):
+    async def one(server: model_servers.CheckServer) -> None:
+        with model_servers.asking(server.url):
             await _keep_ready()
 
-    servers = system_config.CARD_CHECK_SERVERS
+    servers = model_servers.check_servers()
     if servers:
-        await asyncio.gather(*(one_card(server) for server in servers))
+        await asyncio.gather(*map(one, servers))
     else:
         await _keep_ready()
 

@@ -32,7 +32,7 @@ from api.routes.ollama_proxy.support import TurnSupport, check_input
 from config import GATE_BY_TUTOR, safety_config, system_config
 from core import pedagogy as _pedagogy_mod
 from core import response_scaffolding as _scaffolding_mod
-from core import student_settings, topic_gate
+from core import card_hours, student_settings, topic_gate
 from core.authentication import AuthSession, auth_manager
 from core.chat_pipeline import (
     TurnTracer,
@@ -56,7 +56,7 @@ from core.pedagogy import sycophancy_check as _sycophancy_check_mod
 from core.pedagogy import trigger as _pedagogy_trigger_mod
 from core.profile_gate import no_profile_block_reason
 from core.proxy_messages import BUSY_MESSAGE as _BUSY_MESSAGE
-from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE
+from core.proxy_messages import DAILY_LIMIT_MESSAGE, NOT_OPEN_MESSAGE, TUTOR_OFF_MESSAGE
 from core.proxy_messages import STARTING_MESSAGE as _STARTING_MESSAGE
 from core.proxy_messages import TIMEOUT_MESSAGE as _TIMEOUT_MESSAGE
 from core.proxy_messages import UNSUPPORTED_MESSAGE as _UNSUPPORTED_MESSAGE
@@ -933,6 +933,15 @@ def _too_slow_message(exc: Exception) -> str:
     return _TIMEOUT_MESSAGE
 
 
+def _no_tutor_message(exc: Exception, moment: Optional[datetime] = None) -> str:
+    """What to tell a child whom the tutor did not answer."""
+    if isinstance(exc, httpx.TimeoutException):
+        return _too_slow_message(exc)
+    if not card_hours.is_on(moment):
+        return TUTOR_OFF_MESSAGE
+    return "The tutor is unavailable right now. Please try again."
+
+
 class _Slot:
     """An inference slot that is taken, and handed back once, whoever comes first."""
 
@@ -1100,13 +1109,10 @@ def _build_holdback_stream_response(
                     ctx.messages[-1],
                     notice + delivered,
                 )
-        except httpx.ConnectError:
+        except httpx.ConnectError as exc:
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
             yield _whole_reply(
-                await _instead_of_tutor(ctx)
-                or _with_help(
-                    ctx, "The tutor is unavailable right now. Please try again."
-                ),
+                await _instead_of_tutor(ctx) or _with_help(ctx, _no_tutor_message(exc)),
                 begun=checkpoint_done,
             )
         except httpx.TimeoutException as exc:
@@ -1138,24 +1144,16 @@ async def _fetch_buffered_upstream(
                 ):
                     collected.append(chunk)
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            timed_out = isinstance(exc, httpx.TimeoutException)
             logger.warning(
-                "tutor %s on the streamed path; telling the student so",
-                "timed out" if timed_out else "was unreachable",
+                "no answer from the tutor on the streamed path (%s); telling the "
+                "student so",
+                type(exc).__name__,
             )
             ctx.tracer.data["safety"] = {"blocked_layer": "error"}
-            message = (
-                _too_slow_message(exc)
-                if timed_out
-                else "The tutor is unavailable right now. Please try again."
+            message = await _instead_of_tutor(ctx) or _with_help(
+                ctx, _no_tutor_message(exc)
             )
-            return (
-                None,
-                None,
-                _fixed_reply(
-                    ctx, await _instead_of_tutor(ctx) or _with_help(ctx, message)
-                ),
-            )
+            return None, None, _fixed_reply(ctx, message)
         stream_usage = extract_stream_usage(collected)
         upstream_json: Any = {
             "model": ctx.model,

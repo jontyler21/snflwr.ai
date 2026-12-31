@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Iterator, Optional
+from typing import Iterator, List, NamedTuple, Optional
 
 from config import system_config
 
@@ -35,6 +35,24 @@ def asking(server: str) -> Iterator[None]:
 def asked() -> Optional[str]:
     """The server named by ``asking``, or None for the usual address."""
     return _asked.get()
+
+
+class CheckServer(NamedTuple):
+    """An Ollama that has the safety models loaded, and where it is."""
+
+    url: str
+    place: str
+
+
+def check_servers() -> List[CheckServer]:
+    """Every one of them by itself. Empty when there is only one."""
+    found = [
+        CheckServer(url, f"card {card}")
+        for card, url in enumerate(system_config.CARD_CHECK_SERVERS, 1)
+    ]
+    if system_config.SPARE_CHECK_SERVER:
+        found.append(CheckServer(system_config.SPARE_CHECK_SERVER, "this server"))
+    return found
 
 
 def ollama_url() -> str:

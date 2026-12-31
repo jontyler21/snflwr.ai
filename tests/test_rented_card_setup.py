@@ -217,7 +217,9 @@ def test_the_keys_stay_when_the_script_runs_again(tmp_path):
     rented_card.write([("b.example.org", 443)], SETTINGS, "", "", tmp_path)
     assert (tmp_path / "keys/school.pem").read_text() == before
     assert "b.example.org:443" in (tmp_path / "haproxy.cfg").read_text()
-    rented_card.write([("b.example.org", 443)], SETTINGS, "", "", tmp_path, new_keys=True)
+    rented_card.write(
+        [("b.example.org", 443)], SETTINGS, "", "", tmp_path, new_keys=True
+    )
     assert (tmp_path / "keys/school.pem").read_text() != before
 
 
@@ -665,6 +667,16 @@ def test_the_watcher_sees_the_card_itself(running):
     for port, path in (("11501", "/api/generate"), ("8101", CHAT)):
         with pytest.raises((http.client.RemoteDisconnected, ConnectionError)):
             _ask(running.ports[port], path)
+
+
+def test_the_watcher_hears_soon_that_a_card_is_switched_off(running):
+    """Nothing closes the connection then. The API waits 5 s for a look at a server, and
+    takes one that needs longer for a busy one."""
+    running.line.swallows = True
+    started = time.monotonic()
+    with pytest.raises((http.client.RemoteDisconnected, ConnectionError)):
+        _ask(running.ports["11501"], "/api/tags", method="GET")
+    assert time.monotonic() - started < 3
 
 
 def test_the_card_says_that_it_is_on_whatever_its_models_do(running):

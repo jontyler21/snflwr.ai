@@ -92,7 +92,9 @@ class Run:
             assert not isinstance(text, str) or "@{" not in text, text
             return text
         self._tokens, self._item = _TOKENS.findall(text[1:]), item
-        assert "".join(self._tokens) == re.sub(r"\s+(?=(?:[^']*'[^']*')*[^']*$)", "", text[1:])
+        assert "".join(self._tokens) == re.sub(
+            r"\s+(?=(?:[^']*'[^']*')*[^']*$)", "", text[1:]
+        )
         found = self._one()
         assert not self._tokens, self._tokens
         return found
@@ -111,7 +113,9 @@ class Run:
             safe = self._tokens.pop(0) == "?["
             key = self._one()
             assert self._tokens.pop(0) == "]"
-            found = found.get(key) if safe and found is not None else found and found[key]
+            found = (
+                found.get(key) if safe and found is not None else found and found[key]
+            )
         return found
 
     def _call(self, name):

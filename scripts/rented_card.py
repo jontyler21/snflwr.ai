@@ -213,10 +213,12 @@ frontend watch_checks_{n}
     default_backend checks_{n}
 
 backend tutor_{n}
+    retries 0  # the API waits 5 s to hear that a card is off
     timeout server 330s
     {server}
 
 backend checks_{n}
+    retries 0
     # Reading a model from the disk takes minutes.
     timeout server 660s
     {server}
