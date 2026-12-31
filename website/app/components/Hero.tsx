@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
+import { useStill } from './Motion'
 import SunflowerSprout from './SunflowerSprout'
 
 const stats = [
@@ -13,6 +14,7 @@ const stats = [
 
 export default function Hero() {
   const prefersReducedMotion = useReducedMotion()
+  const still = useStill()
   const [ghHovered, setGhHovered] = useState(false)
 
   return (
@@ -27,7 +29,7 @@ export default function Hero() {
           style={{
             background: 'radial-gradient(circle, #f59e0b 0%, transparent 70%)',
             filter: 'blur(80px)',
-            animation: prefersReducedMotion ? 'none' : 'float-slow 12s ease-in-out infinite',
+            animation: still ? 'none' : 'float-slow 12s ease-in-out infinite',
           }}
         />
         <div
@@ -35,7 +37,7 @@ export default function Hero() {
           style={{
             background: 'radial-gradient(circle, #10b981 0%, transparent 70%)',
             filter: 'blur(80px)',
-            animation: prefersReducedMotion ? 'none' : 'float-medium 10s ease-in-out infinite',
+            animation: still ? 'none' : 'float-medium 10s ease-in-out infinite',
           }}
         />
         <div
@@ -43,7 +45,7 @@ export default function Hero() {
           style={{
             background: 'radial-gradient(circle, #f59e0b 0%, transparent 70%)',
             filter: 'blur(100px)',
-            animation: prefersReducedMotion ? 'none' : 'float-slow 15s ease-in-out infinite reverse',
+            animation: still ? 'none' : 'float-slow 15s ease-in-out infinite reverse',
           }}
         />
         {/* Grid overlay */}

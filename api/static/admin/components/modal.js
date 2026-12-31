@@ -1,12 +1,16 @@
 // components/modal.js — Accessible dialog, confirm, and form field builders.
 
 import { el, GRADES, normalizeGradeValue } from '../core/dom.js';
+import { describeField, pointToField, trapTab } from '/dashboard/static/core/a11y.js';
 
 let modalSeq = 0;
 
 // With `dismissible: false` only the footer closes the dialog, for content that is
-// lost when it closes.
-export function openModal({ title, wide = false, dismissible = true, buildBody, buildFooter }) {
+// lost when it closes. With `startAtTop` the focus starts at the title, for a dialog with
+// something to read before its first field. `onClose` runs however the dialog closes.
+export function openModal({
+  title, wide = false, dismissible = true, startAtTop = false, onClose, buildBody, buildFooter,
+}) {
   const previouslyFocused = document.activeElement;
   const titleId = 'admin-modal-title-' + (++modalSeq);
 
@@ -25,7 +29,7 @@ export function openModal({ title, wide = false, dismissible = true, buildBody, 
     text: '×',
   });
   const header = el('div', { class: 'modal-header' }, [
-    el('h3', { id: titleId, text: title }),
+    el('h3', { id: titleId, tabindex: '-1', text: title }),
     dismissible && closeBtn,
   ]);
   modal.appendChild(header);
@@ -36,6 +40,7 @@ export function openModal({ title, wide = false, dismissible = true, buildBody, 
     if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
       previouslyFocused.focus();
     }
+    if (onClose) onClose();
   }
 
   function onKey(e) {
@@ -44,23 +49,7 @@ export function openModal({ title, wide = false, dismissible = true, buildBody, 
       if (dismissible) close();
       return;
     }
-    if (e.key === 'Tab') {
-      const focusables = Array.from(
-        modal.querySelectorAll(
-          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        )
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    }
+    trapTab(e, modal);
   }
 
   if (typeof buildBody === 'function') {
@@ -80,7 +69,8 @@ export function openModal({ title, wide = false, dismissible = true, buildBody, 
   document.addEventListener('keydown', onKey);
 
   const firstInput = modal.querySelector('input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not(.btn-icon)');
-  if (firstInput) firstInput.focus();
+  if (startAtTop) modal.querySelector('h3').focus();
+  else if (firstInput) firstInput.focus();
   else closeBtn.focus();
 
   return { overlay, modal, close };
@@ -88,47 +78,44 @@ export function openModal({ title, wide = false, dismissible = true, buildBody, 
 
 export function confirmDialog({ title, message, confirmText = 'Confirm', danger = false }) {
   return new Promise((resolve) => {
-    let settled = false;
-    const finish = (val, close) => {
-      if (settled) return;
-      settled = true;
-      close();
-      resolve(val);
-    };
-    const { modal, close } = openModal({
+    let answer = false;
+    const { modal } = openModal({
       title,
+      onClose: () => resolve(answer),
       buildBody: () => el('div', { class: 'modal-body' }, [
-        el('p', { class: 'confirm-message', text: message }),
+        el('p', { id: 'confirm-message', class: 'confirm-message', text: message }),
       ]),
-      buildFooter: ({ close: doClose }) => {
+      buildFooter: ({ close }) => {
         const cancelBtn = el('button', { class: 'btn btn-outline', type: 'button', text: 'Cancel' });
         const okBtn = el('button', {
           class: 'btn ' + (danger ? 'btn-danger' : 'btn-primary'),
           type: 'button',
           text: confirmText,
         });
-        cancelBtn.addEventListener('click', () => finish(false, doClose));
-        okBtn.addEventListener('click', () => finish(true, doClose));
+        cancelBtn.addEventListener('click', close);
+        okBtn.addEventListener('click', () => {
+          answer = true;
+          close();
+        });
         return el('div', { class: 'modal-footer' }, [cancelBtn, okBtn]);
       },
     });
+    modal.setAttribute('role', 'alertdialog');
+    modal.setAttribute('aria-describedby', 'confirm-message');
     // Default focus on Cancel for destructive confirms so accidental Enter is safe.
-    if (danger) {
-      const cancelBtn = modal.querySelector('.modal-footer .btn-outline');
-      if (cancelBtn) cancelBtn.focus();
-    }
-    const origClose = close;
-    modal.closest('.modal-overlay').addEventListener('click', (e) => {
-      if (e.target === modal.closest('.modal-overlay')) finish(false, origClose);
-    });
+    if (danger) modal.querySelector('.modal-footer .btn-outline').focus();
   });
 }
 
-export function mkInput(labelText, type, id, value = '', attrs = {}) {
+/** `hint` is shown under the field and read together with it. */
+export function mkInput(labelText, type, id, value = '', { hint, ...attrs } = {}) {
   const input = el('input', { type, id, value, ...attrs });
+  const note = hint && el('div', { class: 'hint', text: hint });
+  if (note) describeField(input, note);
   return el('div', { class: 'form-group' }, [
     el('label', { for: id, text: labelText }),
     input,
+    note,
   ]);
 }
 
@@ -146,9 +133,14 @@ export function mkGradeSelect(labelText, id, selected = '') {
   ]);
 }
 
-export function showErr(container, message) {
+/** Shows what is wrong, and goes to the field it is about when there is one. */
+export function showErr(container, message, input) {
   container.textContent = '';
   container.appendChild(el('div', { class: 'msg msg-error', role: 'alert', text: message }));
+  if (input) {
+    container.id ||= 'form-error';
+    pointToField(input, container);
+  }
 }
 
 export function paginationBar({ total, limit, offset, onPage }) {

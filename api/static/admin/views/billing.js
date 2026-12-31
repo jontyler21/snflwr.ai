@@ -2,6 +2,7 @@
 
 import { api } from '../core/api.js';
 import { clear, el, loadingEl } from '../core/dom.js';
+import { pointToField } from '/dashboard/static/core/a11y.js';
 import { toast } from '../components/toast.js';
 
 function billingStateCopy(s) {
@@ -134,6 +135,7 @@ export async function renderBilling(main) {
       type: 'email',
       id: 'billing-signin-email',
       placeholder: 'billing email',
+      'aria-label': 'Billing email',
       autocomplete: 'email',
     });
     const startBtn = el('button', {
@@ -146,6 +148,8 @@ export async function renderBilling(main) {
       type: 'text',
       id: 'billing-signin-code',
       placeholder: '6-digit code',
+      'aria-label': '6-digit code',
+      autocomplete: 'one-time-code',
       inputmode: 'numeric',
     });
     const verifyBtn = el('button', {
@@ -158,16 +162,17 @@ export async function renderBilling(main) {
       codeInput,
       verifyBtn,
     ]);
-    const errDiv = el('div', { class: 'msg msg-error', id: 'billing-signin-error', hidden: true });
+    const errDiv = el('div', { class: 'msg msg-error', id: 'billing-signin-error', role: 'alert', hidden: true });
 
-    const showBillingErr = (msg) => {
+    const showBillingErr = (msg, input) => {
       errDiv.textContent = msg;
       errDiv.hidden = false;
+      if (input) pointToField(input, errDiv);
     };
 
     startBtn.addEventListener('click', async () => {
       const email = emailInput.value.trim();
-      if (!email) { showBillingErr('Enter your billing email.'); return; }
+      if (!email) { showBillingErr('Enter your billing email.', emailInput); return; }
       errDiv.hidden = true;
       startBtn.disabled = true;
       startBtn.textContent = 'Sending…';
@@ -191,7 +196,7 @@ export async function renderBilling(main) {
     verifyBtn.addEventListener('click', async () => {
       const email = emailInput.value.trim();
       const code = codeInput.value.trim();
-      if (!code) { showBillingErr('Enter the 6-digit code.'); return; }
+      if (!code) { showBillingErr('Enter the 6-digit code.', codeInput); return; }
       errDiv.hidden = true;
       verifyBtn.disabled = true;
       verifyBtn.textContent = 'Verifying…';

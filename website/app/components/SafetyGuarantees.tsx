@@ -36,7 +36,7 @@ export default function SafetyGuarantees() {
   return (
     <section
       id="safety"
-      className="relative py-28 overflow-hidden border-t border-white/[0.06] scroll-mt-16"
+      className="relative py-28 overflow-hidden border-t border-white/[0.06]"
       aria-labelledby="safety-heading"
     >
       <div className="relative z-10 max-w-5xl mx-auto px-6 sm:px-8 lg:px-12">

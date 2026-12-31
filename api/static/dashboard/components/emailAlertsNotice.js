@@ -38,7 +38,7 @@ export function emailFailingReason(account) {
 function notice(title, details) {
   return el('div', { class: 'alert-card severity-high', role: 'status' }, [
     el('div', { class: 'alert-content' }, [
-      el('div', { class: 'alert-type', text: title }),
+      el('h3', { class: 'alert-type', text: title }),
       ...details.map((text) => el('div', { class: 'alert-detail', text })),
     ]),
   ]);

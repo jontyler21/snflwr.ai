@@ -81,7 +81,7 @@ export function deletedText(name, answer) {
 export function deletionNotice({ title, detail, action, href }) {
   return el('div', { class: 'alert-card severity-medium', role: 'status' }, [
     el('div', { class: 'alert-content' }, [
-      el('div', { class: 'alert-type', text: title }),
+      el('h3', { class: 'alert-type', text: title }),
       el('div', { class: 'alert-detail', text: detail }),
     ]),
     el('a', { class: 'btn btn-sm btn-outline', href, text: action }),

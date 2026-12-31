@@ -10,6 +10,7 @@
 // No innerHTML / raw html anywhere — everything is built with the el() helper
 // and safe DOM construction, matching this codebase's strict XSS posture.
 
+import { trapTab } from '../core/a11y.js';
 import { apiRequest } from '../core/api.js';
 import { el } from '../core/dom.js';
 import { getEmail } from '../core/session.js';
@@ -147,23 +148,6 @@ export function showSafetySetup({ profile, onDone }) {
     'aria-labelledby': 'sfx-title',
   });
 
-  function trapTab(e) {
-    if (e.key !== 'Tab') return;
-    const focusables = Array.from(
-      modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')
-    );
-    if (focusables.length === 0) return;
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  }
-
   const close = (completed) => {
     document.removeEventListener('keydown', onKey);
     overlay.remove();
@@ -177,7 +161,7 @@ export function showSafetySetup({ profile, onDone }) {
       e.preventDefault();
       close(true);
     } else {
-      trapTab(e);
+      trapTab(e, modal);
     }
   };
   document.addEventListener('keydown', onKey);

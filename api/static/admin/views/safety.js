@@ -90,17 +90,19 @@ export async function renderSafety(main, { onPendingCountChanged }) {
       alerts.forEach((al) => {
         const sev = String(al.severity || 'medium').toLowerCase();
         const sevMark = sev === 'major' ? 'high' : (sev === 'minor' ? 'low' : sev);
+        const about = `${al.alert_type || 'Safety Alert'}, ${al.child_name || 'Unknown'}, ${fmtTime(al.timestamp)}`;
         const cb = el('input', {
           type: 'checkbox',
           class: 'row-check-alert',
           'data-id': String(al.alert_id),
-          'aria-label': 'Select alert ' + String(al.alert_id),
+          'aria-label': 'Select alert: ' + about,
         });
         cb.addEventListener('change', syncBatchBtn);
 
         const bodyNodes = [
           el('div', { class: 'alert-title' }, [
-            document.createTextNode((al.alert_type || 'Safety Alert') + ' '),
+            el('h3', { text: al.alert_type || 'Safety Alert' }),
+            document.createTextNode(' '),
             el('span', { class: 'badge badge-' + sev, text: sev }),
             al.acknowledged
               ? el('span', { class: 'badge badge-active badge-spacer', text: 'Acknowledged' })
@@ -123,7 +125,7 @@ export async function renderSafety(main, { onPendingCountChanged }) {
         const actions = el('div', { class: 'alert-actions' });
 
         if (!al.acknowledged) {
-          const ackBtn = el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: 'Acknowledge' });
+          const ackBtn = el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: 'Acknowledge', 'aria-label': 'Acknowledge: ' + about });
           ackBtn.addEventListener('click', async () => {
             ackBtn.disabled = true;
             ackBtn.textContent = 'Saving…';
@@ -148,7 +150,7 @@ export async function renderSafety(main, { onPendingCountChanged }) {
         }
 
         if (al.profile_id) {
-          const incBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Incidents' });
+          const incBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Incidents', 'aria-label': 'Incidents of ' + (al.child_name || 'Unknown') });
           incBtn.addEventListener('click', () => showIncidentsModal(al.profile_id, al.child_name));
           actions.appendChild(incBtn);
         }

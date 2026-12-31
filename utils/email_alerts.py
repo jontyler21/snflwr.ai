@@ -239,7 +239,7 @@ class EmailTemplate:
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
         <div style="background-color: #dc3545; color: white; padding: 15px; border-radius: 5px; margin-bottom: 20px;">
-            <h2 style="margin: 0;">URGENT Safety Alert</h2>
+            <h1 style="margin: 0; font-size: 24px;">URGENT Safety Alert</h1>
         </div>
 
         <p>{hello}</p>
@@ -268,7 +268,7 @@ class EmailTemplate:
         </div>
 
         <p>
-            <a href="{safe_link}" style="display: inline-block; background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
+            <a href="{safe_link}" style="display: inline-block; background-color: #0062cc; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
                 View Full Incident Report
             </a>
         </p>
@@ -314,7 +314,7 @@ class EmailTemplate:
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
         <div style="background-color: #ffc107; color: #000; padding: 15px; border-radius: 5px; margin-bottom: 20px;">
-            <h2 style="margin: 0;">{safe_title}</h2>
+            <h1 style="margin: 0; font-size: 24px;">{safe_title}</h1>
         </div>
 
         <p>{hello}</p>
@@ -327,7 +327,7 @@ class EmailTemplate:
         </ul>
 {helpers}
         <p>
-            <a href="{safe_link}" style="display: inline-block; background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
+            <a href="{safe_link}" style="display: inline-block; background-color: #0062cc; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
                 Open the dashboard
             </a>
         </p>
@@ -360,7 +360,7 @@ class EmailTemplate:
 <html>
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
-        <h2 style="font-size: 20px;">{html.escape(guide.title)}</h2>
+        <h1 style="font-size: 20px;">{html.escape(guide.title)}</h1>
 
         <p>Dear Parent/Guardian,</p>
 
@@ -733,8 +733,8 @@ class EmailTemplate:
 <html>
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
-        <div style="background-color: #28a745; color: white; padding: 15px; border-radius: 5px; margin-bottom: 20px;">
-            <h2 style="margin: 0;">Daily Activity Summary</h2>
+        <div style="background-color: #1f7a35; color: white; padding: 15px; border-radius: 5px; margin-bottom: 20px;">
+            <h1 style="margin: 0; font-size: 24px;">Daily Activity Summary</h1>
         </div>
 
         <p>Hello {safe_parent},</p>
@@ -742,24 +742,24 @@ class EmailTemplate:
         <p>Here's your daily summary of your child's learning activity:</p>
 
         <div style="background-color: #f8f9fa; padding: 20px; border-radius: 5px; margin: 20px 0;">
-            <table style="width: 100%;">
+            <table style="width: 100%; border-spacing: 0;">
                 <tr>
-                    <td style="padding: 10px;"><strong>Learning Sessions:</strong></td>
+                    <th scope="row" style="padding: 10px; text-align: left;">Learning Sessions:</th>
                     <td style="text-align: right;">{total_sessions}</td>
                 </tr>
                 <tr>
-                    <td style="padding: 10px;"><strong>Questions Asked:</strong></td>
+                    <th scope="row" style="padding: 10px; text-align: left;">Questions Asked:</th>
                     <td style="text-align: right;">{total_questions}</td>
                 </tr>
                 <tr>
-                    <td style="padding: 10px;"><strong>Safety Incidents:</strong></td>
+                    <th scope="row" style="padding: 10px; text-align: left;">Safety Incidents:</th>
                     <td style="text-align: right;">{incidents}</td>
                 </tr>
             </table>
         </div>
 
         <p>
-            <a href="{safe_link}" style="display: inline-block; background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
+            <a href="{safe_link}" style="display: inline-block; background-color: #0062cc; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px;">
                 View Detailed Report
             </a>
         </p>
@@ -787,7 +787,7 @@ class EmailTemplate:
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
         <div style="background-color: #dc3545; color: white; padding: 15px; border-radius: 5px; margin-bottom: 20px;">
-            <h2 style="margin: 0;">System Error Alert</h2>
+            <h1 style="margin: 0; font-size: 24px;">System Error Alert</h1>
         </div>
 
         <p>System Administrator,</p>

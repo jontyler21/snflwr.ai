@@ -1,4 +1,5 @@
 import FloatingSunflowers from './components/FloatingSunflowers'
+import { MotionProvider, PauseMotion } from './components/Motion'
 import Nav from './components/Nav'
 import Hero from './components/Hero'
 import Features from './components/Features'
@@ -9,9 +10,10 @@ import Footer from './components/Footer'
 
 export default function Home() {
   return (
-    <>
+    <MotionProvider>
       <FloatingSunflowers />
       <Nav />
+      <PauseMotion />
       <main id="main-content">
         <Hero />
         <Features />
@@ -20,6 +22,6 @@ export default function Home() {
         <CTA />
       </main>
       <Footer />
-    </>
+    </MotionProvider>
   )
 }
