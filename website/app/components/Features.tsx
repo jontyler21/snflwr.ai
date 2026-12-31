@@ -55,7 +55,7 @@ const features = [
       </svg>
     ),
     title: 'Sandboxed Learning Suite',
-    desc: 'Browser-only Pyodide WASM Python sandbox (no host access), Excalidraw whiteboard, offline science simulations, and Speaches local read-aloud.',
+    desc: 'Browser-only Pyodide WASM Python sandbox (no host access), Excalidraw whiteboard, and Speaches local read-aloud.',
     accent: false,
   },
   {

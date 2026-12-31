@@ -417,15 +417,6 @@ class _SystemConfig:
     )
     WHITEBOARD_URL: str = os.getenv("WHITEBOARD_URL", "http://localhost:3003")
 
-    # Science simulations (PhET, shown by Kiwix-Serve, GPLv3)
-    LIBRARY_ENABLED: bool = os.getenv("LIBRARY_ENABLED", "false").lower() in (
-        "1",
-        "true",
-        "yes",
-    )
-    LIBRARY_URL: str = os.getenv("LIBRARY_URL", "http://localhost:3002/library")
-    LIBRARY_DATA_DIR: str = os.getenv("LIBRARY_DATA_DIR", "")
-
     # --- Tier 2 School / Operations Apps (docker-compose.tier2.yml) ---
     # Uptime Kuma v2 (MIT) — status monitoring & backup-cron heartbeat alerts
     UPTIME_ENABLED: bool = os.getenv("UPTIME_ENABLED", "false").lower() in (
@@ -491,7 +482,6 @@ class _SystemConfig:
         os.getenv("REDIS_SENTINEL_ENABLED", "false").lower() == "true"
     )
     REDIS_SENTINEL_MASTER: str = os.getenv("REDIS_SENTINEL_MASTER", "mymaster")
-
 
     # CORS Configuration
     CORS_ORIGINS: List[str] = field(

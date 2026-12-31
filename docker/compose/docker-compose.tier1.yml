@@ -6,18 +6,12 @@
 #                                    itself (docker/open-webui/voice_input.py)
 #   2. Whiteboard (Excalidraw, MIT) — a place to draw. docker/whiteboard/ takes out the parts
 #                                    that would talk to other servers
-#   3. Science simulations (PhET, shown by Kiwix-Serve, GPLv3) — with `--profile library`,
-#                                    after running scripts/download_offline_library.py
-#   4. Gateway (Caddy, Apache 2.0) — one HTTPS address for all of it
+#   3. Gateway (Caddy, Apache 2.0) — one HTTPS address for all of it
 #
 #   docker compose --env-file .env.home \
 #     -f docker/compose/docker-compose.home.yml \
 #     -f docker/compose/docker-compose.tier1.yml \
 #     up -d --build
-#
-# With the simulations:
-#   python3 scripts/download_offline_library.py --pack starter
-#   and add `--profile library` before `up`.
 #
 # ./deploy.sh starts the home stack alone and takes these away. Run the command above again
 # after it.
@@ -43,11 +37,6 @@ services:
       - VOICE_TTS_MODEL=${VOICE_TTS_MODEL:-speaches-ai/Kokoro-82M-v1.0-ONNX}
       - WHITEBOARD_ENABLED=${WHITEBOARD_ENABLED:-true}
       - WHITEBOARD_URL=${WHITEBOARD_URL:-http://localhost:3003}
-      - LIBRARY_ENABLED=${LIBRARY_ENABLED:-false}
-      - LIBRARY_URL=${LIBRARY_URL:-http://localhost:3002/library}
-      - LIBRARY_DATA_DIR=/app/data/library
-    volumes:
-      - ${LIBRARY_HOST_DIR:-../../data/library}:/app/data/library:ro
 
   # 1. Caddy — Unified HTTPS Reverse Proxy (Apache 2.0)
   snflwr-proxy:
@@ -57,8 +46,6 @@ services:
     ports:
       - "${PROXY_HTTP_PORT:-8080}:80"
       - "${PROXY_HTTPS_PORT:-8443}:443"
-      # The simulations, on this computer
-      - "127.0.0.1:${LIBRARY_PORT:-3002}:3002"
     environment:
       - SNFLWR_SITE_ADDRESS=${SNFLWR_SITE_ADDRESS:-https://localhost}
       - CADDY_TLS_DIRECTIVE=${CADDY_TLS_DIRECTIVE:-internal}
@@ -139,32 +126,6 @@ services:
     networks:
       # frontend-net only — isolated from Ollama on backend-net.
       - snflwr-frontend-net
-
-  # 4. Science simulations (.zim files), shown by Kiwix-Serve (GPLv3)
-  # It shows only these files and no other .zim file in the folder: no safety check reads
-  # what is in one, and older versions downloaded Wikipedia.
-  # Starts with `--profile library`, once a file is there:
-  #   python3 scripts/download_offline_library.py --pack starter
-  snflwr-library:
-    image: ghcr.io/kiwix/kiwix-serve:4.0.0
-    container_name: snflwr-library
-    profiles:
-      - library
-    volumes:
-      - ${LIBRARY_HOST_DIR:-../../data/library}:/data:ro
-    # Under /library, as at the gateway, and without links that leave this computer. It has
-    # no port of its own, because the gateway keeps the pages from calling their maker.
-    command: ["--blockexternal", "--urlRootLocation=/library", "phet_*.zim"]
-    restart: unless-stopped
-    networks:
-      # frontend-net only — isolated from Ollama on backend-net.
-      - snflwr-frontend-net
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/library/ || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
 
 volumes:
   snflwr-caddy-data:
