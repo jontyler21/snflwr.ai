@@ -217,7 +217,8 @@ def test_the_keys_stay_when_the_script_runs_again(tmp_path):
     before = (tmp_path / "keys/school.pem").read_text()
     rented_card.write([("b.example.org", 443)], SETTINGS, "", "", tmp_path)
     assert (tmp_path / "keys/school.pem").read_text() == before
-    assert "b.example.org:443" in (tmp_path / "haproxy.cfg").read_text()
+    config = (tmp_path / "haproxy.cfg").read_text()
+    assert set(re.findall(r"server card-1 (\S+)", config)) == {"b.example.org:443"}
     rented_card.write(
         [("b.example.org", 443)], SETTINGS, "", "", tmp_path, new_keys=True
     )
@@ -526,6 +527,7 @@ def test_nobody_on_the_way_can_read_a_message(running):
 def _knock(port, *keys):
     """What somebody gets who knows the card's address."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     if keys:
