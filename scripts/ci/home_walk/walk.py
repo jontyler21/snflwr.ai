@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -314,6 +315,10 @@ root.mainloop()
         check("Email is off" not in text, "email is on")
         asked = "Create the owner account" in text
         check(asked is first, f"the owner {'is' if first else 'is not'} asked for")
+        home = _address_at_home()
+        for name, port in (("server", 39150), ("chat page", 3000)):
+            check(_accepts("127.0.0.1", port), f"the {name} opens on this computer")
+            check(not _accepts(home, port), f"the {name} is closed to other devices")
 
     def stop(self) -> None:
         say("Stop with Ctrl+C")
@@ -580,6 +585,21 @@ def _session() -> requests.Session:
     session = requests.Session()
     session.trust_env = False
     return session
+
+
+def _address_at_home() -> str:
+    """The address under which other devices would look for this computer."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as nothing_is_sent:
+        nothing_is_sent.connect(("192.0.2.1", 9))
+        return nothing_is_sent.getsockname()[0]
+
+
+def _accepts(address: str, port: int) -> bool:
+    try:
+        socket.create_connection((address, port), timeout=5).close()
+    except OSError:
+        return False
+    return True
 
 
 def _answers(address: str) -> bool:

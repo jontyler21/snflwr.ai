@@ -14,6 +14,9 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    # A new number from enterprise/build.sh when one of the files below has changed.
+    labels:
+      ai.snflwr.mounted-files: ${SNFLWR_MOUNTED_FILES:-}
     volumes:
       - ../../enterprise/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ../../enterprise/nginx/ssl:/etc/nginx/ssl:ro
@@ -39,16 +42,20 @@ services:
 
   # Open WebUI - Frontend (pre-built image)
   open-webui:
+    # A new number from enterprise/build.sh when one of the files below has changed.
+    labels:
+      ai.snflwr.mounted-files: ${SNFLWR_MOUNTED_FILES:-}
     image: ghcr.io/open-webui/open-webui:v0.14.3
     container_name: snflwr-frontend
     # Keeps children from adding files, turns speech into text here, and connects itself to snflwr-api on every start;
     # see the scripts.
-    command: ["bash", "-c", "python /snflwr/adults_add_files.py && python /snflwr/voice_input.py && exec bash /snflwr/open-webui-start.sh"]
+    command: ["bash", "-c", "python /snflwr/adults_add_files.py && python /snflwr/voice_input.py && python /snflwr/for_everyone.py && exec bash /snflwr/open-webui-start.sh"]
     volumes:
       - open-webui-data:/app/backend/data
       - ../../enterprise/open-webui-start.sh:/snflwr/open-webui-start.sh:ro
       - ../../docker/open-webui/adults_add_files.py:/snflwr/adults_add_files.py:ro
       - ../../docker/open-webui/voice_input.py:/snflwr/voice_input.py:ro
+      - ../../docker/open-webui/for_everyone.py:/snflwr/for_everyone.py:ro
       - ../../scripts/owui_connect.py:/snflwr/owui_connect.py:ro
     environment:
       # Relational store moved off the bundled SQLite webui.db onto a dedicated,

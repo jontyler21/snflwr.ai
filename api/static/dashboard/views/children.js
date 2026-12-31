@@ -11,6 +11,7 @@
 //   POST   /api/parental-consent/revoke
 //   /api/parental-consent/voice/… (components/voiceInput.js)
 
+import { describeField, pointToField } from '../core/a11y.js';
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
 import { el } from '../core/dom.js';
@@ -89,9 +90,10 @@ function gradeSelectGroup(labelText, id, selected) {
   return group;
 }
 
-function showFormError(container, message) {
+function showFormError(container, message, input) {
   container.textContent = '';
   container.appendChild(el('div', { class: 'msg-error', role: 'alert', text: message }));
+  if (input) pointToField(input, container);
 }
 
 function showCreateProfileModal(parentId, onSuccess) {
@@ -123,12 +125,15 @@ function showCreateProfileModal(parentId, onSuccess) {
   row.appendChild(formGroup('Age (5–18)', 'number', 'new-age', '', { min: '5', max: '18', required: '' }));
   row.appendChild(gradeSelectGroup('Grade', 'new-grade', ''));
   body.appendChild(row);
-  body.appendChild(el('div', { class: 'hint', text: AGE_HINT }));
+  const ageHint = el('div', { class: 'hint', text: AGE_HINT });
+  body.appendChild(ageHint);
+  describeField(row.querySelector('input'), ageHint);
 
   // Inform parents transparently about the real email-based COPPA flow next (no
   // contradictory pre-creation checkbox claiming verification already happened).
   const coppaNotice = el('div', {
     class: 'msg-info coppa-notice',
+    role: 'status',
     text: 'Children under 13 require verifiable parental consent (COPPA). After you create this profile, you can email yourself the consent form.',
   });
   coppaNotice.hidden = true;
@@ -163,13 +168,16 @@ function showCreateProfileModal(parentId, onSuccess) {
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     errBox.textContent = '';
-    const name = document.getElementById('new-name').value.trim();
-    const age = parseInt(document.getElementById('new-age').value, 10);
-    const grade = document.getElementById('new-grade').value;
+    const nameInput = document.getElementById('new-name');
+    const ageInput = document.getElementById('new-age');
+    const gradeInput = document.getElementById('new-grade');
+    const name = nameInput.value.trim();
+    const age = parseInt(ageInput.value, 10);
+    const grade = gradeInput.value;
 
-    if (!name) { showFormError(errBox, 'Name is required'); return; }
-    if (isNaN(age) || age < 5 || age > 18) { showFormError(errBox, 'Age must be between 5 and 18 (K-12)'); return; }
-    if (!grade) { showFormError(errBox, 'Grade is required'); return; }
+    if (!name) { showFormError(errBox, 'Name is required', nameInput); return; }
+    if (isNaN(age) || age < 5 || age > 18) { showFormError(errBox, 'Age must be between 5 and 18 (K-12)', ageInput); return; }
+    if (!grade) { showFormError(errBox, 'Grade is required', gradeInput); return; }
 
     createBtn.disabled = true;
     createBtn.textContent = 'Creating…';
@@ -228,7 +236,9 @@ function showEditProfileModal(profile, onSuccess) {
   row.appendChild(formGroup('Age (5–18)', 'number', 'edit-age', profile.age, { min: '5', max: '18', required: '' }));
   row.appendChild(gradeSelectGroup('Grade', 'edit-grade', profile.grade_level || profile.grade));
   body.appendChild(row);
-  body.appendChild(el('div', { class: 'hint', text: AGE_HINT }));
+  const ageHint = el('div', { class: 'hint', text: AGE_HINT });
+  body.appendChild(ageHint);
+  describeField(row.querySelector('input'), ageHint);
 
   // Preserve 0 (= unlimited) instead of coalescing falsy 0 to 120.
   const currentLimit =
@@ -240,7 +250,9 @@ function showEditProfileModal(profile, onSuccess) {
     currentLimit,
     { min: '0', max: '1440' }
   );
-  timeLimitGroup.appendChild(el('div', { class: 'hint', text: '0 = unlimited, max 1440 (24 hours)' }));
+  const limitHint = el('div', { class: 'hint', text: '0 = unlimited, max 1440 (24 hours)' });
+  timeLimitGroup.appendChild(limitHint);
+  describeField(timeLimitGroup.querySelector('input'), limitHint);
   body.appendChild(timeLimitGroup);
 
   const footer = el('div', { class: 'modal-footer' });
@@ -265,15 +277,19 @@ function showEditProfileModal(profile, onSuccess) {
     e.preventDefault();
     errBox.textContent = '';
 
-    const name = document.getElementById('edit-name').value.trim();
-    const age = parseInt(document.getElementById('edit-age').value, 10);
-    const grade = document.getElementById('edit-grade').value;
-    const tl = parseInt(document.getElementById('edit-time-limit').value, 10);
+    const nameInput = document.getElementById('edit-name');
+    const ageInput = document.getElementById('edit-age');
+    const gradeInput = document.getElementById('edit-grade');
+    const name = nameInput.value.trim();
+    const age = parseInt(ageInput.value, 10);
+    const grade = gradeInput.value;
+    const limitInput = document.getElementById('edit-time-limit');
+    const tl = parseInt(limitInput.value, 10);
 
-    if (!name) { showFormError(errBox, 'Name is required'); return; }
-    if (isNaN(age) || age < 5 || age > 18) { showFormError(errBox, 'Age must be between 5 and 18 (K-12)'); return; }
-    if (!grade) { showFormError(errBox, 'Grade is required'); return; }
-    if (isNaN(tl) || tl < 0 || tl > 1440) { showFormError(errBox, 'Daily time limit must be between 0 and 1440'); return; }
+    if (!name) { showFormError(errBox, 'Name is required', nameInput); return; }
+    if (isNaN(age) || age < 5 || age > 18) { showFormError(errBox, 'Age must be between 5 and 18 (K-12)', ageInput); return; }
+    if (!grade) { showFormError(errBox, 'Grade is required', gradeInput); return; }
+    if (isNaN(tl) || tl < 0 || tl > 1440) { showFormError(errBox, 'Daily time limit must be between 0 and 1440', limitInput); return; }
 
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving…';
@@ -303,6 +319,7 @@ async function loadProfiles(container) {
   const header = el('div', { class: 'page-header' });
   const headerActions = el('div', { class: 'header-actions' });
   const addBtn = el('button', { class: 'btn btn-primary', id: 'add-child-btn', type: 'button', text: '+ Add Child' });
+  addBtn.disabled = true; // until the page is loaded, so that no press is lost
   headerActions.appendChild(addBtn);
   header.appendChild(el('h2', { text: 'Children' }));
   header.appendChild(el('p', { text: "Manage your children's profiles, daily limits, and COPPA consent" }));
@@ -344,6 +361,7 @@ async function loadProfiles(container) {
   addBtn.addEventListener('click', () => {
     showCreateProfileModal(parentId, () => loadProfiles(container));
   });
+  addBtn.disabled = false;
 
   if (loadError) {
     const retryBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Retry' });
@@ -371,7 +389,7 @@ async function loadProfiles(container) {
     const limitMinutes = p.daily_time_limit_minutes != null ? p.daily_time_limit_minutes : 120;
     const limitLabel = limitMinutes === 0 ? 'Unlimited' : limitMinutes + ' min/day';
 
-    const avatar = el('div', { class: 'profile-avatar', text: initial });
+    const avatar = el('div', { class: 'profile-avatar', 'aria-hidden': 'true', text: initial });
     const badges = [
       p.is_active
         ? el('span', { class: 'badge badge-active', text: 'Active' })
@@ -385,7 +403,7 @@ async function loadProfiles(container) {
     }
 
     const nameEl = el('div', { class: 'profile-name' }, [
-      document.createTextNode(p.name + ' '),
+      el('h3', { text: p.name }),
       ...badges,
     ]);
     const rawGrade = normalizeGradeValue(p.grade_level || p.grade || '');
@@ -424,6 +442,7 @@ async function loadProfiles(container) {
         class: 'btn btn-sm btn-warning',
         type: 'button',
         text: 'Complete COPPA Consent',
+        'aria-label': 'Complete COPPA Consent for ' + p.name,
       });
       coppaBtn.addEventListener('click', () => {
         showSafetySetup({ profile: p, onDone: () => loadProfiles(container) });
@@ -436,6 +455,7 @@ async function loadProfiles(container) {
         class: 'btn btn-sm ' + (p.has_chat_login ? 'btn-outline' : 'btn-warning'),
         type: 'button',
         text: p.has_chat_login ? 'New Chat Password' : 'Create Chat Login',
+        'aria-label': (p.has_chat_login ? 'New Chat Password for ' : 'Create Chat Login for ') + p.name,
       });
       loginBtn.addEventListener('click', () => {
         const show = () => showChatLogin({ profile: p, onDone: () => loadProfiles(container) });
@@ -462,12 +482,12 @@ async function loadProfiles(container) {
     }
     const voiceNote = speaks ? programText(p.name, voice.program) : '';
 
-    const editBtn = el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: 'Edit' });
+    const editBtn = el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: 'Edit', 'aria-label': 'Edit ' + p.name });
     editBtn.addEventListener('click', () => showEditProfileModal(p, () => loadProfiles(container)));
     actions.appendChild(editBtn);
 
     if (p.is_active) {
-      const deactivateBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Deactivate' });
+      const deactivateBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Deactivate', 'aria-label': 'Deactivate ' + p.name });
       deactivateBtn.addEventListener('click', () => {
         confirmDialog({
           title: 'Deactivate profile?',
@@ -488,7 +508,7 @@ async function loadProfiles(container) {
       });
       actions.appendChild(deactivateBtn);
     } else {
-      const reactivateBtn = el('button', { class: 'btn btn-sm btn-success', type: 'button', text: 'Reactivate' });
+      const reactivateBtn = el('button', { class: 'btn btn-sm btn-success', type: 'button', text: 'Reactivate', 'aria-label': 'Reactivate ' + p.name });
       reactivateBtn.addEventListener('click', () => {
         reactivateBtn.disabled = true;
         apiRequest('POST', '/api/profiles/' + encodeURIComponent(p.profile_id) + '/reactivate')
@@ -504,7 +524,7 @@ async function loadProfiles(container) {
       actions.appendChild(reactivateBtn);
     }
 
-    const incidentsBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Incidents' });
+    const incidentsBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Incidents', 'aria-label': 'Incidents of ' + p.name });
     incidentsBtn.addEventListener('click', () => {
       location.hash =
         '#/safety?profileId=' + encodeURIComponent(p.profile_id) +
@@ -512,13 +532,13 @@ async function loadProfiles(container) {
     });
     actions.appendChild(incidentsBtn);
 
-    const exportBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Export Data' });
+    const exportBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Export Data', 'aria-label': 'Export Data of ' + p.name });
     exportBtn.addEventListener('click', () => exportProfile(p.profile_id, p.name));
     actions.appendChild(exportBtn);
 
     // COPPA §312.6: a parent can refuse further collection and have the child's
     // data deleted. Revocation cascade-deletes every record (irreversible).
-    const deleteBtn = el('button', { class: 'btn btn-sm btn-danger', type: 'button', text: 'Delete All Data' });
+    const deleteBtn = el('button', { class: 'btn btn-sm btn-danger', type: 'button', text: 'Delete All Data', 'aria-label': 'Delete All Data of ' + p.name });
     deleteBtn.addEventListener('click', () => {
       confirmDialog({
         title: 'Delete all of ' + p.name + "'s data?",

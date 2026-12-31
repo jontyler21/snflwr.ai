@@ -812,6 +812,23 @@ class TestDisclosureWording:
         assert "artificially generated" in notice
 
 
+class TestEasyToSee:
+    """Open WebUI's own mode with darker text, for everybody from the start."""
+
+    def test_it_is_switched_on_beside_other_settings(self, owui_connect):
+        config = {"ui": {"default_interface_settings": {"widescreenMode": True}}}
+        assert not owui_connect._easy_to_see(config)
+        assert owui_connect._apply_easy_to_see(config)["ui"][
+            "default_interface_settings"
+        ] == {"highContrastMode": True, "widescreenMode": True}
+
+    def test_an_administrator_can_switch_it_off_for_good(self, owui_connect):
+        config = {"ui": {"default_interface_settings": {"highContrastMode": False}}}
+        assert owui_connect._easy_to_see(config)
+        kept = owui_connect._apply_easy_to_see(config)
+        assert kept["ui"]["default_interface_settings"] == {"highContrastMode": False}
+
+
 class TestPromptSuggestions:
     """Open WebUI suggests exam vocabulary, options trading and what to do with
     "my kids' art" on a new chat. A child should see things a child would ask."""

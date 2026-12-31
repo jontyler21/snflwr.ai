@@ -39,17 +39,16 @@ class _FakeConfig:
     BASE_URL: str = "http://localhost:39150"
 
 
-# Pre-seed a fake config module so `from config import system_config` works
-# inside thin_client without triggering the real heavy config → storage chain.
+# `from config import system_config` in thin_client gets this one. Only there: every other
+# test needs the real module.
 _fake_config_mod = MagicMock()
 _fake_config_mod.system_config = _FakeConfig()
-if "config" not in sys.modules:
-    sys.modules["config"] = _fake_config_mod
 
 _tc_path = Path(__file__).resolve().parent.parent / "core" / "thin_client.py"
 _spec = importlib.util.spec_from_file_location("_thin_client_isolated", str(_tc_path))
 _mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_mod)
+with patch.dict(sys.modules, {"config": _fake_config_mod}):
+    _spec.loader.exec_module(_mod)
 
 ThinClientManager = _mod.ThinClientManager
 MANIFEST_CACHE_FILENAME = _mod.MANIFEST_CACHE_FILENAME

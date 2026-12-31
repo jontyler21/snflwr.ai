@@ -5,18 +5,21 @@ services:
     # Docker Desktop on Windows and Mac: the container has a network of its own, and
     # host.docker.internal is this computer. On Linux the start script adds
     # docker-compose.hostnet.yaml, because a firewall there often blocks this way.
+    # Only this computer reaches the page: it has no HTTPS here, and the first account that
+    # is made owns everything. For other devices use deploy.sh.
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # Keeps links from writing in the chat and children from adding files, connects Open
     # WebUI to snflwr-api, and starts it as its image does.
-    command: ["bash", "-c", "python /snflwr/plain_links.py && python /snflwr/adults_add_files.py && python /snflwr/voice_input.py && exec bash /snflwr/open-webui-start.sh"]
+    command: ["bash", "-c", "python /snflwr/plain_links.py && python /snflwr/adults_add_files.py && python /snflwr/voice_input.py && python /snflwr/for_everyone.py && exec bash /snflwr/open-webui-start.sh"]
     volumes:
       - open-webui:/app/backend/data
       - ../../docker/open-webui/plain_links.py:/snflwr/plain_links.py:ro
       - ../../docker/open-webui/adults_add_files.py:/snflwr/adults_add_files.py:ro
       - ../../docker/open-webui/voice_input.py:/snflwr/voice_input.py:ro
+      - ../../docker/open-webui/for_everyone.py:/snflwr/for_everyone.py:ro
       - ../../enterprise/open-webui-start.sh:/snflwr/open-webui-start.sh:ro
       - ../../scripts/owui_connect.py:/snflwr/owui_connect.py:ro
     environment:

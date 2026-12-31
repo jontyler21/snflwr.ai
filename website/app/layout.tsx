@@ -102,7 +102,7 @@ export default function RootLayout({
                 'K-12 Safe AI Learning Platform — wraps Open WebUI with a fail-closed 5-stage safety pipeline, US-origin local models, a per-child Study Vault, sandboxed student tools, and parental oversight.',
               applicationCategory: 'EducationalApplication',
               license: 'https://github.com/jontyler21/snflwr.ai/blob/main/LICENSE',
-              operatingSystem: 'macOS, Windows, Linux',
+              operatingSystem: 'Windows, Linux',
             }),
           }}
         />

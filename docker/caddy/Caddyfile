@@ -1,7 +1,7 @@
 # snflwr.ai Unified HTTPS Gateway (Caddy, Apache 2.0)
 #
 # Provides one HTTPS entry point for Student Chat, Parent/Admin Portals,
-# SilverBullet Study Vault, the whiteboard, and the science simulations.
+# SilverBullet Study Vault and the whiteboard.
 #
 # Local LAN / Home default (SNFLWR_SITE_ADDRESS=https://localhost):
 #   Uses Caddy's built-in internal CA (`tls internal`) so SilverBullet's PWA
@@ -11,25 +11,6 @@
 # Public domain (SNFLWR_SITE_ADDRESS=tutor.yourschool.org):
 #   Remove `tls internal` (or set CADDY_TLS_DIRECTIVE to an email) for
 #   automatic Let's Encrypt certificates.
-
-# Science simulations (PhET, shown by Kiwix-Serve, GPLv3). Each one asks its maker at the
-# start whether there is a newer version. The policy keeps the pages from asking anybody.
-(simulations) {
-	redir /library /library/
-	handle /library/* {
-		header Content-Security-Policy "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; form-action 'self'; base-uri 'self'; frame-ancestors 'self'"
-		header Referrer-Policy "no-referrer"
-		reverse_proxy snflwr-library:8080
-	}
-}
-
-# On this computer alone, without HTTPS
-:3002 {
-	import simulations
-	handle {
-		redir * /library/
-	}
-}
 
 {$SNFLWR_SITE_ADDRESS:https://localhost} {
 	tls {$CADDY_TLS_DIRECTIVE:internal}
@@ -98,8 +79,6 @@
 	handle_path /whiteboard/* {
 		reverse_proxy snflwr-whiteboard:8080
 	}
-
-	import simulations
 
 	# Default: Student Chat UI (Open WebUI — talks only to snflwr-api safety proxy)
 	handle {

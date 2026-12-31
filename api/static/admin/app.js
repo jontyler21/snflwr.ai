@@ -2,6 +2,7 @@
 
 import { api, session } from './core/api.js';
 import { clear, el } from './core/dom.js';
+import { announce, keepPlace, prepareAnnouncements, setPageTitle } from '/dashboard/static/core/a11y.js';
 import { renderLogin } from './views/login.js';
 import { renderOverview } from './views/overview.js';
 import { renderUsers } from './views/users.js';
@@ -52,6 +53,11 @@ const NAV_SECTIONS = [
   },
 ];
 
+const SITE = 'snflwr.ai Admin Dashboard';
+const PAGE_NAMES = Object.fromEntries(
+  NAV_SECTIONS.flatMap((section) => section.items.map((item) => [item.id, item.label]))
+);
+
 const app = document.getElementById('app');
 let shellMounted = false;
 let mainEl = null;
@@ -66,6 +72,7 @@ function setAlertBadge(count) {
   if (!safetyBadgeEl) return;
   const n = Number(count) || 0;
   safetyBadgeEl.textContent = String(n);
+  safetyBadgeEl.setAttribute('aria-label', n === 1 ? '1 pending alert' : n + ' pending alerts');
   safetyBadgeEl.hidden = n <= 0;
 }
 
@@ -128,7 +135,6 @@ function mountShell() {
       if (item.hasBadge) {
         safetyBadgeEl = el('span', {
           class: 'nav-badge',
-          'aria-label': 'pending alerts',
           hidden: true,
           text: '0',
         });
@@ -139,7 +145,6 @@ function mountShell() {
         type: 'button',
         'data-v': item.id,
         title: item.label,
-        'aria-label': item.label,
       }, children);
       btn.addEventListener('click', () => navigate(item.id));
       secEl.appendChild(btn);
@@ -152,7 +157,6 @@ function mountShell() {
     id: 'btn-logout',
     type: 'button',
     title: 'Sign Out',
-    'aria-label': 'Sign Out',
   }, [
     el('span', { class: 'logout-icon', 'aria-hidden': 'true', text: '↪' }),
     el('span', { class: 'logout-text', text: ' Sign Out' }),
@@ -162,8 +166,8 @@ function mountShell() {
   const sidebar = el('aside', { class: 'sidebar' }, [
     el('div', { class: 'sidebar-brand' }, [
       el('div', { class: 'brand-row' }, [
-        el('img', { class: 'brand-icon', src: '/admin/static/icon.png', alt: 'snflwr.ai' }),
-        el('span', { class: 'brand-name', text: 'snflwr.ai' }),
+        el('img', { class: 'brand-icon', src: '/admin/static/icon.png', alt: '' }),
+        el('h1', { class: 'brand-name', text: 'snflwr.ai' }),
       ]),
       el('div', { class: 'brand-badge', text: 'Admin Panel' }),
     ]),
@@ -189,15 +193,21 @@ function mountShell() {
   shellMounted = true;
 }
 
-function renderCurrentView() {
+function showLogin() {
+  shellMounted = false;
+  setPageTitle('Sign In', SITE);
+  renderLogin(app, { onAuthenticated: renderApp });
+}
+
+async function renderCurrentView() {
   if (!session.token) {
-    shellMounted = false;
-    renderLogin(app, { onAuthenticated: renderApp });
+    showLogin();
     return;
   }
   if (!shellMounted) mountShell();
   const viewId = currentViewFromHash();
   updateActiveNav(viewId);
+  setPageTitle(PAGE_NAMES[viewId], SITE);
 
   // Each visit gets its own pane. A view that is still loading when the admin
   // moves on finishes into its own detached pane, not over the page now shown.
@@ -205,19 +215,20 @@ function renderCurrentView() {
   mainEl.replaceChildren(pane);
 
   const viewFn = VIEWS[viewId] || renderOverview;
-  viewFn(pane, {
+  await viewFn(pane, {
     navigate,
     onStatsLoaded: (stats) => {
       if (stats && stats.pending_alerts != null) setAlertBadge(stats.pending_alerts);
     },
     onPendingCountChanged: setAlertBadge,
   });
+  // The browser loads no new page here, so nothing else tells that it changed.
+  if (pane.isConnected) announce(PAGE_NAMES[viewId] + ' page');
 }
 
 function renderApp() {
   if (!session.token) {
-    shellMounted = false;
-    renderLogin(app, { onAuthenticated: renderApp });
+    showLogin();
     return;
   }
   if (!shellMounted) mountShell();
@@ -228,9 +239,8 @@ window.addEventListener('hashchange', () => {
   if (session.token) renderCurrentView();
 });
 
-window.addEventListener('sf-admin:expired', () => {
-  shellMounted = false;
-  renderLogin(app, { onAuthenticated: renderApp });
-});
+window.addEventListener('sf-admin:expired', showLogin);
 
+prepareAnnouncements();
+keepPlace();
 renderApp();

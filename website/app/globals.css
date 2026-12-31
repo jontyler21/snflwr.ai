@@ -17,6 +17,8 @@
 
 html {
   scroll-behavior: smooth;
+  /* Below the header, which stays at the top, also for what gets the keyboard focus. */
+  scroll-padding-top: 5rem;
 }
 
 body {

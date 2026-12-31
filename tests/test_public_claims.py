@@ -100,11 +100,13 @@ FALSE_CLAIMS = {
         r"if\s+(your\s+job\s+makes\s+you|you\s+are|you're)\s+a\s+mandat(ed|ory)\s+reporter",
         re.IGNORECASE,
     ),
-    # Taken out in 1.7.0: web search sent a child's words to search engines, and no
-    # safety check reads what an encyclopedia shows.
-    "web search or an encyclopedia for children": re.compile(
+    # Taken out in 1.7.0: web search sent a child's words to search engines, no safety
+    # check reads what an encyclopedia shows, and the simulations' license is for
+    # non-commercial use, with an agreement before their maker's name is in advertising.
+    "web search, an encyclopedia or simulations for children": re.compile(
         r"searxng|allowlisted\s+(\w+\s+)?search"
-        r"|offline\s+(reference\s+library|encyclopedia)|simple\s+english\s+wikipedia",
+        r"|offline\s+(reference\s+library|encyclopedia)|simple\s+english\s+wikipedia"
+        r"|\bphet\b|science\s+simulations",
         re.IGNORECASE,
     ),
     "perfect security": re.compile(r"100%\s+secure|airtight", re.IGNORECASE),

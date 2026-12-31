@@ -6,6 +6,8 @@ services:
     ports: !reset []
     extra_hosts: !reset []
     environment:
+      # Where Open WebUI listens. Its own choice is every network of this computer.
+      - 'HOST=127.0.0.1'
       - 'OLLAMA_BASE_URL=http://localhost:39150'
       - 'SNFLWR_PROXY_URL=http://localhost:39150'
       - 'OPENID_PROVIDER_URL=http://localhost:39150/api/chat-page/.well-known/openid-configuration'

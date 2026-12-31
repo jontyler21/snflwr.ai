@@ -41,6 +41,11 @@ Write-Host "Linux reaches Windows at $windows, and Windows reaches Linux at $lin
 # Windows, so the firewall has no part in it. Here it comes from the network of the Linux.
 New-NetFirewallRule -DisplayName $name -Direction Inbound -Action Allow -RemoteAddress $linuxAddress | Out-Null
 
+# The server listens only on 127.0.0.1. Docker Desktop's own program connects to it there.
+Start-Service iphlpsvc
+netsh interface portproxy add v4tov4 listenaddress=$windows listenport=39150 connectaddress=127.0.0.1 connectport=39150
+if ($LASTEXITCODE -ne 0) { throw "Windows can't pass connections on to the server" }
+
 # Windows makes the process and not this script, because it has to outlive the step of the
 # workflow. The Linux ends as soon as nothing from Windows runs in it any more.
 $serve = "exec dockerd -H tcp://${linuxAddress}:2375 --host-gateway-ip $windows " +

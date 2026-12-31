@@ -2,7 +2,7 @@ const steps = [
   {
     num: '1',
     title: 'Student opens chat, Study Vault, or sandboxed tools',
-    desc: 'Students learn inside an Open WebUI workspace backed by a private SilverBullet Study Vault, browser-only Pyodide Python sandbox, whiteboard, and offline science simulations. A parent or teacher sets up each child’s profile and chat account.',
+    desc: 'Students learn inside an Open WebUI workspace backed by a private SilverBullet Study Vault, browser-only Pyodide Python sandbox, and whiteboard. A parent or teacher sets up each child’s profile and chat account.',
     extra: null,
   },
   {
@@ -35,7 +35,7 @@ export default function HowItWorks() {
   return (
     <section
       id="how-it-works"
-      className="relative py-32 overflow-hidden scroll-mt-16"
+      className="relative py-32 overflow-hidden"
       aria-labelledby="how-heading"
     >
       {/* Subtle right-side glow */}

@@ -380,6 +380,8 @@ if ($LASTEXITCODE -ne 0) { exit 1 }
 Write-Host "Starting the server..." -ForegroundColor Green
 # Nothing else here makes backups or deletes data that is past its retention period.
 $env:MAINTENANCE_IN_API = "true"
+# Only this computer reaches the API. For other devices use deploy.sh, with HTTPS.
+$env:API_HOST = "127.0.0.1"
 $env:BACKUP_IN_API = "true"
 $env:OWUI_CONTAINER = "open-webui"
 $apiProcess = Start-Process -FilePath $env:ComSpec -WorkingDirectory $ScriptDir -WindowStyle Hidden -PassThru `
@@ -464,7 +466,7 @@ try {
     Write-Host ""
     if ($ownerMissing) {
         Write-Host "Nobody owns this snflwr.ai yet. Create the owner account now, on the chat page or" -ForegroundColor Yellow
-        Write-Host "the parent dashboard. Whoever on your network does it first becomes the owner." -ForegroundColor Yellow
+        Write-Host "the parent dashboard. Whoever does it first on this computer becomes the owner." -ForegroundColor Yellow
         Write-Host ""
     }
     if (-not (Select-String -Path ".env" -Pattern "^SMTP_ENABLED=true" -Quiet)) {

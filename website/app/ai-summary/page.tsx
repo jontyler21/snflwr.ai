@@ -28,7 +28,7 @@ const factSheet: { term: string; value: string }[] = [
   { term: 'Hosting & Privacy Model', value: 'Runs on a home PC or an on-premise school server; tutoring works offline. Zero cloud accounts, zero telemetry. Email alerts (which include the child’s name), off-site backup, error reporting and remote inference send data out only if the operator turns them on.' },
   { term: 'Safety Architecture', value: 'Backend-enforced, fail-closed 5-stage FastAPI proxy between Open WebUI and Ollama. Students cannot switch it off from the browser; admin accounts chat unfiltered for testing, so students should never be given one.' },
   { term: 'Default Local AI Stack', value: 'US-origin open-weight models via Ollama: Google Gemma 4 (tutor) + IBM Granite Guardian (safety classifier).' },
-  { term: 'Included Student Tools', value: 'Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki .apkg export), Pyodide browser WASM Python sandbox, Excalidraw whiteboard, offline science simulations (PhET), Speaches local read-aloud.' },
+  { term: 'Included Student Tools', value: 'Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki .apkg export), Pyodide browser WASM Python sandbox, Excalidraw whiteboard, Speaches local read-aloud.' },
   { term: 'Encryption & Auth', value: 'SQLCipher AES-256 database encryption at rest for home installs, field-level encryption on every install, covering child names, birthdates and emails; Argon2id password hashing; Caddy automatic HTTPS / TLS 1.3. The chat page (Open WebUI) keeps its own copy of chats on the same machine. Home installs made with deploy.sh encrypt that copy; school servers and other installs do not. Turn on disk encryption in every case.' },
   { term: 'Privacy Controls', value: 'A parent’s consent before a child under 13 can chat, one-click data export, deletion that includes Study Vaults, and a log of who opened or changed a student’s data. These are product features, not a legal certification.' },
   { term: 'Minimum Hardware', value: 'For tutoring: Linux or Windows with an NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk. On a smaller machine, or a Mac, the tutor stays off.' },
@@ -115,7 +115,7 @@ const faqs = [
   },
   {
     q: 'What study tools come bundled with snflwr.ai?',
-    a: 'In addition to the AI tutor, snflwr.ai ships with a per-child SilverBullet Markdown Study Vault (with one-click Anki .apkg flashcard export), Pyodide Python sandbox, Excalidraw whiteboard, offline science simulations (PhET), Speaches local read-aloud, Caddy automatic HTTPS, and Uptime Kuma monitoring.',
+    a: 'In addition to the AI tutor, snflwr.ai ships with a per-child SilverBullet Markdown Study Vault (with one-click Anki .apkg flashcard export), Pyodide Python sandbox, Excalidraw whiteboard, Speaches local read-aloud, Caddy automatic HTTPS, and Uptime Kuma monitoring.',
   },
   {
     q: 'Which privacy controls does snflwr.ai have for COPPA and FERPA?',
@@ -175,7 +175,7 @@ export default function AiSummaryPage() {
 
       <header className="sticky top-0 z-50 bg-[#070708]/90 backdrop-blur-md border-b border-white/[0.08]">
         <nav
-          className="max-w-4xl mx-auto px-6 h-16 flex items-center justify-between"
+          className="max-w-4xl mx-auto px-6 min-h-16 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
           aria-label="Summary page navigation"
         >
           <Link
@@ -185,7 +185,7 @@ export default function AiSummaryPage() {
             <SunflowerLogo />
             <span>snflwr.ai</span>
           </Link>
-          <div className="flex items-center gap-4 text-sm">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             <Link href="/" className="text-white/75 hover:text-white transition-colors">
               Home
             </Link>
@@ -205,7 +205,7 @@ export default function AiSummaryPage() {
         </nav>
       </header>
 
-      <main id="main-content" className="max-w-4xl mx-auto px-6 py-16">
+      <main id="main-content" className="max-w-4xl mx-auto px-6 py-16 [overflow-wrap:anywhere]">
         <article className="space-y-16">
           {/* Intro */}
           <header className="space-y-5 border-b border-white/[0.08] pb-10">
@@ -286,7 +286,12 @@ export default function AiSummaryPage() {
             <h2 id="comparison-heading" className="text-2xl font-bold text-white tracking-tight">
               How snflwr.ai Compares to Consumer Cloud Chatbots for K-12
             </h2>
-            <div className="overflow-x-auto rounded-2xl border border-white/[0.08]">
+            <div
+              className="overflow-x-auto rounded-2xl border border-white/[0.08]"
+              role="region"
+              aria-label="Comparison table"
+              tabIndex={0}
+            >
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="bg-white/[0.04] border-b border-white/[0.08]">

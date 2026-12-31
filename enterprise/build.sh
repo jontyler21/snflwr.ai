@@ -451,6 +451,12 @@ set_env SAFETY_MODEL "$SAFETY_MODEL"
 set_env DISCLOSURE_MODEL "$DISCLOSURE_MODEL"
 set_env SNFLWR_NETWORK_PREFIX "$NETWORK_PREFIX"
 
+# A container keeps the nginx.conf or script that it started with, and Compose doesn't look
+# into such files. This number changes with them, so that "up -d" makes those containers new.
+MOUNTED_FILES=$(sed -nE 's|^ *- \.\./\.\./([^:]+):.*:ro.*|\1|p' docker/compose/docker-compose*.yml | sort -u |
+    while read -r file; do [ ! -f "$file" ] || sha256sum "$file"; done | sha256sum)
+set_env SNFLWR_MOUNTED_FILES "${MOUNTED_FILES:0:16}"
+
 if ! $COMPOSE --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config --quiet; then
     error "$ENV_FILE is incomplete (see above). Add the setting to that file, then run this again."
     error "If this server already holds data, don't run the setup wizard again: it makes new"

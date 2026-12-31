@@ -8,6 +8,7 @@
 //   GET  /api/profiles/{profileId}/export (exportProfile.js)
 //   POST /api/auth/delete-account
 
+import { pointToField } from '../core/a11y.js';
 import { apiRequest } from '../core/api.js';
 import { el } from '../core/dom.js';
 import { notDeletedYet } from './deletionNotice.js';
@@ -99,7 +100,7 @@ function showDialog(account, profiles) {
   const password = el('input', {
     type: 'password', id: 'delete-account-password', autocomplete: 'current-password',
   });
-  const errorBox = el('div');
+  const errorBox = el('div', { id: 'delete-account-error' });
   const cancelBtn = el('button', { class: 'btn btn-outline', type: 'button', text: 'Cancel' });
   const deleteBtn = el('button', {
     class: 'btn btn-danger', type: 'submit', text: 'Delete account permanently',
@@ -156,7 +157,7 @@ function showDialog(account, profiles) {
     errorBox.textContent = '';
     if (!password.value) {
       showError('Type your password to delete the account.');
-      password.focus();
+      pointToField(password, errorBox);
       return;
     }
     deleteBtn.disabled = true;

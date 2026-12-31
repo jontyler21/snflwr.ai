@@ -3,7 +3,7 @@
 // The server saves no password, so this list is the only copy: it can't be closed by
 // accident, and an error halfway still shows the passwords made until then.
 
-import { el, formatGrade, GRADES, normalizeGradeValue } from '../core/dom.js';
+import { el, formatGrade, GRADES, normalizeGradeValue, tableArea } from '../core/dom.js';
 import { openModal } from './modal.js';
 
 // Each student takes the chat page a moment. Small groups keep every request short.
@@ -127,6 +127,7 @@ export function showPasswordList(title, result) {
     title,
     wide: true,
     dismissible: false,
+    startAtTop: true,
     buildBody: () => {
       const body = el('div', { class: 'modal-body' });
       if (logins.length > 0) {
@@ -139,7 +140,7 @@ export function showPasswordList(title, result) {
         body.appendChild(el('div', { class: 'msg msg-info', text: note }));
       });
       if (logins.length > 0) {
-        body.appendChild(el('div', { class: 'table-wrap' }, [
+        body.appendChild(tableArea('New passwords',
           el('table', { id: 'password-list' }, [
             el('thead', {}, [el('tr', {}, ['Student', 'Grade', 'Email', 'Password'].map((t) => el('th', { text: t })))]),
             el('tbody', {}, logins.map((l) => el('tr', {}, [
@@ -149,7 +150,7 @@ export function showPasswordList(title, result) {
               el('td', {}, [el('code', { text: l.password })]),
             ]))),
           ]),
-        ]));
+        ));
       }
       return body;
     },

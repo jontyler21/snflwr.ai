@@ -110,7 +110,8 @@ def test_the_home_image_has_it():
     assert "RUN python /snflwr/adults_add_files.py" in dockerfile
     assert (
         'CMD ["bash", "-c", "python /snflwr/adults_add_files.py && '
-        "python /snflwr/voice_input.py && exec" in dockerfile
+        "python /snflwr/voice_input.py && python /snflwr/for_everyone.py && exec"
+        in dockerfile
     )
 
 
@@ -125,7 +126,7 @@ def test_kubernetes_runs_the_same_script():
     page = next(c for c in pod["containers"] if c["name"] == "open-webui")
     assert page["command"][-1] == (
         "python /snflwr/adults_add_files.py && python /snflwr/voice_input.py && "
-        "exec bash start.sh"
+        "python /snflwr/for_everyone.py && exec bash start.sh"
     )
     (mount,) = [m for m in page["volumeMounts"] if m["mountPath"] == "/snflwr"]
     (volume,) = [v for v in pod["volumes"] if v["name"] == mount["name"]]

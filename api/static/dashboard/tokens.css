@@ -23,6 +23,7 @@
 
   --border:       #E4E7EC;
   --border-strong:#C4CAD6;
+  --border-field: #7E8899;   /* the edge of a field, 3.6:1 on white */
 
   /* --- Brand -------------------------------------------------- */
   --color-brand:       #F59E0B;   /* snflwr amber                */

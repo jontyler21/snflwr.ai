@@ -1,7 +1,8 @@
 // views/audit.js — Admin System Audit Log view with live filtering.
 
 import { apiJson } from '../core/api.js';
-import { clear, el, emptyStateEl, fmtTime, loadingEl } from '../core/dom.js';
+import { clear, el, emptyStateEl, fmtTime, loadingEl, tableArea } from '../core/dom.js';
+import { announceWhenSettled } from '/dashboard/static/core/a11y.js';
 
 export async function renderAudit(main) {
   let entries = [];
@@ -62,7 +63,7 @@ export async function renderAudit(main) {
             el('td', { colspan: '6' }, [emptyStateEl('🔒', q ? 'No log entries match that filter.' : 'No log entries yet.')]),
           ])
         );
-        return;
+        return 0;
       }
 
       filtered.forEach((e) => {
@@ -82,11 +83,13 @@ export async function renderAudit(main) {
           ])
         );
       });
+      return filtered.length;
     }
 
     searchInput.addEventListener('input', () => {
       searchQuery = searchInput.value;
-      renderRows();
+      const shown = renderRows();
+      announceWhenSettled(shown === 1 ? '1 log entry' : shown + ' log entries');
     });
 
     const table = el('table', {}, [
@@ -106,7 +109,7 @@ export async function renderAudit(main) {
     main.appendChild(
       el('div', { class: 'card' }, [
         el('div', { class: 'search-bar search-bar-top' }, [searchInput]),
-        el('div', { class: 'card-body compact' }, [el('div', { class: 'table-wrap' }, [table])]),
+        el('div', { class: 'card-body compact' }, [tableArea('System log', table)]),
       ])
     );
     renderRows();

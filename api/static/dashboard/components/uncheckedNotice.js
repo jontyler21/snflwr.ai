@@ -26,7 +26,7 @@ export function uncheckedNotice({ profile, incidents, onReviewed }) {
   });
   return el('div', { class: 'alert-card severity-high', role: 'status' }, [
     el('div', { class: 'alert-content' }, [
-      el('div', { class: 'alert-type', text: "Some of " + profile.name + "'s messages were not fully checked" }),
+      el('h3', { class: 'alert-type', text: "Some of " + profile.name + "'s messages were not fully checked" }),
       el('div', {
         class: 'alert-detail',
         text:
