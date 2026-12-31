@@ -17,7 +17,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import pytest
@@ -38,7 +38,7 @@ SETTINGS = {
 @pytest.fixture(scope="module")
 def written(tmp_path_factory):
     folder = tmp_path_factory.mktemp("rented")
-    rented_card.write("card.example.org", 443, SETTINGS, "", "", folder)
+    rented_card.write([("card.example.org", 443)], SETTINGS, "", "", folder)
     return folder
 
 
@@ -84,20 +84,25 @@ def test_the_school_keeps_both_safety_models_ready_for_when_the_card_is_gone(sch
     assert "deploy" not in ollama
 
 
-def test_the_card_is_watched_without_the_spare_answering_for_it(school, written):
+@pytest.mark.parametrize("cards", [1, 2])
+def test_each_card_is_watched_without_the_others_answering_for_it(tmp_path, cards):
+    addresses = [(f"card-{n}.example.org", 443) for n in range(1, cards + 1)]
+    rented_card.write(addresses, SETTINGS, "", "", tmp_path)
+    config = (tmp_path / "haproxy.cfg").read_text()
+    school = _yaml(tmp_path / "docker-compose.rented-card.yml")
     api = school["services"]["snflwr-api"]["environment"]
-    config = (written / "haproxy.cfg").read_text()
-    for setting, backend in (
-        ("CARD_TUTOR_SERVERS", "tutor_at_the_card"),
-        ("CARD_CHECK_SERVERS", "checks_at_the_card"),
-    ):
-        host, port = api[setting].removeprefix("http://").split(":")
-        assert host == "cards"
-        assert re.search(
-            rf"bind \*:{port}\n.*?default_backend {backend}\n", config, re.S
-        )
-        section = re.search(rf"^backend {backend}\n((?: +.*\n)+)", config, re.M)[1]
-        assert "ollama:11434" not in section
+    for setting in ("CARD_TUTOR_SERVERS", "CARD_CHECK_SERVERS"):
+        watched = api[setting].split(",")
+        assert len(watched) == cards
+        for url, (address, _port) in zip(watched, addresses):
+            host, port = url.removeprefix("http://").split(":")
+            assert host == "cards"
+            assert port in school["services"]["cards"]["expose"]
+            backend = re.search(
+                rf"bind \*:{port}\n.*?default_backend (\w+)\n", config, re.S
+            )[1]
+            section = re.search(rf"^backend {backend}\n((?: +.*\n)+)", config, re.M)[1]
+            assert re.findall(r"server \S+ (\S+)", section) == [f"{address}:443"]
 
 
 def test_only_the_line_to_the_card_leaves_the_school(school):
@@ -111,8 +116,7 @@ def test_only_the_line_to_the_card_leaves_the_school(school):
 
 def test_the_app_knows_the_timetable_and_when_the_keys_end(tmp_path):
     rented_card.write(
-        "203.0.113.7",
-        443,
+        [("203.0.113.7", 443)],
         SETTINGS,
         "mon-fri 07:30-16:30",
         "2027-03-15/2027-03-19",
@@ -208,13 +212,37 @@ def test_each_side_has_its_own_key_and_only_the_others_certificate(written):
 
 
 def test_the_keys_stay_when_the_script_runs_again(tmp_path):
-    rented_card.write("a.example.org", 443, SETTINGS, "", "", tmp_path)
+    rented_card.write([("a.example.org", 443)], SETTINGS, "", "", tmp_path)
     before = (tmp_path / "keys/school.pem").read_text()
-    rented_card.write("b.example.org", 443, SETTINGS, "", "", tmp_path)
+    rented_card.write([("b.example.org", 443)], SETTINGS, "", "", tmp_path)
     assert (tmp_path / "keys/school.pem").read_text() == before
     assert "b.example.org:443" in (tmp_path / "haproxy.cfg").read_text()
-    rented_card.write("b.example.org", 443, SETTINGS, "", "", tmp_path, new_keys=True)
+    rented_card.write([("b.example.org", 443)], SETTINGS, "", "", tmp_path, new_keys=True)
     assert (tmp_path / "keys/school.pem").read_text() != before
+
+
+def test_new_keys_or_settings_make_a_new_gateway(tmp_path):
+    """Compose doesn't notice when only a file changes that a container reads."""
+
+    def labels():
+        return [
+            _yaml(tmp_path / file)["services"][name]["labels"]
+            for file, name in (
+                ("docker-compose.rented-card.yml", "cards"),
+                ("for-the-card/docker-compose.yml", "gateway"),
+            )
+        ]
+
+    rented_card.write([("a.example.org", 443)], SETTINGS, "", "", tmp_path)
+    first = labels()
+    rented_card.write([("a.example.org", 443)], SETTINGS, "", "", tmp_path)
+    assert labels() == first
+    rented_card.write([("b.example.org", 443)], SETTINGS, "", "", tmp_path)
+    assert labels()[0] != first[0]
+    rented_card.write(
+        [("b.example.org", 443)], SETTINGS, "", "", tmp_path, new_keys=True
+    )
+    assert labels()[1] != first[1]
 
 
 def test_git_never_sees_the_keys():
@@ -366,63 +394,93 @@ def _put(config, changes):
     return config
 
 
-class Setup:
-    def __init__(self, folder):
-        self.tutor, self.checks = Server("tutor"), Server("checks")
-        self.spare = Server("spare")
-        self.gateway = _free_port()
+_NOBODY = {"    uid 99\n    gid 99\n": ""}
+
+
+class Card:
+    """One rented computer: its gateway, its models and the way to it."""
+
+    def __init__(self, folder, tutor, checks):
+        self.tutor, self.checks = tutor, checks
+        self.gateway, self._own = _free_port(), _free_port()
         self.line = Line(self.gateway)
-        self.ports = {p: _free_port() for p in ("8000", "11434", "8101", "11501")}
+        self._folder = folder / "for-the-card"
+
+    def running(self):
+        config = _put(
+            (self._folder / "haproxy.cfg").read_text(),
+            {
+                "bind *:8443": f"bind 127.0.0.1:{self.gateway}",
+                "/keys/": f"{self._folder}/keys/",
+                "tutor-1:8000": f"127.0.0.1:{self.tutor.port}",
+                "ollama:11434": f"127.0.0.1:{self.checks.port}",
+                "127.0.0.1:8081": f"127.0.0.1:{self._own}",
+                "init-addr none": "",
+                **_NOBODY,
+            },
+        )
+        return _haproxy(self._folder, config, self._own)
+
+
+class Setup:
+    """The school, its card, and the second card if it has one."""
+
+    def __init__(self, folder, cards=1):
+        names = [""] + ["-2"] * (cards - 1)
+        self.cards = [
+            Card(folder, Server(f"tutor{name}"), Server(f"checks{name}"))
+            for name in names
+        ]
+        self.tutor, self.checks = self.cards[0].tutor, self.cards[0].checks
+        self.gateway, self.line = self.cards[0].gateway, self.cards[0].line
+        self.spare = Server("spare")
+        inside = re.findall(r"bind \*:(\d+)\n", (folder / "haproxy.cfg").read_text())
+        self.ports = {port: _free_port() for port in inside}
         self.folder = folder
-        self._own = {side: _free_port() for side in ("school", "card")}
+        self._own = _free_port()
 
     def stop(self):
-        for server in (self.tutor, self.checks, self.spare):
+        servers = [self.spare]
+        for card in self.cards:
+            servers += [card.tutor, card.checks]
+            card.line.cut()
+        for server in servers:
             server.works.set()
             server.free.set()
             server.stop()
-        self.line.cut()
 
     @contextmanager
     def running(self, keys_of_the_school=None):
-        nobody = {"    uid 99\n    gid 99\n": ""}
-        card = _put(
-            (self.folder / "for-the-card/haproxy.cfg").read_text(),
-            {
-                "bind *:8443": f"bind 127.0.0.1:{self.gateway}",
-                "/keys/": f"{self.folder}/for-the-card/keys/",
-                "tutor-1:8000": f"127.0.0.1:{self.tutor.port}",
-                "ollama:11434": f"127.0.0.1:{self.checks.port}",
-                "127.0.0.1:8081": f"127.0.0.1:{self._own['card']}",
-                "init-addr none": "",
-                **nobody,
-            },
-        )
         school = _put(
             (self.folder / "haproxy.cfg").read_text(),
             {
-                "card.example.org:443": f"127.0.0.1:{self.line.port}",
+                **{
+                    f"card{name}.example.org:443": f"127.0.0.1:{card.line.port}"
+                    for name, card in zip(("", "-2"), self.cards)
+                },
                 "/keys/": f"{keys_of_the_school or self.folder / 'keys'}/",
                 "ollama:11434": f"127.0.0.1:{self.spare.port}",
-                "127.0.0.1:8081": f"127.0.0.1:{self._own['school']}",
+                "127.0.0.1:8081": f"127.0.0.1:{self._own}",
                 "init-addr none": "",
                 **{
                     f"bind *:{p}\n": f"bind 127.0.0.1:{n}\n"
                     for p, n in self.ports.items()
                 },
                 **_QUICKER,
-                **nobody,
+                **_NOBODY,
             },
         )
-        with _haproxy(self.folder, card, self._own["card"]):
-            with _haproxy(self.folder, school, self._own["school"]):
-                time.sleep(0.5)  # until the card has answered its first test
-                yield self
+        with ExitStack() as open_ones:
+            for card in self.cards:
+                open_ones.enter_context(card.running())
+            open_ones.enter_context(_haproxy(self.folder, school, self._own))
+            time.sleep(0.5)  # until the card has answered its first test
+            yield self
 
 
 @pytest.fixture
 def setup(tmp_path):
-    rented_card.write("card.example.org", 443, SETTINGS, "", "", tmp_path)
+    rented_card.write([("card.example.org", 443)], SETTINGS, "", "", tmp_path)
     one = Setup(tmp_path)
     yield one
     one.stop()
@@ -476,7 +534,7 @@ def _knock(port, *keys):
 
 def test_the_card_answers_nobody_but_the_school(running, tmp_path):
     other = tmp_path / "other"
-    rented_card.write("card.example.org", 443, SETTINGS, "", "", other)
+    rented_card.write([("card.example.org", 443)], SETTINGS, "", "", other)
     for keys in ((), (other / "keys/school.pem",)):
         with pytest.raises((ssl.SSLError, ConnectionError)):
             assert not _knock(running.gateway, *keys)
@@ -487,7 +545,7 @@ def test_the_card_answers_nobody_but_the_school(running, tmp_path):
 def test_the_school_sends_nothing_to_another_computer(setup, tmp_path):
     """Somebody who takes over the address doesn't have the card's key."""
     other = tmp_path / "other"
-    rented_card.write("card.example.org", 443, SETTINGS, "", "", other)
+    rented_card.write([("card.example.org", 443)], SETTINGS, "", "", other)
     mixed = tmp_path / "mixed"
     mixed.mkdir()
     shutil.copy(setup.folder / "keys/school.pem", mixed)
@@ -609,6 +667,16 @@ def test_the_watcher_sees_the_card_itself(running):
             _ask(running.ports[port], path)
 
 
+def test_the_card_says_that_it_is_on_whatever_its_models_do(running):
+    """A card that was left on costs as much when its models don't run."""
+    running.checks.stop()
+    assert _ask(running.ports["11501"], "/on", method="GET")[0] == 204
+    running.line.cut()
+    with pytest.raises((http.client.RemoteDisconnected, ConnectionError)):
+        _ask(running.ports["11501"], "/on", method="GET")
+    running.checks.start()
+
+
 def test_words_arrive_as_they_are_written(running):
     connection = http.client.HTTPConnection(
         "127.0.0.1", running.ports["8000"], timeout=10
@@ -624,3 +692,49 @@ def test_words_arrive_as_they_are_written(running):
     response.close()
     connection.close()
     assert running.tutor.hung_up.wait(5)  # a child who stops the answer frees the card
+
+
+# ---------------------------------------------------------------------------
+# A second card, which is only on while the first one is gone
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def two(tmp_path):
+    addresses = [("card.example.org", 443), ("card-2.example.org", 443)]
+    rented_card.write(addresses, SETTINGS, "", "", tmp_path)
+    one = Setup(tmp_path, cards=2)
+    with one.running():
+        yield one
+    one.stop()
+
+
+def test_the_second_card_has_nothing_to_do_while_the_first_works(two):
+    for _ in range(4):
+        assert _ask(two.ports["8000"], CHAT) == (200, "tutor")
+        assert _ask(two.ports["11434"]) == (200, "checks")
+
+
+def test_the_second_card_goes_on_when_the_first_is_taken_away(two):
+    two.line.cut()
+    assert {_ask(two.ports["11434"]) for _ in range(4)} == {(200, "checks-2")}
+    time.sleep(3)  # until the tests have found out
+    assert {_ask(two.ports["8000"], CHAT) for _ in range(4)} == {(200, "tutor-2")}
+    assert two.spare.asked == []
+
+
+def test_a_check_is_done_at_the_school_until_the_second_card_is_on(two):
+    for card in two.cards:
+        card.line.cut()
+    assert {_ask(two.ports["11434"]) for _ in range(4)} == {(200, "spare")}
+
+
+def test_a_check_on_its_way_when_the_card_is_switched_off_is_done(two):
+    """Azure switches it off without asking who is waiting for an answer."""
+    two.cards[1].line.cut()
+    two.checks.works.clear()
+    with ThreadPoolExecutor(1) as pool:
+        waiting = pool.submit(_ask, two.ports["11434"])
+        time.sleep(0.3)
+        two.line.cut()
+        assert waiting.result(5) == (200, "spare")

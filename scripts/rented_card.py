@@ -29,6 +29,7 @@ This needs nothing but Python and openssl.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
 import shutil
@@ -63,6 +64,8 @@ _MODELS = {
 _SCHOOL, _CARD = "snflwr-school", "snflwr-card"
 _KEYS_LAST = timedelta(days=3 * 365)
 
+Address = Tuple[str, int]
+
 _NAME_OR_ADDRESS = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
 # ---------------------------------------------------------------------------
@@ -79,6 +82,9 @@ services:
     image: {image}
     container_name: snflwr-cards
     restart: unless-stopped
+    labels:
+      # Compose makes a new container for new settings or keys only when this changes.
+      ai.snflwr.files: "{files}"
     user: "0:0"  # to read the key. HAProxy gives this up before it opens a port.
     cap_drop: [ALL]
     cap_add: [DAC_READ_SEARCH, KILL, SETGID, SETUID]
@@ -91,7 +97,7 @@ services:
       TUTOR: ${{OLLAMA_DEFAULT_MODEL:?Not set. Pass --env-file .env.production (see enterprise/README.md)}}
       SAFETY_MODEL: ${{SAFETY_MODEL:-granite4.1-guardian:8b-q4_K_M}}
     networks: [snflwr-ollama-net, card-line]
-    expose: ["8000", "8101", "11434", "11501"]
+    expose: [{ports}]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/"]
       interval: 10s
@@ -134,32 +140,25 @@ _ONLY_THE_MESSAGE = (
     "^(?!(host|content-type|content-length|transfer-encoding|connection|accept)$) -m reg"
 )
 
+# {tutor_1_is_up}: a condition for each card. HAProxy reads several lines with the same
+# name as "one of them".
 _SCHOOL_HAPROXY = """
 frontend for_tutors
     bind *:8000
     {only_the_message}
+{a_tutor_is_up}
     # When the card fails its test, it may only have too much to do.
-    use_backend tutor_at_the_card if !{{ srv_is_up(tutors/card) }}
+    use_backend tutor_at_any_card unless a_card_is_up
     default_backend tutors
 
 frontend for_checks
     bind *:11434
     {only_the_message}
-    use_backend checks if {{ srv_is_up(checks/card) }}
+{a_check_is_up}
+    use_backend checks if a_card_is_up
     use_backend checks_here if {{ nbsrv(checks_here) gt 0 }}
-    default_backend checks_at_the_card
-
-# The card itself, for loading its models and noticing when it fails.
-frontend watch_tutor
-    bind *:8101
-    {only_the_message}
-    default_backend tutor_at_the_card
-
-frontend watch_checks
-    bind *:11501
-    {only_the_message}
-    default_backend checks_at_the_card
-
+    default_backend checks_at_any_card
+{watched}
 backend tutors
     # Longer than the API waits, so that it is the API that gives up. The students of a
     # hung card are let go as soon as it is found.
@@ -169,18 +168,19 @@ backend tutors
     option httpchk
     http-check send meth POST uri /v1/chat/completions ver HTTP/1.1 hdr Host cards hdr Content-Type application/json body "{test_of_the_tutor}"
     http-check expect status 200
-    server card {address} {tls} check
+{tutors}
 
 backend checks
     # A card that works takes a few seconds, also with a full class. The API waits 45. One
-    # check that takes longer or fails is asked again on this server, and from then on so
-    # are all others, until the card has passed its test.
+    # check that takes longer or fails is asked again elsewhere, and from then on so are
+    # all others, until the card has passed its test.
     timeout server 20s
+    retries {cards}  # enough to come to this server after every card
     retry-on conn-failure empty-response response-timeout 500 502 503 504
     option httpchk
     http-check send meth POST uri /api/generate ver HTTP/1.1 hdr Host cards hdr Content-Type application/json body "{test_of_the_checks}"
     http-check expect status 200
-    server card {address} {tls} check observe layer7 error-limit 1 on-error mark-down
+{checks}
     server here ollama:11434 backup
 
 backend checks_here
@@ -191,15 +191,45 @@ backend checks_here
     http-check expect status 200
     server here ollama:11434 check
 
-backend tutor_at_the_card
+backend tutor_at_any_card
     timeout server 330s
-    server card {address} {tls}
+{any_card}
 
-backend checks_at_the_card
+backend checks_at_any_card
+    timeout server 330s
+{any_card}
+"""
+
+_WATCHED = """
+# Card {n} itself, for loading its models and noticing when it fails.
+frontend watch_tutor_{n}
+    bind *:{tutor_port}
+    {only_the_message}
+    default_backend tutor_{n}
+
+frontend watch_checks_{n}
+    bind *:{checks_port}
+    {only_the_message}
+    default_backend checks_{n}
+
+backend tutor_{n}
+    timeout server 330s
+    {server}
+
+backend checks_{n}
     # Reading a model from the disk takes minutes.
     timeout server 660s
-    server card {address} {tls}
+    {server}
 """
+
+
+def _tutor_port(card: int) -> int:
+    return 8100 + card
+
+
+def _checks_port(card: int) -> int:
+    return 11500 + card
+
 
 # ---------------------------------------------------------------------------
 # On the rented computer
@@ -218,6 +248,9 @@ services:
   gateway:
     image: {image}
     restart: unless-stopped
+    labels:
+      # Compose makes a new container for new settings or keys only when this changes.
+      ai.snflwr.files: "{files}"
     user: "0:0"  # to read the key. HAProxy gives this up before it opens a port.
     cap_drop: [ALL]
     cap_add: [DAC_READ_SEARCH, KILL, SETGID, SETUID]
@@ -308,6 +341,8 @@ frontend door
     bind *:8443 ssl crt /keys/card.pem ca-file /keys/school.crt verify required ssl-min-ver TLSv1.3 alpn http/1.1
     acl to_the_tutor path /v1/chat/completions /v1/models /health
     acl to_the_checks path /api/chat /api/generate /api/ps /api/show /api/tags /api/version
+    # For the school to notice a card that was left on.
+    http-request return status 204 if {{ path /on }}
     http-request deny deny_status 403 unless to_the_tutor or to_the_checks
     use_backend tutor if to_the_tutor
     default_backend checks
@@ -327,17 +362,25 @@ def _without_privileges(base: str) -> str:
     return base.replace("global\n", "global\n    uid 99\n    gid 99\n", 1)
 
 
-def school_compose(hours: str, days_off: str, keys_end: date) -> str:
+def school_compose(
+    cards: int, hours: str, days_off: str, keys_end: date, files: str = ""
+) -> str:
     """The Compose file that is added to docker-compose.yml on the school's server."""
+    numbers = range(1, cards + 1)
+    ports = [8000, 11434]
+    ports += [port(n) for n in numbers for port in (_tutor_port, _checks_port)]
     return "\n".join(
         [
             _SCHOOL_HEAD.format(
-                image=several_cards.HAPROXY_IMAGE, config=several_cards.CONFIG_IN_IMAGE
+                image=several_cards.HAPROXY_IMAGE,
+                config=several_cards.CONFIG_IN_IMAGE,
+                files=files,
+                ports=", ".join(f'"{port}"' for port in sorted(ports)),
             ),
             several_cards.app_services(
-                1,
-                tutors="http://cards:8101",
-                checks="http://cards:11501",
+                1,  # only one of them is on at a time
+                tutors=",".join(f"http://cards:{_tutor_port(n)}" for n in numbers),
+                checks=",".join(f"http://cards:{_checks_port(n)}" for n in numbers),
                 more=_SCHOOL_MORE.format(
                     hours=hours, days_off=days_off, keys_end=keys_end.isoformat()
                 ),
@@ -347,22 +390,53 @@ def school_compose(hours: str, days_off: str, keys_end: date) -> str:
     )
 
 
-def school_balancer(address: str, port: int) -> str:
+def school_balancer(addresses: List[Address]) -> str:
     """haproxy.cfg on the school's server."""
+    cards = {
+        n: f"server card-{n} {name}:{port} {_TLS}"
+        for n, (name, port) in enumerate(addresses, 1)
+    }
+
+    def tested(more: str = "") -> str:
+        """The first card, and the others for when it is gone."""
+        return "\n".join(
+            f"    {server} check{more}{' backup' if n > 1 else ''}"
+            for n, server in cards.items()
+        )
+
+    def up(backend: str) -> str:
+        return "\n".join(
+            f"    acl a_card_is_up srv_is_up({backend}/card-{n})" for n in cards
+        )
+
     return (
         "# Written by scripts/rented_card.py. The line to the rented graphics card.\n"
         + _without_privileges(several_cards.BALANCER_BASE)
         + _SCHOOL_HAPROXY.format(
-            address=f"{address}:{port}",
-            tls=_TLS,
+            cards=len(cards),
             only_the_message=_ONLY_THE_MESSAGE,
+            a_tutor_is_up=up("tutors"),
+            a_check_is_up=up("checks"),
+            watched="".join(
+                _WATCHED.format(
+                    n=n,
+                    tutor_port=_tutor_port(n),
+                    checks_port=_checks_port(n),
+                    only_the_message=_ONLY_THE_MESSAGE,
+                    server=server,
+                )
+                for n, server in cards.items()
+            ),
+            tutors=tested(),
+            checks=tested(" observe layer7 error-limit 1 on-error mark-down"),
+            any_card="\n".join(f"    {server}" for server in cards.values()),
             test_of_the_tutor=several_cards.quoted(several_cards.TEST_OF_THE_TUTOR),
             test_of_the_checks=several_cards.quoted(several_cards.TEST_OF_THE_CHECKS),
         )
     )
 
 
-def card_compose(port: int) -> str:
+def card_compose(port: int, files: str = "") -> str:
     """docker-compose.yml on the rented computer."""
     return "\n".join(
         [
@@ -370,6 +444,7 @@ def card_compose(port: int) -> str:
                 image=several_cards.HAPROXY_IMAGE,
                 config=several_cards.CONFIG_IN_IMAGE,
                 port=port,
+                files=files,
             ),
             several_cards.weights_service("downloads"),
             _CARD_CHECK_MODELS.format(image=OLLAMA_IMAGE),
@@ -482,25 +557,46 @@ def models(env_file: Path) -> Dict[str, str]:
     return found
 
 
+def _fingerprint(config: str, keys: Path) -> str:
+    """Changes with what a gateway reads when it starts."""
+    read = hashlib.sha256(config.encode())
+    for path in sorted(keys.iterdir()):
+        read.update(path.read_bytes())
+    return read.hexdigest()[:16]
+
+
 def write(
-    address: str,
-    port: int,
+    addresses: List[Address],
     names: Dict[str, str],
     hours: str,
     days_off: str,
     folder: Optional[Path] = None,
     new_keys: bool = False,
 ) -> List[Path]:
-    """Write everything for both computers, and return the files that aren't keys."""
+    """Write everything for both sides, and return the files that aren't keys.
+
+    A second address is a card that is only on while the first one is gone. It gets the
+    same files.
+    """
     folder = folder or FOLDER
     at_the_card = folder / "for-the-card"
     keys_end = _keys(folder / "keys", at_the_card / "keys", new_keys)
+    balancer, gateway = school_balancer(addresses), card_gateway()
     files = {
         folder
-        / "docker-compose.rented-card.yml": school_compose(hours, days_off, keys_end),
-        folder / "haproxy.cfg": school_balancer(address, port),
-        at_the_card / "docker-compose.yml": card_compose(port),
-        at_the_card / "haproxy.cfg": card_gateway(),
+        / "docker-compose.rented-card.yml": school_compose(
+            len(addresses),
+            hours,
+            days_off,
+            keys_end,
+            _fingerprint(balancer, folder / "keys"),
+        ),
+        folder / "haproxy.cfg": balancer,
+        at_the_card
+        / "docker-compose.yml": card_compose(
+            addresses[0][1], _fingerprint(gateway, at_the_card / "keys")
+        ),
+        at_the_card / "haproxy.cfg": gateway,
         at_the_card / ".env": "".join(f"{n}={v}\n" for n, v in names.items()),
     }
     for path, text in files.items():
@@ -508,7 +604,7 @@ def write(
     return list(files)
 
 
-def _address(text: str) -> Tuple[str, int]:
+def _address(text: str) -> Address:
     name, colon, port = text.partition(":")
     if not _NAME_OR_ADDRESS.fullmatch(name) or (colon and not port.isdecimal()):
         raise argparse.ArgumentTypeError(
@@ -528,8 +624,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--address",
         type=_address,
+        action="append",
         required=True,
-        help="where the rented computer is reached, with :PORT if it isn't 443",
+        help="where the rented computer is reached, with :PORT if it isn't 443. Give it "
+        "twice if a second card stands in when the first is gone",
     )
     parser.add_argument(
         "--hours",
@@ -560,6 +658,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.error(str(exc))
     if asked.days_off and not asked.hours:
         parser.error("--days-off needs --hours")
+    if len({port for _name, port in asked.address}) > 1:
+        parser.error("both cards get the same files, so they need the same port")
     if shutil.which("openssl") is None:
         print("This needs openssl, to make the keys.", file=sys.stderr)
         return 1
@@ -571,9 +671,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             file=sys.stderr,
         )
         return 1
-    address, port = asked.address
     for path in write(
-        address, port, names, asked.hours, asked.days_off, new_keys=asked.new_keys
+        asked.address, names, asked.hours, asked.days_off, new_keys=asked.new_keys
     ):
         print(f"Wrote {path}")
     print(
