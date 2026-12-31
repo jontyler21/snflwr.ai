@@ -165,6 +165,9 @@ class _Job:
     # Called when the queue is done with the job and has no verdict, so that somebody
     # else gets one (safety/unchecked.py).
     no_verdict: Optional[Callable[[], None]] = None
+    # Has workers of its own, for where the balancer decides whose turn it is
+    # (core/model_servers.py). The others may all be waiting there for their turn.
+    may_need_help: bool = False
     settled: bool = False
     deadline: Optional["asyncio.TimerHandle"] = None
     # The verdict, while the job waits for ``may_settle``.
@@ -203,6 +206,7 @@ class DisclosureQueue:
         self._workers = max(1, workers)
         self._maxsize = max(1, maxsize)
         self._queue: Optional["asyncio.Queue[_Job]"] = None
+        self._first: Optional["asyncio.Queue[_Job]"] = None
         self._tasks: list = []
         # Told about every turn, checked or not, so that an outage reaches an
         # adult instead of a log. See safety/disclosure_health.py.
@@ -229,10 +233,13 @@ class DisclosureQueue:
             return
         loop = asyncio.get_running_loop()
         self._queue = asyncio.Queue(maxsize=self._maxsize)
-        for i in range(self._workers):
-            self._tasks.append(
-                loop.create_task(self._worker(i), name=f"disclosure-{i}")
-            )
+        self._first = asyncio.Queue(maxsize=self._maxsize)
+        for queue in (self._queue, self._first):
+            for _ in range(self._workers):
+                i = len(self._tasks)
+                self._tasks.append(
+                    loop.create_task(self._worker(i, queue), name=f"disclosure-{i}")
+                )
         logger.info(
             "disclosure queue started (workers=%d maxsize=%d)",
             self._workers,
@@ -245,31 +252,35 @@ class DisclosureQueue:
         What the word patterns found in a turn left behind is filed now, and the turn
         is checked after the restart.
         """
-        if self._queue is None:
+        if self._queue is None or self._first is None:
             return
+        queues = (self._first, self._queue)
         if drain_timeout > 0:
             try:
-                await asyncio.wait_for(self._queue.join(), drain_timeout)
+                await asyncio.wait_for(
+                    asyncio.gather(*(queue.join() for queue in queues)), drain_timeout
+                )
             except asyncio.TimeoutError:
                 logger.error(
                     "Stopping with %d disclosure check(s) unfinished after %.1fs. "
                     "What the word patterns found in them is still reported.",
-                    self._queue.qsize() + self._in_progress,
+                    sum(queue.qsize() for queue in queues) + self._in_progress,
                     drain_timeout,
                 )
         for t in self._tasks:
             t.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
-        while not self._queue.empty():
-            job = self._queue.get_nowait()
-            if not job.settled:
-                self._hand_over(job, None)
-            self._pass_on(job)
+        for queue in queues:
+            while not queue.empty():
+                job = queue.get_nowait()
+                if not job.settled:
+                    self._hand_over(job, None)
+                self._pass_on(job)
         for job, looking in list(self._waiting.items()):
             looking.cancel()
             self._hand_over(job, job.answer)
         self._tasks = []
-        self._queue = None
+        self._queue = self._first = None
         try:
             await asyncio.wait_for(self._health.drain(), _REPORT_DRAIN_S)
         except asyncio.TimeoutError:
@@ -392,8 +403,9 @@ class DisclosureQueue:
         try:
             if self._queue is None:
                 self.start()
-            assert self._queue is not None
-            self._queue.put_nowait(job)
+            queue = self._first if job.may_need_help else self._queue
+            assert queue is not None
+            queue.put_nowait(job)
             job.deadline = asyncio.get_running_loop().call_later(
                 VERDICT_DEADLINE_S, self._expire, job
             )
@@ -441,10 +453,9 @@ class DisclosureQueue:
 
     # ---- worker ---------------------------------------------------------
 
-    async def _worker(self, n: int) -> None:
-        assert self._queue is not None
+    async def _worker(self, n: int, queue: "asyncio.Queue[_Job]") -> None:
         while True:
-            job = await self._queue.get()
+            job = await queue.get()
             self._in_progress += 1
             try:
                 if job.settled and job.no_verdict is not None:
@@ -472,7 +483,7 @@ class DisclosureQueue:
                 # turns where something already went wrong.
                 self._settle(job, None)
                 self._in_progress -= 1
-                self._queue.task_done()
+                queue.task_done()
 
     async def _ask(
         self, job: _Job, generate: Callable[[str], Awaitable[str]]

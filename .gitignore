@@ -97,3 +97,6 @@ codeql-results/
 
 # Written by scripts/several_cards.py for one server
 /docker/compose/cards/
+
+# Written by scripts/rented_card.py for one server, with its keys
+/docker/compose/rented-card/

@@ -463,6 +463,7 @@ async def _forward_request(
     if "content" in kwargs:
         kwargs["content"] = _as_we_send_it(path, kwargs["content"])
     url, headers = _address(path, kwargs.get("headers"))
+    headers.update(model_servers.hurry_header())
     if headers:
         kwargs["headers"] = headers
     try:

@@ -22,9 +22,10 @@ def install(tmp_path):
     shutil.copy(ROOT / "scripts" / "start_settings.py", tmp_path / "scripts")
     for name in ("config.py", "resource_detection.py"):
         shutil.copy(ROOT / name, tmp_path)
-    shutil.copytree(
-        ROOT / "utils", tmp_path / "utils", ignore=shutil.ignore_patterns("__pycache__")
-    )
+    for name in ("core", "utils"):
+        shutil.copytree(
+            ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__")
+        )
     data = tmp_path / "data"
     data.mkdir()
 
@@ -73,7 +74,11 @@ def test_a_value_that_is_there_stays(install):
 
 
 def test_a_value_from_the_environment_counts(install):
-    done = install(MASTER_KEY_PASSPHRASE="from outside", WEBUI_SECRET_KEY="also", INTERNAL_API_KEY="too")
+    done = install(
+        MASTER_KEY_PASSPHRASE="from outside",
+        WEBUI_SECRET_KEY="also",
+        INTERNAL_API_KEY="too",
+    )
     assert done.returncode == 0
     assert not MADE & dotenv_values(install.env).keys()
 

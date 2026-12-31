@@ -69,6 +69,7 @@ def infrastructure_replies() -> Dict[str, str]:
         SLOW_DOWN_MESSAGE,
         STARTING_MESSAGE,
         TIMEOUT_MESSAGE,
+        TUTOR_OFF_MESSAGE,
         UNSUPPORTED_MESSAGE,
     )
     from core.student_settings import all_replies as settings_replies
@@ -81,6 +82,7 @@ def infrastructure_replies() -> Dict[str, str]:
         "on_a_break": ON_A_BREAK_MESSAGE,
         "slow_down": SLOW_DOWN_MESSAGE,
         "starting": STARTING_MESSAGE,
+        "tutor_off": TUTOR_OFF_MESSAGE,
         "unsupported": UNSUPPORTED_MESSAGE,
         "no_profile": NO_PROFILE_MESSAGE,
         "no_consent": COPPA_BLOCK_MESSAGE,

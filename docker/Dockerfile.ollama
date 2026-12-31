@@ -26,6 +26,9 @@
 #   TUTOR_NUM_GPU (optional) — layers to place on the GPU. gemma4 images can
 #   carry `num_gpu 0`, which FROM inherits and which pins the tutor to the CPU.
 #
+#   TUTOR_ELSEWHERE (optional) — anything here leaves the tutor out, for a server
+#   whose rented graphics card runs it (docs/deployment/RENTED_CARD.md).
+#
 # Manual build:
 #   docker build -f docker/Dockerfile.ollama \
 #     --build-arg CHAT_MODEL=gemma4:31b \
@@ -42,6 +45,7 @@ ARG TUTOR_MODEL
 ARG SAFETY_MODEL
 ARG DISCLOSURE_MODEL
 ARG TUTOR_NUM_GPU=""
+ARG TUTOR_ELSEWHERE=""
 
 # Fail fast if build args not provided
 RUN test -n "${CHAT_MODEL}" || { echo "ERROR: --build-arg CHAT_MODEL is required"; exit 1; }
@@ -81,20 +85,24 @@ RUN set -e; \
     server=$!; \
     for _ in $(seq 60); do ollama list >/dev/null 2>&1 && break; sleep 1; done; \
     ollama list >/dev/null; \
-    echo "Pulling ${CHAT_MODEL} (base of the tutor)..."; \
-    ollama pull "${CHAT_MODEL}"; \
+    if [ -z "${TUTOR_ELSEWHERE}" ]; then \
+        echo "Pulling ${CHAT_MODEL} (base of the tutor)..."; \
+        ollama pull "${CHAT_MODEL}"; \
+    fi; \
     echo "Pulling ${SAFETY_MODEL} (safety classifier)..."; \
     ollama pull "${SAFETY_MODEL}"; \
     echo "Pulling ${DISCLOSURE_MODEL} (disclosure check)..."; \
     ollama pull "${DISCLOSURE_MODEL}"; \
-    echo "Creating ${TUTOR_MODEL} (student tutor on ${CHAT_MODEL})..."; \
-    sed "s|^FROM .*|FROM ${CHAT_MODEL}|" /tmp/Snflwr_AI_Kids.modelfile > /tmp/student.modelfile; \
-    if [ -n "${TUTOR_NUM_GPU}" ]; then \
-        printf '\nPARAMETER num_gpu %s\n' "${TUTOR_NUM_GPU}" >> /tmp/student.modelfile; \
+    if [ -z "${TUTOR_ELSEWHERE}" ]; then \
+        echo "Creating ${TUTOR_MODEL} (student tutor on ${CHAT_MODEL})..."; \
+        sed "s|^FROM .*|FROM ${CHAT_MODEL}|" /tmp/Snflwr_AI_Kids.modelfile > /tmp/student.modelfile; \
+        if [ -n "${TUTOR_NUM_GPU}" ]; then \
+            printf '\nPARAMETER num_gpu %s\n' "${TUTOR_NUM_GPU}" >> /tmp/student.modelfile; \
+        fi; \
+        ollama create "${TUTOR_MODEL}" -f /tmp/student.modelfile; \
+        ollama show "${TUTOR_MODEL}" >/dev/null; \
+        rm -f /tmp/student.modelfile; \
     fi; \
-    ollama create "${TUTOR_MODEL}" -f /tmp/student.modelfile; \
-    ollama show "${TUTOR_MODEL}" >/dev/null; \
-    rm -f /tmp/student.modelfile; \
     kill "$server"; \
     wait "$server" || true
 

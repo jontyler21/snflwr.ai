@@ -133,6 +133,32 @@ async def test_a_full_queue_sheds_and_settles_at_once(make_queue):
         turn.passed_on.assert_called_once()
 
 
+async def test_who_may_need_help_waits_behind_no_schoolwork(make_queue):
+    """The balancer lets that check pass others, once it has got it (model_servers.py)."""
+
+    async def _stuck_on_schoolwork(prompt):
+        if "7 times 8" in prompt:
+            await asyncio.Event().wait()
+        return '{"kind": "physical_abuse", "by": "parent"}'
+
+    queue = make_queue(_stuck_on_schoolwork, workers=2, maxsize=3)
+    others = [Turn(queue, "what is 7 times 8") for _ in range(5)]
+    assert not others[-1].accepted
+    turn = Turn(queue, "my dad hits me", may_need_help=True)
+    assert (await turn.answer()).kind == "physical_abuse"
+    assert not others[0].future.done()
+
+
+async def test_stopping_gives_back_both_kinds(make_queue):
+    queue = make_queue(never)
+    turns = [Turn(queue, may_need_help=n % 2 == 0) for n in range(6)]
+    await asyncio.sleep(0)
+    await queue.stop(drain_timeout=0.01)
+    for turn in turns:
+        assert turn.verdicts == [None]
+        turn.passed_on.assert_called_once()
+
+
 async def test_a_verdict_that_takes_too_long_is_not_waited_for(make_queue, monkeypatch):
     """The patterns' findings are filed at the deadline, and a verdict that comes
     later is still passed on."""

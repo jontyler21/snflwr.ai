@@ -71,6 +71,12 @@ ON_A_BREAK_MESSAGE = (
     "shortly. 🌻 " + HELP_ANY_TIME
 )
 
+# A school's rented graphics card is off outside of its hours (core/card_hours.py).
+TUTOR_OFF_MESSAGE = (
+    "The tutor is off right now and will be back for your next lessons. "
+    + HELP_ANY_TIME
+)
+
 # Hardware below the quality floor does not tutor with a smaller model: e4b and
 # 12b never met the tutoring bars (4-13 wrong replies per 121 against a bar of 6,
 # or acceptable correctness only by stonewalling 38 times), so the honest answer

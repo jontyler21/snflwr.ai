@@ -68,7 +68,7 @@ _PAGE_CONNECTIONS = 48
 
 # The short question for each card. A card whose driver hangs still takes questions and
 # says that it is healthy, but it writes nothing.
-_TEST_OF_THE_TUTOR = {
+TEST_OF_THE_TUTOR = {
     "model": "${TUTOR}",
     "messages": [{"role": "user", "content": "Hello"}],
     "max_tokens": 1,
@@ -160,7 +160,7 @@ _WEIGHTS = """\
       DO_NOT_TRACK: "1"
     volumes:
       - tutor-weights:/weights
-    networks: [snflwr-ollama-net]
+    networks: [{network}]
 """
 
 _TUTOR = """\
@@ -197,7 +197,7 @@ _TUTOR = """\
       timeout: 10s
       retries: 3
       start_period: 900s  # reading 31 GB from a slow disk
-{gpu}"""
+{more}{gpu}"""
 
 _CHECKS = """\
   {name}:
@@ -239,7 +239,7 @@ _APP = """\
       # Each card by itself: to load its models, and to notice when it fails.
       CARD_TUTOR_SERVERS: {tutors}
       CARD_CHECK_SERVERS: {checks}
-      SAFETY_MODEL_NUM_GPU: "999"
+{more}      SAFETY_MODEL_NUM_GPU: "999"
       DISCLOSURE_MODEL_NUM_GPU: "999"
       DISCLOSURE_WORKERS: "4"
       INFERENCE_MAX_CONCURRENT: "{turns}"
@@ -263,10 +263,55 @@ _APP = """\
   celery-worker:
     environment:
       OLLAMA_BASE_URL: http://cards:11434
+"""
 
+_VOLUMES = """\
 volumes:
   tutor-weights:
 """
+
+
+def weights_service(network: str) -> str:
+    """What downloads the tutor, and needs a way to the internet for it."""
+    return _WEIGHTS.format(
+        image=VLLM_IMAGE,
+        weights=WEIGHTS,
+        revision=WEIGHTS_REVISION,
+        network=network,
+    )
+
+
+def tutor_service(card: int, device: str, more: str = "") -> str:
+    """The tutor on one card. ``more`` is added to its lines."""
+    return _TUTOR.format(
+        card=card,
+        image=VLLM_IMAGE,
+        revision=WEIGHTS_REVISION,
+        share=_TUTORS_SHARE,
+        more=more,
+        gpu=_GPU.format(device=device),
+    )
+
+
+def checks_service(name: str, device: str, own: str = "") -> str:
+    """Both safety models on one card."""
+    return _CHECKS.format(name=name, own=own, gpu=_GPU.format(device=device))
+
+
+def app_services(cards: int, tutors: str, checks: str, more: str = "") -> str:
+    """What changes for the services that ask the cards."""
+    workers = api_workers(cards)
+    return _APP.format(
+        tutors=tutors,
+        checks=checks,
+        more=more,
+        turns=_TURNS_FOR_EACH_CARD * cards,
+        workers=workers,
+        connections=_API_CONNECTIONS // workers,
+        memory=workers // 2,
+        page_workers=page_workers(cards),
+        page_connections=_PAGE_CONNECTIONS // (2 * page_workers(cards)),
+    )
 
 
 def compose_file(cards: int, devices: List[str]) -> str:
@@ -274,42 +319,28 @@ def compose_file(cards: int, devices: List[str]) -> str:
     parts = [
         _HEAD.format(cards=cards, s="" if cards == 1 else "s"),
         _CARDS.format(image=HAPROXY_IMAGE, config=CONFIG_IN_IMAGE),
-        _WEIGHTS.format(image=VLLM_IMAGE, weights=WEIGHTS, revision=WEIGHTS_REVISION),
+        weights_service("snflwr-ollama-net"),
     ]
     for card, device in zip(_numbers(cards), devices, strict=True):
-        gpu = _GPU.format(device=device)
-        parts.append(
-            _TUTOR.format(
-                card=card,
-                image=VLLM_IMAGE,
-                revision=WEIGHTS_REVISION,
-                share=_TUTORS_SHARE,
-                gpu=gpu,
-            )
-        )
+        parts.append(tutor_service(card, device))
         name = _ollama(card)
         own = "" if card == 1 else _ANOTHER_OLLAMA.format(name=name)
-        parts.append(_CHECKS.format(name=name, own=own, gpu=gpu))
-    workers = api_workers(cards)
+        parts.append(checks_service(name, device, own))
     parts.append(
-        _APP.format(
+        app_services(
+            cards,
             tutors=",".join(f"http://tutor-{card}:8000" for card in _numbers(cards)),
             checks=",".join(
                 f"http://{_ollama(card)}:11434" for card in _numbers(cards)
             ),
-            turns=_TURNS_FOR_EACH_CARD * cards,
-            workers=workers,
-            connections=_API_CONNECTIONS // workers,
-            memory=workers // 2,
-            page_workers=page_workers(cards),
-            page_connections=_PAGE_CONNECTIONS // (2 * page_workers(cards)),
         )
     )
+    parts.append(_VOLUMES)
     return "\n".join(parts)
 
 
-_HAPROXY = """\
-# Written by scripts/several_cards.py. Shares the work between the graphics cards.
+# Also for a rented card (scripts/rented_card.py).
+BALANCER_BASE = """\
 global
     # Says when a card fails or is back. What children write passes through here, and
     # nothing of it is kept.
@@ -352,6 +383,14 @@ resolvers docker
     hold nx 5s
     hold other 5s
 
+# For Docker: does this HAProxy itself run?
+frontend itself
+    bind 127.0.0.1:8081
+    http-request return status 200
+"""
+
+_HAPROXY = """\
+
 frontend for_tutors
     bind *:8000
     # When every card fails its test, they may only have too much to do.
@@ -393,15 +432,10 @@ backend any_checks
     timeout server 330s
     retry-on conn-failure empty-response 502 503
 {any_checks}
-
-# For Docker: does this HAProxy itself run?
-frontend itself
-    bind 127.0.0.1:8081
-    http-request return status 200
 """
 
 
-def _quoted(question: Dict[str, Any]) -> str:
+def quoted(question: Dict[str, Any]) -> str:
     """For between double quotes in haproxy.cfg, where ${NAME} is filled in."""
     return json.dumps(question).replace("\\", "\\\\").replace('"', '\\"')
 
@@ -417,13 +451,21 @@ def balancer_config(cards: int) -> str:
 
     tutors = [f"tutor-{card}:8000" for card in _numbers(cards)]
     checks = [f"{_ollama(card)}:11434" for card in _numbers(cards)]
-    return _HAPROXY.format(
-        test_of_the_tutor=_quoted(_TEST_OF_THE_TUTOR),
-        test_of_the_checks=_quoted(TEST_OF_THE_CHECKS),
-        tutors=servers(tutors, tested=True),
-        checks=servers(checks, tested=True),
-        any_tutor=servers(tutors, tested=False),
-        any_checks=servers(checks, tested=False),
+    head = (
+        "# Written by scripts/several_cards.py. "
+        "Shares the work between the graphics cards.\n"
+    )
+    return (
+        head
+        + BALANCER_BASE
+        + _HAPROXY.format(
+            test_of_the_tutor=quoted(TEST_OF_THE_TUTOR),
+            test_of_the_checks=quoted(TEST_OF_THE_CHECKS),
+            tutors=servers(tutors, tested=True),
+            checks=servers(checks, tested=True),
+            any_tutor=servers(tutors, tested=False),
+            any_checks=servers(checks, tested=False),
+        )
     )
 
 

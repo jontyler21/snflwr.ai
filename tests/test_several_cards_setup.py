@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -252,29 +253,40 @@ def test_the_question_that_tests_a_card_does_not_reload_the_safety_model(monkeyp
 
 @contextmanager
 def _haproxy(workdir, config, port):
-    """The pinned HAProxy on ``config``, answering on ``port``."""
+    """The pinned HAProxy on ``config``, answering on ``port``.
+
+    Without Docker, HAPROXY_COMMAND can name another way to run the same version.
+    """
+    name = f"snflwr-test-cards-{port}"
+    file = workdir / f"haproxy-{port}.cfg"
     docker = shutil.which("docker")
-    if (
-        docker is None
-        or subprocess.run([docker, "info"], capture_output=True).returncode
+    command = shlex.split(os.getenv("HAPROXY_COMMAND", ""))
+    if command:
+        docker = None
+        command += ["-f", str(file)]
+    elif (
+        docker and not subprocess.run([docker, "info"], capture_output=True).returncode
     ):
+        command = [
+            *(docker, "run", "--rm", "--name", name, "--network", "host"),
+            # The keys of a test can only be read by whoever runs it.
+            *("--user", "0:0", "-v", f"{workdir}:{workdir}:ro"),
+            *("-e", "TUTOR", "-e", "SAFETY_MODEL"),
+            *(several_cards.HAPROXY_IMAGE, "haproxy", "-f", str(file)),
+        ]
+    else:
         message = "the balancer's tests run its image, which needs Docker"
         if os.getenv("CI") and sys.platform == "linux":
             pytest.fail(message)
         pytest.skip(message)
-    workdir.chmod(0o755)
-    (workdir / "haproxy.cfg").write_text(config, encoding="utf-8")
-    name = f"snflwr-test-cards-{port}"
-    log = (workdir / "haproxy.log").open("wb")
+    file.write_text(config, encoding="utf-8")
+    written = workdir / f"haproxy-{port}.log"
+    log = written.open("wb")
     process = subprocess.Popen(
-        [
-            *(docker, "run", "--rm", "--name", name, "--network", "host"),
-            *("-e", "TUTOR=tutor", "-e", "SAFETY_MODEL=guard"),
-            *("-v", f"{workdir / 'haproxy.cfg'}:{several_cards.CONFIG_IN_IMAGE}:ro"),
-            several_cards.HAPROXY_IMAGE,
-        ],
+        command,
         stdout=log,
         stderr=subprocess.STDOUT,
+        env={**os.environ, "TUTOR": "tutor", "SAFETY_MODEL": "guard"},
     )
     try:
         deadline = time.monotonic() + 60  # the first time, the image is downloaded
@@ -286,11 +298,14 @@ def _haproxy(workdir, config, port):
                 break
             except OSError:
                 if process.poll() is not None or time.monotonic() > deadline:
-                    pytest.fail((workdir / "haproxy.log").read_text())
+                    pytest.fail(written.read_text())
                 time.sleep(0.05)
         yield
     finally:
-        subprocess.run([docker, "kill", name], capture_output=True)
+        if docker:
+            subprocess.run([docker, "kill", name], capture_output=True)
+        else:
+            process.kill()
         process.wait(timeout=20)
         log.close()
 
@@ -310,6 +325,7 @@ class Server:
         self.works.set()
         self.status = 200
         self.fails_the_test = False
+        self.slow = {"/slow"}  # paths where the answer comes word by word
         self.hung_up = threading.Event()
         card = self
 
@@ -328,7 +344,7 @@ class Server:
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
                 try:
-                    if self.path == "/slow":
+                    if self.path in card.slow:
                         for _ in range(100):
                             self._chunk(b"word ")
                             time.sleep(0.05)
@@ -337,6 +353,12 @@ class Server:
                 except OSError:
                     card.hung_up.set()
                     self.close_connection = True
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
 
             def _chunk(self, data):
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
@@ -348,6 +370,22 @@ class Server:
         self.port = _free_port()
         self.handler = Handler
         self.start()
+
+    def one_by_one(self, pause):
+        """Answer everything from now on, but take a moment for each."""
+
+        class OneByOne:
+            busy = threading.Lock()
+
+            def wait(self, _limit):
+                with self.busy:
+                    time.sleep(pause)
+
+            def set(self):
+                pass
+
+        waiting, self.free = self.free, OneByOne()
+        waiting.set()
 
     def start(self):
         self.http = ThreadingHTTPServer(("127.0.0.1", self.port), self.handler)

@@ -37,6 +37,7 @@ from weakref import WeakSet
 from config import safety_config
 from core.chat_recorder import ChatTurn, chat_recorder
 from core.child_deletion import WAITS_FOR_CONSENT
+from core.model_servers import MAY_NEED_HELP, hurry_header, in_a_hurry
 from core.session_manager import session_manager
 from safety.disclosure_health import DisclosureCheckHealth, disclosure_check_health
 from safety.disclosure_semantic import (
@@ -96,9 +97,16 @@ class KeptMessage:
     Uses the lock of its report, which calls ``_changed`` while holding it.
     """
 
-    def __init__(self, report: TurnReport, profile_id: str, before: Sequence[str]):
+    def __init__(
+        self,
+        report: TurnReport,
+        profile_id: str,
+        before: Sequence[str],
+        may_need_help: bool = False,
+    ):
         self._report = report
         self._before = list(before)
+        self._may_need_help = may_need_help
         self._profile_id = profile_id
         self._id = secrets.token_hex(16)
         self._db = conversation_store.db
@@ -167,6 +175,8 @@ class KeptMessage:
             )
             if self._before and not answered:
                 content["before"] = self._before
+            if self._may_need_help and not answered:
+                content["may_need_help"] = True
             if turn is not None and not answered:
                 content["turn"] = _packed(turn)
         if answered:
@@ -206,15 +216,19 @@ class KeptMessage:
 
 
 def keep(
-    report: TurnReport, profile_id: Optional[str], before: Sequence[str] = ()
+    report: TurnReport,
+    profile_id: Optional[str],
+    before: Sequence[str] = (),
+    may_need_help: bool = False,
 ) -> Optional[KeptMessage]:
     """Keep a message until its check has answered. None when nobody could be told.
 
     ``before``: what the child told shortly before, which the check reads together with it.
+    ``may_need_help``: it goes before others where one after the other is checked.
     """
     if not profile_id:
         return None
-    message = KeptMessage(report, profile_id, before)
+    message = KeptMessage(report, profile_id, before, may_need_help)
     message.begin()
     return message
 
@@ -286,7 +300,8 @@ async def _check(row: _Row, generate: Generate, health: DisclosureCheckHealth) -
     """Check one message and act on the answer. False when the model may be down."""
 
     async def ask(prompt: str) -> str:
-        await let_new_ones_pass()
+        if not hurry_header():  # else the balancer knows whose turn it is
+            await let_new_ones_pass()
         if not await asyncio.to_thread(_keep_hold_of, row):
             row.gone = True
             raise LookupError("the message was deleted")
@@ -297,14 +312,15 @@ async def _check(row: _Row, generate: Generate, health: DisclosureCheckHealth) -
     try:
         kept = json.loads(conversation_store.encryption.decrypt_string(row.content))
         report = TurnReport.restored(kept["report"], row.profile_id, row.message_id)
-        verdict = await classify_disclosure(
-            report.child_text,
-            ask,
-            report.hear,
-            report.heard,
-            before=kept.get("before") or (),
-            child_waits=lambda: False,
-        )
+        with in_a_hurry(MAY_NEED_HELP if kept.get("may_need_help") else None):
+            verdict = await classify_disclosure(
+                report.child_text,
+                ask,
+                report.hear,
+                report.heard,
+                before=kept.get("before") or (),
+                child_waits=lambda: False,
+            )
         health.turn_checked()
         await _wait_for_its_chat(report, verdict)
         # The child may have been deleted, or the consent withdrawn, while it was read.

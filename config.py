@@ -201,6 +201,18 @@ class _SystemConfig:
     # OLLAMA_BASE_URL and VLLM_BASE_URL then name what spreads the messages over them.
     CARD_CHECK_SERVERS: tuple = _listed("CARD_CHECK_SERVERS")
     CARD_TUTOR_SERVERS: tuple = _listed("CARD_TUTOR_SERVERS")
+    # Only with a rented card (scripts/rented_card.py). The Ollama on the school's own
+    # server, which does the safety checks while the card is slow, off or gone.
+    SPARE_CHECK_SERVER: str = os.getenv("SPARE_CHECK_SERVER", "")
+    CARD_IS_RENTED: bool = os.getenv("CARD_IS_RENTED", "").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    # When it is on (core/card_hours.py), and the day its keys end.
+    CARD_HOURS: str = os.getenv("CARD_HOURS", "")
+    CARD_DAYS_OFF: str = os.getenv("CARD_DAYS_OFF", "")
+    CARD_KEYS_END: str = os.getenv("CARD_KEYS_END", "")
 
     # HTTP request timeout for RequestTimeoutMiddleware — must exceed OLLAMA_TIMEOUT
     # so the middleware never kills a request while Ollama is still generating.

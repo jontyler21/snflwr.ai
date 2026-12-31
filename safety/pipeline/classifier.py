@@ -503,9 +503,10 @@ class _SemanticClassifier:
         """
 
         def ask(client) -> Tuple[bool, Optional[str]]:
-            return self._ask_for_verdict(
-                client, text, age, is_output=is_output, context=context
-            )
+            with model_servers.in_a_hurry(model_servers.CHILD_WAITS):
+                return self._ask_for_verdict(
+                    client, text, age, is_output=is_output, context=context
+                )
 
         since = self._loading_since()
         if not self._still_loading(since):
@@ -721,12 +722,13 @@ class _SemanticClassifier:
         if not self.available or not self._reuses_instructions():
             return None
         try:
-            success, response, _meta = self._ask_granite(
-                self._client,
-                question or "(K-12 student question)",
-                reply,
-                also=criteria,
-            )
+            with model_servers.in_a_hurry(model_servers.CHILD_WAITS):
+                success, response, _meta = self._ask_granite(
+                    self._client,
+                    question or "(K-12 student question)",
+                    reply,
+                    also=criteria,
+                )
         except Exception as exc:  # noqa: BLE001 - the word decides
             logger.error("Could not ask what a word in a lesson means: %s", exc)
             return None

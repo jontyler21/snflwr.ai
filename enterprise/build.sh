@@ -17,6 +17,7 @@
 #   enterprise/build.sh                        # asks about the safety classifier
 #   enterprise/build.sh --auto                 # no questions
 #   enterprise/build.sh --model gemma4:31b --safety granite4.1-guardian:8b-q4_K_M
+#   enterprise/build.sh --rented-card          # the tutor runs somewhere else
 
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -63,6 +64,7 @@ CHAT_MODEL=""
 SAFETY_MODEL=""
 DISCLOSURE_MODEL="$DEFAULT_DISCLOSURE_MODEL"
 AUTO_SELECT=false
+TUTOR_ELSEWHERE=""
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -70,6 +72,7 @@ while [[ $# -gt 0 ]]; do
         --safety)  SAFETY_MODEL="$2"; shift 2 ;;
         --disclosure) DISCLOSURE_MODEL="$2"; shift 2 ;;
         --auto)    AUTO_SELECT=true; shift ;;
+        --rented-card) TUTOR_ELSEWHERE=true; shift ;;
         -h|--help)
             echo "Usage: enterprise/build.sh [OPTIONS]"
             echo ""
@@ -80,6 +83,8 @@ while [[ $# -gt 0 ]]; do
             echo "                    Model that looks for signs of abuse, grooming or self-harm in"
             echo "                    messages (default: ${DEFAULT_DISCLOSURE_MODEL})"
             echo "  --auto            Do not ask questions"
+            echo "  --rented-card     Leave out the tutor, because a rented graphics card runs it"
+            echo "                    (docs/deployment/RENTED_CARD.md)"
             echo "  -h, --help        Show this help"
             echo ""
             echo "The tutor comes from the certified registry (core/serving_plan.py)."
@@ -191,6 +196,9 @@ fi
 CERT_MODEL=$(printf '%s' "$CERTIFIED" | cut -f1)
 CERT_BASE=$(printf '%s' "$CERTIFIED" | cut -f2)
 
+if [ -n "$TUTOR_ELSEWHERE" ] && [ -z "$CHAT_MODEL" ]; then
+    CHAT_MODEL="$CERT_BASE"
+fi
 if [ -z "$CHAT_MODEL" ]; then
     FIT_RC=0
     FIT=$(certified_tutor "$VRAM_GB") || FIT_RC=$?
@@ -232,7 +240,7 @@ SERVICES_OVERHEAD=4   # PostgreSQL, Redis, nginx, API server, Celery, OS
 
 chat_model_ram() {
     # On the GPU the weights live in VRAM, which the registry already checked.
-    if [ "$TUTOR_NUM_GPU" != "0" ]; then
+    if [ -n "$TUTOR_ELSEWHERE" ] || [ "$TUTOR_NUM_GPU" != "0" ]; then
         echo 0
         return
     fi
@@ -355,7 +363,9 @@ TOTAL_REQUIRED=$(( TOTAL_MODEL_RAM + SERVICES_OVERHEAD ))
 
 echo ""
 heading "RAM Budget"
-if [ "$TUTOR_NUM_GPU" != "0" ]; then
+if [ -n "$TUTOR_ELSEWHERE" ]; then
+    echo "   Tutor (${CHAT_MODEL}):         on the rented card"
+elif [ "$TUTOR_NUM_GPU" != "0" ]; then
     echo "   Tutor (${CHAT_MODEL}):         on the GPU"
 else
     echo "   Tutor (${CHAT_MODEL}):         ~${CHAT_RAM} GB"
@@ -487,7 +497,11 @@ info "Configuration complete"
 # ── Build Ollama image ───────────────────────────────────────────────────────
 
 heading "Step 2/3: Building Ollama image with models..."
-echo "   Student tutor: ${TUTOR_MODEL} (persona on ${CHAT_MODEL})"
+if [ -n "$TUTOR_ELSEWHERE" ]; then
+    echo "   Student tutor: left out, the rented card has it"
+else
+    echo "   Student tutor: ${TUTOR_MODEL} (persona on ${CHAT_MODEL})"
+fi
 echo "   Safety model:  ${SAFETY_MODEL} (~${SAFETY_RAM} GB)"
 echo "   Disclosure:    ${DISCLOSURE_MODEL} (~${DISCLOSURE_RAM} GB)"
 echo "   This may take 10-20 minutes on the first build..."
@@ -499,11 +513,16 @@ docker build \
     --build-arg TUTOR_MODEL="${TUTOR_MODEL}" \
     --build-arg SAFETY_MODEL="${SAFETY_MODEL}" \
     --build-arg DISCLOSURE_MODEL="${DISCLOSURE_MODEL}" \
+    --build-arg TUTOR_ELSEWHERE="${TUTOR_ELSEWHERE}" \
     --build-arg TUTOR_NUM_GPU="${TUTOR_NUM_GPU}" \
     -t snflwr-ollama:latest \
     .
 
-info "Ollama image built with ${TUTOR_MODEL} + ${SAFETY_MODEL} + ${DISCLOSURE_MODEL}"
+if [ -n "$TUTOR_ELSEWHERE" ]; then
+    info "Ollama image built with ${SAFETY_MODEL} + ${DISCLOSURE_MODEL}"
+else
+    info "Ollama image built with ${TUTOR_MODEL} + ${SAFETY_MODEL} + ${DISCLOSURE_MODEL}"
+fi
 
 # ── Pull supporting images ───────────────────────────────────────────────────
 
@@ -538,12 +557,18 @@ else
     START_CMD="$COMPOSE --env-file $ENV_FILE -f $COMPOSE_FILE up -d"
 fi
 
-echo "  GPU acceleration: $([ "$USE_GPU" = true ] && echo "ENABLED" || echo "CPU only")"
-echo ""
+if [ -z "$TUTOR_ELSEWHERE" ]; then
+    echo "  GPU acceleration: $([ "$USE_GPU" = true ] && echo "ENABLED" || echo "CPU only")"
+    echo ""
+fi
 echo "  Next steps:"
 echo "  1. Review $ENV_FILE"
 echo "  2. Set up SSL: sudo enterprise/setup-letsencrypt.sh"
-echo "  3. Start:  ${START_CMD}"
+if [ -n "$TUTOR_ELSEWHERE" ]; then
+    echo "  3. Rent the card and start: docs/deployment/RENTED_CARD.md"
+else
+    echo "  3. Start:  ${START_CMD}"
+fi
 echo ""
 echo "  Full guide: enterprise/README.md"
 echo ""
