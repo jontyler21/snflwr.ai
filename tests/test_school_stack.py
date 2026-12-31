@@ -157,10 +157,7 @@ def test_every_long_running_service_reports_its_health():
     }
     missing = []
     for name, service in SERVICES.items():
-        if (
-            name in ("postgres-tls", "open-webui")
-            or "healthcheck" in service
-        ):
+        if name in ("postgres-tls", "open-webui") or "healthcheck" in service:
             continue
         dockerfile = own_image_checks.get(name)
         if dockerfile is None or "\nHEALTHCHECK " not in dockerfile.read_text():
