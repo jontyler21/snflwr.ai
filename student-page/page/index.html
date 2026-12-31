@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>snflwr.ai</title>
+    <link rel="icon" href="/page/sunflower.png" />
+    <link rel="stylesheet" href="/page/page.css" />
+    <script type="module" src="/page/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the chat</a>
+    <header class="top">
+      <button id="home" class="brand" type="button">
+        <img src="/page/sunflower.png" alt="" width="40" height="40" />
+        <span>snflwr.ai</span>
+      </button>
+      <nav aria-label="Your page" class="top-buttons">
+        <button id="open-chats" type="button" class="quiet" hidden>My chats</button>
+        <button id="open-settings" type="button" class="quiet" hidden>My settings</button>
+        <button id="open-help" type="button" class="help">Get help</button>
+        <button id="sign-out" type="button" class="quiet" hidden>Sign out</button>
+      </nav>
+    </header>
+    <aside class="notice" aria-label="About the tutor">
+      I’m a computer program, not a person. I can be wrong, so double-check important facts.
+    </aside>
+    <div class="columns">
+      <aside id="chats" aria-label="My chats" hidden></aside>
+      <main id="main" tabindex="-1"></main>
+    </div>
+    <noscript>
+      <p class="notice">This page needs JavaScript. Ask a grown-up to switch it on.</p>
+    </noscript>
+    <div id="said-politely" class="only-heard" aria-live="polite" aria-atomic="true"></div>
+    <div id="said-now" class="only-heard" aria-live="assertive" aria-atomic="true"></div>
+  </body>
+</html>

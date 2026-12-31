@@ -1,0 +1,47 @@
+[package]
+name = "snflwr-student-page"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "The page on which a student talks with the snflwr.ai tutor."
+license-file = "../LICENSE"
+publish = false
+
+[dependencies]
+argon2 = "0.6.0"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+bytes = "1.12.2"
+chacha20poly1305 = "0.11.0"
+clap = { version = "4.6.10", features = ["derive"] }
+futures-util = { version = "0.3.34", default-features = false }
+getrandom = "0.4.4"
+reqwest = { version = "0.13.6", default-features = false, features = ["stream"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+sha2 = "0.11.3"
+thiserror = "2.0.28"
+tokio = { version = "1.55.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = "0.1.19"
+tokio-util = { version = "0.7.20", features = ["rt"] }
+tracing = "0.1.45"
+tracing-subscriber = "0.3.24"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# The password check is slow on purpose, and many times slower without this.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
