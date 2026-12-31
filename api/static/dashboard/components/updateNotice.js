@@ -23,7 +23,7 @@ export function updateNotice(newer) {
     role: 'status',
   }, [
     el('div', { class: 'alert-content' }, [
-      el('div', { class: 'alert-type', text: updateNoticeTitle(newer) }),
+      el('h3', { class: 'alert-type', text: updateNoticeTitle(newer) }),
       el('div', { class: 'alert-detail', text: updateNoticeText(newer) }),
       el('div', { class: 'alert-detail' }, [
         link(newer.notes_url, 'What is new'),

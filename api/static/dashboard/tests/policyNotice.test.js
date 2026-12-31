@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reachText, toldText } from '../../admin/views/policy.js';
 import { policyTitle } from '../components/policyNotice.js';
+import './adminModules.js';
+
+const { reachText, toldText } = await import('../../admin/views/policy.js');
 
 const change = { takes_effect: '2027-01-05' };
 

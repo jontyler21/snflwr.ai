@@ -19,7 +19,7 @@ export function pausedText(account) {
 export function pausedNotice(account) {
   return el('div', { class: 'alert-card severity-low', role: 'status' }, [
     el('div', { class: 'alert-content' }, [
-      el('div', { class: 'alert-type', text: PAUSED_TITLE }),
+      el('h3', { class: 'alert-type', text: PAUSED_TITLE }),
       el('div', { class: 'alert-detail', text: pausedText(account) }),
     ]),
   ]);

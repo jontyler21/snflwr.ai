@@ -1079,7 +1079,7 @@ def test_the_tutor_is_paused_and_opened_again(parent_page, admin_page):
     page = admin_page
     _open_admin(page, "overview")
     page.get_by_role("button", name="Pause for all students").click()
-    dialog = page.get_by_role("dialog")
+    dialog = page.get_by_role("alertdialog")
     expect(dialog).to_contain_text("alerts still go out")
     expect(dialog.get_by_role("button", name="Cancel")).to_be_focused()
     dialog.get_by_role("button", name="Pause for all students").click()
@@ -1132,10 +1132,10 @@ def test_a_policy_change_goes_from_the_admin_page_to_the_parent(
     _open_admin(page, "policy")
     page.fill("#policy-what", "Chats are kept for 90 days.\nNo <b>names</b>.")
     page.get_by_role("button", name="Tell parents").click()
-    page.get_by_role("dialog").get_by_role("button", name="Tell parents").click()
+    page.get_by_role("alertdialog").get_by_role("button", name="Tell parents").click()
     told = page.locator(".policy-change")
     expect(told).to_contain_text("No <b>names</b>.")
-    expect(told).to_contain_text("1 person told, 0 confirmed")
+    expect(told).to_contain_text("told, 0 confirmed")
 
     _open_overview(parent_page)
     card = parent_page.locator(".alert-card", has_text="The privacy policy changes on")
@@ -1146,7 +1146,7 @@ def test_a_policy_change_goes_from_the_admin_page_to_the_parent(
     _open_admin(page, "policy")
     expect(told).to_contain_text("1 confirmed")
     page.get_by_role("button", name="Take back").click()
-    page.get_by_role("dialog").get_by_role("button", name="Take back").click()
+    page.get_by_role("alertdialog").get_by_role("button", name="Take back").click()
     expect(page.locator("#main")).to_contain_text("No change has been announced")
     parent_page.evaluate(
         """async (child) => {

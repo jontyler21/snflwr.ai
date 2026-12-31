@@ -21,7 +21,11 @@ export function policyNotices(account, onRead) {
 }
 
 function policyNotice(change, policyUrl, onRead) {
-  const read = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'I have read this' });
+  const title = policyTitle(change);
+  const read = el('button', {
+    class: 'btn btn-sm btn-outline', type: 'button', text: 'I have read this',
+    'aria-label': 'I have read this: ' + title,
+  });
   read.addEventListener('click', () => {
     read.disabled = true;
     apiRequest('POST', '/api/auth/policy-changes/' + encodeURIComponent(change.change_id) + '/read')
@@ -33,7 +37,7 @@ function policyNotice(change, policyUrl, onRead) {
   });
   return el('div', { class: 'alert-card severity-medium', role: 'status' }, [
     el('div', { class: 'alert-content' }, [
-      el('div', { class: 'alert-type', text: policyTitle(change) }),
+      el('h3', { class: 'alert-type', text: title }),
       el('div', { class: 'alert-detail keep-lines', text: change.what }),
       ...(policyUrl ? [el('div', { class: 'alert-detail' }, [
         el('a', { href: policyUrl, target: '_blank', rel: 'noopener noreferrer', text: 'Read the whole policy' }),

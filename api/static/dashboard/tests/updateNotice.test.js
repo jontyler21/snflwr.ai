@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CHECK_TEXT, updateText, updateTitle } from '../../admin/components/updateBanner.js';
 import { updateNoticeText, updateNoticeTitle } from '../components/updateNotice.js';
+import './adminModules.js';
+
+const { CHECK_TEXT, updateText, updateTitle } = await import('../../admin/components/updateBanner.js');
 
 const newer = (security) => ({ version: '1.8.0', installed: '1.7.0', security });
 
