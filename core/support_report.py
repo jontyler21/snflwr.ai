@@ -80,6 +80,7 @@ _MAY_BE_LISTED = (
 # The jobs of that file that send something about a child are not among them.
 _JOBS = re.compile(
     r"_purge|_clean_up|cleanup_\w+|vacuum_database|backup_database|look_for_a_newer_version"
+    r"|tell_about_the_privacy_policy"
 )
 
 _CODE_NAME = re.compile(r"[A-Za-z_<][\w.<>]{0,99}", re.ASCII)

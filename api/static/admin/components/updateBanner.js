@@ -37,8 +37,9 @@ export function updateBanner() {
           role: newer.security ? 'alert' : 'status',
         }, [
           el('span', {}, [el('strong', { text: updateTitle(newer) }), updateText(newer)]),
-          link(newer.notes_url, 'What is new'),
-          link(newer.guide_url, 'How to update'),
+          el('span', {}, [
+            link(newer.notes_url, 'What is new'), ' · ', link(newer.guide_url, 'How to update'),
+          ]),
         ])
       );
     })

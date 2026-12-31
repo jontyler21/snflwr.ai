@@ -1974,3 +1974,6 @@ tr:hover td {
     min-width: 44px;
   }
 }
+
+/* Text that somebody typed with line breaks */
+.keep-lines { white-space: pre-line; overflow-wrap: anywhere; }

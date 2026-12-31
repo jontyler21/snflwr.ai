@@ -71,6 +71,7 @@ export function openSupportReport() {
       [box, copyBtn, saveBtn].forEach((part) => { part.disabled = false; });
       box.focus();
       box.setSelectionRange(0, 0);
+      box.scrollTop = 0;
     })
     .catch((err) => {
       clear(state);

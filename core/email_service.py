@@ -9,7 +9,7 @@ Handles SMTP email delivery for safety notifications
 
 import asyncio
 import smtplib
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from html import escape as html_escape
 from typing import TYPE_CHECKING, List, Optional, Tuple
 from urllib.parse import urlparse
@@ -1304,6 +1304,58 @@ class EmailService:
         return self.send_email(
             to_email=to_email, subject=subject, html_content=html_body
         )
+
+    def send_policy_notice(
+        self, to_email: str, what: str, takes_effect: date
+    ) -> tuple[bool, Optional[str]]:
+        """
+        Tell a parent that the privacy policy changes (core/policy_notice.py).
+
+        Args:
+            to_email: The parent account's own email address
+            what: What changes, plain text with line breaks
+            takes_effect: The day from which the new policy counts
+
+        Returns:
+            tuple: (success, error_message or None)
+        """
+        day = f"{takes_effect:%B} {takes_effect.day}, {takes_effect.year}"
+        # An email can be late, when the mail server was away for long.
+        ahead = takes_effect > datetime.now(timezone.utc).date()
+        title = f"The privacy policy {'changes' if ahead else 'changed'} on {day}"
+        text = "<br>\n".join(html_escape(line) for line in what.splitlines())
+        policy = (system_config.PRIVACY_POLICY_URL or "").strip()
+        link = (
+            f'<p style="font-size: 16px;">The whole policy: '
+            f'<a href="{_safe_url(policy)}">{html_escape(policy)}</a></p>'
+            if policy
+            else ""
+        )
+        dashboard = _safe_url(f"{system_config.BASE_URL.rstrip('/')}/dashboard")
+        html_body = f"""
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>{title}</title>
+</head>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+    <h1 style="font-size: 24px;">{title}</h1>
+    <h2 style="font-size: 18px;">What changes</h2>
+    <p style="font-size: 16px;">{text}</p>
+    {link}
+    <p style="font-size: 16px;">
+        If you don't agree, you can delete your children's data or your account on
+        <a href="{dashboard}">your parent dashboard</a>, or ask whoever runs snflwr.ai for you.
+    </p>
+    <p style="font-size: 12px; color: #666; margin-top: 30px;">
+        snflwr.ai - K-12 AI tutor. Every parent with an account gets this email, also those who
+        want no alerts by email. It says nothing about your child.
+    </p>
+</body>
+</html>
+"""
+        return self.send_email(to_email=to_email, subject=title, html_content=html_body)
 
     def send_account_deleted(
         self, to_email: str, *, chats_removed: bool, notes_removed: bool

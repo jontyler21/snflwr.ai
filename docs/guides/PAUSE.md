@@ -8,7 +8,7 @@ When something looks wrong and there is no time to find out what, whoever runs s
 the tutor for everybody at once:
 
 1. Sign in to the admin dashboard.
-2. On the **Overview**, press **Pause for all students** and confirm.
+2. On its first page, press **Pause for all students** and confirm.
 
 The same place has **Open the tutor again**. The pause stays until you press it, also when the
 computer or server restarts.

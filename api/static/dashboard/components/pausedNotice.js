@@ -11,9 +11,9 @@ export const PAUSED_TITLE = 'The tutor is paused for all students';
 
 export function pausedText(account) {
   const who = account.role === 'admin'
-    ? 'You can open it again on the Overview of the admin dashboard.'
+    ? 'You can open it again on the first page of the admin dashboard.'
     : 'The person who runs snflwr.ai for you opens it again.';
-  return 'It answers no questions until then. Children see the help lines, their messages are still checked, and alerts still reach you. ' + who;
+  return 'It answers no questions for now. Children see the help lines, their messages are still checked, and alerts still reach you. ' + who;
 }
 
 export function pausedNotice(account) {

@@ -216,6 +216,11 @@ celery_app.conf.update(
             "schedule": timedelta(hours=1),  # Hourly
             "options": {"queue": "maintenance"},
         },
+        "tell-about-the-privacy-policy": {
+            "task": "tasks.background_tasks.tell_about_the_privacy_policy",
+            "schedule": crontab(hour=15, minute=30),  # Daily, morning in the U.S.
+            "options": {"queue": "email"},
+        },
         "look-for-a-newer-version": {
             "task": "tasks.background_tasks.look_for_a_newer_version",
             # A fixed time, so that a redeploy does not skip a day (see below). Morning in

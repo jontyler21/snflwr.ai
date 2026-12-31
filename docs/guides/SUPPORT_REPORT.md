@@ -8,7 +8,7 @@ When something doesn't work and you ask for help, a report saves many questions.
 can change it, and you send it yourself. **snflwr.ai sends it nowhere.**
 
 1. Sign in to the admin dashboard.
-2. On the **Overview**, press **Make a Support Report**.
+2. On its first page, press **Make a Support Report**.
 3. Write at the top what you did, what you saw, and when. No names, and nothing that a child
    wrote.
 4. Read the rest. Change or delete anything you like.

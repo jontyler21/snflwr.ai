@@ -14,7 +14,7 @@ from api.middleware.auth import audit_log, get_current_session, is_genuine_admin
 from api.middleware.csrf_protection import set_csrf_cookie
 from api.middleware.login_throttle import login_rate_limit
 from config import safety_config, system_config
-from core import pause, release_notice
+from core import pause, policy_notice, release_notice
 from core.authentication import (
     AccountLockedError,
     AuthenticationError,
@@ -337,6 +337,19 @@ def _newer_version(info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return notice.as_dict() if notice else None
 
 
+@router.post("/policy-changes/{change_id}/read")
+def confirm_policy_change(
+    change_id: str, session: AuthSession = Depends(get_current_session)
+):
+    """The parent has read what changes in the privacy policy."""
+    try:
+        policy_notice.confirm(db_manager, session.user_id, change_id)
+        return {"policy_changes": policy_notice.unread(db_manager, session.user_id)}
+    except DB_ERRORS as e:
+        logger.error("Reading a policy change failed (%s)", type(e).__name__)
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable")
+
+
 @router.get("/account")
 def get_account(session: AuthSession = Depends(get_current_session)):
     """
@@ -365,6 +378,7 @@ def get_account(session: AuthSession = Depends(get_current_session)):
                 "log_files": safety_config.LOG_FILE_RETENTION_DAYS,
                 "backups": system_config.BACKUP_RETENTION_DAYS,
             },
+            "policy_url": (system_config.PRIVACY_POLICY_URL or "").strip() or None,
             "sign_in_email": info.get("username"),
             "notification_email": info.get("email"),
             "created_at": info.get("created_at"),
@@ -379,6 +393,8 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             and bool(system_config.LS_CUSTOMER_PORTAL_URL),
             # Paused for all students (core/pause.py).
             "tutor_paused": pause.is_on(db_manager),
+            # Changes of the privacy policy that they have not confirmed to have read.
+            "policy_changes": policy_notice.unread(db_manager, session.user_id),
             # A newer version, for whoever runs the install.
             "newer_version": _newer_version(info),
             # Why the mail server can't be used at the moment, else None. Never

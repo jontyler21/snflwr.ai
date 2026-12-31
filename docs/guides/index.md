@@ -15,6 +15,7 @@ Setup and configuration guides.
 - [Upgrading](UPGRADING.md)
 - [Hearing about New Versions](UPDATE_NOTICES.md)
 - [Pausing the Tutor for All Students](PAUSE.md)
+- [Telling Parents that the Privacy Policy Changes](PRIVACY_POLICY_CHANGES.md)
 - [Keys and Passwords](SECRETS_MANAGEMENT_GUIDE.md)
 - [Database Guide](DATABASE_GUIDE.md)
 - [Database Encryption](DATABASE_ENCRYPTION.md)

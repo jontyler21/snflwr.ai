@@ -98,7 +98,7 @@ do when the computer's address changes or a certificate isn't accepted.
 
 ## Asking for Help
 
-On the **Overview** of the admin page, press **Make a Support Report**. It holds the version, what
+On the first page of the admin dashboard, press **Make a Support Report**. It holds the version, what
 works, and where errors happened, without names or a child's words. Write at the top what you did and
 what you saw, read it, and send it yourself. snflwr.ai sends it nowhere. Without the page:
 [Making a Support Report](SUPPORT_REPORT.md).

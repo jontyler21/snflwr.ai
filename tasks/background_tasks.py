@@ -21,7 +21,14 @@ from utils.logger import get_logger, mask_email
 from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 import core.profile_manager.field_crypto as field_crypto
-from core import chat_page_copy, child_age, child_deletion, release_notice, retention
+from core import (
+    chat_page_copy,
+    child_age,
+    child_deletion,
+    policy_notice,
+    release_notice,
+    retention,
+)
 from core.chat_recorder import EXPORT_NOTE
 from core.email_service import email_service
 from core.email_crypto import get_email_crypto
@@ -638,6 +645,20 @@ def send_deletion_notices() -> int:
     """
     retention.record_notices(db_manager)
     return retention.send_notices(db_manager)
+
+
+@celery_app.task(name='tasks.background_tasks.tell_about_the_privacy_policy')
+def tell_about_the_privacy_policy() -> int:
+    """
+    Announce what a version changes in the privacy policy, and email who wasn't told yet
+    Runs daily via Celery Beat. An administrator's own notice is emailed at once, and this
+    finds whom that didn't reach.
+
+    Returns:
+        Number of emails sent
+    """
+    policy_notice.announce_shipped(db_manager)
+    return policy_notice.send_emails(db_manager)
 
 
 @celery_app.task(name='tasks.background_tasks.look_for_a_newer_version')
