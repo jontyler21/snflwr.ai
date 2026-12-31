@@ -23,11 +23,13 @@ _FILES = {
     "chat.js": (_JS, _PAGE / "chat.js"),
     "dialogs.js": (_JS, _PAGE / "dialogs.js"),
     "dom.js": (_JS, _PAGE / "dom.js"),
+    "math.js": (_JS, _PAGE / "math.js"),
     "read-aloud.js": (_JS, _PAGE / "read-aloud.js"),
     "server.js": (_JS, _PAGE / "server.js"),
     "words.js": (_JS, _PAGE / "words.js"),
     "pictures.svg": ("image/svg+xml", _PAGE / "pictures.svg"),
     "sunflower.png": ("image/png", _SHARED / "dashboard" / "icon.png"),
+    "math.woff2": ("font/woff2", _PAGE / "noto-sans-math.woff2"),
     "roboto.ttf": ("font/ttf", _SHARED / "fonts" / "Roboto-Variable.ttf"),
 }
 

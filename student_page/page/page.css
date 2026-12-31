@@ -8,6 +8,13 @@
   font-display: swap;
 }
 
+/* A browser loads it only when there is a formula to draw. */
+@font-face {
+  font-family: 'Noto Sans Math';
+  src: url('/page/math.woff2') format('woff2');
+  font-display: swap;
+}
+
 :root {
   --page: #f7f8fa;
   --card: #ffffff;
@@ -631,4 +638,52 @@ dialog h2:focus {
   .help-lines a {
     border-color: CanvasText;
   }
+}
+
+/* -- formulas -- */
+
+math {
+  font-family: 'Noto Sans Math', math;
+}
+
+/* A formula can't be broken into lines, so a long one is moved sideways. */
+.formula,
+.answer :is(p, li):has(> math) {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.formula {
+  padding-block: 0.25rem;
+}
+
+.overline {
+  border-top: 1px solid;
+  padding-top: 0.1em;
+}
+
+.underline {
+  border-bottom: 1px solid;
+}
+
+.boxed {
+  border: 1px solid;
+  padding: 0.2em 0.4em;
+}
+
+/* The equals signs of several lines stand below each other. */
+.aligned mtd:nth-child(odd),
+.align mtd:nth-child(odd) {
+  text-align: right;
+  /* Chromium and Safari move a formula to the side only with this one. */
+  text-align: -webkit-right;
+  padding-inline-end: 0;
+}
+
+.aligned mtd:nth-child(even),
+.align mtd:nth-child(even),
+.cases mtd {
+  text-align: left;
+  text-align: -webkit-left;
+  padding-inline-start: 0;
 }

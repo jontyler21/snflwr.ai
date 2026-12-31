@@ -37,7 +37,15 @@ browser  ──►  student page (this program)  ──►  snflwr-api  ──�
 | `__main__.py` | starts the program, and adds and removes students |
 | `page/chat.js` | start page and chat |
 | `page/dialogs.js` | "Get help" and "My settings" |
+| `old_chats.py` | deletes chats that nobody has used for 180 days, like snflwr-api its copy |
 | `page/words.js` | turns the tutor's text into parts of the page, without HTML from it |
+| `page/math.js` | draws the formulas in it as MathML, and says them in words for reading aloud |
+
+`page/noto-sans-math.woff2` is the font of the formulas: Noto Sans Math by Google, under the
+SIL Open Font License 1.1 (`page/noto-sans-math-OFL.txt`). A browser loads it only when there
+is a formula.
+
+A formula that `math.js` doesn't know in full is shown as the tutor wrote it, never half right.
 
 ## Trying it
 
@@ -74,16 +82,16 @@ pytest tests/test_student_page.py --no-cov                         # with a stan
 pytest tests/test_student_page_e2e.py --override-ini="addopts="    # in a real browser
 ```
 
-One test compares the help lines and first questions with those in snflwr-api, so that they
-can't drift apart.
+Two tests compare the help lines, the first questions and how long chats are kept with
+snflwr-api, so that they can't drift apart.
 
 ## What is missing
 
-- Formulas. An answer with LaTeX is shown as it was written.
 - Speaking to the tutor.
 - Accounts made in the dashboard: students are added on the command line.
 - Sign-in for the owner of an install, which Open WebUI does today.
-- Deleting chats after the time that an install has set, or when a parent asks for it.
+- Deleting a student's chats when a parent asks for it in the dashboard.
+- Telling the owner when something goes wrong. It is only in the log of the program.
 - Backups, and taking over the chats that a student has in Open WebUI.
 - More than one server for a school, which needs PostgreSQL in place of the file.
 - The time that is left today: snflwr-api only says it in its replies.

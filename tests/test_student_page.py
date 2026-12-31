@@ -18,13 +18,23 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
-from student_page import answers, config, passwords, tutor
+from student_page import answers, config, old_chats, passwords, tutor
+from student_page import store as store_module
 from student_page.__main__ import main
 from student_page.answers import NO_ANSWER
 from student_page.attempts import MOST, WITHIN, Attempts
 from student_page.config import Config, ConfigError
-from student_page.store import Layout, Store, StoreError, Taken, WrongKey
+from student_page.store import (
+    DatabaseFailed,
+    Layout,
+    Store,
+    StoreError,
+    Taken,
+    WrongKey,
+)
 from student_page.web import make_app
+
+import config as snflwr_config
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FILE_KEY = bytes([3] * 32)
@@ -142,6 +152,16 @@ class Browser(httpx.Client):
 
 def _lines(content):
     return [json.loads(line) for line in content.split(b"\n") if line]
+
+
+@contextmanager
+def the_file(folder):
+    """The file that a page uses at the same time."""
+    store = Store(folder / "student-page.db", FILE_KEY)
+    try:
+        yield store
+    finally:
+        store.close()
 
 
 def with_students(folder):
@@ -512,6 +532,45 @@ class TestThePage:
         assert answer.json() == {"problem": NO_ANSWER}
 
 
+def test_old_chats_are_deleted_while_it_runs(api, tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO", "student_page.old_chats")
+    monkeypatch.setattr(old_chats, "EVERY", 0.05)
+    monkeypatch.setattr(store_module, "_PATIENCE", 0.5)
+    failures = [Store.delete_old_chats, "a full disk", "a full disk"]
+
+    def fail_twice(store):
+        if len(failures) > 1:
+            raise DatabaseFailed(failures.pop())
+        return failures[0](store)
+
+    monkeypatch.setattr(Store, "delete_old_chats", fail_twice)
+    with served(api.app) as api_url, page_for(api_url, tmp_path) as browser:
+        browser.sign_in("leo")
+        old = browser.say("the old chat")[0]["chat"]
+        # As if it had been written long ago. The new one is from now.
+        with the_file(tmp_path) as store:
+            store._db.execute("UPDATE chats SET used_at = used_at - 181 * 86400")
+        new = browser.say("the new chat")[0]["chat"]
+        until(lambda: "deleted 1 old chats" in caplog.text)
+        assert [chat["id"] for chat in browser.json_at("/student/chats")] == [new]
+        assert browser.get(f"/student/chats/{old}").status_code == 404
+        # Nor is it left in the log beside the file.
+        until(lambda: (tmp_path / "student-page.db-wal").stat().st_size == 0)
+        # While another program reads, the log stays, and that is said.
+        with the_file(tmp_path) as store:
+            store._db.execute("BEGIN")
+            store.check()
+            browser.say("one more")
+            until(lambda: "may still be in the log" in caplog.text, 15)
+        until(lambda: (tmp_path / "student-page.db-wal").stat().st_size == 0)
+    assert caplog.text.count("old chats could not be deleted") == 2
+
+
+def test_chats_are_kept_as_long_as_snflwr_api_keeps_its_copy():
+    days = snflwr_config.safety_config.CONVERSATION_RETENTION_DAYS
+    assert store_module.CHATS_LAST == days * 24 * 3600
+
+
 def test_the_words_are_those_of_snflwr_api():
     """What the page and snflwr-api both say has to stay the same in both."""
     from scripts import owui_connect
@@ -625,6 +684,32 @@ class TestStore:
             store.remove_student("maya")
         reader.close()
         assert not store.remove_student("maya")
+
+    def test_only_what_nobody_used_for_180_days_is_deleted(self, store, monkeypatch):
+        maya, _ = store.student_named("maya")
+        started = time.time()
+
+        def after(days):
+            monkeypatch.setattr(time, "time", lambda: started + days * 24 * 3600)
+
+        for _ in range(store_module._OLD_CHATS_AT_ONCE + 1):
+            old = store.add_question(maya.id, None, "a word").chat_id
+        used_later = store.add_question(maya.id, None, "hi").chat_id
+        token = store.sign_in(maya.id)
+        after(1)
+        store.add_question(maya.id, used_later, "hi again")
+        after(180)
+        assert store.delete_old_chats() == 0
+        after(180.5)
+        assert store.delete_old_chats() == store_module._OLD_CHATS_AT_ONCE
+        assert store.delete_old_chats() == 1
+        assert store.delete_old_chats() == 0
+        store.delete_old_sign_ins()
+        assert [chat.id for chat in store.chats(maya.id)] == [used_later]
+        assert store.messages(maya.id, old) is None
+        assert store._one("SELECT COUNT(*) FROM messages") == (2,)
+        assert store._one("SELECT COUNT(*) FROM sign_ins") == (0,)
+        assert store.signed_in(token) is None
 
     def test_a_name_is_used_once(self, store):
         with pytest.raises(Taken):

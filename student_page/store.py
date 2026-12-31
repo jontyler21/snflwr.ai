@@ -27,6 +27,13 @@ NEW_CHAT = "New chat"
 # How long a student stays signed in on a device, as before: four weeks.
 SIGN_IN_LASTS = 28 * 24 * 3600
 
+# How long a chat is kept after it was last used: 180 days. Parents are told so, and
+# snflwr-api keeps its own copy as long (CONVERSATION_RETENTION_DAYS in config.py).
+CHATS_LAST = 180 * 24 * 3600
+
+# How many old chats are deleted at once. Students wait for less than a moment then.
+_OLD_CHATS_AT_ONCE = 100
+
 # How many seconds to wait for another process that is writing.
 _PATIENCE = 10.0
 
@@ -52,6 +59,7 @@ _SCHEMA = (
         used_at INTEGER NOT NULL
     ) STRICT""",
     "CREATE INDEX IF NOT EXISTS chats_of_student ON chats(student_id, used_at DESC)",
+    "CREATE INDEX IF NOT EXISTS chats_by_age ON chats(used_at)",
     """CREATE TABLE IF NOT EXISTS messages (
         position INTEGER PRIMARY KEY,
         chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -244,9 +252,7 @@ class Store:
         deleted = self._db.execute(
             "DELETE FROM students WHERE name = ?", (sign_in_name(name),)
         )
-        # Also out of the log that SQLite keeps beside the file.
-        still_in_use = self._one("PRAGMA wal_checkpoint(TRUNCATE)")
-        if still_in_use is None or still_in_use[0]:
+        if not self.clear_log():
             raise StoreError(
                 "the student is deleted, but the database was too busy to clear its log. "
                 "Run the same command again"
@@ -267,12 +273,10 @@ class Store:
     def sign_in(self, student_id: str) -> str:
         """Sign a student in, and give the secret that their browser keeps."""
         token = secrets.token_hex(32)
-        with self._change():
-            self._db.execute("DELETE FROM sign_ins WHERE ends_at <= ?", (_now(),))
-            self._db.execute(
-                "INSERT INTO sign_ins VALUES (?, ?, ?)",
-                (_hash_of(token), student_id, _now() + SIGN_IN_LASTS),
-            )
+        self._db.execute(
+            "INSERT INTO sign_ins VALUES (?, ?, ?)",
+            (_hash_of(token), student_id, _now() + SIGN_IN_LASTS),
+        )
         return token
 
     def sign_out(self, token: str) -> None:
@@ -333,6 +337,33 @@ class Store:
 
     def name_chat(self, chat_id: str, title: str) -> None:
         self._db.execute("UPDATE chats SET title = ? WHERE id = ?", (title, chat_id))
+
+    # -- what is too old -----------------------------------------------------------------
+
+    def delete_old_chats(self) -> int:
+        """Delete some of the chats that nobody has used for too long.
+
+        Returns how many there were. Call it until there are none.
+        """
+        deleted = self._db.execute(
+            "DELETE FROM chats WHERE id IN"
+            " (SELECT id FROM chats WHERE used_at < ? ORDER BY used_at LIMIT ?)",
+            (_now() - CHATS_LAST, _OLD_CHATS_AT_ONCE),
+        )
+        return deleted.rowcount
+
+    def delete_old_sign_ins(self) -> None:
+        self._db.execute("DELETE FROM sign_ins WHERE ends_at <= ?", (_now(),))
+
+    def clear_log(self) -> bool:
+        """Remove what was deleted also from the log that SQLite keeps beside the file.
+
+        False when another program was using it. Then it has to be tried again.
+        """
+        still_in_use = self._one("PRAGMA wal_checkpoint(TRUNCATE)")
+        return still_in_use is not None and not still_in_use[0]
+
+    # -- within a chat -------------------------------------------------------------------
 
     def _is_chat_of(self, student_id: str, chat_id: str) -> bool:
         return bool(

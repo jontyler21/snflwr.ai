@@ -28,6 +28,7 @@ from student_page.answers import (
 from student_page.assets import Assets
 from student_page.attempts import Attempts
 from student_page.config import Config
+from student_page.old_chats import delete_again_and_again
 from student_page.store import (
     SIGN_IN_LASTS,
     DatabaseFailed,
@@ -214,9 +215,13 @@ class _Site:
 
     @asynccontextmanager
     async def running(self, app: Starlette) -> AsyncIterator[None]:
+        deleting = asyncio.create_task(
+            delete_again_and_again(self._store, self._database)
+        )
         try:
             yield
         finally:
+            deleting.cancel()
             await self._answers.finish()
             await self._tutor.close()
             self._passwords.shutdown()
