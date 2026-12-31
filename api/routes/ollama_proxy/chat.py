@@ -30,9 +30,9 @@ from api.routes.ollama_proxy import (
 from api.routes.ollama_proxy.presence import ChildLeft, Presence
 from api.routes.ollama_proxy.support import TurnSupport, check_input
 from config import GATE_BY_TUTOR, safety_config, system_config
+from core import pause, student_settings, topic_gate
 from core import pedagogy as _pedagogy_mod
 from core import response_scaffolding as _scaffolding_mod
-from core import pause, student_settings, topic_gate
 from core.authentication import AuthSession, auth_manager
 from core.chat_pipeline import (
     TurnTracer,
