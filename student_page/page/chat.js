@@ -3,7 +3,7 @@
 import { announce, el, picture } from './dom.js';
 import { device } from './dialogs.js';
 import { canRead, read, stopReading } from './read-aloud.js';
-import { Problem, send } from './server.js';
+import { NOT_REACHED, Problem, send } from './server.js';
 import { asSpoken, helpLinesIn, inParts } from './words.js';
 
 /** What a younger child can begin with. The same questions as scripts/owui_connect.py has. */
@@ -274,13 +274,30 @@ export function chatView({ me, id, messages, changed, signedOut }) {
     let words = '';
     let note = '';
     let drawing = 0;
+    let complete = false;
+    const finish = () => {
+      complete = true;
+      clearTimeout(later);
+      cancelAnimationFrame(drawing);
+      answering = null;
+      showState();
+      showAnswer(place, words, note);
+      if (!view.isConnected) return;
+      const heard = [words && asSpoken(words), note].filter(Boolean).join(' ');
+      announce(heard, { now: helpLinesIn(heard).length > 0 });
+      if (device.get('read-aloud') === 'yes' && words) {
+        /** @type {HTMLButtonElement | null} */ (place.querySelector('.read'))?.click();
+      }
+    };
     try {
       for await (const line of send(id, question, stop.signal)) {
         if (line.chat && !id) {
           id = line.chat;
           changed(id);
         }
+        // The name of the chat can come a while after the answer.
         if (line.title && id) changed(id, line.title);
+        if (line.done) finish();
         if (line.failed) note = line.failed;
         if (line.text) {
           words += line.text;
@@ -291,7 +308,9 @@ export function chatView({ me, id, messages, changed, signedOut }) {
           });
         }
       }
+      if (!complete) throw new Problem(NOT_REACHED, 0);
     } catch (error) {
+      if (complete && error instanceof Problem) return;
       if (stop.signal.aborted) note = 'You stopped this answer.';
       else if (error instanceof Problem) {
         note = error.message;
@@ -302,17 +321,7 @@ export function chatView({ me, id, messages, changed, signedOut }) {
         }
       } else throw error;
     } finally {
-      clearTimeout(later);
-      cancelAnimationFrame(drawing);
-      answering = null;
-      showState();
-    }
-    showAnswer(place, words, note);
-    if (!view.isConnected) return;
-    const heard = [words && asSpoken(words), note].filter(Boolean).join(' ');
-    announce(heard, { now: helpLinesIn(heard).length > 0 });
-    if (device.get('read-aloud') === 'yes' && words) {
-      /** @type {HTMLButtonElement | null} */ (place.querySelector('.read'))?.click();
+      if (!complete) finish();
     }
   }
 

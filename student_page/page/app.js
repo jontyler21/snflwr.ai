@@ -184,13 +184,16 @@ function show(next) {
 
 /** @param {string | null} id @param {import('./server.js').Message[]} messages */
 function view(id, messages) {
-  if (!me) throw new Error('Nobody is signed in.');
+  const student = me;
+  if (!student) throw new Error('Nobody is signed in.');
   const made = chatView({
-    me,
+    me: student,
     id,
     messages,
     signedOut: showSignIn,
     changed: (chatId, title) => {
+      // An answer can go on after its student signed out. It is not in the next one's list.
+      if (me !== student) return;
       const known = chats.find((one) => one.id === chatId);
       if (known) known.title = title || known.title;
       else chats.unshift({ id: chatId, title: title || 'New chat', used_at: Date.now() / 1000 });

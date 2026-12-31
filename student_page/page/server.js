@@ -10,7 +10,7 @@ export class Problem extends Error {
 }
 
 /** Shown when the program itself can't be reached. The help stays on the page. */
-const NOT_REACHED =
+export const NOT_REACHED =
   'I can’t reach the tutor right now. Check that this device is online and try again in a ' +
   'moment. If something is worrying you or you don’t feel safe, tell a grown-up you ' +
   'trust, or call or text 988 any time.';
