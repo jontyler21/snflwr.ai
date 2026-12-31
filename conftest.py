@@ -109,6 +109,12 @@ def _children_have_already_been_told_it_is_an_ai(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_test_asks_the_internet_for_a_newer_version(monkeypatch):
+    """The job that does is one of those that tests run all together."""
+    monkeypatch.setattr("config.system_config.UPDATE_CHECK_ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
 def later(monkeypatch):
     """What utils.try_again plans for later: pairs of the wait and the call.
 

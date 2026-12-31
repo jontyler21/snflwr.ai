@@ -308,6 +308,8 @@ TABLE_USED_BY = {
     "cleanup-analytics": "learning_analytics",
     "cleanup-chat-page": "chat_page_checks",
     "finish-chat-page-deletions": "chat_page_deletions",
+    "tell-about-the-privacy-policy": "policy_notices",
+    "look-for-a-newer-version": "system_settings",
 }
 
 
@@ -316,7 +318,8 @@ def test_every_scheduled_job_is_covered():
 
 
 @pytest.mark.parametrize("name", sorted(TABLE_USED_BY))
-def test_job_fails_when_its_statement_fails(db, mailbox, name):
+def test_job_fails_when_its_statement_fails(db, mailbox, monkeypatch, name):
+    monkeypatch.setattr("config.system_config.UPDATE_CHECK_ENABLED", True)
     table = TABLE_USED_BY[name]
     db.execute_write(f"ALTER TABLE {table} RENAME TO {table}_gone")
     assert _run(name).failed()

@@ -112,6 +112,8 @@ celery_app.conf.update(
         "tasks.background_tasks.cleanup_analytics": {"queue": "maintenance"},
         "tasks.background_tasks.cleanup_chat_page": {"queue": "maintenance"},
         "tasks.background_tasks.finish_chat_page_deletions": {"queue": "maintenance"},
+        "tasks.background_tasks.tell_about_the_privacy_policy": {"queue": "email"},
+        "tasks.background_tasks.look_for_a_newer_version": {"queue": "email"},
         "tasks.background_tasks.vacuum_database": {"queue": "maintenance"},
         "tasks.background_tasks.generate_ai_batch": {"queue": "ai"},
         "tasks.background_tasks.export_user_data": {"queue": "data"},
