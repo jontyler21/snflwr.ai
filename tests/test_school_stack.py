@@ -157,10 +157,7 @@ def test_every_long_running_service_reports_its_health():
     }
     missing = []
     for name, service in SERVICES.items():
-        if (
-            name in ("postgres-tls", "open-webui")
-            or "healthcheck" in service
-        ):
+        if name in ("postgres-tls", "open-webui") or "healthcheck" in service:
             continue
         dockerfile = own_image_checks.get(name)
         if dockerfile is None or "\nHEALTHCHECK " not in dockerfile.read_text():
@@ -531,6 +528,8 @@ def build(tmp_path):
     (root / "scripts" / "lib").mkdir(parents=True)
     shutil.copy(ROOT / "scripts" / "lib" / "gpu_check.sh", root / "scripts" / "lib")
     shutil.copy(ROOT / "enterprise" / "build.sh", root / "enterprise")
+    (root / "docker" / "compose").mkdir(parents=True)
+    shutil.copy(COMPOSE_FILE, root / "docker" / "compose")
     env_file = root / ".env.production"
     env_file.write_text("JWT_SECRET_KEY=keep-me\nCHAT_MODEL=gemma4:e4b\n")
     env_file.chmod(0o600)
@@ -691,6 +690,39 @@ def test_build_stops_when_no_network_range_is_free(build):
     assert result.returncode == 1
     assert "SNFLWR_NETWORK_PREFIX" in result.stdout + result.stderr
     assert "SNFLWR_NETWORK_PREFIX" not in settings
+
+
+def test_a_changed_file_reaches_the_container_that_reads_it(build):
+    """nginx kept the file from before the upgrade, and no student could speak."""
+    root = build.env_file.parent
+    conf = root / "enterprise" / "nginx" / "nginx.conf"
+    conf.parent.mkdir()
+
+    def number():
+        result, settings, _ = build(gpu=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return settings["SNFLWR_MOUNTED_FILES"]
+
+    conf.write_text("one")
+    first = number()
+    assert first and number() == first, "nothing changed, so nothing is made anew"
+    conf.write_text("two")
+    assert number() != first
+
+
+@pytest.mark.parametrize("name", ["", ".monitoring"])
+def test_every_container_with_a_file_of_ours_notices_a_new_one(name):
+    path = COMPOSE_FILE.with_name(f"docker-compose{name}.yml")
+    services = yaml.safe_load(path.read_text())["services"]
+    # Read once, before there is any data, or a folder.
+    others = {"postgres", "postgres-tls", "celery-worker"}
+    with_files = {
+        service: settings.get("labels", {}).get("ai.snflwr.mounted-files")
+        for service, settings in services.items()
+        if any(str(v).startswith("../../") for v in settings.get("volumes", []))
+        and service not in others
+    }
+    assert with_files and set(with_files.values()) == {"${SNFLWR_MOUNTED_FILES:-}"}
 
 
 def test_build_never_gives_another_model_the_certified_name(build):

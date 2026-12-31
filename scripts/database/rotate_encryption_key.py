@@ -1,418 +1,285 @@
-"""
-Database Encryption Key Rotation Script
+#!/usr/bin/env python3
+"""Move the encrypted home database to a new key.
 
-Safely rotates database encryption key by:
-1. Creating backup of current database
-2. Generating new encryption key
-3. Creating new encrypted database with new key
-4. Migrating all data
-5. Verifying data integrity
+For installs without Docker, whose settings are in ``.env``. Stop snflwr.ai first:
 
-Usage:
-    python rotate_encryption_key.py
+    python scripts/database/rotate_encryption_key.py
 
-Safety features:
-- Creates backup before any changes
-- Verifies data integrity after migration
-- Rolls back on error
-- Logs all operations for audit trail
+1. A copy of the database gets the new key, and is compared with the original.
+2. The settings file and the database are then exchanged for the new ones.
+
+The old ones stay beside them, with the ending ``.old-key``. Nothing is changed before the
+copy is known to be good. If the computer stops in the middle of step 2, run this again: it
+finishes what was begun.
 """
 
+import argparse
 import os
 import re
-import sys
+import secrets
 import shutil
+import sys
 from pathlib import Path
-from datetime import datetime, timezone
-import sqlite3
+from typing import Dict, Optional
 
-# Add project root to path
-project_root = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(project_root))
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
 
-from core.key_management import KeyManager, validate_key_strength
+from config import system_config
+from storage.db_adapters import DB_ERRORS, SQLCIPHER_AVAILABLE
 from storage.encrypted_db_adapter import EncryptedSQLiteAdapter
-from utils.logger import get_logger
 
-logger = get_logger(__name__)
-
-
-class KeyRotationError(Exception):
-    """Raised when key rotation fails"""
-
-    pass
+NEW = ".new-key"
+OLD = ".old-key"
+_KEY_LINE = re.compile(r"^(?P<name>DB_ENCRYPTION_KEY=)(?P<key>.*)$", re.MULTILINE)
 
 
-def verify_database_connection(db_path: Path, encryption_key: str) -> bool:
-    """
-    Verify we can connect to database with given key
+class RotationError(Exception):
+    """The key was not changed. The text says why, for the person at the screen."""
 
-    Args:
-        db_path: Path to database file
-        encryption_key: Encryption key to test
 
-    Returns:
-        True if connection successful
-    """
+def _beside(path: Path, ending: str) -> Path:
+    return path.with_name(path.name + ending)
+
+
+def _default_env_file() -> Path:
+    """The file that config.py reads first."""
+    production = PROJECT_ROOT / ".env.production"
+    return production if production.exists() else PROJECT_ROOT / ".env"
+
+
+def _key_in(env_file: Path) -> str:
     try:
-        adapter = EncryptedSQLiteAdapter(db_path=db_path, encryption_key=encryption_key)
-        conn = adapter.connect()
-        cursor = conn.cursor()
-
-        # Try a simple query
-        cursor.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'")
-        table_count = cursor.fetchone()[0]
-
-        conn.close()
-        logger.info(f"Database connection verified. Found {table_count} tables.")
-        return True
-
-    except Exception as e:
-        logger.error(f"Database connection failed: {e}")
-        return False
+        found = list(_KEY_LINE.finditer(env_file.read_text(encoding="utf-8")))
+    except OSError as e:
+        raise RotationError(f"Can't read {env_file}: {e.strerror}.") from e
+    if len(found) != 1:
+        raise RotationError(
+            f"{env_file} has {len(found)} lines that start with DB_ENCRYPTION_KEY=, and "
+            "there must be exactly one. If the key is in another file, name that file "
+            "with --env-file."
+        )
+    key = found[0]["key"].strip()
+    if len(key) > 1 and key[0] == key[-1] and key[0] in "\"'":
+        key = key[1:-1]
+    return key
 
 
-def export_database_to_plaintext(
-    source_db: Path, source_key: str, export_path: Path
-) -> bool:
-    """
-    Export encrypted database to plaintext SQLite
+def _write_private(path: Path, text: str) -> None:
+    """Write a file that only its owner can read, and wait until it is on the disk."""
+    unfinished = _beside(path, ".unfinished")
+    unfinished.unlink(missing_ok=True)
+    fd = os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(unfinished, path)
 
-    Args:
-        source_db: Path to encrypted source database
-        source_key: Encryption key for source
-        export_path: Path for plaintext export
 
-    Returns:
-        True if successful
-    """
+def _open(database: Path, key: str) -> EncryptedSQLiteAdapter:
+    adapter = EncryptedSQLiteAdapter(
+        db_path=database,
+        encryption_key=key,
+        timeout=5.0,
+        kdf_iter=system_config.DB_KDF_ITERATIONS,
+        require_encryption=True,
+    )
+    adapter.connect()
+    return adapter
+
+
+def _opens(database: Path, key: str) -> bool:
     try:
-        # Connect to encrypted source
-        source_adapter = EncryptedSQLiteAdapter(
-            db_path=source_db, encryption_key=source_key
-        )
-        source_conn = source_adapter.connect()
-
-        # Create plaintext export
-        export_conn = sqlite3.connect(str(export_path))
-
-        # Use SQLite backup API to copy database
-        source_conn.backup(export_conn)
-
-        source_conn.close()
-        export_conn.close()
-
-        logger.info(f"Database exported to plaintext: {export_path}")
-        return True
-
-    except Exception as e:
-        logger.error(f"Failed to export database: {e}")
+        _open(database, key).close()
+    except ValueError:
         return False
+    return True
 
 
-def import_plaintext_to_encrypted(
-    plaintext_db: Path, target_db: Path, target_key: str
-) -> bool:
-    """
-    Import plaintext database to new encrypted database
-
-    Args:
-        plaintext_db: Path to plaintext database
-        target_db: Path for new encrypted database
-        target_key: Encryption key for target
-
-    Returns:
-        True if successful
-    """
+def _one_file(adapter: EncryptedSQLiteAdapter) -> None:
+    """Move everything from the write-ahead log into the database file itself."""
+    in_use = RotationError("The database is in use. Stop snflwr.ai and try again.")
     try:
-        # Connect to plaintext source
-        source_conn = sqlite3.connect(str(plaintext_db))
-
-        # Connect to encrypted target
-        target_adapter = EncryptedSQLiteAdapter(
-            db_path=target_db, encryption_key=target_key
-        )
-        target_conn = target_adapter.connect()
-
-        # Use SQLite backup API to copy database
-        source_conn.backup(target_conn)
-
-        source_conn.close()
-        target_conn.close()
-
-        logger.info(f"Database imported to encrypted: {target_db}")
-        return True
-
-    except Exception as e:
-        logger.error(f"Failed to import database: {e}")
-        return False
+        mode = adapter.connection.execute("PRAGMA journal_mode = DELETE").fetchone()[0]
+    except DB_ERRORS as e:
+        raise (in_use if "locked" in str(e) else e) from e
+    if mode != "delete":
+        raise in_use
 
 
-def verify_data_integrity(
-    original_db: Path, original_key: str, new_db: Path, new_key: str
-) -> bool:
-    """
-    Verify data integrity by comparing table counts and row counts
+def _row_counts(adapter: EncryptedSQLiteAdapter) -> Dict[str, int]:
+    tables = adapter.connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+    ).fetchall()
+    return {
+        name: adapter.connection.execute(
+            'SELECT COUNT(*) FROM "{}"'.format(name.replace('"', '""'))
+        ).fetchone()[0]
+        for (name,) in tables
+    }
 
-    Args:
-        original_db: Original database path
-        original_key: Original encryption key
-        new_db: New database path
-        new_key: New encryption key
 
-    Returns:
-        True if data matches
-    """
+def _damage(adapter: EncryptedSQLiteAdapter) -> Optional[str]:
+    """What SQLCipher and SQLite find wrong with a database, or None."""
+    wrong = adapter.connection.execute("PRAGMA cipher_integrity_check").fetchall()
+    if wrong:
+        return str(wrong[0][0])
+    result = adapter.connection.execute("PRAGMA integrity_check").fetchone()[0]
+    return None if result == "ok" else str(result)
+
+
+def _copy_with_new_key(database: Path, old_key: str, new_key: str) -> Path:
+    copy = _beside(database, NEW)
+    copy.unlink(missing_ok=True)
+
+    original = _open(database, old_key)
     try:
-        # Connect to both databases
-        original_adapter = EncryptedSQLiteAdapter(
-            db_path=original_db, encryption_key=original_key
-        )
-        original_conn = original_adapter.connect()
+        _one_file(original)
+        # Nobody else can write until the copy is made.
+        original.connection.execute("BEGIN EXCLUSIVE")
+        damage = _damage(original)
+        if damage:
+            raise RotationError(f"The database is damaged ({damage}).")
+        rows = _row_counts(original)
+        shutil.copy2(database, copy)
+        original.connection.rollback()
+    finally:
+        original.close()
 
-        new_adapter = EncryptedSQLiteAdapter(db_path=new_db, encryption_key=new_key)
-        new_conn = new_adapter.connect()
-
-        # Get all table names from original
-        cursor = original_conn.cursor()
-        cursor.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-        )
-        tables = [row[0] for row in cursor.fetchall()]
-
-        print(f"\nVerifying {len(tables)} tables...")
-
-        all_match = True
-        for table in tables:
-            # Count rows in original
-            cursor.execute(f"SELECT COUNT(*) FROM {table}")
-            original_count = cursor.fetchone()[0]
-
-            # Count rows in new
-            new_cursor = new_conn.cursor()
-            new_cursor.execute(f"SELECT COUNT(*) FROM {table}")
-            new_count = new_cursor.fetchone()[0]
-
-            if original_count == new_count:
-                print(f"[OK] {table}: {original_count} rows")
-            else:
-                print(
-                    f"[FAIL] {table}: {original_count} rows (original) vs {new_count} rows (new)"
-                )
-                all_match = False
-
-        original_conn.close()
-        new_conn.close()
-
-        return all_match
-
-    except Exception as e:
-        logger.error(f"Data integrity verification failed: {e}")
-        return False
-
-
-def rotate_encryption_key():
-    """
-    Main key rotation function
-    """
-    print("\n" + "=" * 70)
-    print("DATABASE ENCRYPTION KEY ROTATION")
-    print("=" * 70)
-    print("\n[WARN]  This script will rotate your database encryption key.")
-    print("Your data will remain safe, but this is a critical operation.\n")
-
-    # Get current database path
-    db_path_str = input("Enter database path (default: data/snflwr.db): ").strip()
-    if not db_path_str:
-        db_path_str = "data/snflwr.db"
-
-    db_path = Path(db_path_str)
-
-    if not db_path.exists():
-        print(f"\n[FAIL] Database not found: {db_path}")
-        return False
-
-    # Get current encryption key
-    print("\n" + "-" * 70)
-    print("CURRENT ENCRYPTION KEY")
-    print("-" * 70)
-
-    current_key = os.getenv("DB_ENCRYPTION_KEY")
-
-    if current_key:
-        print(f"[OK] Found DB_ENCRYPTION_KEY in environment")
-        use_env = input("Use this key? (y/n): ").strip().lower()
-        if use_env != "y":
-            current_key = input("Enter current encryption key: ").strip()
-    else:
-        current_key = input("Enter current encryption key: ").strip()
-
-    # Validate current key
-    is_valid, error = validate_key_strength(current_key)
-    if not is_valid:
-        print(f"\n[FAIL] Current key validation failed: {error}")
-        return False
-
-    # Verify we can connect with current key
-    print("\nVerifying database connection...")
-    if not verify_database_connection(db_path, current_key):
-        print("[FAIL] Cannot connect to database with provided key")
-        return False
-
-    # Create backup
-    print("\n" + "-" * 70)
-    print("BACKUP CREATION")
-    print("-" * 70)
-
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    backup_dir = db_path.parent / "backups"
-    backup_dir.mkdir(exist_ok=True)
-
-    backup_path = backup_dir / f"{db_path.stem}_backup_{timestamp}.db"
-
-    print(f"Creating backup: {backup_path}")
-    shutil.copy2(db_path, backup_path)
-    print(f"[OK] Backup created")
-
-    # Generate new key
-    print("\n" + "-" * 70)
-    print("NEW ENCRYPTION KEY")
-    print("-" * 70)
-    print("\nHow do you want to generate the new key?")
-    print("1. New passphrase")
-    print("2. New random key")
-
-    choice = input("\nEnter choice (1 or 2): ").strip()
-
-    key_manager = KeyManager()
-
-    if choice == "1":
-        while True:
-            new_passphrase = input("\nEnter new passphrase (min 12 chars): ").strip()
-            confirm = input("Confirm new passphrase: ").strip()
-
-            if new_passphrase != confirm:
-                print("[FAIL] Passphrases don't match. Try again.")
-                continue
-
-            try:
-                old_key, new_key = key_manager.rotate_key(current_key, new_passphrase)
-                print("\n[OK] New key generated from passphrase")
-                break
-            except Exception as e:
-                print(f"[FAIL] {e}")
-                continue
-
-    elif choice == "2":
-        confirm = input("\nType 'I UNDERSTAND' to generate random key: ").strip()
-        if confirm != "I UNDERSTAND":
-            print("Cancelled")
-            return False
-
-        old_key, new_key = key_manager.rotate_key(current_key, None)
-        # Save new key directly to .env file
-        _env_path = Path(os.environ.get("ENV_FILE", ".env"))
-        if _env_path.exists():
-            _content = _env_path.read_text()
-            _content = re.sub(
-                r"^DB_ENCRYPTION_KEY=.*$",
-                f"DB_ENCRYPTION_KEY={new_key}",
-                _content,
-                flags=re.MULTILINE,
+    try:
+        changed = _open(copy, old_key)
+        try:
+            _one_file(changed)
+            # As a quoted string, the way the adapter sends the key.
+            changed.connection.execute(
+                "PRAGMA rekey = '{}'".format(new_key.replace("'", "''"))
             )
-            _fd = os.open(str(_env_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(_fd, "w") as _f:
-                _f.write(_content)
-            print("\n[OK] New encryption key generated and saved to .env")
-        else:
-            print(
-                f"\n[WARN] .env file not found at {_env_path} — update DB_ENCRYPTION_KEY manually"
+        finally:
+            changed.close()
+
+        renewed = _open(copy, new_key)
+        try:
+            _one_file(renewed)
+            damage = _damage(renewed)
+            if damage or _row_counts(renewed) != rows:
+                raise RotationError("The copy isn't the same as the original.")
+        finally:
+            renewed.close()
+        with open(copy, "rb+") as f:
+            os.fsync(f.fileno())
+    except BaseException:
+        copy.unlink(missing_ok=True)
+        raise
+    return copy
+
+
+def _exchange(database: Path, env_file: Path) -> None:
+    """Put the new files in place of the old ones, the settings file last.
+
+    ``.env.new-key`` exists until everything is done. It says that this was begun.
+    """
+    copy, new_env = _beside(database, NEW), _beside(env_file, NEW)
+    if copy.exists():
+        if database.exists():
+            os.replace(database, _beside(database, OLD))
+        os.replace(copy, database)
+    _write_private(_beside(env_file, OLD), env_file.read_text(encoding="utf-8"))
+    shutil.copymode(env_file, new_env)
+    os.replace(new_env, env_file)
+
+
+def _finish_what_was_begun(database: Path, env_file: Path) -> bool:
+    """Finish an exchange that was interrupted. Returns whether there was one."""
+    new_env, copy = _beside(env_file, NEW), _beside(database, NEW)
+    if not new_env.exists():
+        return False
+    new_key = _key_in(new_env)
+    ready = copy if copy.exists() else database
+    if not ready.exists() or not _opens(ready, new_key):
+        raise RotationError(
+            f"An earlier try left {new_env}, and its key doesn't open {ready}. Nothing "
+            "was changed now. Keep both files and ask for help."
+        )
+    _exchange(database, env_file)
+    return True
+
+
+def rotate(database: Path, env_file: Path) -> None:
+    """Give ``database`` a new random key and write it into ``env_file``."""
+    if not SQLCIPHER_AVAILABLE:
+        raise RotationError("SQLCipher is not installed, so nothing is encrypted here.")
+    if _finish_what_was_begun(database, env_file):
+        return
+    if not database.exists():
+        raise RotationError(f"There is no database at {database}.")
+
+    for path in (database, env_file):
+        if _beside(path, OLD).exists():
+            raise RotationError(
+                f"{_beside(path, OLD)} is left from an earlier change. Move it to a safe "
+                "place, or delete it if snflwr.ai works, and try again."
             )
-        print("[WARN] CRITICAL: Back up your .env file immediately!")
-        input("Press Enter to continue...")
+    old_key = _key_in(env_file)
+    in_environment = os.environ.get("DB_ENCRYPTION_KEY")
+    if in_environment and in_environment != old_key:
+        raise RotationError(
+            f"DB_ENCRYPTION_KEY is also set outside of {env_file}, with another value, and "
+            "that one counts. Remove it there first."
+        )
+    if not _opens(database, old_key):
+        raise RotationError(f"The key in {env_file} doesn't open {database}.")
 
-    else:
-        print("Invalid choice")
-        return False
+    new_key = secrets.token_urlsafe(32)
+    _copy_with_new_key(database, old_key, new_key)
+    _write_private(
+        _beside(env_file, NEW),
+        _KEY_LINE.sub(
+            lambda line: line["name"] + new_key, env_file.read_text(encoding="utf-8")
+        ),
+    )
+    _exchange(database, env_file)
 
-    # Perform rotation
-    print("\n" + "-" * 70)
-    print("KEY ROTATION IN PROGRESS")
-    print("-" * 70)
 
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Move the encrypted home database to a new key."
+    )
+    parser.add_argument("--database", type=Path, default=Path(system_config.DB_PATH))
+    parser.add_argument("--env-file", type=Path, default=_default_env_file())
+    parser.add_argument(
+        "--yes", action="store_true", help="don't ask whether snflwr.ai is stopped"
+    )
+    args = parser.parse_args()
+
+    if not args.yes:
+        print(
+            f"This gives {args.database} a new key and writes it into {args.env_file}."
+        )
+        if input("Is snflwr.ai stopped? (y/n): ").strip().lower() != "y":
+            print("Stop it first. Nothing was changed.")
+            return 1
     try:
-        # Step 1: Export to plaintext
-        temp_dir = db_path.parent / "temp"
-        temp_dir.mkdir(exist_ok=True)
+        rotate(args.database, args.env_file)
+    except (RotationError, OSError, *DB_ERRORS) as e:
+        print(f"\nThe key was not changed. {e}", file=sys.stderr)
+        if _beside(args.env_file, NEW).exists():
+            print("Run this again to finish it.", file=sys.stderr)
+        return 1
 
-        plaintext_path = temp_dir / f"plaintext_{timestamp}.db"
+    print(
+        f"""
+The database has a new key.
 
-        print("\n1. Exporting encrypted database to plaintext...")
-        if not export_database_to_plaintext(db_path, current_key, plaintext_path):
-            raise KeyRotationError("Failed to export database")
-
-        # Step 2: Create new encrypted database
-        new_db_path = temp_dir / f"new_encrypted_{timestamp}.db"
-
-        print("2. Creating new encrypted database with new key...")
-        if not import_plaintext_to_encrypted(plaintext_path, new_db_path, new_key):
-            raise KeyRotationError("Failed to create new encrypted database")
-
-        # Step 3: Verify data integrity
-        print("3. Verifying data integrity...")
-        if not verify_data_integrity(db_path, current_key, new_db_path, new_key):
-            raise KeyRotationError("Data integrity verification failed")
-
-        print("\n[OK] Data integrity verified")
-
-        # Step 4: Replace old database
-        print("\n4. Replacing old database...")
-
-        # Create another backup just before replacement
-        final_backup = backup_dir / f"{db_path.stem}_pre_rotation_{timestamp}.db"
-        shutil.copy2(db_path, final_backup)
-
-        # Replace
-        shutil.move(str(new_db_path), str(db_path))
-
-        print("[OK] Database replaced with newly encrypted version")
-
-        # Step 5: Cleanup
-        print("\n5. Cleaning up temporary files...")
-        plaintext_path.unlink()  # Delete plaintext export
-        shutil.rmtree(temp_dir)
-
-        print("\n" + "=" * 70)
-        print("KEY ROTATION SUCCESSFUL")
-        print("=" * 70)
-        print(f"\n[OK] Database encrypted with new key")
-        print(f"[OK] Backups saved:")
-        print(f"   - {backup_path}")
-        print(f"   - {final_backup}")
-        print(f"\n[WARN]  IMPORTANT NEXT STEPS:")
-        print(f"1. Update DB_ENCRYPTION_KEY environment variable with new key")
-        print(f"2. Restart the application")
-        print(f"3. Verify application can connect to database")
-        print(f"4. Delete old backups after confirming everything works")
-
-        return True
-
-    except Exception as e:
-        print(f"\n[FAIL] KEY ROTATION FAILED: {e}")
-        print(f"\n[OK] Your original database is safe at: {backup_path}")
-        print(f"No changes were made to the production database.")
-        logger.exception("Key rotation failed")
-        return False
+1. Copy {args.env_file} to a safe place now. Without its key nobody can open the data.
+2. Start snflwr.ai and look at a child's chats.
+3. When all is well, make a new backup. Then delete the files that open with the old key:
+     {_beside(args.database, OLD)}
+     {_beside(args.env_file, OLD)}
+   Older backups also need the old key. Delete them too if somebody else may know it."""
+    )
+    return 0
 
 
 if __name__ == "__main__":
-    try:
-        success = rotate_encryption_key()
-        sys.exit(0 if success else 1)
-    except KeyboardInterrupt:
-        print("\n\n[FAIL] Operation cancelled by user")
-        sys.exit(1)
-    except Exception as e:
-        print(f"\n[FAIL] Unexpected error: {e}")
-        logger.exception("Unexpected error during key rotation")
-        sys.exit(1)
+    sys.exit(main())
