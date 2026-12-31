@@ -152,6 +152,11 @@ reaches a student. ON by default; `GUIDANCE_ENFORCEMENT_ENABLED=false` turns it 
   so a child who reports harm still gets the reply with help lines. A risk of suicide is still reported to the parent, without the child's
   words. See
   `docs/safety/SAFETY_LIMITATIONS.md` for what this can't prevent.
+- **"Pause for all students" stops the tutor, not the checks.** The routes ask `core/pause.py`
+  after the safety checks, in the same place as `tutor_may_open`. So a message sent during a
+  pause is read, saved for the parent, checked again later if a model was away, and every
+  alert goes out. A child in trouble gets the reply with help lines, everybody else
+  `PAUSED_MESSAGE`, which has them too.
 - **At a school the safety contact hears of every risk of suicide.** A student from the class
   list belongs to the administrator's account (`safety/school_staff.py`). For them the
   contact is told instead of the administrator (`alert_instead_of_staff` in

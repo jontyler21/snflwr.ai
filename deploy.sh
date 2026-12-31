@@ -29,6 +29,8 @@
 #                                # model: target is REQUIRED (a base model tag).
 #   ./deploy.sh --logs           # tail service logs
 #   ./deploy.sh --status         # show service health
+#   ./deploy.sh --remove         # remove snflwr.ai with all data. Lists everything
+#                                # first, and asks. With --show, it only lists.
 #
 # One computer, no Docker API:  ./start_snflwr.sh
 # For school/enterprise use:   enterprise/build.sh
@@ -241,6 +243,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --logs)       ACTION=logs ;;
         --status)     ACTION=status ;;
+        --remove)
+            shift
+            exec python3 "$SCRIPT_DIR/scripts/remove_snflwr.py" "$@"
+            ;;
         -h|--help)
             # The header comment, up to its closing rule.
             awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"
@@ -1482,5 +1488,6 @@ echo "    ./deploy.sh --status    # service health"
 echo "    ./deploy.sh --logs      # live logs"
 echo "    ./deploy.sh --update    # pull latest updates"
 echo "    ./deploy.sh --stop      # stop everything"
+echo "    ./deploy.sh --remove    # remove it with all data (asks first)"
 echo "  ================================================================"
 echo ""

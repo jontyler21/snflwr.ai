@@ -12,6 +12,7 @@ import { renderFalsePositives } from './views/falsePositives.js';
 import { renderActivity } from './views/activity.js';
 import { renderAudit } from './views/audit.js';
 import { renderBilling } from './views/billing.js';
+import { renderPolicy } from './views/policy.js';
 import { renderUpdates } from './views/updates.js';
 
 const VIEWS = {
@@ -23,6 +24,7 @@ const VIEWS = {
   activity: renderActivity,
   audit: renderAudit,
   billing: renderBilling,
+  policy: renderPolicy,
   updates: renderUpdates,
 };
 
@@ -47,6 +49,7 @@ const NAV_SECTIONS = [
   {
     label: 'System',
     items: [
+      { id: 'policy', icon: '📄', label: 'Privacy Policy' },
       { id: 'updates', icon: '🔄', label: 'Updates' },
       { id: 'billing', icon: '💳', label: 'Billing' },
     ],

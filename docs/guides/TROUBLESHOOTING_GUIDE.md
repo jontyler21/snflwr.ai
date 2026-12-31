@@ -98,10 +98,12 @@ do when the computer's address changes or a certificate isn't accepted.
 
 ## Asking for Help
 
-Say which version you have (**Updates** on the admin page), which install, what you did and what you
-saw. Copy the error from the log.
+On the first page of the admin dashboard, press **Make a Support Report**. It holds the version, what
+works, and where errors happened, without names or a child's words. Write at the top what you did and
+what you saw, read it, and send it yourself. snflwr.ai sends it nowhere. Without the page:
+[Making a Support Report](SUPPORT_REPORT.md).
 
-**Read the text before you send it, and take out names and anything a child wrote.** Never send
+**If you are asked for lines of a log, take out names and anything a child wrote.** Never send
 `.env`, `.env.home`, `.env.production`, a backup or the database.
 
 Report a hole in the security as [SECURITY.md](https://github.com/jontyler21/snflwr.ai/blob/main/SECURITY.md)

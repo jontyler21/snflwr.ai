@@ -2346,6 +2346,7 @@ OTHER_ROUTES = {
     "POST /api/parental-consent/verify": "the emailed token belongs to one child",
     "POST /api/parental-consent/voice/verify": "the emailed token belongs to one child",
     "GET /api/internal/profile-for-user/{user_id}": "only the server's own key",
+    "POST /api/auth/policy-changes/{change_id}/read": "marks it for the caller only",
 }
 
 
@@ -2458,7 +2459,8 @@ def test_the_dashboard_learns_what_is_deleted_soon(db, parent, family):
 
 
 def test_only_admins_reach_the_admin_routes(stranger):
-    ids = dict.fromkeys(("parent_id", "profile_id", "admin_id"), "x") | {"fp_id": 1}
+    names = ("parent_id", "profile_id", "admin_id", "change_id")
+    ids = dict.fromkeys(names, "x") | {"fp_id": 1}
     for path, methods in app.openapi()["paths"].items():
         if path.startswith("/api/admin/") and path != "/api/admin/login":
             for method in methods:

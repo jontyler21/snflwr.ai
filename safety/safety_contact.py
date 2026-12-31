@@ -318,6 +318,13 @@ class SafetyContact:
         kept.what = notice.with_staff().state()
         kept.not_sent()
 
+    @staticmethod
+    def end_the_hour(profile_id: str, state: Dict[str, Any]) -> None:
+        """Let the email for the hour after another one go out before that hour is over."""
+        notice = _Notice.restored(profile_id, state)
+        if notice.after_another:
+            notice.release()  # or it would count as told already
+
     def _send(
         self,
         notice: "_Notice",

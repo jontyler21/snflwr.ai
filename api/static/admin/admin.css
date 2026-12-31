@@ -1445,3 +1445,16 @@ tbody tr:last-child td { border-bottom: none; }
         line-height: 1.5;
     }
 }
+
+/* The support report: lines as they are, in one box */
+.report-text {
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+}
+
+.policy-form > p { margin-bottom: 1rem; }
+/* Announced changes of the privacy policy, with the line breaks they were written with */
+.policy-change + .policy-change { border-top: 1px solid var(--border-light); margin-top: 1rem; padding-top: 1rem; }
+.policy-what { white-space: pre-line; overflow-wrap: anywhere; margin: 0.35rem 0; }

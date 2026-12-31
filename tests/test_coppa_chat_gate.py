@@ -62,6 +62,7 @@ def test_verified_under13_allowed(monkeypatch):
                      return_value=[{"age": 9, "coppa_verified": 1}]),
         patch("safety.pipeline.safety_pipeline.check_input", return_value=_safe()) as chk,
         patch("safety.pipeline.safety_pipeline.check_output", return_value=_safe()),
+        patch("core.pause.is_on", return_value=False),
         patch("api.routes.ollama_proxy.transport._forward_request",
               new_callable=AsyncMock, return_value=ollama_resp),
     ):
@@ -110,6 +111,7 @@ def test_teen_not_coppa_gated(monkeypatch):
                      return_value=[{"age": 15, "coppa_verified": 0}]),
         patch("safety.pipeline.safety_pipeline.check_input", return_value=_safe()) as chk,
         patch("safety.pipeline.safety_pipeline.check_output", return_value=_safe()),
+        patch("core.pause.is_on", return_value=False),
         patch("api.routes.ollama_proxy.transport._forward_request",
               new_callable=AsyncMock, return_value=ollama_resp),
     ):

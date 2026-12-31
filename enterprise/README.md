@@ -316,6 +316,15 @@ uploaded files every day. See
 restoring, the off-host copy, and saving `MASTER_KEY_PASSPHRASE`, which unlocks the
 encryption key inside each backup.
 
+## Removing It
+
+```bash
+python3 scripts/remove_snflwr.py --show   # only lists what would be removed
+python3 scripts/remove_snflwr.py
+```
+
+The second line asks you to type a sentence and then deletes all data, including the backups on this server. Read [Removing snflwr.ai](../docs/guides/REMOVING.md#school-server) first. It says what a school should save, and what stays somewhere else.
+
 ## Further Reading
 
 | Topic | Guide |

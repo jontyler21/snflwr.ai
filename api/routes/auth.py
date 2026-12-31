@@ -4,7 +4,7 @@ Parent/admin authentication
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from typing import Optional
+from typing import Any, Dict, Optional
 
 import requests  # type: ignore[import-untyped]
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -14,6 +14,7 @@ from api.middleware.auth import audit_log, get_current_session, is_genuine_admin
 from api.middleware.csrf_protection import set_csrf_cookie
 from api.middleware.login_throttle import login_rate_limit
 from config import safety_config, system_config
+from core import pause, policy_notice, release_notice
 from core.authentication import (
     AccountLockedError,
     AuthenticationError,
@@ -25,6 +26,7 @@ from core.email_crypto import get_email_crypto
 from core.email_service import email_service
 from safety.disclosure_health import BEHIND_AFTER_S, disclosure_check_health
 from safety.safety_contact import safety_contact
+from storage.database import db_manager
 from storage.db_adapters import DB_ERRORS
 from utils import email_health
 from utils.logger import get_logger
@@ -328,6 +330,26 @@ def logout(session: AuthSession = Depends(get_current_session)):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _newer_version(info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if info.get("role") != "admin":
+        return None
+    notice = release_notice.current(db_manager)
+    return notice.as_dict() if notice else None
+
+
+@router.post("/policy-changes/{change_id}/read")
+def confirm_policy_change(
+    change_id: str, session: AuthSession = Depends(get_current_session)
+):
+    """The parent has read what changes in the privacy policy."""
+    try:
+        policy_notice.confirm(db_manager, session.user_id, change_id)
+        return {"policy_changes": policy_notice.unread(db_manager, session.user_id)}
+    except DB_ERRORS as e:
+        logger.error("Reading a policy change failed (%s)", type(e).__name__)
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable")
+
+
 @router.get("/account")
 def get_account(session: AuthSession = Depends(get_current_session)):
     """
@@ -347,6 +369,7 @@ def get_account(session: AuthSession = Depends(get_current_session)):
         contact_problem = safety_contact.problem()
         return {
             # An administrator's account runs the install (account_deletion.py).
+            "role": info.get("role"),
             "can_delete": info.get("role") == "parent",
             # What the screen for deleting the account has to say.
             "at_a_school": system_config.is_school(),
@@ -355,6 +378,7 @@ def get_account(session: AuthSession = Depends(get_current_session)):
                 "log_files": safety_config.LOG_FILE_RETENTION_DAYS,
                 "backups": system_config.BACKUP_RETENTION_DAYS,
             },
+            "policy_url": (system_config.PRIVACY_POLICY_URL or "").strip() or None,
             "sign_in_email": info.get("username"),
             "notification_email": info.get("email"),
             "created_at": info.get("created_at"),
@@ -367,6 +391,12 @@ def get_account(session: AuthSession = Depends(get_current_session)):
             # /api/billing answers administrators only.
             "can_manage_billing": info.get("role") == "admin"
             and bool(system_config.LS_CUSTOMER_PORTAL_URL),
+            # Paused for all students (core/pause.py).
+            "tutor_paused": pause.is_on(db_manager),
+            # Changes of the privacy policy that they have not confirmed to have read.
+            "policy_changes": policy_notice.unread(db_manager, session.user_id),
+            # A newer version, for whoever runs the install.
+            "newer_version": _newer_version(info),
             # Why the mail server can't be used at the moment, else None. Never
             # depends on an alert (utils/email_health.py).
             "email_problem": email_health.problem() if email_service.enabled else None,

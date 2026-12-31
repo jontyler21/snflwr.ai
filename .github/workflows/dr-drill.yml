@@ -105,3 +105,28 @@ jobs:
 
     - name: Back up, lose the database, restore, compare
       run: bash scripts/ci/backup_restore_drill.sh snflwr-api:drill
+
+  # A family or a school that stops has to get rid of everything, and of nothing else.
+  removal-drill:
+    name: Remove a ${{ matrix.kind }} server
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [ home, school ]
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Build the API image
+      run: docker build -t snflwr-api:latest -f docker/Dockerfile .
+
+    - name: Install the setup wizard's one dependency
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -yq python3-cryptography
+
+    - name: Start it, remove it, look at what is left
+      run: /usr/bin/python3 scripts/ci/removal_drill.py ${{ matrix.kind }}

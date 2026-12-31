@@ -1019,6 +1019,144 @@ def test_the_overview_says_that_the_safety_check_is_behind(parent_page):
     expect(notice).to_contain_text("does not mean that a child reported something")
 
 
+def _open_admin(page, view: str) -> None:
+    """Draw the page anew, also when it is open already."""
+    other = "audit" if view != "audit" else "overview"
+    page.click(f'[data-v="{other}"]')
+    page.click(f'[data-v="{view}"]')
+
+
+def _open_overview(page) -> None:
+    page.evaluate("location.hash = '#/activity'")
+    page.evaluate("location.hash = '#/overview'")
+
+
+def test_both_pages_say_that_a_security_update_is_out(parent_page, admin_page):
+    newer = {
+        "version": "9.8.0",
+        "installed": "9.7.0",
+        "security": True,
+        "notes_url": "https://github.com/jontyler21/snflwr.ai/releases/tag/v9.8.0",
+        "guide_url": "https://github.com/jontyler21/snflwr.ai/blob/v9.8.0/g.md",
+    }
+    _answer(parent_page, "**/api/auth/account", {"newer_version": newer})
+    _open_overview(parent_page)
+    card = parent_page.locator('.alert-card:has-text("snflwr.ai 9.8.0 is out")')
+    expect(card).to_contain_text("Security update")
+    expect(card.get_by_role("link", name="How to update")).to_have_attribute(
+        "href", newer["guide_url"]
+    )
+
+    state = {"on": True, "may_be_switched": True, "checked_at": None, "newer": newer}
+    _answer(admin_page, "**/api/admin/updates/notice", state)
+    _open_admin(admin_page, "overview")
+    banner = admin_page.get_by_role("alert").filter(has_text="Security update")
+    expect(banner).to_contain_text("fixes a security problem in 9.7.0")
+
+
+def test_the_daily_check_is_switched_off_on_the_page(admin_page):
+    page = admin_page
+    # The list of packages asks the internet.
+    page.route("**/api/admin/updates/status*", lambda route: route.abort())
+    _open_admin(page, "updates")
+    page.wait_for_selector("#main .msg-error, #update-check-card")
+    if not page.locator("#update-check-card").count():
+        report = {"packages": [], "commands": {}, "app": {}, "summary": {}}
+        page.unroute_all()
+        _answer(page, "**/api/admin/updates/status*", report)
+        _open_admin(page, "updates")
+    box = page.get_by_label("Look once a day")
+    expect(box).to_be_checked()
+    box.uncheck()
+    expect(page.locator(".toast", has_text="no longer looks")).to_be_visible()
+    _open_admin(page, "updates")
+    expect(page.get_by_label("Look once a day")).not_to_be_checked()
+    page.get_by_label("Look once a day").check()
+    expect(page.locator(".toast", has_text="looks once a day")).to_be_visible()
+
+
+def test_the_tutor_is_paused_and_opened_again(parent_page, admin_page):
+    page = admin_page
+    _open_admin(page, "overview")
+    page.get_by_role("button", name="Pause for all students").click()
+    dialog = page.get_by_role("alertdialog")
+    expect(dialog).to_contain_text("alerts still go out")
+    expect(dialog.get_by_role("button", name="Cancel")).to_be_focused()
+    dialog.get_by_role("button", name="Pause for all students").click()
+    again = page.get_by_role("button", name="Open the tutor again")
+    expect(again).to_be_focused()
+
+    _open_overview(parent_page)
+    notice = parent_page.locator(".alert-card", has_text="paused for all students")
+    expect(notice).to_contain_text("alerts still reach you")
+
+    again.click()
+    expect(page.get_by_role("button", name="Pause for all students")).to_be_focused()
+    _open_overview(parent_page)
+    parent_page.wait_for_selector(".stat-row")
+    expect(notice).to_have_count(0)
+
+
+def test_the_support_report_is_read_and_changed_before_it_is_saved(admin_page):
+    page = admin_page
+    _open_admin(page, "overview")
+    page.get_by_role("button", name="Make a Support Report").click()
+    box = page.get_by_label("The report")
+    expect(box).to_be_focused()
+    text = box.input_value()
+    assert "snflwr.ai support report" in text
+    assert "@" not in text and "/tmp" not in text
+    # A click beside the dialog must not throw away what they wrote.
+    box.fill("The chat page stays white.\n" + text)
+    page.mouse.click(5, 5)
+    with page.expect_download() as download:
+        page.get_by_role("button", name="Save as a file").click()
+    saved = Path(download.value.path()).read_text(encoding="utf-8")
+    assert saved.startswith("The chat page stays white.\nsnflwr.ai support report")
+    page.get_by_role("dialog").get_by_role("button", name="Close").click()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+
+
+def test_a_policy_change_goes_from_the_admin_page_to_the_parent(
+    parent_page, admin_page
+):
+    page = admin_page
+    # Whoever runs a home server is told as a parent once a child is here.
+    child = parent_page.evaluate("""async () => {
+        const { apiRequest } = await import('/dashboard/static/core/api.js');
+        const { getParentId } = await import('/dashboard/static/core/session.js');
+        const child = await apiRequest('POST', '/api/profiles/', {
+            parent_id: getParentId(), name: 'Cleo', age: 14, grade_level: '9th' });
+        return child.profile_id;
+    }""")
+    _open_admin(page, "policy")
+    page.fill("#policy-what", "Chats are kept for 90 days.\nNo <b>names</b>.")
+    page.get_by_role("button", name="Tell parents").click()
+    page.get_by_role("alertdialog").get_by_role("button", name="Tell parents").click()
+    told = page.locator(".policy-change")
+    expect(told).to_contain_text("No <b>names</b>.")
+    expect(told).to_contain_text("told, 0 confirmed")
+
+    _open_overview(parent_page)
+    card = parent_page.locator(".alert-card", has_text="The privacy policy changes on")
+    expect(card).to_contain_text("No <b>names</b>.")
+    card.get_by_role("button", name="I have read this").click()
+    expect(card).to_have_count(0)
+
+    _open_admin(page, "policy")
+    expect(told).to_contain_text("1 confirmed")
+    page.get_by_role("button", name="Take back").click()
+    page.get_by_role("alertdialog").get_by_role("button", name="Take back").click()
+    expect(page.locator("#main")).to_contain_text("No change has been announced")
+    parent_page.evaluate(
+        """async (child) => {
+            const { apiRequest } = await import('/dashboard/static/core/api.js');
+            await apiRequest('DELETE', `/api/profiles/${child}`);
+        }""",
+        child,
+    )
+
+
 def test_admin_types_the_code_of_the_outside_adult(admin_page):
     page = admin_page
     state = {

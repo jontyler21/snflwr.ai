@@ -228,6 +228,9 @@ services:
       - CONSENT_WAIT_DAYS=${CONSENT_WAIT_DAYS:-}
       - SESSION_RETENTION_DAYS=${SESSION_RETENTION_DAYS:-}
       - ERROR_RETENTION_DAYS=${ERROR_RETENTION_DAYS:-}
+      - UPDATE_CHECK_ENABLED=${UPDATE_CHECK_ENABLED:-true}
+      # The address of the privacy policy, for the emails that link to it.
+      - PRIVACY_POLICY_URL=${PRIVACY_POLICY_URL:-}
       - AUDIT_LOG_RETENTION_DAYS=${AUDIT_LOG_RETENTION_DAYS:-}
       - LOG_FILE_RETENTION_DAYS=${LOG_FILE_RETENTION_DAYS:-}
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-30}
@@ -609,6 +612,9 @@ services:
       - CONSENT_WAIT_DAYS=${CONSENT_WAIT_DAYS:-}
       - SESSION_RETENTION_DAYS=${SESSION_RETENTION_DAYS:-}
       - ERROR_RETENTION_DAYS=${ERROR_RETENTION_DAYS:-}
+      - UPDATE_CHECK_ENABLED=${UPDATE_CHECK_ENABLED:-true}
+      # The address of the privacy policy, for the emails that link to it.
+      - PRIVACY_POLICY_URL=${PRIVACY_POLICY_URL:-}
       - AUDIT_LOG_RETENTION_DAYS=${AUDIT_LOG_RETENTION_DAYS:-}
       - LOG_FILE_RETENTION_DAYS=${LOG_FILE_RETENTION_DAYS:-}
       # Off-host (opt-in, fail-closed) — configure rclone in .env.home to enable.

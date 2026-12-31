@@ -13,7 +13,7 @@ const MONTHS = [
 
 /** '2027-01-05' as 'January 5, 2027'. Not through Date, which would show the day
  *  before to a parent west of London. */
-function dayText(isoDay) {
+export function dayText(isoDay) {
   const [year, month, day] = String(isoDay).split('-').map(Number);
   return MONTHS[month - 1] + ' ' + day + ', ' + year;
 }

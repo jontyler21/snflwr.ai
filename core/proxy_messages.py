@@ -94,6 +94,13 @@ NOT_OPEN_MESSAGE = (
     "now. Please ask your teacher. " + HELP_ANY_TIME
 )
 
+# Whoever runs snflwr.ai has paused it for all students (core/pause.py). A child must not
+# think that it is because of what they wrote.
+PAUSED_MESSAGE = (
+    "The tutor is paused for everybody right now, so I can't help with schoolwork. It isn't "
+    "because of anything you did. Please try again later. " + HELP_ANY_TIME
+)
+
 # The child has used the minutes a parent allows for the day. It is a stop, not a
 # telling-off.
 DAILY_LIMIT_MESSAGE = (

@@ -112,6 +112,8 @@ celery_app.conf.update(
         "tasks.background_tasks.cleanup_analytics": {"queue": "maintenance"},
         "tasks.background_tasks.cleanup_chat_page": {"queue": "maintenance"},
         "tasks.background_tasks.finish_chat_page_deletions": {"queue": "maintenance"},
+        "tasks.background_tasks.tell_about_the_privacy_policy": {"queue": "email"},
+        "tasks.background_tasks.look_for_a_newer_version": {"queue": "email"},
         "tasks.background_tasks.vacuum_database": {"queue": "maintenance"},
         "tasks.background_tasks.generate_ai_batch": {"queue": "ai"},
         "tasks.background_tasks.export_user_data": {"queue": "data"},
@@ -215,6 +217,18 @@ celery_app.conf.update(
             "task": "tasks.background_tasks.finish_chat_page_deletions",
             "schedule": timedelta(hours=1),  # Hourly
             "options": {"queue": "maintenance"},
+        },
+        "tell-about-the-privacy-policy": {
+            "task": "tasks.background_tasks.tell_about_the_privacy_policy",
+            "schedule": crontab(hour=15, minute=30),  # Daily, morning in the U.S.
+            "options": {"queue": "email"},
+        },
+        "look-for-a-newer-version": {
+            "task": "tasks.background_tasks.look_for_a_newer_version",
+            # A fixed time, so that a redeploy does not skip a day (see below). Morning in
+            # the U.S., because it can send an email.
+            "schedule": crontab(hour=15, minute=0),
+            "options": {"queue": "email"},
         },
         "vacuum-database": {
             "task": "tasks.background_tasks.vacuum_database",

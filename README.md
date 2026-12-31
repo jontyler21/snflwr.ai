@@ -378,7 +378,7 @@ without weakening output checking.
 | **Encryption in transit** | TLS 1.2 or 1.3 |
 | **Password hashing** | Argon2id (PBKDF2 fallback) |
 | **Authentication** | Hashed opaque session tokens + CSRF double-submit protection |
-| **Privacy** | AI and storage are local. Email alerts (with the child's name), off-site backup, error reporting and remote inference send data out only if you turn them on |
+| **Privacy** | AI and storage are local. Email alerts (with the child's name), off-site backup, error reporting and remote inference send data out only if you turn them on. A daily look for a newer version sends nothing about you, and [can be switched off](docs/guides/UPDATE_NOTICES.md) |
 | **Speaking to the tutor** | Off until a parent or the school allows it. Speech becomes text on your own computer, and no recording is kept: [details](docs/guides/VOICE_INPUT.md) |
 | **COPPA** | Parental consent flow, data minimization, automated retention cleanup |
 | **FERPA** | Student record protections, parent/guardian access controls |
