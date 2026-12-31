@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Optional, Sequence
 
 from sqlcipher3 import dbapi2 as sqlcipher
 
@@ -407,6 +407,39 @@ class Store:
                 return None
             self._add_message(chat_id, "user", text, True)
             return Turn(chat_id, is_new, self._messages_of(chat_id))
+
+    def bring_chat(
+        self,
+        snflwr_user: str,
+        chat: ChatInList,
+        messages: Sequence[Message],
+    ) -> Optional[bool]:
+        """Add a whole chat that the student had elsewhere.
+
+        False when it is here already, and None when they have no account. Raises Taken
+        when another student has a chat with this id.
+        """
+        with self._change():
+            student = self._one(
+                "SELECT id FROM students WHERE snflwr_user = ?", snflwr_user
+            )
+            if student is None:
+                return None
+            owner = self._one("SELECT student_id FROM chats WHERE id = ?", chat.id)
+            if owner is not None:
+                if owner != student:
+                    raise Taken("another student has a chat with this id")
+                return False
+            self._db.execute(
+                "INSERT INTO chats VALUES (?, ?, ?, ?)",
+                (chat.id, student[0], chat.title, chat.used_at),
+            )
+            self._db.executemany(
+                "INSERT INTO messages (chat_id, role, text, is_whole, written_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                [(chat.id, m.role, m.text, m.whole, chat.used_at) for m in messages],
+            )
+            return True
 
     def add_answer(self, chat_id: str, text: str, whole: bool) -> None:
         with self._change():

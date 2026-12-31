@@ -9,6 +9,8 @@ An account goes by the id under which snflwr-api knows the student::
     PATCH  /accounts/{id}         change any of name, password, layout, open
     DELETE /accounts/{id}         delete it with all its chats
     DELETE /accounts/{id}/chats   delete its chats only
+    PUT    /accounts/{id}/chats/{chat}   add a chat that the student had in Open WebUI:
+                                         title, used_at, messages
 
 NOTHING HERE GIVES ANYBODY A CHAT, or says that there is one. A student may have written
 about someone who uses a dashboard. What adults can read is decided by snflwr-api, from
@@ -20,6 +22,8 @@ has to agree. Closing signs the child out on every device.
 
 import hmac
 import logging
+import re
+import time
 from typing import Any, Awaitable, Callable, Optional
 
 from starlette.requests import Request
@@ -29,12 +33,26 @@ from starlette.routing import Route
 from student_page import passwords
 from student_page.answers import InOrder
 from student_page.incoming import Refused, json_of
-from student_page.store import Account, Layout, Store, StoreError, Taken, new_name
+from student_page.store import (
+    NEW_CHAT,
+    Account,
+    ChatInList,
+    Layout,
+    Message,
+    Store,
+    StoreError,
+    Taken,
+    new_name,
+)
 from student_page.tutor import whole_letters
 
 logger = logging.getLogger(__name__)
 
 PATH = "/accounts/"
+
+# A chat of a whole term.
+_LARGEST_CHAT = 32 * 1024 * 1024
+_CHAT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 _KINDS: dict[str, type] = {"name": str, "password": str, "layout": str, "open": bool}
 
@@ -58,6 +76,7 @@ class Accounts:
             Route(one, self._change, methods=["PATCH"]),
             Route(one, self._delete, methods=["DELETE"]),
             Route(f"{one}/chats", self._delete_chats, methods=["DELETE"]),
+            Route(f"{one}/chats/{{chat}}", self._bring_chat, methods=["PUT"]),
         ]
 
     def _whose(self, request: Request) -> str:
@@ -113,6 +132,16 @@ class Accounts:
         found = await self._database(self._store.delete_chats_of, user)
         return _deleted(found, "all chats of", user)
 
+    async def _bring_chat(self, request: Request) -> Response:
+        user = self._whose(request)
+        chat, messages = _chat_in(
+            request.path_params["chat"], await json_of(request, _LARGEST_CHAT)
+        )
+        is_new = await self._stored(self._store.bring_chat, user, chat, messages)
+        if is_new is None:
+            raise _not_here()
+        return Response(status_code=201 if is_new else 200)
+
     async def _stored(self, work: Callable[..., Any], *args: Any, **more: Any) -> Any:
         try:
             return await self._database(work, *args, **more)
@@ -138,6 +167,33 @@ def _deleted(found: bool, what: str, user: str) -> Response:
 
 def _not_here() -> Refused:
     return Refused(404, "There is no such account.")
+
+
+def _chat_in(chat_id: str, sent: dict[str, Any]) -> tuple[ChatInList, list[Message]]:
+    match sent:
+        case {
+            "title": str(title),
+            "used_at": int(used_at),
+            "messages": [_, *_] as messages,
+        } if (
+            _CHAT_ID.fullmatch(chat_id) and 0 < used_at <= time.time() + 86400
+        ):
+            return (
+                ChatInList(chat_id, whole_letters(title).strip() or NEW_CHAT, used_at),
+                [_message_in(message) for message in messages],
+            )
+    raise Refused(400, "This is not a chat.")
+
+
+def _message_in(sent: Any) -> Message:
+    match sent:
+        case {
+            "role": "user" | "assistant" as role,
+            "text": str(text),
+            "whole": bool(whole),
+        } if text:
+            return Message(role, whole_letters(text), whole)
+    raise Refused(400, "This is not a chat.")
 
 
 async def _wanted(request: Request) -> dict[str, Any]:

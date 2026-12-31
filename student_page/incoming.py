@@ -23,13 +23,13 @@ def not_understood() -> Refused:
     return Refused(400, "That didn't work. Load the page again and try once more.")
 
 
-async def json_of(request: Request) -> dict[str, Any]:
+async def json_of(request: Request, at_most: int = _LARGEST_REQUEST) -> dict[str, Any]:
     if request.headers.get("content-type", "").partition(";")[0] != "application/json":
         raise HTTPException(415)
     body = bytearray()
     async for part in request.stream():
         body += part
-        if len(body) > _LARGEST_REQUEST:
+        if len(body) > at_most:
             raise HTTPException(413)
     try:
         value = json.loads(body)

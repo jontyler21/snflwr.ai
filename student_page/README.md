@@ -76,10 +76,18 @@ Then open <http://127.0.0.1:3100>. Keep the key: without it the saved chats can'
 Run one process of it for each file: a process knows by itself in which chats the tutor is
 writing.
 
+## Bringing logins and chats from Open WebUI
+
+`scripts/chats_to_student_page.py` gives each child an account here with the same sign-in
+name, and copies the chats of the last 180 days. It runs where snflwr-api runs, while both
+pages run. Open WebUI keeps what it has. Children get new passwords, because Open WebUI gives
+nobody the old ones, and the program prints them once. It never says anything about chats.
+
 ## Tests
 
 ```sh
 pytest tests/test_student_page.py --no-cov                         # with a stand-in for snflwr-api
+pytest tests/test_chats_to_student_page.py --no-cov                # with a stand-in for Open WebUI
 pytest tests/test_student_page_e2e.py --override-ini="addopts="    # in a real browser
 ```
 
@@ -95,6 +103,5 @@ snflwr-api, so that they can't drift apart.
 - Telling the owner when something goes wrong. It is only in the log of the program.
 - Backups on a schedule. The functions that save the chat page's file today
   (`storage/app_data_backup.py`) also save and restore this one, which a test tries.
-- Taking over the chats that a student has in Open WebUI.
 - More than one server for a school, which needs PostgreSQL in place of the file.
 - The time that is left today: snflwr-api only says it in its replies.
