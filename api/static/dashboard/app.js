@@ -7,6 +7,7 @@ import { parseRoute } from './core/router.js';
 import { renderNav, setNavActive, setNavSafetyBadge } from './components/nav.js';
 import { closeModals } from './components/modal.js';
 import { renderDisclosureFooter } from './components/disclosures.js';
+import { announce, keepPlace, prepareAnnouncements, setPageTitle } from './core/a11y.js';
 import { el } from './core/dom.js';
 
 import { render as renderAccountDeleted } from './views/accountDeleted.js';
@@ -25,6 +26,16 @@ const VIEW_MAP = {
   children: renderChildren,
   vault: renderVault,
   settings: renderSettings,
+};
+
+const SITE = 'snflwr.ai Parent Dashboard';
+const PAGE_NAMES = {
+  overview: 'Overview',
+  safety: 'Safety',
+  activity: 'Activity',
+  children: 'Children',
+  vault: 'Study Vault',
+  settings: 'Settings',
 };
 
 let navMounted = false;
@@ -57,6 +68,7 @@ function showLogin() {
   const appEl = document.getElementById('app');
   if (!appEl) return;
   appEl.textContent = '';
+  setPageTitle('Sign In', SITE);
   renderLogin(appEl);
 }
 
@@ -143,6 +155,9 @@ async function handleRoute() {
 
   if (!mainEl) return;
 
+  const pageName = PAGE_NAMES[view] || PAGE_NAMES.overview;
+  setPageTitle(pageName, SITE);
+
   // Each visit gets its own pane. A view that is still loading when the parent
   // moves on finishes into its own detached pane, not over the page now shown.
   const pane = el('div');
@@ -158,6 +173,8 @@ async function handleRoute() {
 
   try {
     await viewFn(pane, params);
+    // The browser loads no new page here, so nothing else tells that it changed.
+    if (pane.isConnected) announce(pageName + ' page');
   } catch (err) {
     pane.textContent = '';
     pane.appendChild(
@@ -173,6 +190,8 @@ async function handleRoute() {
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
 document.addEventListener('DOMContentLoaded', () => {
+  prepareAnnouncements();
+  keepPlace();
   setUnauthorizedHandler(logout);
 
   document.addEventListener('sf:logout', (e) => {
@@ -183,6 +202,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Fired by components/deleteAccount.js. The session went with the account.
   document.addEventListener('sf:account-deleted', (e) => {
     leaveDashboard();
+    setPageTitle('Account Deleted', SITE);
     const appEl = document.getElementById('app');
     if (appEl) renderAccountDeleted(appEl, e.detail.lines, showLogin);
   });

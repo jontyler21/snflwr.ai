@@ -3,6 +3,7 @@
 // button actually has focus), focuses Cancel by default on danger dialogs,
 // traps Tab focus inside the modal, and restores focus to the trigger on close.
 
+import { trapTab } from '../core/a11y.js';
 import { el } from '../core/dom.js';
 
 let dialogSeq = 0;
@@ -56,8 +57,6 @@ export function confirmDialog({
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
 
-    const focusables = [cancelBtn, confirmBtn];
-
     function cleanup(result) {
       overlay.remove();
       document.removeEventListener('keydown', onKey);
@@ -73,14 +72,7 @@ export function confirmDialog({
         cleanup(false);
         return;
       }
-      if (e.key === 'Tab') {
-        const idx = focusables.indexOf(document.activeElement);
-        e.preventDefault();
-        const nextIdx = e.shiftKey
-          ? (idx <= 0 ? focusables.length - 1 : idx - 1)
-          : (idx + 1) % focusables.length;
-        focusables[nextIdx].focus();
-      }
+      trapTab(e, modal);
     }
 
     cancelBtn.addEventListener('click', () => cleanup(false));

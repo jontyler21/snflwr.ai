@@ -6,6 +6,7 @@
 //
 // Zero innerHTML — uses safe DOM construction matching dashboard/core/dom.js.
 
+import { describeField, pointToField, setPageTitle } from './core/a11y.js';
 import { el } from './core/dom.js';
 
 function statusBox(kind, text) {
@@ -13,17 +14,20 @@ function statusBox(kind, text) {
   return el('div', { class: cls, role: kind === 'error' ? 'alert' : 'status', text });
 }
 
+/** Replaces the page. A screen reader goes on at the new heading, unless a form takes it. */
 function renderCard({ title, subtitle, bodyNodes }) {
   const root = document.getElementById('action-root');
   if (!root) return;
   root.textContent = '';
+  setPageTitle(title, 'snflwr.ai');
 
+  const heading = el('h1', { tabindex: '-1', text: title });
   const page = el('div', { class: 'login-page' });
   const card = el('div', { class: 'login-card action-page-card' });
 
   const brand = el('div', { class: 'login-logo' }, [
     el('img', { src: '/dashboard/static/icon.png', alt: 'snflwr.ai', class: 'logo-icon' }),
-    el('h1', { text: title }),
+    heading,
     el('p', { text: subtitle }),
   ]);
 
@@ -31,6 +35,7 @@ function renderCard({ title, subtitle, bodyNodes }) {
   bodyNodes.forEach((n) => card.appendChild(n));
   page.appendChild(card);
   root.appendChild(page);
+  heading.focus();
 }
 
 // What differs between consent to a profile and to speaking (core/voice_input.py).
@@ -148,12 +153,12 @@ async function initConsent(kind) {
     const sig = sigInput.value.trim();
     if (sig.length < 2) {
       msgArea.appendChild(statusBox('error', 'Please enter your full name as your electronic signature.'));
-      sigInput.focus();
+      pointToField(sigInput, msgArea);
       return;
     }
     if (!checkbox.checked) {
       msgArea.appendChild(statusBox('error', 'Please check the box to confirm your consent.'));
-      checkbox.focus();
+      pointToField(checkbox, msgArea);
       return;
     }
 
@@ -206,6 +211,7 @@ async function initConsent(kind) {
       msgArea.appendChild(statusBox('error', err.message || 'Could not verify consent.'));
       submitBtn.disabled = false;
       submitBtn.textContent = kind.button;
+      submitBtn.focus();
     }
   });
 
@@ -214,7 +220,6 @@ async function initConsent(kind) {
     subtitle: kind.subtitle,
     bodyNodes: [msgArea, form],
   });
-  sigInput.focus();
 }
 
 async function initVerifyEmail() {
@@ -311,10 +316,12 @@ function initResetPassword() {
   pwInput.autocomplete = 'new-password';
   pwInput.required = true;
   pwGroup.appendChild(pwInput);
-  pwGroup.appendChild(el('div', {
+  const pwHint = el('div', {
     class: 'hint',
     text: 'At least 8 characters with uppercase, lowercase, number, and symbol.',
-  }));
+  });
+  pwGroup.appendChild(pwHint);
+  describeField(pwInput, pwHint);
   form.appendChild(pwGroup);
 
   const cfGroup = el('div', { class: 'form-group' });
@@ -342,12 +349,12 @@ function initResetPassword() {
     const cf = cfInput.value;
     if (!pw || pw.length < 8) {
       msgArea.appendChild(statusBox('error', 'Password must be at least 8 characters.'));
-      pwInput.focus();
+      pointToField(pwInput, msgArea);
       return;
     }
     if (pw !== cf) {
       msgArea.appendChild(statusBox('error', 'Passwords do not match.'));
-      cfInput.focus();
+      pointToField(cfInput, msgArea);
       return;
     }
 
@@ -383,6 +390,7 @@ function initResetPassword() {
       msgArea.appendChild(statusBox('error', err.message || 'Could not reset password.'));
       submitBtn.disabled = false;
       submitBtn.textContent = 'Reset Password';
+      submitBtn.focus();
     }
   });
 

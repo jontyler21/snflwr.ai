@@ -1,7 +1,7 @@
 // views/falsePositives.js — Admin False Positive review queue.
 
 import { apiJson, session } from '../core/api.js';
-import { clear, el, emptyStateEl, fmtTime, loadingEl } from '../core/dom.js';
+import { clear, el, emptyStateEl, fmtTime, loadingEl, tableArea } from '../core/dom.js';
 import { toast } from '../components/toast.js';
 
 export async function renderFalsePositives(main) {
@@ -50,6 +50,7 @@ export async function renderFalsePositives(main) {
           class: 'btn btn-sm btn-primary',
           type: 'button',
           text: 'Mark Reviewed',
+          'aria-label': `Mark Reviewed: ${fp.block_reason || 'report'}, ${fmtTime(fp.created_at || fp.timestamp)}`,
         });
         reviewBtn.addEventListener('click', async () => {
           reviewBtn.disabled = true;
@@ -81,7 +82,7 @@ export async function renderFalsePositives(main) {
       });
 
       cardBody.appendChild(
-        el('div', { class: 'table-wrap' }, [
+        tableArea('False positive reports',
           el('table', {}, [
             el('thead', {}, [
               el('tr', {}, [
@@ -94,8 +95,8 @@ export async function renderFalsePositives(main) {
               ]),
             ]),
             tbody,
-          ]),
-        ])
+          ])
+        )
       );
     }
 

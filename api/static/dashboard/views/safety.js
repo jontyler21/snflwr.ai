@@ -1,5 +1,6 @@
 // views/safety.js — Safety alerts + incidents view
 
+import { announce, markChosen } from '../core/a11y.js';
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
 import { deriveSafetyState, formatAlertFields, formatIncidentTypeLabel, isTopicNote } from '../core/safety.js';
@@ -46,7 +47,8 @@ function renderAlerts(container, alerts, profiles, onAlertAcknowledged) {
     const sevClass = f.isHigh ? ' severity-high' : '';
 
     const typeEl = el('div', { class: 'alert-type' }, [
-      document.createTextNode(f.title + ' '),
+      el('h3', { text: f.title }),
+      document.createTextNode(' '),
       el('span', { class: 'badge badge-severity-' + f.severity, text: f.severity }),
     ]);
     const detailEl = el('div', { class: 'alert-detail' }, [
@@ -63,6 +65,7 @@ function renderAlerts(container, alerts, profiles, onAlertAcknowledged) {
       class: 'btn btn-sm btn-outline',
       type: 'button',
       text: 'Acknowledge',
+      'aria-label': `Acknowledge: ${f.title}, ${pname}, ${formatTime(f.timestamp)}`,
     });
 
     ackBtn.addEventListener('click', () => {
@@ -88,6 +91,7 @@ function renderAlerts(container, alerts, profiles, onAlertAcknowledged) {
 
 // The server deletes records long before this, so it asks for all there are.
 const ALL_DAYS = 3650;
+const RANGES = [7, 30, 90, ALL_DAYS];
 
 function renderIncidents(container, profileId, profileName, firstDays) {
   container.textContent = '';
@@ -126,20 +130,19 @@ function renderIncidents(container, profileId, profileName, firstDays) {
 
   // Filter controls: time range + severity filter
   const filtersBar = el('div', { class: 'incident-filters' });
-  const dayGroup = el('div', { class: 'day-selector' });
-  [7, 30, 90, ALL_DAYS].forEach((d) => {
+  const dayGroup = el('div', { class: 'day-selector', role: 'group', 'aria-label': 'Time range' });
+  RANGES.forEach((d) => {
     const btn = el('button', { type: 'button', text: d === ALL_DAYS ? 'All dates' : d + ' days' });
-    if (d === selectedDays) btn.classList.add('active');
     btn.addEventListener('click', () => {
-      dayGroup.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
+      markChosen(dayGroup, btn);
       selectedDays = d;
       fetchIncidents();
     });
     dayGroup.appendChild(btn);
   });
+  markChosen(dayGroup, dayGroup.children[RANGES.indexOf(selectedDays)]);
 
-  const sevGroup = el('div', { class: 'day-selector' });
+  const sevGroup = el('div', { class: 'day-selector', role: 'group', 'aria-label': 'Severity' });
   [
     { v: 'all', l: 'All severities' },
     { v: 'critical', l: 'Critical' },
@@ -147,15 +150,14 @@ function renderIncidents(container, profileId, profileName, firstDays) {
     { v: 'minor', l: 'Minor' },
   ].forEach(({ v, l }) => {
     const btn = el('button', { type: 'button', text: l });
-    if (v === selectedSeverity) btn.classList.add('active');
     btn.addEventListener('click', () => {
-      sevGroup.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
+      markChosen(sevGroup, btn);
       selectedSeverity = v;
       drawTable();
     });
     sevGroup.appendChild(btn);
   });
+  markChosen(sevGroup, sevGroup.firstChild);
 
   filtersBar.appendChild(dayGroup);
   filtersBar.appendChild(sevGroup);
@@ -175,6 +177,7 @@ function renderIncidents(container, profileId, profileName, firstDays) {
     summaryEl.textContent =
       filtered.length + ' ' + incWord + (selectedDays === ALL_DAYS ? ' in all' : ' in the last ' + selectedDays + ' days') +
       (selectedSeverity !== 'all' ? ' (' + selectedSeverity + ')' : '');
+    announce(summaryEl.textContent);
 
     if (filtered.length === 0) {
       bodyArea.appendChild(
@@ -189,6 +192,8 @@ function renderIncidents(container, profileId, profileName, firstDays) {
       const snippet = inc.content_snippet || inc.content || '—';
       const incType = formatIncidentTypeLabel(inc.incident_type || inc.type);
 
+      const about = `: ${incType}, ${formatTime(inc.created_at || inc.timestamp)}`;
+
       const actRow = el('div', { class: 'table-actions' });
 
       if (!isResolved && inc.incident_id != null) {
@@ -196,6 +201,7 @@ function renderIncidents(container, profileId, profileName, firstDays) {
           class: 'btn btn-sm btn-outline',
           type: 'button',
           text: 'Resolve',
+          'aria-label': 'Resolve' + about,
         });
         resolveBtn.addEventListener('click', () => {
           resolveBtn.disabled = true;
@@ -221,6 +227,7 @@ function renderIncidents(container, profileId, profileName, firstDays) {
         class: 'btn btn-sm btn-outline',
         type: 'button',
         text: 'False Positive',
+        'aria-label': 'False Positive' + about,
       });
       fpBtn.addEventListener('click', () => {
         fpBtn.disabled = true;
@@ -235,6 +242,7 @@ function renderIncidents(container, profileId, profileName, firstDays) {
           .then(() => {
             showToast('False positive report submitted', 'success');
             fpBtn.textContent = 'Reported';
+            fpBtn.setAttribute('aria-label', 'Reported' + about);
           })
           .catch((err) => {
             showToast((err && (err.detail || err.message)) || 'Could not submit report', 'error');
@@ -395,7 +403,7 @@ export async function render(container, params) {
   if (profiles.length > 0) {
     const linksBody = el('div', { class: 'profile-incident-links' });
     profiles.forEach((p) => {
-      const btn = el('button', { class: 'btn btn-outline', type: 'button', text: p.name });
+      const btn = el('button', { class: 'btn btn-outline', type: 'button', text: p.name, 'aria-label': p.name + ', view incidents' });
       btn.addEventListener('click', () => {
         location.hash =
           '#/safety?profileId=' + encodeURIComponent(p.profile_id) +

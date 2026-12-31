@@ -2,6 +2,7 @@
 // Does NOT use apiRequest (no token yet); calls public auth/setup endpoints directly.
 
 import { setSession } from '../core/session.js';
+import { describeField, pointToField } from '../core/a11y.js';
 import { el } from '../core/dom.js';
 
 function statusBox(kind, text) {
@@ -29,7 +30,11 @@ function inputGroup({ id, label, type = 'text', autocomplete, placeholder, hint,
   if (autocomplete) input.autocomplete = autocomplete;
   if (placeholder) input.placeholder = placeholder;
   group.appendChild(input);
-  if (hint) group.appendChild(el('div', { class: 'hint', text: hint }));
+  if (hint) {
+    const note = el('div', { class: 'hint', text: hint });
+    group.appendChild(note);
+    describeField(input, note);
+  }
   return { group, input };
 }
 
@@ -50,7 +55,7 @@ export function render(container) {
   container.textContent = '';
 
   const page = el('div', { class: 'login-page' });
-  const loginCard = el('div', { class: 'login-card' });
+  const loginCard = el('main', { class: 'login-card' });
 
   const logo = el('div', { class: 'login-logo' }, [
     el('img', { src: '/dashboard/static/icon.png', alt: 'snflwr.ai', class: 'logo-icon' }),
@@ -66,6 +71,14 @@ export function render(container) {
   loginCard.appendChild(bodyHost);
   page.appendChild(loginCard);
   container.appendChild(page);
+
+  /** Say what is wrong, and go to the field it is about. */
+  function reject(text, input) {
+    errBox.replaceChildren(statusBox('error', text));
+    pointToField(input, errBox);
+  }
+
+  const firstEmpty = (...fields) => fields.find((fld) => !fld.input.value.trim()).input;
 
   // Until the server says otherwise. The server enforces it either way.
   let registrationOpen = true;
@@ -133,7 +146,7 @@ export function render(container) {
       const password = passFld.input.value;
       errBox.textContent = '';
       if (!email || !password) {
-        errBox.appendChild(statusBox('error', 'Please enter your email or username and password.'));
+        reject('Please enter your email or username and password.', firstEmpty(emailFld, passFld));
         return;
       }
 
@@ -221,11 +234,11 @@ export function render(container) {
       const verify_password = confirmFld.input.value;
 
       if (!email || !password || !verify_password) {
-        errBox.appendChild(statusBox('error', 'Please fill in all fields.'));
+        reject('Please fill in all fields.', firstEmpty(emailFld, passFld, confirmFld));
         return;
       }
       if (password !== verify_password) {
-        errBox.appendChild(statusBox('error', 'Passwords do not match.'));
+        reject('Passwords do not match.', confirmFld.input);
         return;
       }
 
@@ -303,7 +316,7 @@ export function render(container) {
       errBox.textContent = '';
       const email = emailFld.input.value.trim();
       if (!email) {
-        errBox.appendChild(statusBox('error', 'Please enter your email address.'));
+        reject('Please enter your email address.', emailFld.input);
         return;
       }
 
@@ -402,11 +415,11 @@ export function render(container) {
       const password = passFld.input.value;
       const verify_password = confirmFld.input.value;
       if (!email || !password || !verify_password) {
-        errBox.appendChild(statusBox('error', 'Please fill in all fields.'));
+        reject('Please fill in all fields.', firstEmpty(emailFld, passFld, confirmFld));
         return;
       }
       if (password !== verify_password) {
-        errBox.appendChild(statusBox('error', 'Passwords do not match.'));
+        reject('Passwords do not match.', confirmFld.input);
         return;
       }
 

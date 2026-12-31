@@ -1,7 +1,8 @@
 // views/activity.js — Admin Activity Log with live search and transcript inspection.
 
 import { apiJson } from '../core/api.js';
-import { clear, el, emptyStateEl, fmtTime, loadingEl } from '../core/dom.js';
+import { clear, el, emptyStateEl, fmtTime, loadingEl, tableArea } from '../core/dom.js';
+import { announceWhenSettled } from '/dashboard/static/core/a11y.js';
 import { confirmDialog, openModal } from '../components/modal.js';
 import { toast } from '../components/toast.js';
 
@@ -10,7 +11,9 @@ function showTranscriptModal(sess) {
     title: `Transcript: ${sess.child_name || 'Student'} · ${fmtTime(sess.started_at)}`,
     wide: true,
     buildBody: () => {
-      const body = el('div', { class: 'modal-body' }, [loadingEl('Loading conversation…')]);
+      const body = el('div', {
+        class: 'modal-body', tabindex: '0', role: 'region', 'aria-label': 'Conversation',
+      }, [loadingEl('Loading conversation…')]);
       apiJson('GET', '/api/analytics/messages/' + encodeURIComponent(sess.session_id))
         .then((data) => {
           clear(body);
@@ -40,7 +43,7 @@ function showTranscriptModal(sess) {
         })
         .catch((err) => {
           clear(body);
-          body.appendChild(el('div', { class: 'msg msg-error', text: 'Failed to load transcript: ' + err.message }));
+          body.appendChild(el('div', { class: 'msg msg-error', role: 'alert', text: 'Failed to load transcript: ' + err.message }));
         });
       return body;
     },
@@ -131,19 +134,20 @@ export async function renderActivity(main) {
           ])
         );
         syncBatchBtn();
-        return;
+        return 0;
       }
 
       filtered.forEach((s) => {
+        const about = `session of ${s.child_name || 'Unknown'}, ${fmtTime(s.started_at)}`;
         const cb = el('input', {
           type: 'checkbox',
           class: 'row-check-activity',
           'data-id': s.session_id,
-          'aria-label': 'Select session ' + s.session_id,
+          'aria-label': 'Select ' + about,
         });
         cb.addEventListener('change', syncBatchBtn);
 
-        const viewBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Transcript' });
+        const viewBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Transcript', 'aria-label': 'Transcript: ' + about });
         viewBtn.addEventListener('click', () => showTranscriptModal(s));
 
         tbody.appendChild(
@@ -165,6 +169,7 @@ export async function renderActivity(main) {
         );
       });
       syncBatchBtn();
+      return filtered.length;
     }
 
     selectAll.addEventListener('change', () => {
@@ -174,7 +179,8 @@ export async function renderActivity(main) {
 
     searchInput.addEventListener('input', () => {
       searchQuery = searchInput.value;
-      renderRows();
+      const shown = renderRows();
+      announceWhenSettled(shown === 1 ? '1 session' : shown + ' sessions');
     });
 
     batchDelBtn.addEventListener('click', async () => {
@@ -216,7 +222,7 @@ export async function renderActivity(main) {
     main.appendChild(
       el('div', { class: 'card' }, [
         el('div', { class: 'search-bar search-bar-top' }, [searchInput]),
-        el('div', { class: 'card-body compact' }, [el('div', { class: 'table-wrap' }, [table])]),
+        el('div', { class: 'card-body compact' }, [tableArea('Tutoring sessions', table)]),
       ])
     );
     renderRows();

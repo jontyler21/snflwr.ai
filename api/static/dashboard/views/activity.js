@@ -5,6 +5,7 @@
 //   GET /api/analytics/activity/{profileId}?limit=50&days={days}
 //   GET /api/analytics/messages/{sessionId}
 
+import { announce, markChosen } from '../core/a11y.js';
 import { apiRequest } from '../core/api.js';
 import { getParentId } from '../core/session.js';
 import { boldParts, formatDuration, minutesPerDay } from '../core/format.js';
@@ -60,7 +61,10 @@ function showTranscriptModal(session) {
   });
   header.appendChild(closeBtn);
 
-  const body = el('div', { class: 'modal-body' });
+  // Can be scrolled with the arrow keys, also by browsers that don't offer it themselves.
+  const body = el('div', {
+    class: 'modal-body', tabindex: '0', role: 'region', 'aria-labelledby': 'transcript-modal-title',
+  });
   body.appendChild(
     el('div', { class: 'loading' }, [
       el('span', { class: 'spinner' }),
@@ -120,12 +124,14 @@ function showTranscriptModal(session) {
         list.appendChild(item);
       });
       body.appendChild(list);
+      announce(messages.length === 1 ? '1 message' : messages.length + ' messages');
     })
     .catch((err) => {
       body.textContent = '';
       body.appendChild(
         el('div', {
           class: 'msg-error',
+          role: 'alert',
           text: 'Could not load transcript: ' + ((err && (err.detail || err.message)) || String(err)),
         })
       );
@@ -206,7 +212,12 @@ async function loadActivityData(host, profileId, days) {
       });
       let transcript = '—';
       if (s.session_id) {
-        transcript = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'View' });
+        transcript = el('button', {
+          class: 'btn btn-sm btn-outline',
+          type: 'button',
+          text: 'View',
+          'aria-label': 'View transcript of ' + formatTime(s.started_at || s.created_at),
+        });
         transcript.addEventListener('click', () => showTranscriptModal(s));
       }
       return [
@@ -287,26 +298,31 @@ export async function render(container, params) {
   profileSelector.appendChild(profileSelect);
   container.appendChild(profileSelector);
 
-  const daySelector = el('div', { class: 'day-selector' });
+  const daySelector = el('div', { class: 'day-selector', role: 'group', 'aria-label': 'Time range' });
   [7, 30, 90].forEach((d) => {
     const btn = el('button', { type: 'button', text: d + ' days' });
-    if (d === 7) btn.className = 'active';
     btn.addEventListener('click', () => {
-      daySelector.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
+      markChosen(daySelector, btn);
       currentDays = d;
-      loadActivityData(activityContent, currentProfileId, currentDays);
+      showAnother();
     });
     daySelector.appendChild(btn);
   });
+  markChosen(daySelector, daySelector.firstChild);
   container.appendChild(daySelector);
 
   const activityContent = el('div', { id: 'activity-content' });
   container.appendChild(activityContent);
 
+  async function showAnother() {
+    const shown = profiles.find((p) => p.profile_id === currentProfileId);
+    await loadActivityData(activityContent, currentProfileId, currentDays);
+    announce(`Activity of ${shown.name}, last ${currentDays} days`);
+  }
+
   profileSelect.addEventListener('change', () => {
     currentProfileId = profileSelect.value;
-    loadActivityData(activityContent, currentProfileId, currentDays);
+    showAnother();
   });
 
   await loadActivityData(activityContent, currentProfileId, currentDays);

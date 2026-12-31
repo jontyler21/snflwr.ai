@@ -175,7 +175,7 @@ export default function AiSummaryPage() {
 
       <header className="sticky top-0 z-50 bg-[#070708]/90 backdrop-blur-md border-b border-white/[0.08]">
         <nav
-          className="max-w-4xl mx-auto px-6 h-16 flex items-center justify-between"
+          className="max-w-4xl mx-auto px-6 min-h-16 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
           aria-label="Summary page navigation"
         >
           <Link
@@ -185,7 +185,7 @@ export default function AiSummaryPage() {
             <SunflowerLogo />
             <span>snflwr.ai</span>
           </Link>
-          <div className="flex items-center gap-4 text-sm">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             <Link href="/" className="text-white/75 hover:text-white transition-colors">
               Home
             </Link>
@@ -205,7 +205,7 @@ export default function AiSummaryPage() {
         </nav>
       </header>
 
-      <main id="main-content" className="max-w-4xl mx-auto px-6 py-16">
+      <main id="main-content" className="max-w-4xl mx-auto px-6 py-16 [overflow-wrap:anywhere]">
         <article className="space-y-16">
           {/* Intro */}
           <header className="space-y-5 border-b border-white/[0.08] pb-10">
@@ -286,7 +286,12 @@ export default function AiSummaryPage() {
             <h2 id="comparison-heading" className="text-2xl font-bold text-white tracking-tight">
               How snflwr.ai Compares to Consumer Cloud Chatbots for K-12
             </h2>
-            <div className="overflow-x-auto rounded-2xl border border-white/[0.08]">
+            <div
+              className="overflow-x-auto rounded-2xl border border-white/[0.08]"
+              role="region"
+              aria-label="Comparison table"
+              tabIndex={0}
+            >
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="bg-white/[0.04] border-b border-white/[0.08]">

@@ -2,16 +2,18 @@
 
 import { useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
+import { useStill } from './Motion'
 import SunflowerSprout from './SunflowerSprout'
 
 export default function CTA() {
   const prefersReducedMotion = useReducedMotion()
+  const still = useStill()
   const [ghHovered, setGhHovered] = useState(false)
 
   return (
     <section
       id="get-started"
-      className="relative py-32 overflow-hidden scroll-mt-16"
+      className="relative py-32 overflow-hidden"
       aria-labelledby="cta-heading"
     >
       {/* Background glows */}
@@ -35,8 +37,8 @@ export default function CTA() {
           {/* Pulsing border glow */}
           <motion.div
             className="absolute inset-0 rounded-3xl pointer-events-none"
-            animate={prefersReducedMotion ? { opacity: 0.75 } : { opacity: [0.6, 1, 0.6] }}
-            transition={prefersReducedMotion ? {} : { duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
+            animate={still ? { opacity: 0.75 } : { opacity: [0.6, 1, 0.6] }}
+            transition={still ? { duration: 0 } : { duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
             style={{
               background: 'linear-gradient(135deg, rgba(251,191,36,0.3) 0%, rgba(16,185,129,0.3) 100%)',
               filter: 'blur(12px)',

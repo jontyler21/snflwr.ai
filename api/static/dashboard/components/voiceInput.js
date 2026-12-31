@@ -97,6 +97,7 @@ export function voiceButton({ profile, isOn, onDone }) {
     class: 'btn btn-sm btn-outline',
     type: 'button',
     text: isOn ? 'Turn Off Speaking' : 'Allow Speaking',
+    'aria-label': (isOn ? 'Turn Off Speaking for ' : 'Allow Speaking for ') + profile.name,
   });
   button.addEventListener('click', () => {
     if (!isOn) {

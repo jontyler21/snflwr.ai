@@ -2,6 +2,7 @@
 
 export function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
+  if (tag === 'th') node.setAttribute('scope', 'col');
   for (const [key, value] of Object.entries(attrs)) {
     if (value == null || value === false) continue;
     if (key === 'text') {
@@ -41,6 +42,16 @@ export function loadingEl(label = 'Loading…') {
     el('span', { class: 'spinner', 'aria-hidden': 'true' }),
     document.createTextNode(' ' + label),
   ]);
+}
+
+/** A wide table that is scrolled sideways, also with the arrow keys. */
+export function tableArea(label, table) {
+  return el('div', { class: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': label }, [table]);
+}
+
+/** A button's text with a picture in front that isn't read aloud. */
+export function withIcon(icon, text) {
+  return [el('span', { 'aria-hidden': 'true', text: icon + ' ' }), text];
 }
 
 export function emptyStateEl(icon, text) {

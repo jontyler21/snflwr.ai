@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { contactText, emailText } from '../../admin/components/safetyContactBanner.js';
+import './adminModules.js';
+
+const { contactText, emailText } = await import('../../admin/components/safetyContactBanner.js');
 
 const state = (changes) => ({
   problem: 'unconfirmed', address: 'nurse@school.example', sent_at: '2026-12-24T15:00:00+00:00', tutor_open: false, ...changes,

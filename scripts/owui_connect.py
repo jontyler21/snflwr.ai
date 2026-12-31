@@ -327,6 +327,26 @@ def _apply_ratings_off(config: dict) -> dict:
     return config
 
 
+# Open WebUI's "Accessibility Mode" is for everybody from the start: darker grays, a
+# visible focus and zoom on phones. Without it, small text has a contrast of 2 to 1. Who
+# doesn't like it can switch it off in their settings, and an administrator for all.
+_FOR_EVERYONE = "highContrastMode"
+
+
+def _easy_to_see(config: dict) -> bool:
+    ui = config.get("ui") or {}
+    return _FOR_EVERYONE in (ui.get("default_interface_settings") or {})
+
+
+def _apply_easy_to_see(config: dict) -> dict:
+    ui = config.setdefault("ui", {})
+    ui["default_interface_settings"] = {
+        _FOR_EVERYONE: True,
+        **(ui.get("default_interface_settings") or {}),
+    }
+    return config
+
+
 def _ui_settings_ok(config: dict) -> bool:
     """Every setting that this script looks after is as it should be."""
     return (
@@ -336,13 +356,15 @@ def _ui_settings_ok(config: dict) -> bool:
         and _ratings_off(config)
         and _only_proxy_models(config)
         and _suggestions_ok(config)
+        and _easy_to_see(config)
     )
 
 
 def _apply_ui_settings(config: dict) -> dict:
     config = _apply_tasks(_apply_disclosure_banner(config))
     config = _apply_waiting_page(_apply_ratings_off(config))
-    return _apply_suggestions(_apply_only_proxy_models(config))
+    config = _apply_suggestions(_apply_only_proxy_models(config))
+    return _apply_easy_to_see(config)
 
 
 # Open WebUI 0.10 replaced the single JSON-blob ``config`` row (id, data, version)
@@ -359,6 +381,7 @@ _KV_KEYS = (
     "ui.banners",
     "ui.prompt_suggestions",
     "ui.enable_message_rating",
+    "ui.default_interface_settings",
     "ui.pending_user_overlay_title",
     "ui.pending_user_overlay_content",
     "system_model.title.enable",

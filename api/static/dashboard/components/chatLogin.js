@@ -89,6 +89,7 @@ export function showChatLogin({ profile, doneText = 'Done', onDone }) {
     role: 'dialog',
     'aria-modal': 'true',
     'aria-labelledby': 'chat-login-title',
+    tabindex: '-1',
   });
   const body = el('div', { class: 'modal-body', 'aria-live': 'polite' });
   const footer = el('div', { class: 'modal-footer' });
@@ -113,6 +114,7 @@ export function showChatLogin({ profile, doneText = 'Done', onDone }) {
   function request() {
     body.replaceChildren(el('p', { text: 'Making the login…' }));
     footer.replaceChildren();
+    modal.focus();
     apiRequest('POST', '/api/profiles/' + encodeURIComponent(profile.profile_id) + '/chat-login')
       .then((login) => {
         const copyBtn = el('button', { class: 'btn btn-outline', type: 'button', text: 'Copy' });

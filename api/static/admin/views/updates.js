@@ -1,7 +1,7 @@
 // views/updates.js — Admin System & Package Updater view (zero innerHTML, strict CSP).
 
 import { apiJson } from '../core/api.js';
-import { clear, el, emptyStateEl, fmtTime, loadingEl } from '../core/dom.js';
+import { clear, el, emptyStateEl, fmtTime, loadingEl, tableArea, withIcon } from '../core/dom.js';
 import { toast } from '../components/toast.js';
 
 function copyText(text, label) {
@@ -58,8 +58,7 @@ export async function renderUpdates(main) {
       class: 'btn btn-primary',
       id: 'updates-check-btn',
       type: 'button',
-      text: '🔄 Check for Updates',
-    });
+    }, withIcon('🔄', 'Check for Updates'));
     checkBtn.addEventListener('click', async () => {
       checkBtn.disabled = true;
       checkBtn.textContent = 'Checking…';
@@ -70,7 +69,7 @@ export async function renderUpdates(main) {
       } catch (err) {
         toast(err.message || 'Update check failed', 'error');
         checkBtn.disabled = false;
-        checkBtn.textContent = '🔄 Check for Updates';
+        checkBtn.replaceChildren(...withIcon('🔄', 'Check for Updates'));
       }
     });
 
@@ -125,7 +124,7 @@ export async function renderUpdates(main) {
     ];
     const cmdList = el('div', { class: 'card-body cmd-list' });
     cmdRows.forEach(({ label, cmd }) => {
-      const copyBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Copy' });
+      const copyBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Copy', 'aria-label': 'Copy command: ' + label });
       copyBtn.addEventListener('click', () => copyText(cmd, 'Command'));
       cmdList.appendChild(
         el('div', { class: 'cmd-row' }, [
@@ -145,7 +144,7 @@ export async function renderUpdates(main) {
     );
 
     // Filter controls
-    const filterBar = el('div', { class: 'header-actions filter-bar' });
+    const filterBar = el('div', { class: 'header-actions filter-bar', role: 'group', 'aria-label': 'Which packages' });
     [
       { id: 'updates', label: `Safe Updates (${summary.safe_updates_available || 0})` },
       { id: 'held', label: `Held Majors (${summary.major_updates_held || 0})` },
@@ -155,6 +154,7 @@ export async function renderUpdates(main) {
         class: 'btn btn-sm ' + (filterMode === id ? 'btn-primary' : 'btn-outline'),
         type: 'button',
         text: label,
+        'aria-pressed': String(filterMode === id),
       });
       btn.addEventListener('click', () => {
         filterMode = id;
@@ -200,7 +200,7 @@ export async function renderUpdates(main) {
       });
 
       tableHost.appendChild(
-        el('div', { class: 'table-wrap' }, [
+        tableArea('Packages',
           el('table', { id: 'updates-table' }, [
             el('thead', {}, [
               el('tr', {}, [
@@ -214,8 +214,8 @@ export async function renderUpdates(main) {
               ]),
             ]),
             tbody,
-          ]),
-        ])
+          ])
+        )
       );
     }
 

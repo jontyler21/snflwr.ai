@@ -41,7 +41,7 @@ export function safetyContactWhatToDo(account) {
 export function safetyContactNotice(account) {
   return el('div', { class: 'alert-card severity-medium', role: 'status' }, [
     el('div', { class: 'alert-content' }, [
-      el('div', { class: 'alert-type', text: safetyContactTitle(account) }),
+      el('h3', { class: 'alert-type', text: safetyContactTitle(account) }),
       el('div', { class: 'alert-detail', text: safetyContactText(account) }),
       el('div', { class: 'alert-detail', text: safetyContactWhatToDo(account) }),
     ]),

@@ -20,7 +20,7 @@ export function safetyCheckBehind(account) {
 export function safetyCheckNotice() {
   return el('div', { class: 'alert-card severity-high', role: 'status' }, [
     el('div', { class: 'alert-content' }, [
-      el('div', { class: 'alert-type', text: 'A safety check is running late' }),
+      el('h3', { class: 'alert-type', text: 'A safety check is running late' }),
       el('div', { class: 'alert-detail', text: SAFETY_CHECK_TEXT }),
       el('div', {
         class: 'alert-detail',

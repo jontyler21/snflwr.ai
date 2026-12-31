@@ -1,7 +1,8 @@
 // views/users.js — Parent Accounts & Atomic Family Provisioning.
 
 import { apiJson } from '../core/api.js';
-import { clear, el, emptyStateEl, fmtDate, loadingEl, timeAgo } from '../core/dom.js';
+import { clear, el, emptyStateEl, fmtDate, loadingEl, tableArea, timeAgo, withIcon } from '../core/dom.js';
+import { announceWhenSettled } from '/dashboard/static/core/a11y.js';
 import { confirmDialog, mkGradeSelect, mkInput, openModal, paginationBar, showErr } from '../components/modal.js';
 import { toast, toastDeleted } from '../components/toast.js';
 
@@ -30,16 +31,18 @@ function showAddParentModal(onCreated) {
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         clear(errBox);
-        const name = document.getElementById('add-parent-name').value.trim();
-        const email = document.getElementById('add-parent-email').value.trim();
-        const password = document.getElementById('add-parent-pass').value;
+        const [nameInput, emailInput, passInput] = ['name', 'email', 'pass'].map((part) =>
+          document.getElementById('add-parent-' + part));
+        const name = nameInput.value.trim();
+        const email = emailInput.value.trim();
+        const password = passInput.value;
 
         if (!name || !email || !password) {
-          showErr(errBox, 'All fields are required.');
+          showErr(errBox, 'All fields are required.', !name ? nameInput : !email ? emailInput : passInput);
           return;
         }
         if (password.length < 8) {
-          showErr(errBox, 'Password must be at least 8 characters.');
+          showErr(errBox, 'Password must be at least 8 characters.', passInput);
           return;
         }
 
@@ -92,6 +95,7 @@ function showFamilyCredentialsModal(result) {
   openModal({
     title: 'Family Provisioned — Save Credentials',
     wide: true,
+    startAtTop: true,
     buildBody: () => el('div', { class: 'modal-body' }, [
       el('div', {
         class: 'msg msg-warning',
@@ -122,12 +126,14 @@ function showProvisionFamilyModal(onCreated) {
 
   function addChildRow() {
     const idx = ++childSeq;
-    const row = el('div', { class: 'family-child-row', 'data-child-row': String(idx) });
+    const row = el('div', {
+      class: 'family-child-row', 'data-child-row': String(idx), role: 'group', 'aria-label': 'Child ' + idx,
+    });
     const removeBtn = el('button', {
       class: 'btn btn-sm btn-ghost',
       type: 'button',
       text: 'Remove',
-      'aria-label': 'Remove child row',
+      'aria-label': 'Remove child ' + idx,
     });
     removeBtn.addEventListener('click', () => row.remove());
 
@@ -152,7 +158,10 @@ function showProvisionFamilyModal(onCreated) {
     wide: true,
     buildBody: ({ close }) => {
       const addChildBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: '+ Add Child' });
-      addChildBtn.addEventListener('click', addChildRow);
+      addChildBtn.addEventListener('click', () => {
+        addChildRow();
+        document.getElementById('fam-child-name-' + childSeq).focus();
+      });
       addChildRow();
 
       const form = el('form', { id: 'provision-family-form', novalidate: true }, [
@@ -180,7 +189,11 @@ function showProvisionFamilyModal(onCreated) {
         const pPhone = document.getElementById('fam-parent-phone').value.trim();
 
         if (!pName || !pEmail) {
-          showErr(errBox, 'Parent name and email are required.');
+          showErr(
+            errBox,
+            'Parent name and email are required.',
+            document.getElementById(pName ? 'fam-parent-email' : 'fam-parent-name')
+          );
           return;
         }
 
@@ -192,7 +205,12 @@ function showProvisionFamilyModal(onCreated) {
           const cGrade = document.getElementById(`fam-child-grade-${idx}`).value;
           if (!cName && !cDob && !cGrade) continue;
           if (!cName || !cDob || !cGrade) {
-            showErr(errBox, 'Each child row needs a name, birthdate, and grade.');
+            const missing = !cName ? 'name' : !cDob ? 'dob' : 'grade';
+            showErr(
+              errBox,
+              'Each child row needs a name, birthdate, and grade.',
+              document.getElementById(`fam-child-${missing}-${idx}`)
+            );
             return;
           }
           children.push({ name: cName, birthdate: cDob, grade: cGrade });
@@ -331,7 +349,7 @@ export async function renderUsers(main) {
     const addParentBtn = el('button', { class: 'btn btn-primary', type: 'button', text: '+ Add Parent' });
     addParentBtn.addEventListener('click', () => showAddParentModal(loadPage));
 
-    const provisionBtn = el('button', { class: 'btn btn-outline', type: 'button', text: '🏠 Provision Family' });
+    const provisionBtn = el('button', { class: 'btn btn-outline', type: 'button', }, withIcon('🏠', 'Provision Family'));
     provisionBtn.addEventListener('click', () => showProvisionFamilyModal(loadPage));
 
     const batchDelBtn = el('button', {
@@ -386,7 +404,7 @@ export async function renderUsers(main) {
           ])
         );
         syncBatchBtn();
-        return;
+        return 0;
       }
 
       filtered.forEach((a) => {
@@ -398,10 +416,10 @@ export async function renderUsers(main) {
         });
         cb.addEventListener('change', syncBatchBtn);
 
-        const editBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Edit' });
+        const editBtn = el('button', { class: 'btn btn-sm btn-outline', type: 'button', text: 'Edit', 'aria-label': 'Edit ' + (a.name || a.email) });
         editBtn.addEventListener('click', () => showEditParentModal(a, loadPage));
 
-        const delBtn = el('button', { class: 'btn btn-sm btn-danger', type: 'button', text: 'Delete' });
+        const delBtn = el('button', { class: 'btn btn-sm btn-danger', type: 'button', text: 'Delete', 'aria-label': 'Delete ' + (a.name || a.email) });
         delBtn.addEventListener('click', async () => {
           const ok = await confirmDialog({
             title: 'Delete parent account?',
@@ -450,6 +468,7 @@ export async function renderUsers(main) {
         );
       });
       syncBatchBtn();
+      return filtered.length;
     }
 
     selectAll.addEventListener('change', () => {
@@ -460,7 +479,8 @@ export async function renderUsers(main) {
     // Non-destructive live filtering: only updates <tbody>, preserving focus and cursor.
     searchInput.addEventListener('input', () => {
       searchQuery = searchInput.value;
-      renderRows();
+      const shown = renderRows();
+      announceWhenSettled(shown === 1 ? '1 parent account' : shown + ' parent accounts');
     });
 
     batchDelBtn.addEventListener('click', async () => {
@@ -499,7 +519,7 @@ export async function renderUsers(main) {
 
     const cardChildren = [
       el('div', { class: 'search-bar search-bar-top' }, [searchInput]),
-      el('div', { class: 'card-body compact' }, [el('div', { class: 'table-wrap' }, [table])]),
+      el('div', { class: 'card-body compact' }, [tableArea('Parent accounts', table)]),
     ];
     const pager = paginationBar({
       total,
