@@ -25,6 +25,9 @@ services:
         --storage.tsdb.retention.time=30d
     environment:
       - PROMETHEUS_METRICS_TOKEN=${PROMETHEUS_METRICS_TOKEN:?Set it in .env.production, see enterprise/README.md}
+    # A new number from enterprise/build.sh when one of the files below has changed.
+    labels:
+      ai.snflwr.mounted-files: ${SNFLWR_MOUNTED_FILES:-}
     volumes:
       - ../../enterprise/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ../../enterprise/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -52,6 +55,9 @@ services:
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
       - SMTP_USE_TLS=${SMTP_USE_TLS:-true}
       - SMTP_USE_SSL=${SMTP_USE_SSL:-}
+    # A new number from enterprise/build.sh when one of the files below has changed.
+    labels:
+      ai.snflwr.mounted-files: ${SNFLWR_MOUNTED_FILES:-}
     volumes:
       - ../../enterprise/monitoring/start-alertmanager.sh:/etc/alertmanager/start.sh:ro
       - alertmanager-data:/alertmanager
@@ -81,6 +87,9 @@ services:
       - GF_PLUGINS_PREINSTALL_DISABLED=true
       - GF_NEWS_NEWS_FEED_ENABLED=false
       - GF_SNAPSHOTS_EXTERNAL_ENABLED=false
+    # A new number from enterprise/build.sh when one of the files below has changed.
+    labels:
+      ai.snflwr.mounted-files: ${SNFLWR_MOUNTED_FILES:-}
     volumes:
       - ../../enterprise/monitoring/grafana/datasource.yml:/etc/grafana/provisioning/datasources/snflwr.yml:ro
       - ../../enterprise/monitoring/grafana/provisioning.yml:/etc/grafana/provisioning/dashboards/snflwr.yml:ro

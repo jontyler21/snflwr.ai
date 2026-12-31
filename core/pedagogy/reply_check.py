@@ -29,7 +29,7 @@ import math
 import re
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Tuple
 
 from core.pedagogy.algebra_check import (
     Equation,
@@ -123,26 +123,61 @@ _SUPPOSING = re.compile(
 _BOTH = re.compile(r"\s*(?:,|,?\s*(?:and|or))\s*", re.IGNORECASE)
 
 
-def _wrong_solution(text: str, question_runs: List[Run]) -> Optional[str]:
+class _OpenEquations:
+    """The equations of an example whose solution has not been stated completely.
+
+    Each entry holds the alternatives of which one has to be solved. They all have the
+    same letters, and an entry that some values solve is not tried with these again: a
+    long reply would otherwise go through all its equations at every number.
+    """
+
+    def __init__(self) -> None:
+        self._entries: Dict[frozenset, List[Tuple[int, List[Equation]]]] = {}
+        self._tried: Dict[Tuple[Tuple[str, float], ...], int] = {}
+        self._newest: List[Equation] = []
+        self._count = 0
+
+    def add(self, equation: Equation, *, instead: bool) -> None:
+        """``instead``: "or x - 1 = -4", if it has the letters of the one before."""
+        if instead and self._newest and self._newest[0].letters == equation.letters:
+            self._newest.append(equation)
+            return
+        self._newest = [equation]
+        entries = self._entries.setdefault(equation.letters, [])
+        entries.append((self._count, self._newest))
+        self._count += 1
+
+    def first_unsolved(self, values: Dict[str, float]) -> Optional[Equation]:
+        """The first one that has a value for each letter, and isn't solved by them."""
+        unsolved: List[Tuple[int, Equation]] = []
+        for letters, entries in self._entries.items():
+            if not letters <= values.keys():
+                continue
+            at = tuple((letter, values[letter]) for letter in sorted(letters))
+            for number, alternatives in entries[self._tried.get(at, 0) :]:
+                if all(satisfies(one, values) is False for one in alternatives):
+                    unsolved.append((number, alternatives[0]))
+                    break
+            else:
+                self._tried[at] = len(entries)
+        return min(unsolved, key=lambda found: found[0])[1] if unsolved else None
+
+
+def _wrong_solution(
+    text: str, runs: List[Run], question_runs: List[Run]
+) -> Optional[str]:
     """An example whose stated solution does not solve its equations."""
     asked = {run.text.replace(" ", "") for run in question_runs}
-    # Each entry holds the alternatives of which one has to be solved.
-    equations: List[List[Equation]] = []
+    equations = _OpenEquations()
     values: Dict[str, float] = {}
     said: List[str] = []
     last: Optional[Run] = None
 
     def mistake() -> Optional[str]:
-        for alternatives in equations:
-            if all(
-                equation.letters <= values.keys()
-                and satisfies(equation, values) is False
-                for equation in alternatives
-            ):
-                return f"{alternatives[0].text} with {', '.join(said)}"
-        return None
+        unsolved = equations.first_unsolved(values)
+        return f"{unsolved.text} with {', '.join(said)}" if unsolved else None
 
-    for run in read_runs(text):
+    for run in runs:
         if run.text.replace(" ", "") in asked:
             continue
         if run.solution:
@@ -162,19 +197,15 @@ def _wrong_solution(text: str, question_runs: List[Run]) -> Optional[str]:
                 if found := mistake():
                     return found
                 if equation.letters <= values.keys():
-                    equations, values, said = [], {}, []
+                    equations, values, said = _OpenEquations(), {}, []
             if is_an_assignment(equation):
                 continue
-            if (
-                equations
-                and last is not None
+            equations.add(
+                equation,
+                instead=last is not None
                 and len(equation.letters) == 1
-                and equations[-1][0].letters == equation.letters
-                and _BOTH.fullmatch(text[last.end : run.start])
-            ):
-                equations[-1].append(equation)
-            else:
-                equations.append([equation])
+                and bool(_BOTH.fullmatch(text[last.end : run.start])),
+            )
             last = run
     return mistake() if values else None
 
@@ -191,10 +222,11 @@ def wrong_example(question: str, reply: str) -> Optional[Finding]:
             return Finding(WRONG_EXAMPLE, f"{step.expr} = {step.claimed}")
     text = normalise(text)
     asked = read_runs(normalise(_plain(question)))
-    if mistake := _wrong_solution(text, asked):
+    runs = read_runs(text)
+    if mistake := _wrong_solution(text, runs, asked):
         return Finding(WRONG_EXAMPLE, mistake)
     said = {run.text.replace(" ", "") for run in asked}
-    own = [run for run in read_runs(text) if run.text.replace(" ", "") not in said]
+    own = [run for run in runs if run.text.replace(" ", "") not in said]
     mistake = wrong_step(text, own)
     return Finding(WRONG_EXAMPLE, mistake) if mistake else None
 

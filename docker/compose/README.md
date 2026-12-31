@@ -26,7 +26,7 @@ Combine with the home or production stack using multiple `-f` flags:
 
 | File | What it adds |
 |------|-------------|
-| `docker-compose.tier1.yml` | Home stack only. Learning tools: a voice that reads answers aloud (Speaches), a whiteboard (Excalidraw), science simulations (PhET, with `--profile library`), and one HTTPS address for all of it (Caddy) |
+| `docker-compose.tier1.yml` | Home stack only. Learning tools: a voice that reads answers aloud (Speaches), a whiteboard (Excalidraw), and one HTTPS address for all of it (Caddy) |
 | `docker-compose.tier2.yml` | Home stack only. A status page that tells you when the tutor or the nightly backup stops (Uptime Kuma) |
 | `docker-compose.gpu.yml` | NVIDIA GPU passthrough for Ollama |
 | `docker-compose.monitoring.yml` | Prometheus, Alertmanager and Grafana for the production stack: [Monitoring Guide](../../docs/deployment/MONITORING_GUIDE.md) |
@@ -35,17 +35,14 @@ Combine with the home or production stack using multiple `-f` flags:
 The home stack with the learning tools and the status page:
 
 ```bash
-python3 scripts/download_offline_library.py --pack starter   # the simulations, 110 MB
 docker compose --env-file .env.home \
   -f docker/compose/docker-compose.home.yml \
   -f docker/compose/docker-compose.tier1.yml \
   -f docker/compose/docker-compose.tier2.yml \
-  --profile library \
   up -d --build
 ```
 
-- Leave out the first command and `--profile library` if you don't want the simulations.
 - The first start also downloads the voice, about 700 MB. Until it is there, "read aloud" gives an error.
-- `./deploy.sh` starts the home stack alone and takes the add-ons away. Run the command again after each update. Drawings, simulations and the status page's data stay.
-- Only the simulations in `data/library` are shown. Wikipedia and the other packs of older versions are not, because no safety check reads what is in them. You can delete those files.
-- Each one opens on this computer at `http://localhost:3003` (whiteboard), `http://localhost:3002` (simulations) and `http://localhost:3004` (status page). The first two are also at `https://localhost:8443/whiteboard` and `/library`.
+- `./deploy.sh` starts the home stack alone and takes the add-ons away. Run the command again after each update. Drawings and the status page's data stay.
+- Older versions also had science simulations, Wikipedia and other packs. They are gone, and you can delete the folder `data/library`.
+- On this computer, the whiteboard is at `http://localhost:3003` and the status page at `http://localhost:3004`. On the other devices at home, the whiteboard is at `/whiteboard` of the gateway's address.

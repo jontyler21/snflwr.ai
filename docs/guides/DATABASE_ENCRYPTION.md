@@ -369,25 +369,20 @@ encryption_key = keyring.get_password("snflwr_ai", "db_encryption")
 
 ### Key Rotation
 
-To rotate encryption keys periodically:
+Do this if somebody else may know the key. Stop snflwr.ai first, then run this in its folder:
 
 ```bash
-# 1. Decrypt database to temporary file
-python scripts/database/decrypt_database.py \
-    --source data/snflwr.db \
-    --key "$OLD_KEY" \
-    --output data/temp_unencrypted.db
-
-# 2. Re-encrypt with new key
-python scripts/database/encrypt_database.py \
-    --source data/temp_unencrypted.db \
-    --key "$NEW_KEY"
-
-# 3. Securely delete temporary file
-shred -u data/temp_unencrypted.db  # Linux/macOS
-# or
-sdelete data/temp_unencrypted.db   # Windows
+venv/bin/python scripts/database/rotate_encryption_key.py       # Linux
+venv\Scripts\python scripts\database\rotate_encryption_key.py   # Windows
 ```
+
+It makes a new random key, gives it to a copy of the database, compares the copy with the
+original, and only then puts it in place and writes the key into `.env`. The old database and
+the old `.env` stay beside the new ones, with the ending `.old-key`. If the computer stops in
+between, run it again: it finishes the change.
+
+Afterwards, copy `.env` to a safe place again. When snflwr.ai works, make a new backup and
+delete the files that end in `.old-key`. Backups from before still need the old key.
 
 ---
 

@@ -25,14 +25,7 @@ from datetime import datetime, timezone
 # Add parent directory to path to import modules
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-try:
-    from pysqlcipher3 import dbapi2 as sqlcipher
-
-    SQLCIPHER_AVAILABLE = True
-except ImportError:
-    SQLCIPHER_AVAILABLE = False
-    sqlcipher = None  # Set to None so we can check later
-
+from storage.db_adapters import SQLCIPHER_AVAILABLE, sqlcipher
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -104,7 +97,11 @@ def migrate_to_encrypted(
 
         # Get list of all tables
         cursor = source_conn.cursor()
-        cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        # SQLite keeps tables of its own (sqlite_sequence), and fills them by itself.
+        cursor.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type='table' AND name NOT GLOB 'sqlite_*'"
+        )
         tables = [row[0] for row in cursor.fetchall()]
         cursor.close()
 
@@ -177,6 +174,18 @@ def migrate_to_encrypted(
                 dest_conn.commit()
 
             print("[OK]")
+
+        # The numbers of deleted rows must not be given out again.
+        if source_conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'"
+        ).fetchone():
+            numbers = source_conn.execute("SELECT name, seq FROM sqlite_sequence")
+            dest_conn.execute("DELETE FROM sqlite_sequence")
+            dest_conn.executemany(
+                "INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)",
+                [tuple(row) for row in numbers],
+            )
+            dest_conn.commit()
 
         print(f"[OK] All data migrated successfully")
 

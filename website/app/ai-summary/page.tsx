@@ -28,7 +28,7 @@ const factSheet: { term: string; value: string }[] = [
   { term: 'Hosting & Privacy Model', value: 'Runs on a home PC or an on-premise school server; tutoring works offline. Zero cloud accounts, zero telemetry. Email alerts (which include the child’s name), off-site backup, error reporting and remote inference send data out only if the operator turns them on. Once a day it reads the public list of its releases on GitHub to tell whoever runs it about updates. That sends nothing about anybody, and can be switched off.' },
   { term: 'Safety Architecture', value: 'Backend-enforced, fail-closed 5-stage FastAPI proxy between Open WebUI and Ollama. Students cannot switch it off from the browser; admin accounts chat unfiltered for testing, so students should never be given one.' },
   { term: 'Default Local AI Stack', value: 'US-origin open-weight models via Ollama: Google Gemma 4 (tutor) + IBM Granite Guardian (safety classifier).' },
-  { term: 'Included Student Tools', value: 'Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki .apkg export), Pyodide browser WASM Python sandbox, Excalidraw whiteboard, offline science simulations (PhET), Speaches local read-aloud.' },
+  { term: 'Included Student Tools', value: 'Open WebUI tutor, SilverBullet Markdown Study Vault (with Anki .apkg export), Pyodide browser WASM Python sandbox, Excalidraw whiteboard, Speaches local read-aloud.' },
   { term: 'Encryption & Auth', value: 'SQLCipher AES-256 database encryption at rest for home installs, field-level encryption on every install, covering child names, birthdates and emails; Argon2id password hashing; Caddy automatic HTTPS / TLS 1.3. The chat page (Open WebUI) keeps its own copy of chats on the same machine. Home installs made with deploy.sh encrypt that copy; school servers and other installs do not. Turn on disk encryption in every case.' },
   { term: 'Privacy Controls', value: 'A parent’s consent before a child under 13 can chat, one-click data export, deletion that includes Study Vaults, and a log of who opened or changed a student’s data. These are product features, not a legal certification.' },
   { term: 'Minimum Hardware', value: 'For tutoring: Linux or Windows with an NVIDIA graphics card with 24 GB of memory, 24 GB of RAM and 60 GB of free disk. On a smaller machine, or a Mac, the tutor stays off.' },
@@ -115,7 +115,7 @@ const faqs = [
   },
   {
     q: 'What study tools come bundled with snflwr.ai?',
-    a: 'In addition to the AI tutor, snflwr.ai ships with a per-child SilverBullet Markdown Study Vault (with one-click Anki .apkg flashcard export), Pyodide Python sandbox, Excalidraw whiteboard, offline science simulations (PhET), Speaches local read-aloud, Caddy automatic HTTPS, and Uptime Kuma monitoring.',
+    a: 'In addition to the AI tutor, snflwr.ai ships with a per-child SilverBullet Markdown Study Vault (with one-click Anki .apkg flashcard export), Pyodide Python sandbox, Excalidraw whiteboard, Speaches local read-aloud, Caddy automatic HTTPS, and Uptime Kuma monitoring.',
   },
   {
     q: 'Which privacy controls does snflwr.ai have for COPPA and FERPA?',

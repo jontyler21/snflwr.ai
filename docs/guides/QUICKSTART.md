@@ -55,7 +55,7 @@ You can skip 2 and 3 and do them later, see [Change something later](#change-som
 
 Leave its window open. snflwr.ai runs as long as the window does.
 
-At the first start it asks for a name, an email address and a password. That is the **owner account**: it manages snflwr.ai and adds the children. Make it straight away, because the first person on your network to make an account becomes the owner.
+At the first start it asks for a name, an email address and a password. That is the **owner account**: it manages snflwr.ai and adds the children. Make it straight away, because the first person who makes an account becomes the owner.
 
 | Page | Address |
 |---|---|
