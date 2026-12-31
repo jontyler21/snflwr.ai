@@ -8,7 +8,9 @@ For each child with a chat login:
 
 * The student page gets an account with the same sign-in name and the same id, so the
   parent's settings, limits and saved chats go on without a gap.
-* The child gets A NEW PASSWORD. Open WebUI gives nobody the old one.
+* The child keeps their password. The student page asks Open WebUI about it when the child
+  signs in there for the first time (student_page/open_webui.py), so Open WebUI has to go
+  on running until then.
 * The chats of the last 180 days are copied. Older ones would be deleted anyway.
 * A login that waits for a parent's consent (core/closed_logins.py) is closed there too.
 
@@ -55,8 +57,6 @@ class Moved:
 
     user_id: str
     name: str = ""
-    # Only when the account is new.
-    password: Optional[str] = None
     # Why something is missing, or None when all is there.
     problem: Optional[str] = None
 
@@ -81,8 +81,9 @@ class StudentPage:
         response = self._call("GET", user_id, expected=(200, 404))
         return response.json() if response.status_code == 200 else None
 
-    def make_account(self, user_id: str, name: str, password: str, layout: str) -> None:
-        wanted = {"name": name, "password": password, "layout": layout}
+    def make_account(self, user_id: str, name: str, layout: str) -> None:
+        """An account with the password that the child has in Open WebUI."""
+        wanted = {"name": name, "layout": layout}
         self._call("PUT", user_id, wanted, expected=(201,))
 
     def close_account(self, user_id: str) -> None:
@@ -181,9 +182,7 @@ def move_children(db: Any, student_page: StudentPage) -> Iterator[Moved]:
             try:
                 _move(chat_page, student_page, child["age"], moved)
             except (ChatPageUnavailable, StudentPageUnavailable):
-                if moved.password:
-                    yield moved  # nobody could find out the password later
-                raise
+                raise  # the others would fail too
             except (ChatPageError, StudentPageError) as exc:
                 moved.problem = str(exc)
             except (AttributeError, KeyError, TypeError, ValueError) as exc:
@@ -220,12 +219,8 @@ def _move(
         return
     moved.name = there["email"].removesuffix(f"@{child_login.EMAIL_DOMAIN}")
     if student_page.account(user_id) is None:
-        password = child_login.new_password()
         young = age is not None and age <= _YOUNG_UP_TO
-        student_page.make_account(
-            user_id, moved.name, password, "young" if young else "teen"
-        )
-        moved.password = password
+        student_page.make_account(user_id, moved.name, "young" if young else "teen")
         if there["role"] == _SHUT:
             student_page.close_account(user_id)
     since = time.time() - safety_config.CONVERSATION_RETENTION_DAYS * 86400

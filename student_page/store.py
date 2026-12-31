@@ -48,7 +48,7 @@ _SCHEMA = (
         name TEXT NOT NULL UNIQUE,
         snflwr_user TEXT NOT NULL UNIQUE,
         layout TEXT NOT NULL CHECK (layout IN ('young', 'teen')),
-        password_hash TEXT NOT NULL,
+        password_hash TEXT,
         is_open INTEGER NOT NULL DEFAULT 1,
         created_at INTEGER NOT NULL
     ) STRICT""",
@@ -237,8 +237,13 @@ class Store:
     # -- students ------------------------------------------------------------------------
 
     def add_student(
-        self, name: str, snflwr_user: str, layout: Layout, password_hash: str
+        self,
+        name: str,
+        snflwr_user: str,
+        layout: Layout,
+        password_hash: Optional[str],
     ) -> None:
+        """Without a hash, the password is the one that they have in Open WebUI."""
         name = new_name(name)
         with self._change():
             if self._one("SELECT 1 FROM students WHERE snflwr_user = ?", snflwr_user):
@@ -327,8 +332,8 @@ class Store:
                 "program reads it. The page clears the log within the hour"
             )
 
-    def student_named(self, name: str) -> Optional[tuple[Student, str]]:
-        """The student with this name, and the hash of their password.
+    def student_named(self, name: str) -> Optional[tuple[Student, Optional[str]]]:
+        """The student with this name, and the hash of their password, if it is known.
 
         Also when the account is closed: ``sign_in`` finds that out.
         """

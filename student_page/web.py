@@ -5,7 +5,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import asdict
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncIterator, Callable, Optional, TypeVar
 
 from starlette.applications import Starlette
 from starlette.datastructures import Headers, MutableHeaders
@@ -28,6 +28,7 @@ from student_page.attempts import Attempts
 from student_page.config import Config
 from student_page.incoming import Refused, json_of, not_understood
 from student_page.old_chats import delete_again_and_again
+from student_page.open_webui import OpenWebUI, OpenWebUIError
 from student_page.store import (
     SIGN_IN_LASTS,
     DatabaseFailed,
@@ -39,6 +40,8 @@ from student_page.store import (
 from student_page.tutor import Tutor, TutorError, Writer, whole_letters
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 # Checking a password takes 19 MB of memory and a processor for a moment. Each thread
 # keeps that memory for the next one, so their number decides how much the program needs.
@@ -212,8 +215,13 @@ class _Site:
         )
         self._attempts = Attempts()
         self._tutor = Tutor(config.api_url, config.api_key)
+        self._open_webui = OpenWebUI(config.open_webui_url)
         self.accounts = accounts.Accounts(
-            store, self._database, self._hash_of, config.api_key
+            store,
+            self._database,
+            self._hash_of,
+            config.api_key,
+            can_ask_open_webui=self._open_webui.is_there,
         )
         self._answers = Answers(store, self._database, self._tutor)
         self._secure = config.secure_cookies
@@ -231,14 +239,38 @@ class _Site:
             deleting.cancel()
             await self._answers.finish()
             await self._tutor.close()
+            await self._open_webui.close()
             self._passwords.shutdown()
             self._database.close()
             self._store.close()
 
+    async def _with_passwords(self, work: Callable[..., T], *args: Any) -> T:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(self._passwords, work, *args)
+
     async def _hash_of(self, password: str) -> str:
-        return await asyncio.get_running_loop().run_in_executor(
-            self._passwords, passwords.hash_of, password
+        return await self._with_passwords(passwords.hash_of, password)
+
+    async def _is_right_in_open_webui(self, student: Student, password: str) -> bool:
+        """For a student who hasn't signed in here yet. From now on the page knows it."""
+        try:
+            right = await self._open_webui.password_in(
+                student.name, student.snflwr_user, password
+            )
+        except OpenWebUIError as problem:
+            logger.error("a password can't be checked: %s", problem)
+            raise Refused(
+                503,
+                "I can't check passwords right now. Please try again in a moment.",
+            ) from problem
+        if right is None:
+            return False
+        await self._database(
+            self._store.change_account,
+            student.snflwr_user,
+            password_hash=await self._hash_of(right),
         )
+        return True
 
     async def health(self, request: Request) -> Response:
         await self._database(self._store.check)
@@ -283,9 +315,10 @@ class _Site:
             )
         found = await self._database(self._store.student_named, name)
         student, stored = found or (None, None)
-        right = await asyncio.get_running_loop().run_in_executor(
-            self._passwords, passwords.is_right, password, stored
-        )
+        if student and stored is None:
+            right = await self._is_right_in_open_webui(student, password)
+        else:
+            right = await self._with_passwords(passwords.is_right, password, stored)
         if student is None or not right:
             raise _wrong_password()
         self._attempts.forget(name)

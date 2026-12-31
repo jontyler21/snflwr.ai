@@ -628,7 +628,9 @@ class TestAccounts:
         ask("PUT", "u-1", 409, **{**self.NEW, "name": "Maya@snflwr.local"})
         ask("PUT", "snflwr-maya", 409, **self.NEW)
         ask("PATCH", "snflwr-maya", 409, name="leo", layout="teen")
+        # Without Open WebUI there is nobody to ask for the password.
         ask("PUT", "u-1", 400, name="zoe", layout="teen")
+        ask("PUT", "u-1", 400, name="zoe", password="tigercloudpiano")
         for wrong in (
             {},
             {"name": "!"},
@@ -948,8 +950,9 @@ class TestConfig:
         monkeypatch.setenv("STUDENT_PAGE_LISTEN", "[::1]:80")
         monkeypatch.setenv("SNFLWR_API_URL", "http://api:39150/")
         monkeypatch.setenv("STUDENT_PAGE_PLAIN_HTTP", "true")
+        monkeypatch.setenv("STUDENT_PAGE_OPEN_WEBUI_URL", "http://chat:8080/")
         assert Config.from_environment() == Config(
-            "::1", 80, "http://api:39150", API_KEY, False
+            "::1", 80, "http://api:39150", API_KEY, False, "http://chat:8080"
         )
 
     @pytest.mark.parametrize("listen", ["3100", "host", "host:port", "a@b:1", "h:0/x"])

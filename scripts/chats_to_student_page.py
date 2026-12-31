@@ -6,8 +6,9 @@ snflwr-api runs, while Open WebUI and the student page both run:
 
     STUDENT_PAGE_URL=http://127.0.0.1:3100 python scripts/chats_to_student_page.py
 
-It prints each child's sign-in name with the new password. That is the only time that
-anybody can see the passwords, so keep the list safe until every child has theirs.
+The student page needs STUDENT_PAGE_OPEN_WEBUI_URL for it, so that children can sign in
+there with the password that they have. This prints the sign-in name of each child who is
+done.
 
 Exit codes:
     0  everything is there
@@ -40,11 +41,9 @@ def main() -> int:
     try:
         with StudentPage(url, key) as student_page:
             for moved in move_children(DatabaseManager(), student_page):
-                password = moved.password or "(has a login there already)"
-                if moved.name:
-                    # Right away: if this breaks off, the list so far is not lost.
-                    print(f"{moved.name}  {password}", flush=True)
-                if moved.problem:
+                if moved.problem is None:
+                    print(moved.name, flush=True)
+                else:
                     failed += 1
                     who = moved.name or moved.user_id
                     print(f"NOT COMPLETE: {who}: {moved.problem}", file=sys.stderr)

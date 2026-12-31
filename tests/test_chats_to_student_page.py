@@ -11,7 +11,6 @@ from student_page.store import Layout, Message, Store
 from student_page.web import make_app
 
 from core import child_login
-from core.chat_page_copy import ChatPageUnavailable
 from core.chats_to_student_page import StudentPage, messages_of, move_children
 from tests.fake_chat_page import PAGE, FakeChatPage
 from tests.test_chat_page_copy import OWNER, _account, _child
@@ -26,6 +25,9 @@ class ChatPageWithWords(FakeChatPage):
     def __init__(self, users):
         super().__init__(users)
         self.words = {}  # chat -> its title and messages
+        self.passwords = {}  # account -> password
+        self.tries = []  # what was tried to sign in
+        self.sign_in_status = None  # an answer in place of the right one
 
     def email_of(self, user_id):
         if user_id == OWNER:
@@ -38,6 +40,14 @@ class ChatPageWithWords(FakeChatPage):
         return chat_id
 
     def answer(self, method, path, query, token, body):
+        if path == "/api/v1/auths/signin":
+            self.tries.append((body["email"], body["password"]))
+            if self.sign_in_status:
+                return self.sign_in_status, {"detail": "not now"}
+            for user_id, password in self.passwords.items():
+                if (self.email_of(user_id), password) == tuple(body.values()):
+                    return 200, {"id": user_id, "token": f"jwt-{user_id}"}
+            return 400, {"detail": "The email or password provided is incorrect."}
         chat_id = path.removeprefix("/api/v1/chats/")
         if method != "GET" or chat_id not in self.words:
             return super().answer(method, path, query, token, body)
@@ -82,11 +92,13 @@ def db(each_database, chat_page):
 
 
 @pytest.fixture
-def page(tmp_path):
+def page(tmp_path, chat_page):
     """The real student page, and a second look into its file."""
     store = Store(tmp_path / "student-page.db", FILE_KEY)
     look = Store(tmp_path / "student-page.db", FILE_KEY)
-    settings = Config("127.0.0.1", 0, "http://127.0.0.1:9", API_KEY, True)
+    settings = Config(
+        "127.0.0.1", 0, "http://127.0.0.1:9", API_KEY, True, chat_page.url
+    )
     with served(make_app(settings, store)) as url:
         yield url, look
     look.close()
@@ -134,13 +146,10 @@ def test_logins_and_chats_come_over_and_a_second_run_changes_nothing(
     assert look.account("maya").layout is Layout.YOUNG
     assert look.account("leo").layout is Layout.TEEN
     assert look.account(OWNER) is None
-    _, stored = look.student_named("maya")
-
     later = chat_page.write("maya", 0, QUESTION)
     again = _move(db, url)
-    assert again["maya"].password is None and again["maya"].problem is None
+    assert again["maya"].problem is None
     assert set(_chats(look, "maya")) == {kept, put_away, later}
-    assert look.student_named("maya")[1] == stored
     # Open WebUI keeps everything, and no sign-in stays open there.
     assert len(chat_page.chats) == 5 + PAGE + 1
     assert set(chat_page.signed_out) >= {"maya", "leo"}
@@ -175,7 +184,7 @@ def test_what_goes_wrong_with_one_child_is_said_and_the_others_go_on(
     assert "administrator" in moved["cleo"].problem
     assert moved["dan"].problem is None and len(_chats(look, "dan")) == 1
     # The one with the fault has the login, and gets the rest with the next run.
-    assert moved["ben"].password
+    assert look.account("ben")
 
 
 def test_a_name_that_somebody_else_has_is_not_taken_away(db, chat_page, page):
@@ -184,7 +193,7 @@ def test_a_name_that_somebody_else_has_is_not_taken_away(db, chat_page, page):
     _child(db, chat_page, "maya")
     chat_page.write("maya", 1, QUESTION)
     moved = _move(db, url)["maya"]
-    assert "already used" in moved.problem and moved.password is None
+    assert "already used" in moved.problem
     assert _chats(look, "maya") == {}
 
 
@@ -201,23 +210,13 @@ def run(db, monkeypatch, capsys):
     return run
 
 
-def test_the_program_prints_passwords_and_no_word_about_chats(
-    chat_page, db, page, run, caplog
-):
+def test_the_program_says_no_word_about_chats(chat_page, db, page, run, caplog):
     url, _ = page
     _child(db, chat_page, "maya")
     for _ in range(7):
         chat_page.write("maya", 1, QUESTION, title=SECRET)
-    status, said, problems = run(url)
-    assert (status, problems) == (0, "")
-    name, password = said.split()
-    assert name == "maya"
-    form = {"name": name, "password": password}
-    headers = {"Sec-Fetch-Site": "same-origin"}
-    signed_in = httpx.post(f"{url}/student/sign-in", json=form, headers=headers)
-    assert signed_in.status_code == 200
-    for text in (said, caplog.text):
-        assert SECRET not in text
+    assert run(url) == (0, "maya\n", "")
+    assert SECRET not in caplog.text
 
     # Something in the chat that can't be read is no reason to tell what it says.
     broken = {
@@ -244,18 +243,55 @@ def test_the_program_says_what_it_cannot_reach(chat_page, db, page, run, monkeyp
     assert "INTERNAL_API_KEY the same" in run(url)[2]
 
 
-def test_a_password_is_told_even_when_the_rest_breaks_off(
-    db, chat_page, page, monkeypatch
-):
-    """The account is made, and then Open WebUI is gone. Nobody could ask again."""
-    url, _ = page
+def _sign_in(url, name, password):
+    return httpx.post(
+        f"{url}/student/sign-in",
+        json={"name": name, "password": password},
+        headers={"Sec-Fetch-Site": "same-origin"},
+    )
+
+
+def test_a_child_keeps_the_password(db, chat_page, page):
+    url, look = page
+    for name in ("maya", "leo"):
+        _child(db, chat_page, name)
+    chat_page.passwords = {"maya": "tigercloudpiano", "leo": "My own Word"}
+    _move(db, url)
+    assert _sign_in(url, "maya", "riverstonelamp").status_code == 403
+    assert look.student_named("maya")[1] is None
+    # As a tablet writes it.
+    assert _sign_in(url, "maya", "Tigercloudpiano ").status_code == 200
+    assert _sign_in(url, "leo", "my own word").status_code == 403
+    assert _sign_in(url, "leo", "My own Word").status_code == 200
+    assert {"maya", "leo"} <= set(chat_page.signed_out)
+
+    # From now on the page knows them itself, as exactly as Open WebUI did.
+    chat_page.stop()
+    assert _sign_in(url, "maya", "tigercloudpiano").status_code == 200
+    assert _sign_in(url, "maya", "riverstonelamp").status_code == 403
+    assert _sign_in(url, "leo", "My own Word").status_code == 200
+    assert _sign_in(url, "leo", "my own word").status_code == 403
+
+
+def test_without_an_answer_from_open_webui_nobody_gets_in(db, chat_page, page):
+    url, look = page
     _child(db, chat_page, "maya")
-    chat_page.broken["/api/v1/chats/"] = 503
-    with StudentPage(url, API_KEY) as student_page:
-        moving = move_children(db, student_page)
-        assert next(moving).password
-        with pytest.raises(ChatPageUnavailable):
-            next(moving)
+    _child(db, chat_page, "leo")
+    chat_page.passwords = {"maya": "tigercloudpiano"}
+    _move(db, url)
+    chat_page.sign_in_status = 429
+    refused = _sign_in(url, "maya", "tigercloudpiano")
+    assert refused.status_code == 503 and "set-cookie" not in refused.headers
+    chat_page.sign_in_status = None
+    # The name belongs to somebody else over there by now.
+    look.change_account("maya", name="maya2")
+    look.change_account("leo", name="maya")
+    assert _sign_in(url, "maya", "tigercloudpiano").status_code == 403
+    chat_page.stop()
+    refused = _sign_in(url, "maya", "tigercloudpiano")
+    assert refused.status_code == 503
+    assert "check passwords right now" in refused.json()["problem"]
+    assert look.student_named("maya")[1] is None
 
 
 def test_only_what_the_child_sees_of_a_chat():

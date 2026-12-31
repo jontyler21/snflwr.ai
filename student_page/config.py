@@ -4,6 +4,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 from urllib.parse import urlsplit
 
 
@@ -21,6 +22,8 @@ class Config:
     api_key: str
     # False only where students open the page over plain HTTP on this computer.
     secure_cookies: bool
+    # Where Open WebUI is, while children come over from there with their passwords.
+    open_webui_url: Optional[str] = None
 
     @classmethod
     def from_environment(cls) -> "Config":
@@ -31,6 +34,8 @@ class Config:
             api_url=_optional("SNFLWR_API_URL", "http://127.0.0.1:39150").rstrip("/"),
             api_key=_required("INTERNAL_API_KEY"),
             secure_cookies=_optional("STUDENT_PAGE_PLAIN_HTTP", "").lower() != "true",
+            open_webui_url=_optional("STUDENT_PAGE_OPEN_WEBUI_URL", "").rstrip("/")
+            or None,
         )
 
 

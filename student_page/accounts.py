@@ -4,7 +4,8 @@ The dashboards for parents and schools make and delete children's logins, so snf
 needs a way to do that here. A program shows that it is snflwr-api with INTERNAL_API_KEY.
 An account goes by the id under which snflwr-api knows the student::
 
-    PUT    /accounts/{id}         make one: name, password, layout
+    PUT    /accounts/{id}         make one: name, password, layout. Without a password it is
+                                  the one that the student has in Open WebUI
     GET    /accounts/{id}         its name, its layout, and whether it is open
     PATCH  /accounts/{id}         change any of name, password, layout, open
     DELETE /accounts/{id}         delete it with all its chats
@@ -64,10 +65,12 @@ class Accounts:
         database: InOrder,
         hash_of: Callable[[str], Awaitable[str]],
         api_key: str,
+        can_ask_open_webui: bool,
     ) -> None:
         self._store = store
         self._database = database
         self._hash_of = hash_of
+        self._can_ask_open_webui = can_ask_open_webui
         self._proof = f"Bearer {api_key}".encode()
         one = PATH + "{id}"
         self.routes = [
@@ -93,9 +96,16 @@ class Accounts:
     async def _make(self, request: Request) -> Response:
         user = self._whose(request)
         wanted = await _wanted(request)
-        if wanted.keys() != {"name", "password", "layout"}:
+        if wanted.keys() - {"password"} != {"name", "layout"}:
             raise Refused(400, "A new account needs a name, a password and a layout.")
-        password_hash = await self._hash_of(wanted["password"])
+        password_hash = None
+        if "password" in wanted:
+            password_hash = await self._hash_of(wanted["password"])
+        elif not self._can_ask_open_webui:
+            raise Refused(
+                400,
+                "Without a password, the student page needs STUDENT_PAGE_OPEN_WEBUI_URL.",
+            )
         await self._stored(
             self._store.add_student,
             wanted["name"],

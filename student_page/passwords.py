@@ -32,6 +32,11 @@ def hash_of(password: str) -> str:
     return _hasher.hash(password)
 
 
+def as_handed_out(typed: str) -> str:
+    """How snflwr.ai would have written this password."""
+    return "".join(typed.split()).lower()
+
+
 def is_right(typed: str, stored: Optional[str]) -> bool:
     """Whether ``typed`` is the password. ``stored`` is None when nobody has the name.
 
@@ -39,7 +44,7 @@ def is_right(typed: str, stored: Optional[str]) -> bool:
     passwords that snflwr.ai hands out are small letters without spaces, so that spelling
     is tried too.
     """
-    plain = "".join(typed.split()).lower()
+    plain = as_handed_out(typed)
     right = _fits(typed, stored or _NOBODYS) or (
         plain != typed and _fits(plain, stored or _NOBODYS)
     )
