@@ -13,6 +13,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 import requests  # type: ignore[import-untyped]
 
 from config import system_config
+from core.model_servers import hurry_header
 from utils.circuit_breaker import CircuitOpenError, ollama_circuit
 from utils.logger import get_logger, log_performance_metric
 
@@ -530,7 +531,11 @@ class OllamaClient:
                     response = requests.get(url, timeout=self.timeout)
                 elif method == "POST":
                     response = requests.post(
-                        url, json=json_data, timeout=self.timeout, stream=stream
+                        url,
+                        json=json_data,
+                        headers=hurry_header(),
+                        timeout=self.timeout,
+                        stream=stream,
                     )
                 elif method == "DELETE":
                     response = requests.delete(

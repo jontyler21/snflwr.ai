@@ -153,6 +153,10 @@ frontend for_tutors
 
 frontend for_checks
     bind *:11434
+    # What waits for this server's processor is taken in this order. The API says which
+    # is which (core/model_servers.py).
+    http-request set-priority-class int(-2) if {{ req.hdr(x-snflwr-hurry) may-need-help }}
+    http-request set-priority-class int(-1) if {{ req.hdr(x-snflwr-hurry) child-waits }}
     {only_the_message}
 {a_check_is_up}
     use_backend checks if a_card_is_up
@@ -181,7 +185,8 @@ backend checks
     http-check send meth POST uri /api/generate ver HTTP/1.1 hdr Host cards hdr Content-Type application/json body "{test_of_the_checks}"
     http-check expect status 200
 {checks}
-    server here ollama:11434 backup
+    timeout queue 60s
+    server here ollama:11434 backup maxconn {at_once}
 
 backend checks_here
     # The processor reads one message after the other. The API decides how long to wait.
@@ -189,10 +194,12 @@ backend checks_here
     retry-on conn-failure empty-response
     option httpchk GET /api/version
     http-check expect status 200
-    server here ollama:11434 check
+    timeout queue 330s
+    server here ollama:11434 check maxconn {at_once}
 
 backend tutor_at_any_card
-    timeout server 330s
+    # Until the next word. When the card hangs, students hear soon that the tutor is away.
+    timeout server 30s
 {any_card}
 
 backend checks_at_any_card
@@ -223,6 +230,11 @@ backend checks_{n}
     timeout server 660s
     {server}
 """
+
+
+# How many checks this server's Ollama gets at once. The processor needs all its cores for
+# one, and a second would only make both slower and hold up who may need help.
+_AT_ONCE_HERE = 1
 
 
 def _tutor_port(card: int) -> int:
@@ -416,6 +428,7 @@ def school_balancer(addresses: List[Address]) -> str:
         + _without_privileges(several_cards.BALANCER_BASE)
         + _SCHOOL_HAPROXY.format(
             cards=len(cards),
+            at_once=_AT_ONCE_HERE,
             only_the_message=_ONLY_THE_MESSAGE,
             a_tutor_is_up=up("tutors"),
             a_check_is_up=up("checks"),

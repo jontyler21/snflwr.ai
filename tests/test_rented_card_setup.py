@@ -469,6 +469,7 @@ class Setup:
                     for p, n in self.ports.items()
                 },
                 **_QUICKER,
+                "timeout server 30s": "timeout server 1s",
                 **_NOBODY,
             },
         )
@@ -649,6 +650,50 @@ def test_the_schools_server_may_take_its_time(running):
     running.spare.free.clear()
     threading.Timer(2, running.spare.free.set).start()  # the card would have 1 s
     assert _ask(running.ports["11434"]) == (200, "spare")
+
+
+def test_the_school_first_checks_who_may_need_help(running):
+    """Its processor does one check after the other. When a whole class writes, somebody
+    has to wait, and that should not be the child who tells about harm."""
+    running.line.cut()
+    _ask(running.ports["11434"])
+    running.spare.asked.clear()
+    running.spare.free.clear()
+
+    def check(hurry, who):
+        headers = {"X-Snflwr-Hurry": hurry} if hurry else {}
+        return _ask(running.ports["11434"], body=who, headers=headers)
+
+    in_line = [
+        (None, b"has begun"),
+        (None, b"later"),
+        ("child-waits", b"second"),
+        ("may-need-help", b"first"),
+    ]
+    with ThreadPoolExecutor(4) as pool:
+        asked = []
+        for one in in_line:
+            asked.append(pool.submit(check, *one))
+            time.sleep(0.2)
+        assert [body for _path, body in running.spare.asked] == [b"has begun"]
+        running.spare.one_by_one(0.1)
+        assert {one.result() for one in asked} == {(200, "spare")}
+    assert [body for _path, body in running.spare.asked][1:] == [
+        b"first",
+        b"second",
+        b"later",
+    ]
+
+
+def test_a_child_does_not_wait_for_a_tutor_that_hangs(running):
+    """The API would wait five minutes, and look at some messages only after that."""
+    running.tutor.works.clear()
+    with pytest.raises((http.client.RemoteDisconnected, ConnectionError)):
+        _ask(running.ports["8000"], CHAT)
+    started = time.monotonic()
+    with pytest.raises((http.client.RemoteDisconnected, ConnectionError)):
+        _ask(running.ports["8000"], CHAT)
+    assert time.monotonic() - started < 3
 
 
 def test_with_neither_the_check_fails_and_is_not_answered(running):

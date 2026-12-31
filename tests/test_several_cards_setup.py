@@ -371,6 +371,22 @@ class Server:
         self.handler = Handler
         self.start()
 
+    def one_by_one(self, pause):
+        """Answer everything from now on, but take a moment for each."""
+
+        class OneByOne:
+            busy = threading.Lock()
+
+            def wait(self, _limit):
+                with self.busy:
+                    time.sleep(pause)
+
+            def set(self):
+                pass
+
+        waiting, self.free = self.free, OneByOne()
+        waiting.set()
+
     def start(self):
         self.http = ThreadingHTTPServer(("127.0.0.1", self.port), self.handler)
         self.http.daemon_threads = True

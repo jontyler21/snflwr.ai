@@ -787,6 +787,7 @@ async def _run_input_safety(ctx: _StudentTurn) -> Optional[Response]:
             age=ctx.age,
             profile_id=ctx.profile_id,
             latest=ctx.user_question,
+            earlier=ctx.earlier,
         )
 
     # ---- Speech-act adjudicator (DEROGATORY trigger only, default OFF) ------

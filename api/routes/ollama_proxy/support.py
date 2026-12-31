@@ -18,7 +18,9 @@ import time
 from dataclasses import replace
 from typing import Awaitable, Callable, List, Optional, Sequence, Tuple
 
+from config import system_config
 from core.chat_recorder import ChatTurn
+from core.model_servers import CHILD_WAITS, MAY_NEED_HELP, in_a_hurry
 from core.topic_gate import is_obvious_schoolwork
 from safety import (
     crisis_risk,
@@ -94,10 +96,12 @@ async def check_input(
     age: Optional[int],
     profile_id: Optional[str],
     latest: Optional[str] = None,
+    earlier: Sequence[Tuple[str, str]] = (),
 ) -> SafetyResult:
     """The safety check of a child's message. A check that fails refuses the message.
 
     ``text`` is everything the child wrote in the chat, and ``latest`` the new message.
+    ``earlier``: see ``may_need_help``.
 
     It then goes on like any other refused message, so that somebody still looks
     whether the child is telling us about harm.
@@ -108,15 +112,17 @@ async def check_input(
     question again in a moment.
     """
     try:
-        return await asyncio.to_thread(
-            pipeline.check_input,
-            text=text,
-            age=age,
-            profile_id=profile_id,
-            latest=latest,
-            write_log=False,  # the turn's report does, unless it is held back
-            wait_for_model=not _help_is_urgent(latest or text),
-        )
+        first = may_need_help(latest or text, earlier)
+        with in_a_hurry(MAY_NEED_HELP if first else CHILD_WAITS):
+            return await asyncio.to_thread(
+                pipeline.check_input,
+                text=text,
+                age=age,
+                profile_id=profile_id,
+                latest=latest,
+                write_log=False,  # the turn's report does, unless it is held back
+                wait_for_model=not _help_is_urgent(latest or text),
+            )
     except Exception as exc:  # noqa: BLE001 - a child is waiting for an answer
         logger.error("the safety check failed: %s", exc, exc_info=True)
         return SafetyResult(
@@ -138,6 +144,19 @@ _ASKS_TO_BE_TOLD = re.compile(
 
 def _may_be_about_themselves(text: str) -> bool:
     return may_be_personal(_ASKS_TO_BE_TOLD.sub(" ", text))
+
+
+def may_need_help(text: str, earlier: Sequence[Tuple[str, str]] = ()) -> bool:
+    """Whether this message is checked before others, where that takes turns.
+
+    ``earlier``: what the child wrote before in this chat, each with its reply. This only
+    decides the order. Every message is checked.
+    """
+    return (
+        _may_be_about_themselves(text)
+        or _help_is_urgent(text)
+        or bool(_told_before(text, earlier))
+    )
 
 
 # So many messages back a child may still be telling the same thing.
@@ -282,15 +301,22 @@ class TurnSupport:
                     waited_for.set_result(nothing)
             return
         before = _told_before(self._child_text, self._earlier)
+        first = may_need_help(self._child_text, self._earlier)
+
+        async def ask(prompt: str) -> str:
+            with in_a_hurry(MAY_NEED_HELP if first else None):
+                return await generate(prompt)
+
         try:
-            self._kept = keep(self.report, self._profile_id, before)
+            self._kept = keep(self.report, self._profile_id, before, first)
         except Exception as exc:  # noqa: BLE001 - a child is waiting for an answer
             logger.error("a message is checked only once: %s", type(exc).__name__)
         queue.submit(
             _Job(
                 profile_id=self._profile_id,
                 child_text=self._read_as,
-                generate=generate,
+                generate=ask,
+                may_need_help=first and bool(system_config.SPARE_CHECK_SERVER),
                 before=before,
                 child_waits=lambda: not self._has_reply,
                 verdict=self.verdict,
