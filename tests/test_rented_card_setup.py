@@ -105,13 +105,14 @@ def test_each_card_is_watched_without_the_others_answering_for_it(tmp_path, card
             assert re.findall(r"server \S+ (\S+)", section) == [f"{address}:443"]
 
 
-def test_only_the_line_to_the_card_leaves_the_school(school):
+def test_nothing_at_the_school_opens_a_port_or_needs_another_network(school):
+    """Docker could give another network the range that the stack's own ones need, and
+    then the stack does not start."""
+    assert "networks" not in school
     services = school["services"]
-    assert set(services["cards"]["networks"]) == {"snflwr-ollama-net", "card-line"}
+    assert services["cards"]["networks"] == ["snflwr-ollama-net"]
     for name, service in services.items():
         assert "ports" not in service, name
-        if name != "cards":
-            assert "card-line" not in service.get("networks", []), name
 
 
 def test_the_app_knows_the_timetable_and_when_the_keys_end(tmp_path):

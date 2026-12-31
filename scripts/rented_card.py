@@ -96,7 +96,7 @@ services:
     environment:
       TUTOR: ${{OLLAMA_DEFAULT_MODEL:?Not set. Pass --env-file .env.production (see enterprise/README.md)}}
       SAFETY_MODEL: ${{SAFETY_MODEL:-granite4.1-guardian:8b-q4_K_M}}
-    networks: [snflwr-ollama-net, card-line]
+    networks: [snflwr-ollama-net]
     expose: [{ports}]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/"]
@@ -118,13 +118,6 @@ _SCHOOL_MORE = """\
       CARD_HOURS: "{hours}"
       CARD_DAYS_OFF: "{days_off}"
       CARD_KEYS_END: "{keys_end}"
-"""
-
-_SCHOOL_NETWORKS = """\
-networks:
-  # The only way out to the card, and nobody else is on it.
-  card-line:
-    driver: bridge
 """
 
 # {tls}: HAProxy shows the school's certificate, and takes no other than the card's.
@@ -399,7 +392,6 @@ def school_compose(
                     hours=hours, days_off=days_off, keys_end=keys_end.isoformat()
                 ),
             ),
-            _SCHOOL_NETWORKS,
         ]
     )
 
