@@ -31,8 +31,8 @@ computer. So a company outside the school handles students' messages. Before the
 it, ask the person who is responsible for student data at your school or district whether your agreement
 with Microsoft covers this.
 
-- **Only the text goes there.** The school's server takes everything else off each request, such as the
-  student's name, email address and login. A student who writes their own name in a message sends it along.
+- **Only the messages go there,** with pictures if a student adds one. Who writes them stays on the school's
+  server: name, email address and login. A student who writes their own name in a message sends it along.
 - **The line is encrypted** (TLS 1.3), and both sides show a certificate that was made for this pair. The
   rented computer answers only to your server's key, and your server sends nothing to a computer with
   another key. Azure's firewall also lets in only your school's address.
@@ -243,6 +243,7 @@ tutor is away, and the server at the school goes on checking messages.
 | A computer runs and the tutor doesn't answer | On the computer's page in the portal, **Run command** > **RunShellScript** with `cloud-init status --long; nvidia-smi; docker ps -a`. A new computer downloads for up to 90 minutes |
 | It never answered | Your server's internet address may be another one than `--school-address`. `curl https://api.ipify.org` on the server shows it |
 | "The rented graphics card is still on" | [Switch it off](#what-switches-the-card-off), then look at the runs of the Logic App |
+| "The rented graphics card has other safety models" | For each model that the email names, run `docker exec snflwr-ollama ollama pull NAME` on the school's server, then `docker restart snflwr-ollama` after school. If the next email still names it, the card has the older one: [stop renting](#stop-renting), then steps 4 to 6 |
 | "This server's own safety models don't answer" | `docker logs snflwr-ollama` on the school's server, and its free memory |
 
 There is no way to sign in to the rented computer over the internet, on purpose.

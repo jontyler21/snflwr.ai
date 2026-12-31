@@ -448,7 +448,8 @@ async def _tell_of_other_models(works: List[CardServer]) -> None:
     different = sorted(
         {name for at in others for name in at if at[name] != own.get(name)}
     )
-    if not different or await asyncio.to_thread(_get, "told:other_models"):
+    told = await asyncio.to_thread(_get, "told:other_models")
+    if told or not different:
         return
     await asyncio.to_thread(_set, "told:other_models", "1", 7 * _DAY_S)
     await asyncio.to_thread(
